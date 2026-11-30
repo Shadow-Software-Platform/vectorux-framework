@@ -1,0 +1,9 @@
+# Enforce deterministic LF line endings across Linux, macOS, and Windows so
+# SHA-256 cryptographic proof ledgers (`proofs/ledger_manifest.json`) are 100% bit-identical cross-OS.
+* text=auto eol=lf
+
+*.png binary
+*.pbm binary
+*.pdf binary
+*.wasm binary
+*.elf binary

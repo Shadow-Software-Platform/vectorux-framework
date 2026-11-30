@@ -601,7 +601,7 @@ def main():
         },
     }
 
-    RECEIPT_PATH.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    RECEIPT_PATH.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(receipt, indent=2))
     if not all_passed:
         raise SystemExit(1)

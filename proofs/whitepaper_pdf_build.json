@@ -5,13 +5,13 @@
   "artifacts": {
     "tex_path": "docs/whitepaper/vectorux_whitepaper.tex",
     "tex_bytes": 64991,
-    "tex_sha256": "34c62df1652839c25f0e04065dfc08d7e7c13bba97e9573328f3ceed294ef399",
+    "tex_sha256": "ddfa3869e4ca234fca4dfff34142b5f6c33c872b0b1012f32fdd34efa3aa06be",
     "bib_path": "docs/whitepaper/references.bib",
     "bib_bytes": 6590,
     "bib_sha256": "9ffd0be91f28dc5d8669765e93d7ca7f5f4e0a1c9bd0b5d7b4551a1aed401618",
     "pdf_path": "docs/whitepaper/vectorux_whitepaper.pdf",
-    "pdf_bytes": 1589928,
-    "pdf_sha256": "329ecd9eae0252220f74941245348eb289d82bb51e005cf5a0127f7749362c92",
+    "pdf_bytes": 1589927,
+    "pdf_sha256": "78b23603d034ff9bfc6f1b6dfe929af0af735caf44b60ba23da0498bc8e100a4",
     "pdf_pages": 12,
     "vector_figures": [
       {
@@ -132,8 +132,8 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "5df11315b6d96940f7588a1c2f7c67d316661950035aee9a1f95ec60a3bae984",
+  "deterministic_payload_sha256": "8dd3db3e36c53b8406808c372806b60b2b77e3fe814a1349ff191f36d294feda",
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T18:04:17Z"
+    "timestamp_utc": "2026-11-30T18:27:13Z"
   }
 }

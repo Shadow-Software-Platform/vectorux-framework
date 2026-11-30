@@ -1,7 +1,7 @@
 {
   "schema_version": "vux-ledger-v1",
   "total_files_sealed": 51,
-  "deterministic_ledger_root_sha256": "c5fdd8e9d0b5b87270da86f06722dbaab5f42f46d90db577b98b040eddbbbbb6",
+  "deterministic_ledger_root_sha256": "fb48f3b5d1a30f1615fcc727a1b7087c60916dfaff650034222a0cd6881deb78",
   "files": [
     {
       "path": "README.md",
@@ -30,13 +30,13 @@
     },
     {
       "path": "docs/specs/whatwg_html_elements.json",
-      "bytes": 24281,
-      "sha256": "165b6ad2422223da32d6f302a4c9f1d1f96e572fa0ab14212c69c99119c0f7e5"
+      "bytes": 23443,
+      "sha256": "e3d09b28cbd7f92731b02aaae34b9c90b364370ad745dd64d9c8ecb680fd562c"
     },
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
       "bytes": 80248,
-      "sha256": "15fe44a1661136a3071a50c403ef4d54410306da189c5b816a697bd40c1b3a1e"
+      "sha256": "20c9246b1cb3bac2a1f871e7d46ee01cd7369a55166b0e229177ee755962e76f"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",
@@ -50,8 +50,8 @@
     },
     {
       "path": "docs/whitepaper/figures/fig1_compression_comparison.svg",
-      "bytes": 15657,
-      "sha256": "0cc8899214bf2511ee04f8cb870fae54e7e74298e7a967d70dae0bbb1458d1fc"
+      "bytes": 15469,
+      "sha256": "0844b3c8f09dc2ad165c02dc98ccfd2163d8d74da845c3de8738356b621bef04"
     },
     {
       "path": "docs/whitepaper/figures/fig2_rate_distortion_curves.pdf",
@@ -60,8 +60,8 @@
     },
     {
       "path": "docs/whitepaper/figures/fig2_rate_distortion_curves.svg",
-      "bytes": 14803,
-      "sha256": "577d4bd858cdf1dc5d5b0e43b6553a4c76f7fe392614391e52de3a66ecb9eaf8"
+      "bytes": 14643,
+      "sha256": "aa651e5e825c375868c9f04a8504670968767494aacf9943b2151aade0e28389"
     },
     {
       "path": "docs/whitepaper/figures/fig3_zoom_ram_scaling.pdf",
@@ -70,8 +70,8 @@
     },
     {
       "path": "docs/whitepaper/figures/fig3_zoom_ram_scaling.svg",
-      "bytes": 12316,
-      "sha256": "a3b32ce08b5bcb78dc72060674a27537feb4379c60db4d27522c4ba21bf33e6b"
+      "bytes": 12184,
+      "sha256": "1194a580d9e9e4b70438b692289ad3e51df3673d63bc04e290a24a173d264df2"
     },
     {
       "path": "docs/whitepaper/figures/fig4_armv6m_flash_footprint.pdf",
@@ -80,8 +80,8 @@
     },
     {
       "path": "docs/whitepaper/figures/fig4_armv6m_flash_footprint.svg",
-      "bytes": 9602,
-      "sha256": "39ff237ed9fb938cee2b69c27093727db7063b3d84f9cc0ee896510c2ed123e0"
+      "bytes": 9500,
+      "sha256": "afdc0c4d6247e8590eef50d59bbba2454f29269d89cfb3fb83e7ad4525b02f01"
     },
     {
       "path": "docs/whitepaper/references.bib",
@@ -90,13 +90,13 @@
     },
     {
       "path": "docs/whitepaper/vectorux_whitepaper.pdf",
-      "bytes": 1589928,
-      "sha256": "329ecd9eae0252220f74941245348eb289d82bb51e005cf5a0127f7749362c92"
+      "bytes": 1589927,
+      "sha256": "78b23603d034ff9bfc6f1b6dfe929af0af735caf44b60ba23da0498bc8e100a4"
     },
     {
       "path": "docs/whitepaper/vectorux_whitepaper.tex",
       "bytes": 64991,
-      "sha256": "34c62df1652839c25f0e04065dfc08d7e7c13bba97e9573328f3ceed294ef399"
+      "sha256": "ddfa3869e4ca234fca4dfff34142b5f6c33c872b0b1012f32fdd34efa3aa06be"
     },
     {
       "path": "proofs/adr/adr01_stack_parity.json",
@@ -140,8 +140,8 @@
     },
     {
       "path": "proofs/cross_isa/thumbv6m_elf_audit.json",
-      "bytes": 17255,
-      "sha256": "c59f0f1ee165eb1c81eb61c806826e5b915b3c08cc6fc3630f2fc7185d9341b8"
+      "bytes": 16622,
+      "sha256": "4df6f688c161d5f27e74e39e2a5365669fdb814e4f43c3dc844d3890aaf8a513"
     },
     {
       "path": "proofs/cross_isa/wasm32_parity.json",
@@ -240,13 +240,13 @@
     },
     {
       "path": "proofs/renders/studio_wasm32_webgl2_e2e.json",
-      "bytes": 5192,
-      "sha256": "68ff39c633bffb5d99804ce75a2f594d98685c01ab1b96b4ba45ad52f7912865"
+      "bytes": 5020,
+      "sha256": "540997c141ecb917623f06511b629512ef4f1cb9aa42969aa1651685edc4b36f"
     },
     {
       "path": "proofs/whitepaper_pdf_build.json",
       "bytes": 6841,
-      "sha256": "d6d8a9266e31b5a0d8548df931460a736aef4f4256b5c315d1ff15862ce3ce96"
+      "sha256": "8ed9f494fc2984157c14975651497985f0683167b069d3f98ecd2dc428ed96ed"
     },
     {
       "path": "studio/index.html",
@@ -255,8 +255,8 @@
     },
     {
       "path": "studio/verify_studio_e2e.py",
-      "bytes": 26749,
-      "sha256": "057c30dbbe4284fc72e3d78618163d914dd0ab69674a72e83ed6566599bd5e25"
+      "bytes": 26763,
+      "sha256": "f6d8983d583f049d3450e30caa6bbf77d4ee0fcdd70949719faf1ddc449ca069"
     }
   ],
   "audit_telemetry": {

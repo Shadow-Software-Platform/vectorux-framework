@@ -509,10 +509,10 @@ fn vec_matrices_aabb_plane_error_display_and_quantize_all_geoms() {
     let rot = Mat3::from_axis_angle(Vec3::new(1.0, 2.0, 3.0), 0.75).unwrap();
     let rot_inv = rot.try_inverse().unwrap();
     let prod3 = rot.mul_mat(&rot_inv);
-    for r in 0..3 {
-        for c in 0..3 {
+    for (r, row) in prod3.m.iter().enumerate() {
+        for (c, &val) in row.iter().enumerate() {
             let expected = if r == c { 1.0 } else { 0.0 };
-            assert!((prod3.m[r][c] - expected).abs() <= 1e-14);
+            assert!((val - expected).abs() <= 1e-14);
         }
     }
     let sing3 = Mat3::from_rows([[1.0, 2.0, 3.0], [2.0, 4.0, 6.0], [0.0, 0.0, 1.0]]);
@@ -795,10 +795,10 @@ fn regression_def_w0_12_capsule_short_far_normal_o_h2_and_mat3_scale_invariant()
         let m = Mat3::from_rows([[s, 0.0, 0.0], [0.0, s, 0.0], [0.0, 0.0, s]]);
         let inv = m.try_inverse().expect("well-conditioned scaled Mat3 must invert");
         let prod = m.mul_mat(&inv);
-        for r in 0..3 {
-            for c in 0..3 {
+        for (r, row) in prod.m.iter().enumerate() {
+            for (c, &val) in row.iter().enumerate() {
                 let exp = if r == c { 1.0 } else { 0.0 };
-                assert!((prod.m[r][c] - exp).abs() <= 1e-14);
+                assert!((val - exp).abs() <= 1e-14);
             }
         }
     }

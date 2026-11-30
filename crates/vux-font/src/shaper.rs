@@ -1052,14 +1052,14 @@ pub fn shape_text_run_q16(
         if it.is_orphan_combining {
             // Safe synthetic base anchor for orphan combining marks
             let anchor_x = q16_add(pen_x, q16_mul(size_q16, Q16(13_107))); // +0.20 em center
-            for m in 0..(it.rendered_mark_len as usize) {
+            for (m, &mc) in it.rendered_marks[..(it.rendered_mark_len as usize)].iter().enumerate() {
                 if out_len >= out_glyphs.len() {
                     return Err(VuxError::BufferTooSmall {
                         required: out_len + 1,
                         provided: out_glyphs.len(),
                     });
                 }
-                let (m_idx, _, _) = lookup_glyph_mode1(it.rendered_marks[m] as u32);
+                let (m_idx, _, _) = lookup_glyph_mode1(mc as u32);
                 let stack_y = q16_mul(size_q16, Q16(COMBINING_STACK_STEP_Q16.0 * (m as i32)));
                 out_glyphs[out_len] = PositionedGlyphQ16 {
                     glyph_idx: m_idx,
@@ -1097,14 +1097,14 @@ pub fn shape_text_run_q16(
         // Attach up to MAX_COMBINING_MARKS combining marks centered over base glyph
         let half_adv = Q16(meta.advance_q16().0 >> 1);
         let anchor_x = q16_add(base_pen_x, q16_mul(size_q16, half_adv));
-        for m in 0..(it.rendered_mark_len as usize) {
+        for (m, &mc) in it.rendered_marks[..(it.rendered_mark_len as usize)].iter().enumerate() {
             if out_len >= out_glyphs.len() {
                 return Err(VuxError::BufferTooSmall {
                     required: out_len + 1,
                     provided: out_glyphs.len(),
                 });
             }
-            let (m_idx, _, _) = lookup_glyph_mode1(it.rendered_marks[m] as u32);
+            let (m_idx, _, _) = lookup_glyph_mode1(mc as u32);
             let stack_y = q16_mul(size_q16, Q16(COMBINING_STACK_STEP_Q16.0 * (m as i32)));
             out_glyphs[out_len] = PositionedGlyphQ16 {
                 glyph_idx: m_idx,
@@ -1235,8 +1235,7 @@ pub fn shape_text_run(
                 out_glyphs.truncate(start_usize);
                 return Err(e);
             }
-            for m in 0..(it.rendered_mark_len as usize) {
-                let mc = it.rendered_marks[m];
+            for (m, &mc) in it.rendered_marks[..(it.rendered_mark_len as usize)].iter().enumerate() {
                 let (m_idx, _, _) = lookup_glyph_mode1(mc as u32);
                 let pen_y = style.size_em * COMBINING_STACK_STEP_EM * (m as f64);
                 if let Err(e) = require_finite(pen_y) {
@@ -1287,8 +1286,7 @@ pub fn shape_text_run(
             out_glyphs.truncate(start_usize);
             return Err(e);
         }
-        for m in 0..(it.rendered_mark_len as usize) {
-            let mc = it.rendered_marks[m];
+        for (m, &mc) in it.rendered_marks[..(it.rendered_mark_len as usize)].iter().enumerate() {
             let (m_idx, _, _) = lookup_glyph_mode1(mc as u32);
             let pen_y = style.size_em * COMBINING_STACK_STEP_EM * (m as f64);
             if let Err(e) = require_finite(pen_y) {

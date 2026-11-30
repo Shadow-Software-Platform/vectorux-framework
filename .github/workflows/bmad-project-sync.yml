@@ -2,7 +2,7 @@ name: BMAD GitHub Project Auto-Sync
 
 on:
   issues:
-    types: [opened, edited, closed, reopened, labeled, assigned]
+    types: [opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned]
   pull_request:
     types: [opened, reopened, closed]
   workflow_dispatch:
@@ -43,6 +43,7 @@ jobs:
           ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
           ISSUE_STATE: ${{ github.event.issue.state }}
           ISSUE_ASSIGNEE: ${{ github.event.issue.assignee.login }}
+          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ',') }}
           PR_NODE_ID: ${{ github.event.pull_request.node_id }}
           PR_MERGED: ${{ github.event.pull_request.merged }}
         run: |

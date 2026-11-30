@@ -365,12 +365,13 @@ def sync_single_event() -> int:
         node_id = os.environ.get("ISSUE_NODE_ID", "")
         state = os.environ.get("ISSUE_STATE", "").lower()
         assignee = os.environ.get("ISSUE_ASSIGNEE", "")
+        labels = {lb.strip() for lb in os.environ.get("ISSUE_LABELS", "").split(",") if lb.strip()}
         if not node_id:
             return 0
         item_id = add_item_to_project(proj_id, node_id)
         if state == "closed":
             target = "Done"
-        elif assignee or action == "assigned":
+        elif assignee or action == "assigned" or "status:in-progress" in labels:
             target = "In Progress"
         else:
             target = "Todo"
@@ -387,6 +388,8 @@ def sync_single_event() -> int:
         if target in status_opts:
             set_single_select(proj_id, item_id, status_field["id"], status_opts[target])
         print(f"Synced PR {node_id} -> Project #{proj_num} Status={target}")
+    else:
+        print(f"Verified Project #{proj_num} ({proj_id}) auth & schema: {len(fields)} fields ({', '.join(sorted(fields.keys()))})")
     return 0
 
 

@@ -56,7 +56,7 @@ EPIC_MAP: dict[str, tuple[str, str, str]] = {
     "E6": ("E6: Cross-ISA & CLI Proofs", "Wave 3A", "proofs/cross_isa/thumbv6m_elf_audit.json, wasm32_parity.json"),
     "E7": ("E7: Studio Prototype & Accessibility", "Wave 4A", "proofs/renders/studio_wasm32_webgl2_e2e.json"),
     "E8": ("E8: Scientific Whitepaper", "Wave 4A", "docs/whitepaper/VECTORUX_WHITEPAPER.md, whitepaper_pdf_build.json"),
-    "E9": ("E9: Production Studio, Shaders & IEEE PDF", "Wave 5 (v1.0)", "proofs/renders/studio_wasm32_webgl2_e2e.json, whitepaper_pdf_build.json"),
+    "E9": ("E9: Production Studio & IEEE PDF", "Wave 5 (v1.0)", "proofs/renders/studio_wasm32_webgl2_e2e.json, whitepaper_pdf_build.json"),
     "E10": ("E10: Visual Builder & Hardware Bring-Up", "Wave 6 (Next)", "docs/specs/05_VISUAL_BUILDER_AND_SOR_ARCHITECTURE.md"),
 }
 

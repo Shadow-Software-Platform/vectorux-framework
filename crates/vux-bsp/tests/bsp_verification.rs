@@ -2133,12 +2133,9 @@ fn def_rt_06_07_stiefel_pca_mean_offset_1e9_and_64d_rank4() {
             let z0 = 3.0 * rng.next_gauss();
             let z1 = 2.0 * rng.next_gauss();
             let z2 = 1.0 * rng.next_gauss();
-            for j in 0..dims {
+            for (j, row) in u_frame.basis.iter().enumerate().take(dims) {
                 let offset = 1.0e9 + (j as f64) * 1.0e7;
-                let v = offset
-                    + u_frame.basis[j][0] * z0
-                    + u_frame.basis[j][1] * z1
-                    + u_frame.basis[j][2] * z2;
+                let v = offset + row[0] * z0 + row[1] * z1 + row[2] * z2;
                 data.push(v);
             }
         }
@@ -2148,6 +2145,7 @@ fn def_rt_06_07_stiefel_pca_mean_offset_1e9_and_64d_rank4() {
 
         // Compute subspace overlap ||U_true^T Y||_F^2 (exact maximum = 3.0).
         let mut overlap = 0.0;
+        #[allow(clippy::needless_range_loop)]
         for a in 0..3 {
             for b in 0..3 {
                 let mut dot = 0.0;
@@ -2182,20 +2180,19 @@ fn def_rt_06_07_stiefel_pca_mean_offset_1e9_and_64d_rank4() {
     assert!(pca64.orthonormality_error() <= 1.0e-14);
     // Must recover exact top-3 axes (e_0, e_1, e_2) and NOT promote e_4!
     let mut top3_overlap = 0.0;
-    for axis in 0..3 {
-        for c in 0..3 {
-            top3_overlap += pca64.basis[axis][c] * pca64.basis[axis][c];
+    for row in pca64.basis.iter().take(3) {
+        for &val in row.iter() {
+            top3_overlap += val * val;
         }
     }
     assert!(
         top3_overlap >= 2.999_999,
         "DEF-RT-07 64D rank-4 PCA selected wrong subspace: overlap(e0,e1,e2)={top3_overlap:.6}"
     );
-    for c in 0..3 {
+    for (c, &val) in pca64.basis[4].iter().enumerate() {
         assert!(
-            abs_f64(pca64.basis[4][c]) <= 1.0e-12,
-            "DEF-RT-07 promoted 4th PC e_4 into top-3 col {c}: {}",
-            pca64.basis[4][c]
+            abs_f64(val) <= 1.0e-12,
+            "DEF-RT-07 promoted 4th PC e_4 into top-3 col {c}: {val}"
         );
     }
 }

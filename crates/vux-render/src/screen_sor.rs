@@ -2013,12 +2013,12 @@ pub mod sor_host {
     fn push_json_transform(out: &mut String, xf: &Transform3D) -> Result<(), VuxError> {
         xf.require_finite()?;
         out.push('[');
-        for r in 0..4 {
-            for c in 0..4 {
+        for (r, row) in xf.m.iter().enumerate() {
+            for (c, &val) in row.iter().enumerate() {
                 if r > 0 || c > 0 {
                     out.push(',');
                 }
-                push_json_f64(out, xf.m[r][c])?;
+                push_json_f64(out, val)?;
             }
         }
         out.push(']');

@@ -1,0 +1,21 @@
+[package]
+name = "vux-bsp"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["f64", "alloc"]
+f64 = ["vux-math/f64"]
+alloc = ["vux-math/alloc"]
+std = ["f64", "alloc", "vux-math/std"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false }
+
+[[test]]
+name = "bsp_verification"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "no_alloc_verification"
+required-features = ["f64"]

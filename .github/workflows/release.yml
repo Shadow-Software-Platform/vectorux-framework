@@ -1,0 +1,104 @@
+name: Release — Cross-Platform CLI, WASM32 Studio & IEEEtran PDF
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish release assets for (e.g. v1.0.0)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-cli:
+    name: Build vux CLI (${{ matrix.target_label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+            bin_name: vux
+            asset_name: vux-linux-x86_64
+          - os: windows-latest
+            target_label: windows-x86_64
+            bin_name: vux.exe
+            asset_name: vux-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Build release vux binary & verify sealed proof ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p vux-cli
+          "./target/release/${{ matrix.bin_name }}" whitepaper verify
+          mkdir -p dist
+          cp "target/release/${{ matrix.bin_name }}" "dist/${{ matrix.asset_name }}"
+
+      - name: Upload built CLI binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.target_label }}
+          path: dist/${{ matrix.asset_name }}
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release with Cryptographic Checksums
+    needs: [build-cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download built CLI artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist-in
+          merge-multiple: true
+
+      - name: Assemble release bundle, generate SHA256SUMS.txt & publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          mkdir -p release-assets
+          cp dist-in/* release-assets/
+          cp studio/vux_wasm_shim.wasm release-assets/vux_wasm_shim.wasm
+          cp docs/whitepaper/vectorux_whitepaper.pdf release-assets/vectorux_whitepaper.pdf
+          cp proofs/ledger_manifest.json release-assets/ledger_manifest.json
+          cp proofs/whitepaper_pdf_build.json release-assets/whitepaper_pdf_build.json
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "VectorUXFramework $TAG" \
+              --generate-notes
+          fi

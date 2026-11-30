@@ -1,0 +1,839 @@
+{
+  "snapshot_date": "2026-11-27",
+  "source_elements": "https://html.spec.whatwg.org/multipage/indices.html#elements-3",
+  "source_input_types": "https://html.spec.whatwg.org/multipage/input.html#attr-input-type-keywords",
+  "element_count": 116,
+  "input_type_count": 22,
+  "elements": [
+    {
+      "tag": "a",
+      "description": "Hyperlink",
+      "categories": "flow; phrasing*; interactive; palpable",
+      "interface": "HTMLAnchorElement"
+    },
+    {
+      "tag": "abbr",
+      "description": "Abbreviation",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "address",
+      "description": "Contact information for a page or article element",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "area",
+      "description": "Hyperlink or dead area on an image map",
+      "categories": "flow; phrasing",
+      "interface": "HTMLAreaElement"
+    },
+    {
+      "tag": "article",
+      "description": "Self-contained syndicatable or reusable composition",
+      "categories": "flow; sectioning; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "aside",
+      "description": "Sidebar for tangentially related content",
+      "categories": "flow; sectioning; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "audio",
+      "description": "Audio player",
+      "categories": "flow; phrasing; embedded; interactive; palpable*",
+      "interface": "HTMLAudioElement"
+    },
+    {
+      "tag": "b",
+      "description": "Keywords",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "base",
+      "description": "Base URL and default target navigable for hyperlinks and forms",
+      "categories": "metadata",
+      "interface": "HTMLBaseElement"
+    },
+    {
+      "tag": "bdi",
+      "description": "Text directionality isolation",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "bdo",
+      "description": "Text directionality formatting",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "blockquote",
+      "description": "A section quoted from another source",
+      "categories": "flow; palpable",
+      "interface": "HTMLQuoteElement"
+    },
+    {
+      "tag": "body",
+      "description": "Document body",
+      "categories": "none",
+      "interface": "HTMLBodyElement"
+    },
+    {
+      "tag": "br",
+      "description": "Line break, e.g. in poem or postal address",
+      "categories": "flow; phrasing",
+      "interface": "HTMLBRElement"
+    },
+    {
+      "tag": "button",
+      "description": "Button control",
+      "categories": "flow; phrasing; interactive; listed; labelable; submittable; form-associated; palpable",
+      "interface": "HTMLButtonElement"
+    },
+    {
+      "tag": "canvas",
+      "description": "Scriptable bitmap canvas",
+      "categories": "flow; phrasing; embedded; palpable",
+      "interface": "HTMLCanvasElement"
+    },
+    {
+      "tag": "caption",
+      "description": "Table caption",
+      "categories": "none",
+      "interface": "HTMLTableCaptionElement"
+    },
+    {
+      "tag": "cite",
+      "description": "Title of a work",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "code",
+      "description": "Computer code",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "col",
+      "description": "Table column",
+      "categories": "none",
+      "interface": "HTMLTableColElement"
+    },
+    {
+      "tag": "colgroup",
+      "description": "Group of columns in a table",
+      "categories": "none",
+      "interface": "HTMLTableColElement"
+    },
+    {
+      "tag": "data",
+      "description": "Machine-readable equivalent",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLDataElement"
+    },
+    {
+      "tag": "datalist",
+      "description": "Container for options for combo box control",
+      "categories": "flow; phrasing",
+      "interface": "HTMLDataListElement"
+    },
+    {
+      "tag": "dd",
+      "description": "Content for corresponding dt element(s)",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "del",
+      "description": "A removal from the document",
+      "categories": "flow; phrasing*; palpable",
+      "interface": "HTMLModElement"
+    },
+    {
+      "tag": "details",
+      "description": "Disclosure control for hiding details",
+      "categories": "flow; interactive; palpable",
+      "interface": "HTMLDetailsElement"
+    },
+    {
+      "tag": "dfn",
+      "description": "Defining instance",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "dialog",
+      "description": "Dialog box or window",
+      "categories": "flow",
+      "interface": "HTMLDialogElement"
+    },
+    {
+      "tag": "div",
+      "description": "Generic flow container, or container for name-value groups in dl elements",
+      "categories": "flow; palpable",
+      "interface": "HTMLDivElement"
+    },
+    {
+      "tag": "dl",
+      "description": "Association list consisting of zero or more name-value groups",
+      "categories": "flow; palpable",
+      "interface": "HTMLDListElement"
+    },
+    {
+      "tag": "dt",
+      "description": "Legend for corresponding dd element(s)",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "em",
+      "description": "Stress emphasis",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "embed",
+      "description": "Plugin",
+      "categories": "flow; phrasing; embedded; interactive; palpable",
+      "interface": "HTMLEmbedElement"
+    },
+    {
+      "tag": "fieldset",
+      "description": "Group of form controls",
+      "categories": "flow; listed; form-associated; palpable",
+      "interface": "HTMLFieldSetElement"
+    },
+    {
+      "tag": "figcaption",
+      "description": "Caption for figure",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "figure",
+      "description": "Figure with optional caption",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "footer",
+      "description": "Footer for a page or section",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "form",
+      "description": "User-submittable form",
+      "categories": "flow; palpable",
+      "interface": "HTMLFormElement"
+    },
+    {
+      "tag": "h1",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "h2",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "h3",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "h4",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "h5",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "h6",
+      "description": "Heading",
+      "categories": "flow; heading; palpable",
+      "interface": "HTMLHeadingElement"
+    },
+    {
+      "tag": "head",
+      "description": "Container for document metadata",
+      "categories": "none",
+      "interface": "HTMLHeadElement"
+    },
+    {
+      "tag": "header",
+      "description": "Introductory or navigational aids for a page or section",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "hgroup",
+      "description": "Heading container",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "hr",
+      "description": "Thematic break",
+      "categories": "flow",
+      "interface": "HTMLHRElement"
+    },
+    {
+      "tag": "html",
+      "description": "Root element",
+      "categories": "none",
+      "interface": "HTMLHtmlElement"
+    },
+    {
+      "tag": "i",
+      "description": "Alternate voice",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "iframe",
+      "description": "Child navigable",
+      "categories": "flow; phrasing; embedded; interactive; palpable",
+      "interface": "HTMLIFrameElement"
+    },
+    {
+      "tag": "img",
+      "description": "Image",
+      "categories": "flow; phrasing; embedded; interactive*; form-associated; palpable",
+      "interface": "HTMLImageElement"
+    },
+    {
+      "tag": "input",
+      "description": "Form control",
+      "categories": "flow; phrasing; interactive*; listed; labelable; submittable; resettable; form-associated; palpable*",
+      "interface": "HTMLInputElement"
+    },
+    {
+      "tag": "ins",
+      "description": "An addition to the document",
+      "categories": "flow; phrasing*; palpable",
+      "interface": "HTMLModElement"
+    },
+    {
+      "tag": "kbd",
+      "description": "User input",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "label",
+      "description": "Caption for a form control",
+      "categories": "flow; phrasing; interactive; palpable",
+      "interface": "HTMLLabelElement"
+    },
+    {
+      "tag": "legend",
+      "description": "Caption for fieldset",
+      "categories": "none",
+      "interface": "HTMLLegendElement"
+    },
+    {
+      "tag": "li",
+      "description": "List item",
+      "categories": "none",
+      "interface": "HTMLLIElement"
+    },
+    {
+      "tag": "link",
+      "description": "Link metadata",
+      "categories": "metadata; flow*; phrasing*",
+      "interface": "HTMLLinkElement"
+    },
+    {
+      "tag": "main",
+      "description": "Container for the dominant contents of the document",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "map",
+      "description": "Image map",
+      "categories": "flow; phrasing*; palpable",
+      "interface": "HTMLMapElement"
+    },
+    {
+      "tag": "mark",
+      "description": "Highlight",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "math",
+      "description": "MathML root",
+      "categories": "flow; phrasing; embedded; palpable",
+      "interface": "Element"
+    },
+    {
+      "tag": "menu",
+      "description": "Menu of commands",
+      "categories": "flow; palpable*",
+      "interface": "HTMLMenuElement"
+    },
+    {
+      "tag": "meta",
+      "description": "Text metadata",
+      "categories": "metadata; flow*; phrasing*",
+      "interface": "HTMLMetaElement"
+    },
+    {
+      "tag": "meter",
+      "description": "Gauge",
+      "categories": "flow; phrasing; labelable; palpable",
+      "interface": "HTMLMeterElement"
+    },
+    {
+      "tag": "nav",
+      "description": "Section with navigational links",
+      "categories": "flow; sectioning; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "noscript",
+      "description": "Fallback content for script",
+      "categories": "metadata; flow; phrasing",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "object",
+      "description": "Image, child navigable, or plugin",
+      "categories": "flow; phrasing; embedded; interactive*; listed; form-associated; palpable",
+      "interface": "HTMLObjectElement"
+    },
+    {
+      "tag": "ol",
+      "description": "Ordered list",
+      "categories": "flow; palpable*",
+      "interface": "HTMLOListElement"
+    },
+    {
+      "tag": "optgroup",
+      "description": "Group of options in a list box",
+      "categories": "none",
+      "interface": "HTMLOptGroupElement"
+    },
+    {
+      "tag": "option",
+      "description": "Option in a list box or combo box control",
+      "categories": "none",
+      "interface": "HTMLOptionElement"
+    },
+    {
+      "tag": "output",
+      "description": "Calculated output value",
+      "categories": "flow; phrasing; listed; labelable; resettable; form-associated; palpable",
+      "interface": "HTMLOutputElement"
+    },
+    {
+      "tag": "p",
+      "description": "Paragraph",
+      "categories": "flow; palpable",
+      "interface": "HTMLParagraphElement"
+    },
+    {
+      "tag": "picture",
+      "description": "Image",
+      "categories": "flow; phrasing; embedded; palpable",
+      "interface": "HTMLPictureElement"
+    },
+    {
+      "tag": "pre",
+      "description": "Block of preformatted text",
+      "categories": "flow; palpable",
+      "interface": "HTMLPreElement"
+    },
+    {
+      "tag": "progress",
+      "description": "Progress bar",
+      "categories": "flow; phrasing; labelable; palpable",
+      "interface": "HTMLProgressElement"
+    },
+    {
+      "tag": "q",
+      "description": "Quotation",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLQuoteElement"
+    },
+    {
+      "tag": "rp",
+      "description": "Parenthesis for ruby annotation text",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "rt",
+      "description": "Ruby annotation text",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "ruby",
+      "description": "Ruby annotation(s)",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "s",
+      "description": "Inaccurate text",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "samp",
+      "description": "Computer output",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "script",
+      "description": "Embedded script",
+      "categories": "metadata; flow; phrasing; script-supporting",
+      "interface": "HTMLScriptElement"
+    },
+    {
+      "tag": "search",
+      "description": "Container for search controls",
+      "categories": "flow; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "section",
+      "description": "Generic document or application section",
+      "categories": "flow; sectioning; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "select",
+      "description": "List box control",
+      "categories": "flow; phrasing; interactive; listed; labelable; submittable; resettable; form-associated; palpable",
+      "interface": "HTMLSelectElement"
+    },
+    {
+      "tag": "selectedcontent",
+      "description": "Mirrors content from an option",
+      "categories": "none",
+      "interface": "HTMLSelectedContentElement"
+    },
+    {
+      "tag": "slot",
+      "description": "Shadow tree slot",
+      "categories": "flow; phrasing",
+      "interface": "HTMLSlotElement"
+    },
+    {
+      "tag": "small",
+      "description": "Side comment",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "source",
+      "description": "Image source for img or media source for video or audio",
+      "categories": "none",
+      "interface": "HTMLSourceElement"
+    },
+    {
+      "tag": "span",
+      "description": "Generic phrasing container",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLSpanElement"
+    },
+    {
+      "tag": "strong",
+      "description": "Importance",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "style",
+      "description": "Embedded styling information",
+      "categories": "metadata; flow",
+      "interface": "HTMLStyleElement"
+    },
+    {
+      "tag": "sub",
+      "description": "Subscript",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "summary",
+      "description": "Caption for details",
+      "categories": "none",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "sup",
+      "description": "Superscript",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "svg",
+      "description": "SVG root",
+      "categories": "flow; phrasing; embedded; palpable",
+      "interface": "SVGSVGElement"
+    },
+    {
+      "tag": "table",
+      "description": "Table",
+      "categories": "flow; palpable",
+      "interface": "HTMLTableElement"
+    },
+    {
+      "tag": "tbody",
+      "description": "Group of rows in a table",
+      "categories": "none",
+      "interface": "HTMLTableSectionElement"
+    },
+    {
+      "tag": "td",
+      "description": "Table cell",
+      "categories": "none",
+      "interface": "HTMLTableCellElement"
+    },
+    {
+      "tag": "template",
+      "description": "Template",
+      "categories": "metadata; flow; phrasing; script-supporting",
+      "interface": "HTMLTemplateElement"
+    },
+    {
+      "tag": "textarea",
+      "description": "Multiline text controls",
+      "categories": "flow; phrasing; interactive; listed; labelable; submittable; resettable; form-associated; palpable",
+      "interface": "HTMLTextAreaElement"
+    },
+    {
+      "tag": "tfoot",
+      "description": "Group of footer rows in a table",
+      "categories": "none",
+      "interface": "HTMLTableSectionElement"
+    },
+    {
+      "tag": "th",
+      "description": "Table header cell",
+      "categories": "interactive*",
+      "interface": "HTMLTableCellElement"
+    },
+    {
+      "tag": "thead",
+      "description": "Group of heading rows in a table",
+      "categories": "none",
+      "interface": "HTMLTableSectionElement"
+    },
+    {
+      "tag": "time",
+      "description": "Machine-readable equivalent of date- or time-related data",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLTimeElement"
+    },
+    {
+      "tag": "title",
+      "description": "Document title",
+      "categories": "metadata",
+      "interface": "HTMLTitleElement"
+    },
+    {
+      "tag": "tr",
+      "description": "Table row",
+      "categories": "none",
+      "interface": "HTMLTableRowElement"
+    },
+    {
+      "tag": "track",
+      "description": "Timed text track",
+      "categories": "none",
+      "interface": "HTMLTrackElement"
+    },
+    {
+      "tag": "u",
+      "description": "Unarticulated annotation",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "ul",
+      "description": "List",
+      "categories": "flow; palpable*",
+      "interface": "HTMLUListElement"
+    },
+    {
+      "tag": "var",
+      "description": "Variable",
+      "categories": "flow; phrasing; palpable",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "video",
+      "description": "Video player",
+      "categories": "flow; phrasing; embedded; interactive; palpable",
+      "interface": "HTMLVideoElement"
+    },
+    {
+      "tag": "wbr",
+      "description": "Line breaking opportunity",
+      "categories": "flow; phrasing",
+      "interface": "HTMLElement"
+    },
+    {
+      "tag": "autonomous-custom-element",
+      "description": "Author-defined custom element (contains hyphen)",
+      "categories": "Flow content; phrasing content; palpable content",
+      "interface": "HTMLElement"
+    }
+  ],
+  "input_types": [
+    {
+      "type": "hidden",
+      "state": "Hidden",
+      "data_type": "An arbitrary string",
+      "control_type": "n/a"
+    },
+    {
+      "type": "text",
+      "state": "Text",
+      "data_type": "Text with no line breaks",
+      "control_type": "A text control"
+    },
+    {
+      "type": "search",
+      "state": "Search",
+      "data_type": "Text with no line breaks",
+      "control_type": "Search control"
+    },
+    {
+      "type": "tel",
+      "state": "Telephone",
+      "data_type": "Text with no line breaks",
+      "control_type": "A text control"
+    },
+    {
+      "type": "url",
+      "state": "URL",
+      "data_type": "An absolute URL",
+      "control_type": "A text control"
+    },
+    {
+      "type": "email",
+      "state": "Email",
+      "data_type": "An email address or list of email addresses",
+      "control_type": "A text control"
+    },
+    {
+      "type": "password",
+      "state": "Password",
+      "data_type": "Text with no line breaks (sensitive information)",
+      "control_type": "A text control that obscures data entry"
+    },
+    {
+      "type": "date",
+      "state": "Date",
+      "data_type": "A date (year, month, day) with no time zone",
+      "control_type": "A date control"
+    },
+    {
+      "type": "month",
+      "state": "Month",
+      "data_type": "A date consisting of a year and a month with no time zone",
+      "control_type": "A month control"
+    },
+    {
+      "type": "week",
+      "state": "Week",
+      "data_type": "A date consisting of a week-year number and a week number with no time zone",
+      "control_type": "A week control"
+    },
+    {
+      "type": "time",
+      "state": "Time",
+      "data_type": "A time (hour, minute, seconds, fractional seconds) with no time zone",
+      "control_type": "A time control"
+    },
+    {
+      "type": "datetime-local",
+      "state": "Local Date and Time",
+      "data_type": "A date and time (year, month, day, hour, minute, second, fraction of a second) with no time zone",
+      "control_type": "A date and time control"
+    },
+    {
+      "type": "number",
+      "state": "Number",
+      "data_type": "A numerical value",
+      "control_type": "A text control or spinner control"
+    },
+    {
+      "type": "range",
+      "state": "Range",
+      "data_type": "A numerical value, with the extra semantic that the exact value is not important",
+      "control_type": "A slider control or similar"
+    },
+    {
+      "type": "color",
+      "state": "Color",
+      "data_type": "An sRGB color with 8-bit red, green, and blue components",
+      "control_type": "A color picker"
+    },
+    {
+      "type": "checkbox",
+      "state": "Checkbox",
+      "data_type": "A set of zero or more values from a predefined list",
+      "control_type": "A checkbox or switch"
+    },
+    {
+      "type": "radio",
+      "state": "Radio Button",
+      "data_type": "An enumerated value",
+      "control_type": "A radio button"
+    },
+    {
+      "type": "file",
+      "state": "File Upload",
+      "data_type": "Zero or more files each with a MIME type and optionally a filename",
+      "control_type": "A label and a button"
+    },
+    {
+      "type": "submit",
+      "state": "Submit Button",
+      "data_type": "An enumerated value, with the extra semantic that it must be the last value selected and initiates form submission",
+      "control_type": "A button"
+    },
+    {
+      "type": "image",
+      "state": "Image Button",
+      "data_type": "A coordinate, relative to a particular image's size, with the extra semantic that it must be the last value selected and initiates form submission",
+      "control_type": "Either a clickable image, or a button"
+    },
+    {
+      "type": "reset",
+      "state": "Reset Button",
+      "data_type": "n/a",
+      "control_type": "A button"
+    },
+    {
+      "type": "button",
+      "state": "Button",
+      "data_type": "n/a",
+      "control_type": "A button"
+    }
+  ]
+}

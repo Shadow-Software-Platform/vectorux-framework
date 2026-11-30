@@ -1,0 +1,172 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "STUDIO-WASM32-WEBGL2-DIR05-E2E",
+  "directives_verified": [
+    "DIR-01",
+    "DIR-02",
+    "DIR-05"
+  ],
+  "viewport": [
+    1280,
+    720
+  ],
+  "wasm_artifact": {
+    "size_bytes": 3062661,
+    "import_count": 0,
+    "arena_peak_bytes": 18475520,
+    "arena_delta_120_frames_bytes": 0
+  },
+  "scene1_solid_metrics": {
+    "scene_tris": 1051,
+    "ui_tris": 16603,
+    "opaque_tris": 17246,
+    "trans_tris": 408,
+    "vux_font_glyph_tris": 14147,
+    "bsp_max_depth": 4,
+    "frame_sha256": "0ff672eb83f40ce81548babfaae343bd732d0894be1e7cf65caca693d6679593"
+  },
+  "scene2_stiefel16d_bsp_depth": 6,
+  "scene3_vuxfont_mode2_scene_tris": 1551,
+  "scene4_occlusion_roi": {
+    "occluded_wire_lit_px": 3676,
+    "xray_wire_lit_px": 16692,
+    "extra_hidden_wire_px_revealed": 13016
+  },
+  "scene5_live_html_metrics": {
+    "hot_reload_rev_before": 1,
+    "hot_reload_rev_after": 2,
+    "flatten_2d_scene_tris": 4738,
+    "bsp_3d_scene_tris": 4940,
+    "flatten_2d_sort_bypassed": true,
+    "dom_nodes_compiled": 126,
+    "aria_nodes_compiled": 41,
+    "shader_presets_verified": 5,
+    "vector_fonts_verified": 4
+  },
+  "dom_audit": {
+    "dom_ui_element_count": 0,
+    "dom_inner_text_len": 0,
+    "body_child_tags": [
+      "CANVAS",
+      "SCRIPT"
+    ],
+    "banned_js_hits": [],
+    "depth_bits": 0,
+    "stencil_bits": 0
+  },
+  "checks": [
+    {
+      "name": "dir05_zero_html_css_dom_ui_elements",
+      "measured": 0,
+      "threshold": "== 0 (with body children == [CANVAS, SCRIPT] and innerText == 0)",
+      "unit": "elements",
+      "passed": true
+    },
+    {
+      "name": "dir05_static_js_banlist_clean",
+      "measured": 0,
+      "threshold": "== 0 banned tokens (fillText/drawImage/tailwindcss/<text)",
+      "unit": "violations",
+      "passed": true
+    },
+    {
+      "name": "dir01_webgl2_zero_hardware_z_buffer",
+      "measured": 0,
+      "threshold": "== 0 (DEPTH_BITS == 0 and STENCIL_BITS == 0)",
+      "unit": "bits",
+      "passed": true
+    },
+    {
+      "name": "dir02_wasm32_zero_host_imports",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "imports",
+      "passed": true
+    },
+    {
+      "name": "zero_console_and_page_errors",
+      "measured": 0,
+      "threshold": "== 0 (console, page, and WebGL2 gl.getError() == 0)",
+      "unit": "errors",
+      "passed": true
+    },
+    {
+      "name": "wasm32_120_frame_zero_arena_memory_leak",
+      "measured": 0,
+      "threshold": "== 0 B leaked across 120 consecutive live frames",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "wasm32_live_frame_sha256_bit_determinism",
+      "measured": 1,
+      "threshold": "== 1",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "pure_vector_hit_testing_mode_and_scene_switches",
+      "measured": 1,
+      "threshold": "== 1 (all 6 real mouse clicks switched WASM state cleanly)",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "dir05_tessellation_occlusion_vs_xray_wire_pixels",
+      "measured": 13016,
+      "threshold": ">= 500 extra hidden wireframe pixels revealed in X-RAY WIRE vs OCCLUDED WIRE",
+      "unit": "pixels",
+      "passed": true
+    },
+    {
+      "name": "spatial_dock_alignment_and_vux_font_triangulation",
+      "measured": 14147,
+      "threshold": ">= 1000 closed-outline UI glyph triangles with left dock < W/2 and right dock > W/2",
+      "unit": "triangles",
+      "passed": true
+    },
+    {
+      "name": "vux_serve_live_html_auto_connect_and_hot_reload",
+      "measured": 2,
+      "threshold": ">= 2 after live on-disk HTML edit",
+      "unit": "revisions",
+      "passed": true
+    },
+    {
+      "name": "flatten_2d_zero_sort_fast_path_and_tri_sum_identity",
+      "measured": 202,
+      "threshold": "> 0 fewer scene triangles with sortBypassed == true and OPQ+TRN == sceneTris",
+      "unit": "triangles_saved",
+      "passed": true
+    },
+    {
+      "name": "all_5_glsl_shaders_and_4_closed_outline_fonts_verified",
+      "measured": 20,
+      "threshold": "== 20 (5 shaders x 4 closed-outline fonts)",
+      "unit": "combinations",
+      "passed": true
+    }
+  ],
+  "passed_count": 13,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "00cd219c80a3a9784e38f4669b8b149088383b168d9de62fca1d4be6c7f85ed6",
+  "screenshots": [
+    "proofs/renders/studio_01_solid.png",
+    "proofs/renders/studio_02_occluded_wire.png",
+    "proofs/renders/studio_03_xray_wire.png",
+    "proofs/renders/studio_04_occlusion_lab_wire.png",
+    "proofs/renders/studio_05_stiefel16d_solid.png",
+    "proofs/renders/studio_06_vuxfont_mode2_wire.png",
+    "proofs/renders/studio_07_webui_live_html_2d.png",
+    "proofs/renders/studio_08_webui_live_html_3d.png",
+    "proofs/renders/studio_09_cyber_crt_eurostile.png"
+  ],
+  "run_metadata": {
+    "timestamp_utc": "2026-11-30T17:49:10Z",
+    "wasm_120_frame_median_ms": 30.9,
+    "wasm_120_frame_p99_ms": 33.6,
+    "wall_clock_ms": 16274.86
+  }
+}

@@ -1,0 +1,19 @@
+name: Feature / Capability Request
+description: Propose a new analytical primitive, display backend, shader, or CLI workflow.
+title: "[Feat]: "
+labels: ["enhancement", "n1:kind:story"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement & Analytical Motivation
+      description: Explain how this capability advances the Vector Law without violating DIR-01..DIR-06.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Proposed Gherkin Acceptance Criteria & Empirical Proof Gate
+      description: Define measurable pass/fail thresholds and deterministic verification harness.
+    validations:
+      required: true

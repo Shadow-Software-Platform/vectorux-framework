@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "whitepaperPath": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
+  "markerPrefix": "N1_LIVING_BLOCK",
+  "receipts": {
+    "adr01": "proofs/adr/adr01_stack_parity.json",
+    "adr02": "proofs/adr/adr02_dual_ir.json",
+    "adr03": "proofs/adr/adr03_q16_vs_softfloat.json",
+    "adr04": "proofs/adr/adr04_bsp_families.json",
+    "adr05": "proofs/adr/adr05_two_tier_bsp.json",
+    "adr06": "proofs/adr/adr06_font_modes.json",
+    "adr07": "proofs/adr/adr07_vuxb_codec.json",
+    "adr08": "proofs/adr/adr08_canvas_media.json",
+    "renders": "proofs/renders/manifest.json",
+    "thumbv6m": "proofs/cross_isa/thumbv6m_elf_audit.json",
+    "wasm32": "proofs/cross_isa/wasm32_parity.json",
+    "studio_e2e": "proofs/renders/studio_wasm32_webgl2_e2e.json",
+    "whitepaper_pdf": "proofs/whitepaper_pdf_build.json"
+  },
+  "computed": {
+    "adr_pass": {
+      "op": "sum",
+      "sources": [
+        "adr01.passed_count",
+        "adr02.passed_count",
+        "adr03.passed_count",
+        "adr04.passed_count",
+        "adr05.passed_count",
+        "adr06.passed_count",
+        "adr07.passed_count",
+        "adr08.passed_count"
+      ]
+    },
+    "adr_total": {
+      "op": "sum",
+      "sources": [
+        "adr01.passed_count",
+        "adr01.failed_count",
+        "adr02.passed_count",
+        "adr02.failed_count",
+        "adr03.passed_count",
+        "adr03.failed_count",
+        "adr04.passed_count",
+        "adr04.failed_count",
+        "adr05.passed_count",
+        "adr05.failed_count",
+        "adr06.passed_count",
+        "adr06.failed_count",
+        "adr07.passed_count",
+        "adr07.failed_count",
+        "adr08.passed_count",
+        "adr08.failed_count"
+      ]
+    },
+    "cross_isa_pass": {
+      "op": "sum",
+      "sources": ["thumbv6m.passed_count", "wasm32.passed_count"]
+    },
+    "cross_isa_total": {
+      "op": "sum",
+      "sources": [
+        "thumbv6m.passed_count",
+        "thumbv6m.failed_count",
+        "wasm32.passed_count",
+        "wasm32.failed_count"
+      ]
+    },
+    "studio_total": {
+      "op": "sum",
+      "sources": ["studio_e2e.passed_count", "studio_e2e.failed_count"]
+    },
+    "grand_pass": {
+      "op": "sum",
+      "sources": [
+        "computed.adr_pass",
+        "renders.backends.length",
+        "computed.cross_isa_pass",
+        "studio_e2e.passed_count"
+      ]
+    },
+    "grand_total": {
+      "op": "sum",
+      "sources": [
+        "computed.adr_total",
+        "renders.backends.length",
+        "computed.cross_isa_total",
+        "computed.studio_total"
+      ]
+    }
+  },
+  "blocks": [
+    {
+      "id": "WASM32_STUDIO_PROOF",
+      "kind": "template",
+      "markerPrefix": "VUX_LIVING_BLOCK",
+      "whenPresent": "studio_e2e",
+      "lines": [
+        "### Example 4: Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio (`DIR-05` & `studio_wasm32_webgl2_e2e.json` `{{studio_e2e.deterministic_payload_sha256 | sha:16}}`)",
+        "",
+        "To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—four 3D scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`{{studio_e2e.wasm_artifact.size_bytes | commas}} B`**, **`{{studio_e2e.wasm_artifact.import_count}}` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`{{studio_e2e.passed_count}} / {{computed.studio_total}}` Playwright Chromium E2E checks {{studio_e2e.status}}**).",
+        "",
+        "| Verified `DIR-05` Studio Gate | Live Measured Result (`1280×720` Chromium WebGL2) | Governance Proof |",
+        "|---|---|---|",
+        "| **Zero HTML/CSS UI Chrome** | **`{{studio_e2e.dom_audit.dom_ui_element_count}}`** DOM UI elements, **`{{studio_e2e.dom_audit.dom_inner_text_len}}`** `innerText` chars, `body = [CANVAS, SCRIPT]` | `0` banned JS/CSS tokens (`fillText`/`drawImage`/`tailwindcss`) |",
+        "| **Zero Hardware Z-Buffer** | `DEPTH_BITS = {{studio_e2e.dom_audit.depth_bits}}`, `STENCIL_BITS = 0`, `gl.disable(gl.DEPTH_TEST)` | `0 B` depth buffer; back-to-front painter + Tier 2 BSP (`depth = {{studio_e2e.scene2_stiefel16d_bsp_depth}}` on Stiefel 16D) |",
+        "| **Full UI + 3D Vector Tessellation** | `{{studio_e2e.scene1_solid_metrics.scene_tris | commas}}` scene tris + `{{studio_e2e.scene1_solid_metrics.ui_tris | commas}}` UI tris (**`{{studio_e2e.scene1_solid_metrics.vux_font_glyph_tris | commas}}`** `vux-font` glyph tris); Mode 2 3D glyphs = `{{studio_e2e.scene3_vuxfont_mode2_scene_tris | commas}}` tris | Unified `18`-float (`72 B`) barycentric vertex stream (`frame_sha256: {{studio_e2e.scene1_solid_metrics.frame_sha256 | sha:16}}...`) |",
+        "| **Tessellation Occlusion (`Scene 04`)** | `OCCLUDED WIRE` = `{{studio_e2e.scene4_occlusion_roi.occluded_wire_lit_px | commas}}` lit px vs `X-RAY WIRE` = `{{studio_e2e.scene4_occlusion_roi.xray_wire_lit_px | commas}}` lit px (**`+{{studio_e2e.scene4_occlusion_roi.extra_hidden_wire_px_revealed | commas}}`** hidden wireframe px revealed) | Opaque tessellation obscures back geometry; transparent BSP plane does not |",
+        "| **Zero-Leak WASM32 Frame Arena** | **`{{studio_e2e.wasm_artifact.arena_delta_120_frames_bytes}} B`** heap delta across `120` consecutive frames (`{{studio_e2e.wasm_artifact.arena_peak_bytes | mib:2}} MiB` peak, `{{studio_e2e.run_metadata.wasm_120_frame_median_ms | fixed:2}} ms` median / `{{studio_e2e.run_metadata.wasm_120_frame_p99_ms | fixed:2}} ms` p99) | Safe `AtomicUsize` frame-checkpoint reset (`0` `unsafe {}` blocks) |",
+        "| **Live HTML (`vux serve`), Shaders & `2D FLATTEN`** | `Scene 05` hot-reload `rev {{studio_e2e.scene5_live_html_metrics.hot_reload_rev_before}} -> {{studio_e2e.scene5_live_html_metrics.hot_reload_rev_after}}` (`{{studio_e2e.scene5_live_html_metrics.dom_nodes_compiled}}` DOM / `{{studio_e2e.scene5_live_html_metrics.aria_nodes_compiled}}` ARIA); `2D FLATTEN` = `{{studio_e2e.scene5_live_html_metrics.flatten_2d_scene_tris | commas}}` vs `3D BSP` = `{{studio_e2e.scene5_live_html_metrics.bsp_3d_scene_tris | commas}}` tris (`0` sort ops) | `{{studio_e2e.scene5_live_html_metrics.shader_presets_verified}}` GLSL 300 es shaders (incl. `05 WEB UI`) × `{{studio_e2e.scene5_live_html_metrics.vector_fonts_verified}}` closed-outline vector fonts (`gl.getError() == 0`) |"
+      ]
+    },
+    {
+      "id": "TABLE_6_4_LEDGER",
+      "kind": "receipt_table",
+      "markerPrefix": "VUX_LIVING_BLOCK",
+      "heading": "### Table 6.4: Live Synchronized Empirical Proof Ledger (`{{computed.grand_pass}} / {{computed.grand_total}}` Total Empirical Gates PASS — Auto-Bound via `vux whitepaper sync`)",
+      "columns": [
+        { "header": "Gate / ADR", "align": "left", "template": "**{{row.label}}**" },
+        { "header": "Receipt Path", "align": "left", "template": "`{{row.path}}`" },
+        {
+          "header": "Checks Passed",
+          "align": "right",
+          "template": "`{{coalesce:rcpt.passed_count,rcpt.backends.length}} / {{sum:rcpt.passed_count,rcpt.failed_count,rcpt.backends.length}}`"
+        },
+        {
+          "header": "Raw Receipt Verdict",
+          "align": "center",
+          "template": "`{{coalesce:rcpt.verdict,rcpt.status,row.default_verdict}}`"
+        },
+        { "header": "Governance Status", "align": "center", "template": "{{row.gov}}" },
+        { "header": "Deterministic `SHA-256` Prefix", "align": "left", "template": "{{row.sha_cell}}" },
+        { "header": "Key Empirical Qualification / Finding", "align": "left", "template": "{{row.note}}" }
+      ],
+      "rows": [
+        {
+          "receipt": "adr01",
+          "label": "ADR-01",
+          "staticFields": {
+            "gov": "**`ACCEPTED (QUALIFIED)`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "Rust Q16 beats Node BigInt **`37.141×`**; ARMv6-M `25,891 B`; tight scalar V8 `Float64Array` matches Rust (`0.905×`)."
+          }
+        },
+        {
+          "receipt": "adr02",
+          "label": "ADR-02",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`ΔRAM = 0 B` (`23,600 B`), Hausdorff `0.229 px`, HPGL `39.08×` fewer segs & `264.78×` faster vs Quadtree MS."
+          }
+        },
+        {
+          "receipt": "adr03",
+          "label": "ADR-03",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`3.2543×` smaller Flash than soft-float, `0` `__aeabi_d*`, `227,507` cyc (`16.18×` win), `0 / 50,000` BSP flips."
+          }
+        },
+        {
+          "receipt": "adr04",
+          "label": "ADR-04",
+          "staticFields": {
+            "gov": "**`ACCEPTED (QUALIFIED)`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `|r|=0.9971`; all 12 other checks PASS."
+          }
+        },
+        {
+          "receipt": "adr05",
+          "label": "ADR-05",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "**`0`** inversions vs `1,616` direct $N$-D; dyn update `0.010 ms` (`161.5×`); Stiefel $K=512$ `2.813 ms` p99; `0.0` ortho drift."
+          }
+        },
+        {
+          "receipt": "adr06",
+          "label": "ADR-06",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`486` glyphs, `6,088 B` core / `20,254 B` full ROM, `0.0061 px` err, **`0 / 236,196`** bold collisions, BiDi/Zalgo/Nyquist PASS."
+          }
+        },
+        {
+          "receipt": "adr07",
+          "label": "ADR-07",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`0`-ULP lossless all 7 datasets, `<= 4.24%` scan (`0.322 ms`), OOM bombs rejected, `100,000` fuzz mutations `0` panics."
+          }
+        },
+        {
+          "receipt": "adr08",
+          "label": "ADR-08",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ $100\\times$ on all 4 images."
+          }
+        },
+        {
+          "receipt": "renders",
+          "label": "7 Backends",
+          "staticFields": {
+            "default_verdict": "PASS",
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "*(per-artifact SHA)*",
+            "note": "All 7 classes (`0`, `1A`, `1B`, `2×3`, `3`) rendered with `0 B` Z-buffer and `js_banlist_clean: true`."
+          }
+        },
+        {
+          "receipt": "thumbv6m",
+          "label": "ARMv6-M",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles)."
+          }
+        },
+        {
+          "receipt": "wasm32",
+          "label": "WASM32",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`{{rcpt.wasm_artifact.size_bytes | commas}} B`) on all 4 workloads."
+          }
+        },
+        {
+          "receipt": "studio_e2e",
+          "label": "Studio E2E",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+{{rcpt.scene4_occlusion_roi.extra_hidden_wire_px_revealed | commas}}` X-Ray hidden px, `{{rcpt.scene1_solid_metrics.vux_font_glyph_tris | commas}}` `vux-font` tris."
+          }
+        }
+      ]
+    },
+    {
+      "id": "SOR_GOVERNANCE",
+      "kind": "sor_summary",
+      "markerPrefix": "N1_LIVING_BLOCK",
+      "includeDirectives": true,
+      "includeDecisions": true,
+      "includeLessons": true,
+      "includeKpis": true,
+      "maxItems": 12
+    }
+  ],
+  "ledger": {
+    "manifestPath": "proofs/ledger_manifest.json",
+    "schemaVersion": "vux-ledger-v1",
+    "sealedFiles": [
+      "README.md",
+      "docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md",
+      "docs/specs/02_PRD.md",
+      "docs/specs/03_SYSTEM_ARCHITECTURE_AND_ADRS.md",
+      "docs/specs/04_EPICS_STORIES_AND_HTML_ELEMENT_MATRIX.md",
+      "docs/specs/whatwg_html_elements.json",
+      "docs/whitepaper/VECTORUX_WHITEPAPER.md",
+      "docs/whitepaper/vectorux_whitepaper.tex",
+      "docs/whitepaper/vectorux_whitepaper.pdf",
+      "docs/whitepaper/references.bib",
+      "docs/whitepaper/build_ieee_whitepaper.py",
+      "studio/index.html",
+      "studio/verify_studio_e2e.py",
+      "proofs/junit.xml",
+      "proofs/whitepaper_pdf_build.json"
+    ],
+    "sealedDirs": [
+      "docs/whitepaper/figures",
+      "proofs/adr",
+      "proofs/cross_isa",
+      "proofs/renders"
+    ],
+    "recursiveDirs": false,
+    "excludePaths": [],
+    "skipMissingOptionalFiles": true,
+    "telemetry": {
+      "adr_only_checks_passed": "{{computed.adr_pass}}",
+      "adr_only_checks_total": "{{computed.adr_total}}",
+      "showcase_backend_checks_passed": "{{renders.backends.length}}",
+      "cross_isa_checks_passed": "{{computed.cross_isa_pass}}",
+      "cross_isa_checks_total": "{{computed.cross_isa_total}}",
+      "studio_e2e_checks_passed": "{{studio_e2e.passed_count}}",
+      "studio_e2e_checks_total": "{{computed.studio_total}}",
+      "zero_unsafe_blocks": true,
+      "zero_third_party_deps": true,
+      "zero_banned_js_tokens": true,
+      "zero_html_css_studio_ui": true
+    }
+  },
+  "claims": [
+    {
+      "id": "dir05-zero-dom-ui",
+      "description": "DIR-05: Zero HTML/CSS UI elements in Studio DOM",
+      "source": "studio_e2e.dom_audit.dom_ui_element_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "dir05-zero-depth-bits",
+      "description": "DIR-05: Zero hardware Z-buffer depth bits",
+      "source": "studio_e2e.dom_audit.depth_bits",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "dir05-zero-wasm-imports",
+      "description": "Zero host WASM imports in studio module",
+      "source": "studio_e2e.wasm_artifact.import_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "dir05-zero-arena-leak",
+      "description": "Zero arena byte leak across 120 Studio frames",
+      "source": "studio_e2e.wasm_artifact.arena_delta_120_frames_bytes",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "sha-studio-in-whitepaper",
+      "description": "Studio E2E deterministic SHA-256 prefix appears in whitepaper",
+      "source": "studio_e2e.deterministic_payload_sha256",
+      "op": "in_document",
+      "prefixLength": 16
+    },
+    {
+      "id": "sha-wasm32-in-whitepaper",
+      "description": "WASM32 cross-ISA SHA-256 prefix appears in whitepaper",
+      "source": "wasm32.deterministic_payload_sha256",
+      "op": "in_document",
+      "prefixLength": 16
+    },
+    {
+      "id": "sha-thumbv6m-in-whitepaper",
+      "description": "ARMv6-M cross-ISA SHA-256 prefix appears in whitepaper",
+      "source": "thumbv6m.deterministic_payload_sha256",
+      "op": "in_document",
+      "prefixLength": 16
+    },
+    {
+      "id": "adr11-live-hot-reload",
+      "description": "ADR-11: vux serve detects live HTML edit and bumps revision >= 2",
+      "source": "studio_e2e.scene5_live_html_metrics.hot_reload_rev_after",
+      "op": "gte",
+      "expected": 2
+    },
+    {
+      "id": "adr11-5-shaders-verified",
+      "description": "ADR-11: All 5 procedural GLSL 300 es shaders (incl. 05 WEB UI) verified live",
+      "source": "studio_e2e.scene5_live_html_metrics.shader_presets_verified",
+      "op": "eq",
+      "expected": 5
+    },
+    {
+      "id": "adr12-pdf-build-accepted",
+      "description": "ADR-12: IEEEtran LaTeX/PDF publication build passes all receipt-binding and compile gates",
+      "source": "whitepaper_pdf.all_passed",
+      "op": "eq",
+      "expected": true
+    },
+    {
+      "id": "adr12-pdf-zero-undef-refs",
+      "description": "ADR-12: Compiled IEEEtran PDF has zero undefined citations or cross-references",
+      "source": "whitepaper_pdf.diagnostics.undefined_ref_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "adr12-pdf-zero-overfull-hboxes",
+      "description": "ADR-12: Compiled IEEEtran PDF has zero overfull hbox warnings",
+      "source": "whitepaper_pdf.diagnostics.overfull_hbox_count",
+      "op": "eq",
+      "expected": 0
+    }
+  ]
+}

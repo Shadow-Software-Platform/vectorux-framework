@@ -1,0 +1,142 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 486,
+      "name": "tier1_glyph_count_ge_440",
+      "passed": true,
+      "threshold": ">= 440",
+      "unit": "glyphs"
+    },
+    {
+      "deterministic": true,
+      "measured": 6088,
+      "name": "mode1_core_rom_le_12kb",
+      "passed": true,
+      "threshold": "<= 12288",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 12039,
+      "name": "mode1_modular_class1a_max_le_24kb",
+      "passed": true,
+      "threshold": "<= 24576",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 20254,
+      "name": "mode1_full_tier1_rom_le_32kb",
+      "passed": true,
+      "threshold": "<= 32768",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 8,
+      "name": "compact_meta_is_8_bytes",
+      "passed": true,
+      "threshold": "== 8",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "vux_font_delta_ram_1x_to_1000x",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.006132,
+      "name": "vux_font_max_hausdorff_px",
+      "passed": true,
+      "threshold": "<= 0.5",
+      "unit": "px"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "exhaustive_bold_kerning_f64_collisions",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "collisions"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "exhaustive_bold_kerning_q16_collisions",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "collisions"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "exhaustive_bold_kerning_nans",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "nans"
+    },
+    {
+      "deterministic": true,
+      "measured": -0.201646,
+      "name": "optical_av_kerning_negative",
+      "passed": true,
+      "threshold": "< -0.02",
+      "unit": "em"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "unicode_torture_zalgo_bidi_astral",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "nyquist_5x7_floor_enforced",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "728ff517ca40a9caa91029c556ef537c1f26cfdf1fa09a85f4d6aa4c41d3ccba",
+  "failed_count": 0,
+  "gate_id": "ADR-06",
+  "metrics": {
+    "bitmap_48ppem_vram_z1_bytes": 1119744,
+    "bitmap_reraster_vram_100x_bytes": 11197440000,
+    "bitmap_z1000_hausdorff_px": 250,
+    "exhaustive_pairs_tested": 236196,
+    "glyph_count": 486,
+    "msdf_64x64_rgb_vram_bytes": 5971968,
+    "msdf_z1000_tilt75_err_px": 11.591,
+    "rom_cjk_bytes": 5951,
+    "rom_core_bytes": 6088,
+    "rom_full_tier1_bytes": 20254,
+    "rom_latin1_bytes": 4124,
+    "rom_rtl_bytes": 4091,
+    "slug_bands_verified": 44
+  },
+  "passed_count": 13,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:22:31Z",
+    "wall_clock_ms": 3846.987
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

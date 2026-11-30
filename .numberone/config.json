@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "workspaceId": "01M8FZ5THT7EK3Y0HWAYA9KMJC",
+  "workspaceName": "VectorUXFramework",
+  "attachedAt": "2026-11-28T02:19:03.098Z",
+  "authoritativeMode": "strict",
+  "watcher": {
+    "debounceMs": 250,
+    "ignore": [],
+    "maxInlineDiffBytes": 16384
+  },
+  "persistence": {},
+  "llm": {
+    "provider": "none"
+  },
+  "crew": {
+    "enabledOfficers": [
+      "engineering",
+      "security",
+      "bridge"
+    ],
+    "autoTriageOnCrash": true,
+    "autoTriageOnSecurityFinding": true
+  }
+}

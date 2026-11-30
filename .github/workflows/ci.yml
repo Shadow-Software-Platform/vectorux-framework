@@ -1,0 +1,174 @@
+name: CI — VectorUXFramework Verification & Proof Ledger
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  governance-and-workflows:
+    name: Governance, Workflow Security & DIR-02/05 Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Audit SHA-pinned workflows, DIR-02 zero-dep/unsafe, and DIR-05 banlist
+        run: |
+          set -euo pipefail
+          python scripts/audit_workflows.py
+
+  rust-clippy-test-ledger:
+    name: Rust Clippy, Release Test Suite & Ledger Seal
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable + clippy
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Pillow & Playwright Chromium for backend interop tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install pillow playwright
+          python -m playwright install chromium --with-deps
+
+      - name: Clippy zero-warnings gate
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run full workspace release tests
+        run: cargo test --workspace --release
+
+      - name: Verify cryptographic whitepaper & 51-file proof ledger
+        run: cargo run --release -p vux-cli -- whitepaper verify
+
+  cross-isa-thumbv6m:
+    name: Cross-ISA Bare-Metal ARMv6-M (thumbv6m-none-eabi)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable + thumbv6m-none-eabi
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: thumbv6m-none-eabi
+
+      - name: Check core no_std Q16 crates on ARMv6-M (DIR-03)
+        run: |
+          set -euo pipefail
+          cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render --no-default-features --target thumbv6m-none-eabi
+
+      - name: Link bare-metal q16_class1a_core ELF32 & audit symbols/Flash/SRAM
+        run: |
+          set -euo pipefail
+          cargo rustc --manifest-path crates/vux-thumb-harness/Cargo.toml \
+            --target thumbv6m-none-eabi --release --no-default-features \
+            --features q16_class1a_core -- \
+            -C link-arg=-Tcrates/vux-thumb-harness/link.x \
+            -C link-arg=--gc-sections
+          cargo run --release -p vux-cli -- audit-elf \
+            crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/vux-thumb-harness
+
+  cross-isa-wasm32-parity:
+    name: Cross-ISA Zero-Import WASM32 Bit-Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable + wasm32-unknown-unknown
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Build zero-import WASM32 shim & verify 4-workload bit-exact SHA-256 parity
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path crates/vux-wasm-shim/Cargo.toml \
+            --target wasm32-unknown-unknown --release
+          node crates/vux-wasm-shim/verify_wasm32_parity.mjs
+
+  studio-e2e-chromium:
+    name: Studio Zero-HTML/CSS WebGL2 + vux serve E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Build release vux CLI binary
+        run: cargo build --release -p vux-cli
+
+      - name: Install Playwright Chromium & run DIR-05 E2E harness
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install playwright pillow
+          python -m playwright install chromium --with-deps
+          python studio/verify_studio_e2e.py
+
+      - name: Upload Studio E2E proof receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-e2e-proofs
+          path: |
+            proofs/renders/studio_wasm32_webgl2_e2e.json
+            proofs/renders/studio_*.png
+          retention-days: 14

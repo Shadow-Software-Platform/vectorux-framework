@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VectorUX 3D — WASM32 + WebGL2 Pure Analytical Studio</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #f1f5f9;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      user-select: none;
+      cursor: grab;
+    }
+  </style>
+</head>
+<body>
+<canvas id="vux" aria-label="VectorUX 3D WASM32 Pure Analytical Vector Studio (Zero HTML/CSS UI, 0-Byte Z-Buffer)"></canvas>
+<script type="module">
+const canvas = document.getElementById("vux");
+const gl = canvas.getContext("webgl2", {
+  alpha: false,
+  depth: false,
+  stencil: false,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true
+});
+if (!gl) {
+  throw new Error("WebGL2 context unavailable");
+}
+
+const DEPTH_BITS = gl.getParameter(gl.DEPTH_BITS);
+const STENCIL_BITS = gl.getParameter(gl.STENCIL_BITS);
+const DARK_BG_LIN = new Float32Array([0.0042, 0.0085, 0.0215]);
+const WEB_BG_LIN = new Float32Array([0.871, 0.905, 0.947]);
+const LIGHT_DIR = (() => {
+  const l = Math.hypot(0.48, 0.72, 0.56);
+  return new Float32Array([0.48 / l, 0.72 / l, 0.56 / l]);
+})();
+
+async function loadWasmBytes() {
+  const candidates = [
+    "./vux_wasm_shim.wasm",
+    "/vux_wasm_shim.wasm",
+    "../crates/vux-wasm-shim/target/wasm32-unknown-unknown/release/vux_wasm_shim.wasm"
+  ];
+  let lastErr = null;
+  for (const url of candidates) {
+    try {
+      const resp = await fetch(url, { cache: "no-store" });
+      if (resp.ok) {
+        return { bytes: new Uint8Array(await resp.arrayBuffer()), url };
+      }
+      lastErr = new Error(`HTTP ${resp.status} for ${url}`);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("Failed to fetch vux_wasm_shim.wasm");
+}
+
+const { bytes: wasmBytes, url: wasmUrl } = await loadWasmBytes();
+const wasmModule = new WebAssembly.Module(wasmBytes);
+const wasmImports = WebAssembly.Module.imports(wasmModule);
+if (wasmImports.length !== 0) {
+  throw new Error(`DIR-02 violation: expected 0 WASM imports, got ${wasmImports.length}`);
+}
+const wasmInstance = await WebAssembly.instantiate(wasmModule, {});
+const ex = wasmInstance.exports;
+
+const decoder = new TextDecoder("utf-8");
+const encoder = new TextEncoder();
+function readWasmStr(ptr, len) {
+  return decoder.decode(new Uint8Array(ex.memory.buffer, ptr, len));
+}
+
+const vsSrc = readWasmStr(ex.wasm_studio_vs_ptr(), ex.wasm_studio_vs_len());
+const fsSrc = readWasmStr(ex.wasm_studio_fs_ptr(), ex.wasm_studio_fs_len());
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error("GLSL compile error: " + gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
+gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+  throw new Error("GLSL link error: " + gl.getProgramInfoLog(prog));
+}
+gl.useProgram(prog);
+gl.disable(gl.DEPTH_TEST);
+gl.disable(gl.CULL_FACE);
+gl.enable(gl.BLEND);
+gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+const uMvp = gl.getUniformLocation(prog, "u_mvp");
+const uRenderMode = gl.getUniformLocation(prog, "u_render_mode");
+const uShaderPreset = gl.getUniformLocation(prog, "u_shader_preset");
+const uFlat2d = gl.getUniformLocation(prog, "u_flat_2d");
+const uWireAll = gl.getUniformLocation(prog, "u_wire_all");
+const uWireWidth = gl.getUniformLocation(prog, "u_wire_width");
+const uTime = gl.getUniformLocation(prog, "u_time");
+const uBgColor = gl.getUniformLocation(prog, "u_bg_color");
+const uLightDir = gl.getUniformLocation(prog, "u_light_dir");
+const uEyePos = gl.getUniformLocation(prog, "u_eye_pos");
+
+const vao = gl.createVertexArray();
+const vboScene = gl.createBuffer();
+const vboUi = gl.createBuffer();
+const STRIDE_BYTES = 18 * 4;
+
+function bindVboAttrs(vbo) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, STRIDE_BYTES, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, STRIDE_BYTES, 24);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, STRIDE_BYTES, 40);
+  gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, STRIDE_BYTES, 52);
+  gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 2, gl.FLOAT, false, STRIDE_BYTES, 64);
+}
+gl.bindVertexArray(vao);
+bindVboAttrs(vboScene);
+
+const SCENE_PTR = ex.wasm_studio_scene_ptr();
+const UI_PTR = ex.wasm_studio_ui_ptr();
+const META_PTR = ex.wasm_studio_meta_ptr();
+const HZ_PTR = ex.wasm_studio_hitzones_ptr();
+const HZ_LABELS_PTR = ex.wasm_studio_hitzone_labels_ptr();
+const HTML_PTR = ex.wasm_studio_html_buf_ptr();
+const HTML_CAP = ex.wasm_studio_html_buf_cap();
+
+const PREVIEW_TARGETS = [
+  "app_ui",
+  "gaming_hud",
+  "cinematic",
+  "physical_oled",
+  "physical_braille",
+  "physical_plotter"
+];
+const PRESET_SLUGS = [
+  "app-inspector",
+  "mech-hud",
+  "cinema-pulse",
+  "physical-gauge"
+];
+
+ex.wasm_studio_init(DEPTH_BITS, wasmImports.length);
+
+function stageHtmlIntoWasm(htmlText, rev) {
+  const encoded = encoder.encode(String(htmlText));
+  const len = Math.min(encoded.length, HTML_CAP);
+  new Uint8Array(ex.memory.buffer, HTML_PTR, len).set(encoded.subarray(0, len));
+  return ex.wasm_studio_load_html(len, rev >>> 0) >>> 0;
+}
+
+// Live `vux serve` hot-reload client (strictly opt-in via server cookie or ?live=1 so static servers emit 0 404s)
+let liveServerConnected = false;
+let liveLastSha = "";
+let liveLastFilename = "";
+const liveEnabled = document.cookie.includes("vux_live=1") || window.location.search.includes("live=1");
+
+async function pollLiveServer(initialSwitch = false) {
+  if (!liveEnabled) return;
+  try {
+    const resp = await fetch("/api/live", { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    liveServerConnected = true;
+    if (data && typeof data.html === "string" && data.sha256 !== liveLastSha) {
+      liveLastSha = data.sha256 || "";
+      liveLastFilename = data.filename || "live.html";
+      stageHtmlIntoWasm(data.html, data.rev || 1);
+      if (initialSwitch) {
+        ex.wasm_studio_set_param(1, 4);   // Scene 05: LIVE HTML -> 3D
+        ex.wasm_studio_set_param(12, 4);  // Shader 05: WEB UI
+        ex.wasm_studio_set_param(14, 1);  // 2D FLATTEN: ON
+        ex.wasm_studio_set_param(3, 0);   // Pause orbit for crisp Web UI
+      }
+      drawFrame(0.0);
+    }
+  } catch (_) {}
+}
+
+// Forward all pointer, wheel, and keyboard input directly into zero-import Rust WASM32!
+canvas.addEventListener("pointerdown", (e) => {
+  const r = canvas.getBoundingClientRect();
+  const cur = ex.wasm_studio_pointer_down(e.clientX - r.left, e.clientY - r.top);
+  canvas.style.cursor = cur ? "pointer" : "grabbing";
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+});
+canvas.addEventListener("pointermove", (e) => {
+  const r = canvas.getBoundingClientRect();
+  const cur = ex.wasm_studio_pointer_move(e.clientX - r.left, e.clientY - r.top);
+  canvas.style.cursor = cur ? "pointer" : "grab";
+});
+canvas.addEventListener("pointerup", () => {
+  ex.wasm_studio_pointer_up();
+  canvas.style.cursor = "grab";
+});
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  ex.wasm_studio_wheel(e.deltaY);
+}, { passive: false });
+window.addEventListener("keydown", (e) => {
+  if (e.key && e.key.length === 1) {
+    if (e.key === " ") e.preventDefault();
+    ex.wasm_studio_key_down(e.key.charCodeAt(0));
+  }
+});
+
+let lastT = performance.now();
+let lastFrameMs = 0;
+let lastGlError = 0;
+let loopPaused = false;
+
+function readFrameMeta() {
+  const buf = ex.memory.buffer;
+  const f32 = new Float32Array(buf, META_PTR, 96);
+  const u32 = new Uint32Array(buf, META_PTR, 96);
+  const shaBytes = new Uint8Array(buf, META_PTR + 54 * 4, 32);
+  let shaHex = "";
+  for (let i = 0; i < 32; i++) shaHex += shaBytes[i].toString(16).padStart(2, "0");
+  const sorBytes = new Uint8Array(buf, META_PTR + 84 * 4, 32);
+  let sorShaHex = "";
+  for (let i = 0; i < 32; i++) sorShaHex += sorBytes[i].toString(16).padStart(2, "0");
+  return { f32, u32, shaHex, sorShaHex };
+}
+
+function drawFrame(dtSec) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = Math.max(320, window.innerWidth);
+  const H = Math.max(240, window.innerHeight);
+  const bw = Math.round(W * dpr);
+  const bh = Math.round(H * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+
+  const t0 = performance.now();
+  ex.wasm_studio_render_frame(W, H, dtSec);
+  lastFrameMs = performance.now() - t0;
+
+  const buf = ex.memory.buffer;
+  const { f32: mf, u32: mu } = readFrameMeta();
+  const mvp3d = mf.subarray(0, 16);
+  const mvpUi = mf.subarray(16, 32);
+  const eye3d = mf.subarray(32, 35);
+  const sceneLen = mu[35];
+  const uiLen = mu[36];
+  const sceneTris = mu[37];
+  const uiTris = mu[38];
+  const renderMode = mu[43];
+  const wireAll = mu[46];
+  const wireWidth = mf[49];
+  const shaderPreset = mu[62];
+  const flatten2d = mu[64] !== 0;
+  const animTime = mf[69];
+  const isWeb = shaderPreset === 4;
+
+  gl.viewport(0, 0, bw, bh);
+  if (isWeb) {
+    gl.clearColor(0.945, 0.961, 0.976, 1.0);
+  } else {
+    gl.clearColor(0.0157, 0.0314, 0.0706, 1.0);
+  }
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  gl.useProgram(prog);
+  gl.bindVertexArray(vao);
+  gl.uniform1i(uRenderMode, renderMode);
+  gl.uniform1i(uShaderPreset, shaderPreset);
+  gl.uniform1f(uFlat2d, flatten2d ? 1.0 : 0.0);
+  gl.uniform1f(uWireAll, wireAll ? 1.0 : 0.0);
+  gl.uniform1f(uWireWidth, wireWidth * dpr);
+  gl.uniform1f(uTime, animTime);
+  gl.uniform3fv(uBgColor, isWeb ? WEB_BG_LIN : DARK_BG_LIN);
+  gl.uniform3fv(uLightDir, LIGHT_DIR);
+
+  // PASS 1: 3D/2D Analytical Scene (zero-copy view directly from Rust WASM32 linear memory!)
+  gl.uniformMatrix4fv(uMvp, false, mvp3d);
+  gl.uniform3fv(uEyePos, eye3d);
+  bindVboAttrs(vboScene);
+  const sceneView = new Float32Array(buf, SCENE_PTR, sceneLen);
+  gl.bufferData(gl.ARRAY_BUFFER, sceneView, flatten2d ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, sceneTris * 3);
+
+  // PASS 2: 100% Pure-Vector UI & Closed-Outline Vector Typography (zero-copy from Rust WASM32!)
+  gl.uniformMatrix4fv(uMvp, false, mvpUi);
+  gl.uniform3f(uEyePos, W * 0.5, H * 0.5, 500.0);
+  bindVboAttrs(vboUi);
+  const uiView = new Float32Array(buf, UI_PTR, uiLen);
+  gl.bufferData(gl.ARRAY_BUFFER, uiView, gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, uiTris * 3);
+  const glErr = gl.getError();
+  if (glErr !== 0) lastGlError = glErr;
+}
+
+function tick(now) {
+  const dt = Math.min(0.05, Math.max(0.0, (now - lastT) * 0.001));
+  lastT = now;
+  if (!loopPaused) {
+    drawFrame(dt);
+  }
+  requestAnimationFrame(tick);
+}
+
+// Read-only empirical verification bridge for automated Playwright E2E proofs
+const f32Tmp = new Float32Array(1);
+const u32Tmp = new Uint32Array(f32Tmp.buffer);
+function f32ToBits(v) { f32Tmp[0] = v; return u32Tmp[0]; }
+
+function readNullTrimmedStr(ptr, maxLen) {
+  const bytes = new Uint8Array(ex.memory.buffer, ptr, maxLen);
+  let end = bytes.indexOf(0);
+  if (end < 0) end = maxLen;
+  return decoder.decode(bytes.subarray(0, end));
+}
+
+window.__VUX_STUDIO__ = {
+  ready: true,
+  wasmUrl,
+  wasmBytes: wasmBytes.length,
+  wasmImports: wasmImports.length,
+  setLoopPaused(p) { loopPaused = !!p; },
+  setParam(key, val, isFloat = false) {
+    ex.wasm_studio_set_param(key, isFloat ? f32ToBits(val) : (val >>> 0));
+  },
+  loadHtml(htmlText, rev = 1) {
+    return stageHtmlIntoWasm(htmlText, rev);
+  },
+  loadPreset(nameOrIdx) {
+    let idx = 0;
+    if (typeof nameOrIdx === "number") {
+      idx = nameOrIdx | 0;
+    } else {
+      const s = String(nameOrIdx || "").toLowerCase();
+      if (s.includes("mech") || s.includes("gaming")) idx = 1;
+      else if (s.includes("cinema") || s.includes("pulse")) idx = 2;
+      else if (s.includes("physical") || s.includes("gauge")) idx = 3;
+      else idx = 0;
+    }
+    const n = ex.wasm_studio_load_preset(idx >>> 0);
+    drawFrame(0.0);
+    return n;
+  },
+  setBuilderMode(modeOrName) {
+    let m = 0;
+    if (typeof modeOrName === "number") {
+      m = modeOrName | 0;
+    } else {
+      const s = String(modeOrName || "").toLowerCase();
+      if (s.includes("craft")) m = 1;
+      else if (s.includes("eng")) m = 2;
+      else m = 0;
+    }
+    ex.wasm_studio_set_builder_mode(m >>> 0);
+    drawFrame(0.0);
+  },
+  setPreviewTarget(targetOrIdx) {
+    let t = 0;
+    if (typeof targetOrIdx === "number") {
+      t = targetOrIdx | 0;
+    } else {
+      const s = String(targetOrIdx || "").toLowerCase();
+      const found = PREVIEW_TARGETS.indexOf(s);
+      if (found >= 0) t = found;
+      else if (s.includes("game") || s.includes("hud")) t = 1;
+      else if (s.includes("cinema")) t = 2;
+      else if (s.includes("oled")) t = 3;
+      else if (s.includes("braille")) t = 4;
+      else if (s.includes("plotter") || s.includes("hpgl")) t = 5;
+      else t = 0;
+    }
+    ex.wasm_studio_set_preview_target(t >>> 0);
+    drawFrame(0.0);
+  },
+  getSorJson() {
+    const ptr = ex.wasm_studio_sor_json_ptr();
+    const len = ex.wasm_studio_sor_json_len();
+    return readWasmStr(ptr, len);
+  },
+  exportSorJson() {
+    return this.getSorJson();
+  },
+  stepDeterministicFrame() {
+    drawFrame(0.0);
+    return this.getSnapshot();
+  },
+  getSnapshot() {
+    const { u32: mu, f32: mf, shaHex, sorShaHex } = readFrameMeta();
+    const hzCount = mu[50];
+    const hzU32 = new Uint32Array(ex.memory.buffer, HZ_PTR, hzCount * 6);
+    const hzF32 = new Float32Array(ex.memory.buffer, HZ_PTR, hzCount * 6);
+    const hitZones = [];
+    for (let i = 0; i < hzCount; i++) {
+      const o = i * 6;
+      hitZones.push({
+        id: hzU32[o],
+        kind: hzU32[o + 1],
+        x: hzF32[o + 2],
+        y: hzF32[o + 3],
+        w: hzF32[o + 4],
+        h: hzF32[o + 5],
+        label: readNullTrimmedStr(HZ_LABELS_PTR + i * 32, 32)
+      });
+    }
+    const domUiElementCount = document.querySelectorAll(
+      "div,span,p,h1,h2,h3,h4,h5,h6,button,input,select,textarea,svg,label,form,table,ul,ol,li,a,img"
+    ).length;
+    const pTarget = PREVIEW_TARGETS[mu[75]] || "app_ui";
+    const activePreset = readWasmStr(
+      ex.wasm_studio_active_preset_ptr(),
+      ex.wasm_studio_active_preset_len()
+    ) || PRESET_SLUGS[mu[76]] || "app-inspector";
+    return {
+      depthBits: DEPTH_BITS,
+      stencilBits: STENCIL_BITS,
+      wasmImports: wasmImports.length,
+      wasmBytes: wasmBytes.length,
+      domUiElementCount,
+      domInnerTextLen: (document.body.innerText || "").trim().length,
+      bodyChildTags: Array.from(document.body.children).map((c) => c.tagName),
+      sceneTris: mu[37],
+      uiTris: mu[38],
+      opaqueTris: mu[39],
+      transTris: mu[40],
+      sceneOpaqueTris: mu[71],
+      sceneTransTris: mu[72],
+      glyphTris: mu[41],
+      bspMaxDepth: mu[42],
+      renderMode: mu[43],
+      sceneIndex: mu[44],
+      tessLevel: mu[45],
+      wireAllTris: mu[46] !== 0,
+      showBspPlanes: mu[47] !== 0,
+      autoOrbit: mu[48] !== 0,
+      shaderPreset: mu[62],
+      fontStyle: mu[63],
+      flatten2d: mu[64] !== 0,
+      zExplode: mf[65],
+      liveHtmlRev: mu[66],
+      liveDomNodes: mu[67],
+      liveAriaNodes: mu[68],
+      sortBypassed: mu[70] !== 0,
+      showAria: mu[73] !== 0,
+      liveServerConnected,
+      liveLastFilename,
+      frameCount: mu[51],
+      arenaPeakBytes: mu[52],
+      arenaLiveHeadBytes: mu[53],
+      arenaUsedBytes: mu[53],
+      frameSha256: shaHex,
+      glError: lastGlError,
+      wasmFrameMs: Math.round(lastFrameMs * 1000) / 1000,
+      builderMode: mu[74],
+      previewTarget: pTarget,
+      targetPreview: pTarget,
+      activePreset,
+      sorSha256: sorShaHex,
+      sorNodeCount: mu[77],
+      nodeCount: mu[77],
+      wcagMinContrast: Math.round(mf[78] * 1000) / 1000,
+      wcagAaFailures: mu[79],
+      nyquistWarnings: mu[80],
+      dqInBounds: mu[81] !== 0,
+      brailleBytes: mu[82],
+      selectedNodeId: mu[92],
+      builderActive: mu[93] !== 0,
+      hitZones
+    };
+  }
+};
+
+drawFrame(0.0);
+if (liveEnabled) {
+  await pollLiveServer(true);
+  setInterval(() => { pollLiveServer(false); }, 350);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

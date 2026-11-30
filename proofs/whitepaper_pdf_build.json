@@ -1,0 +1,139 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "WHITEPAPER-IEEE-LATEX-PDF-BUILD",
+  "compiler": "Tectonic 0.17.0",
+  "artifacts": {
+    "tex_path": "docs/whitepaper/vectorux_whitepaper.tex",
+    "tex_bytes": 64991,
+    "tex_sha256": "34c62df1652839c25f0e04065dfc08d7e7c13bba97e9573328f3ceed294ef399",
+    "bib_path": "docs/whitepaper/references.bib",
+    "bib_bytes": 6590,
+    "bib_sha256": "9ffd0be91f28dc5d8669765e93d7ca7f5f4e0a1c9bd0b5d7b4551a1aed401618",
+    "pdf_path": "docs/whitepaper/vectorux_whitepaper.pdf",
+    "pdf_bytes": 1589928,
+    "pdf_sha256": "329ecd9eae0252220f74941245348eb289d82bb51e005cf5a0127f7749362c92",
+    "pdf_pages": 12,
+    "vector_figures": [
+      {
+        "path": "docs/whitepaper/figures/fig1_compression_comparison.pdf",
+        "bytes": 145603,
+        "sha256": "9c79cf2145cd74717d3878e7361256dfb19eaf4154e6e62c1836ad2013b34b01"
+      },
+      {
+        "path": "docs/whitepaper/figures/fig2_rate_distortion_curves.pdf",
+        "bytes": 99980,
+        "sha256": "00fdcba0eb018b9fc52014fcb2decf512b2255f515ef565329a76377e6e78984"
+      },
+      {
+        "path": "docs/whitepaper/figures/fig3_zoom_ram_scaling.pdf",
+        "bytes": 173770,
+        "sha256": "d68515e55e54a1a31ce9272696b9f9c5d12b7c0196d7bf465dfcae49694857a9"
+      },
+      {
+        "path": "docs/whitepaper/figures/fig4_armv6m_flash_footprint.pdf",
+        "bytes": 164202,
+        "sha256": "d71ed88220824a077e8407f191e006d656a9059ff9019bb09d8656bc81e3ab50"
+      }
+    ]
+  },
+  "bound_receipts": {
+    "adr01": "adececb8b295d1ae32fd110aa231f7a9636fc9ddcc3904d3afbbee4af26cdf90",
+    "adr02": "4c05f5ef60d8405777365a30aee1ef3f0525081694b6c726c2c6c9de15462225",
+    "adr03": "d2541731b192d9ed83a59ce4c930c7deb8b27282ab4f6a4dfb7ad480c3010276",
+    "adr04": "8bdcdbce1b4680004bd1ddd8b780dff7c0f54ab8720fa43431a8a21064a537ea",
+    "adr05": "0172590af868bce3a5b3d3b390ad4df48eacf68d10cc9323b3cf3500695c8ff9",
+    "adr06": "728ff517ca40a9caa91029c556ef537c1f26cfdf1fa09a85f4d6aa4c41d3ccba",
+    "adr07": "ac14ec7c7aa9d518941c64c68f2ed98c3d3e43f4652b306e3059d999c7d3097f",
+    "adr08": "202b85564a1b85e545a8527ec085aec783f84498a175b2f510674fe257c33c14",
+    "thumbv6m": "7fef4c5291eb047c8ad1286bb1e77efbcafb145d523ff2c1721524c122a0fb64",
+    "wasm32": "52220582ed067ff3ab21b81cf172bd31d203fc1d0b97435b806e2ba64cadfca7",
+    "studio_e2e": "00cd219c80a3a9784e38f4669b8b149088383b168d9de62fca1d4be6c7f85ed6"
+  },
+  "diagnostics": {
+    "warning_count": 940,
+    "undefined_ref_count": 0,
+    "overfull_hbox_count": 0,
+    "overfull_hboxes": [],
+    "warnings_sample": [
+      "warning: hyperref.sty:4873: Requested font \"pzdr\" at 0.00002pt",
+      "warning: hyperref.sty:4873:  -> pzdr",
+      "warning: vectorux_whitepaper.tex:53:",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Italic.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Slanted.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-BoldItalic.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-BoldSlanted.otf]/OT:script=latn;language=dflt;\" at 10.00003pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 10.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 5.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 5.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Italic.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 5.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-BoldItalic.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 5.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 7.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 7.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Italic.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 7.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-BoldItalic.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 7.0pt",
+      "warning: vectorux_whitepaper.tex:53: Requested font \"[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05;+tnum;+lnum;mapping=tex-text;\" at 8.0pt"
+    ]
+  },
+  "checks": [
+    {
+      "name": "all_11_receipt_sha256_prefixes_bound_in_tex",
+      "measured": 11,
+      "threshold": "== 11 (missing: [])",
+      "unit": "receipts",
+      "passed": true
+    },
+    {
+      "name": "core_empirical_metrics_verbatim_in_tex",
+      "measured": 8,
+      "threshold": "== 8 (missing: [])",
+      "unit": "metrics",
+      "passed": true
+    },
+    {
+      "name": "tectonic_compile_exit_zero",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "exit_code",
+      "passed": true
+    },
+    {
+      "name": "zero_undefined_citations_or_references",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "warnings",
+      "passed": true
+    },
+    {
+      "name": "zero_severe_overfull_hboxes",
+      "measured": 0.0,
+      "threshold": "<= 6.0 pt max overfull",
+      "unit": "pt",
+      "passed": true
+    },
+    {
+      "name": "valid_pdf_header_and_nonzero_pages",
+      "measured": 12,
+      "threshold": ">= 6 pages with %PDF- magic",
+      "unit": "pages",
+      "passed": true
+    },
+    {
+      "name": "all_4_vector_svg_figures_exported_to_pdf",
+      "measured": 4,
+      "threshold": "== 4",
+      "unit": "figures",
+      "passed": true
+    }
+  ],
+  "passed_count": 7,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "5df11315b6d96940f7588a1c2f7c67d316661950035aee9a1f95ec60a3bae984",
+  "run_metadata": {
+    "timestamp_utc": "2026-11-30T18:04:17Z"
+  }
+}

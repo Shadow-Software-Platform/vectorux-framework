@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "numberone": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Users\\onimu\\AppData\\Roaming\\npm\\node_modules\\@onimurasame\\numberone\\dist\\cli.js",
+        "mcp",
+        "--workspace",
+        "V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework"
+      ]
+    }
+  }
+}

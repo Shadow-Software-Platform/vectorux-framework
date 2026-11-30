@@ -1,0 +1,19 @@
+[package]
+name = "vux-font"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["f64", "alloc", "font-tier1-full", "font-mode2"]
+f64 = ["vux-math/f64"]
+alloc = ["vux-math/alloc"]
+std = ["f64", "alloc", "vux-math/std"]
+font-core-ascii-ui = []
+font-latin1 = ["font-core-ascii-ui"]
+font-rtl = ["font-core-ascii-ui"]
+font-cjk = ["font-core-ascii-ui"]
+font-tier1-full = ["font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk"]
+font-mode2 = ["f64", "alloc", "font-core-ascii-ui"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false }

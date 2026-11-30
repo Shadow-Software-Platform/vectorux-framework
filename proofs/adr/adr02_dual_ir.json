@@ -1,0 +1,99 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "dual_ir_delta_ram_1x_to_1000x",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.229266,
+      "name": "dual_ir_max_hausdorff_px",
+      "passed": true,
+      "threshold": "<= 0.5",
+      "unit": "px"
+    },
+    {
+      "deterministic": true,
+      "measured": 962.666667,
+      "name": "mesh_ram_growth_ratio_1000x",
+      "passed": true,
+      "threshold": ">= 10.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 460.948656,
+      "name": "static_mesh_z1000_hausdorff_exceeds_0.5px",
+      "passed": true,
+      "threshold": "> 0.5",
+      "unit": "px"
+    },
+    {
+      "deterministic": true,
+      "measured": 39.078431,
+      "name": "hpgl_segment_reduction_vs_quadtree_ms",
+      "passed": true,
+      "threshold": ">= 5.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": false,
+      "measured": 264.780211,
+      "name": "hpgl_extraction_speedup_vs_quadtree_ms",
+      "passed": true,
+      "threshold": ">= 10.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "exact_sdf_scale_relative_boundary_err",
+      "passed": true,
+      "threshold": "<= 1e-12",
+      "unit": "rel_err"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.000216,
+      "name": "superquadric_boundary_err_over_amax_epsreg",
+      "passed": true,
+      "threshold": "<= 5.0",
+      "unit": "x(a_max*1e-12)"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "4c05f5ef60d8405777365a30aee1ef3f0525081694b6c726c2c6c9de15462225",
+  "failed_count": 0,
+  "gate_id": "ADR-02",
+  "metrics": {
+    "dual_ir_bytes": 23600,
+    "dual_ir_segments": 204,
+    "hpgl_50prim_culled_segments": 0,
+    "hpgl_50prim_visible_segments": 672,
+    "mesh_ram_z1000_bytes": 519840000,
+    "mesh_ram_z1_bytes": 540000,
+    "quadtree_marching_squares_segments": 7972
+  },
+  "passed_count": 8,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:21:41Z",
+    "wall_clock_ms": 145.854
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {
+    "dual_ir_extract_us": 61.65,
+    "quadtree_ms_extract_us": 16323.7
+  },
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

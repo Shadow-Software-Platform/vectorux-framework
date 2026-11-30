@@ -1,0 +1,50 @@
+name: BMAD Atomic Story
+description: Track a BMAD specification story synced with the Shadow-Software-Platform GitHub Project board.
+title: "[E__-S__]: "
+labels: ["bmad:story", "n1:kind:story"]
+body:
+  - type: input
+    id: story_id
+    attributes:
+      label: BMAD Story ID
+      placeholder: "E10-S3"
+    validations:
+      required: true
+  - type: dropdown
+    id: epic
+    attributes:
+      label: Epic
+      options:
+        - "E1: Math Kernel"
+        - "E2: Vector Font"
+        - "E3: Two-Tier BSP"
+        - "E4: 199-Spec HTML Compiler"
+        - "E5: 7-Backend Renderer"
+        - "E6: Cross-ISA & CLI Proofs"
+        - "E7: Studio Prototype & Accessibility"
+        - "E8: Scientific Whitepaper"
+        - "E9: Production Studio, Shaders & IEEE PDF"
+        - "E10: Visual Builder & Hardware Bring-Up"
+    validations:
+      required: true
+  - type: input
+    id: wave
+    attributes:
+      label: Execution Wave
+      placeholder: "Wave 5 (v1.0+)"
+    validations:
+      required: true
+  - type: textarea
+    id: gherkin
+    attributes:
+      label: Executable Gherkin Acceptance Criteria & Negative Controls
+      render: gherkin
+    validations:
+      required: true
+  - type: input
+    id: receipt
+    attributes:
+      label: Empirical Proof Receipt Path
+      placeholder: "proofs/..."
+    validations:
+      required: false

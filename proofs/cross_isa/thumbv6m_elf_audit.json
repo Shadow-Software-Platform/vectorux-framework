@@ -1,0 +1,633 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "CROSS-ISA-THUMBV6M-ELF32",
+  "adrs_verified": [
+    "ADR-01",
+    "ADR-03",
+    "ADR-06"
+  ],
+  "target_triple": "thumbv6m-none-eabi",
+  "linker": "rust-lld --gc-sections -Tcrates/vux-thumb-harness/link.x",
+  "source_audit": {
+    "has_no_std": true,
+    "has_no_main": true,
+    "has_deny_unsafe_code": true,
+    "unsafe_block_count": 0
+  },
+  "profiles": {
+    "q16_class1a_core": {
+      "e_machine": 40,
+      "e_entry_hex": "0x080003a1",
+      "load_image_sha256": "03e4c8cb57ea3cb2a9973dd02a39804214741185491365dfc4d1923bbdf58818",
+      "sections": {
+        "text_bytes": 25408,
+        "rodata_bytes": 483,
+        "data_bytes": 0,
+        "bss_bytes": 1040,
+        "text_plus_rodata_bytes": 25891,
+        "text_plus_rodata_excl_font_rom_bytes": 25891,
+        "flash_total_bytes": 25891,
+        "ram_total_bytes": 1040,
+        "font_core_rom_bytes": 0,
+        "all_alloc_sections": {
+          ".text": {
+            "addr_hex": "0x08000000",
+            "size_bytes": 25408
+          },
+          ".rodata": {
+            "addr_hex": "0x08006340",
+            "size_bytes": 483
+          },
+          ".bss": {
+            "addr_hex": "0x20000000",
+            "size_bytes": 1040
+          }
+        }
+      },
+      "symbols": {
+        "defined_symbol_count": 214,
+        "aeabi_d_count": 0,
+        "aeabi_d_symbols": [],
+        "aeabi_d_total_bytes": 0,
+        "aeabi_f_count": 0,
+        "aeabi_f_symbols": [],
+        "compiler_builtins_float_count": 0,
+        "compiler_builtins_float_total_bytes": 0,
+        "compiler_builtins_float_symbols": [],
+        "alloc_count": 0,
+        "alloc_symbols": [],
+        "aeabi_int_count": 11,
+        "aeabi_int_symbols": [
+          {
+            "name": "__aeabi_idiv",
+            "size_bytes": 36
+          },
+          {
+            "name": "__aeabi_ldivmod",
+            "size_bytes": 20
+          },
+          {
+            "name": "__aeabi_llsl",
+            "size_bytes": 46
+          },
+          {
+            "name": "__aeabi_llsr",
+            "size_bytes": 48
+          },
+          {
+            "name": "__aeabi_lmul",
+            "size_bytes": 74
+          },
+          {
+            "name": "__aeabi_memclr4",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memclr8",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memcpy",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_memcpy8",
+            "size_bytes": 118
+          },
+          {
+            "name": "__aeabi_memset",
+            "size_bytes": 184
+          },
+          {
+            "name": "__aeabi_uldivmod",
+            "size_bytes": 20
+          }
+        ]
+      }
+    },
+    "q16_class1a_with_font": {
+      "e_machine": 40,
+      "e_entry_hex": "0x080003a1",
+      "load_image_sha256": "7d1a30a21022f959036817f703b76dcfcd27b9ecf52b26636090de7857cfeb5d",
+      "sections": {
+        "text_bytes": 32124,
+        "rodata_bytes": 6568,
+        "data_bytes": 0,
+        "bss_bytes": 1040,
+        "text_plus_rodata_bytes": 38692,
+        "text_plus_rodata_excl_font_rom_bytes": 32604,
+        "flash_total_bytes": 38692,
+        "ram_total_bytes": 1040,
+        "font_core_rom_bytes": 6088,
+        "all_alloc_sections": {
+          ".text": {
+            "addr_hex": "0x08000000",
+            "size_bytes": 32124
+          },
+          ".rodata": {
+            "addr_hex": "0x08007d7c",
+            "size_bytes": 6568
+          },
+          ".bss": {
+            "addr_hex": "0x20000000",
+            "size_bytes": 1040
+          }
+        }
+      },
+      "symbols": {
+        "defined_symbol_count": 284,
+        "aeabi_d_count": 0,
+        "aeabi_d_symbols": [],
+        "aeabi_d_total_bytes": 0,
+        "aeabi_f_count": 0,
+        "aeabi_f_symbols": [],
+        "compiler_builtins_float_count": 0,
+        "compiler_builtins_float_total_bytes": 0,
+        "compiler_builtins_float_symbols": [],
+        "alloc_count": 0,
+        "alloc_symbols": [],
+        "aeabi_int_count": 12,
+        "aeabi_int_symbols": [
+          {
+            "name": "__aeabi_idiv",
+            "size_bytes": 36
+          },
+          {
+            "name": "__aeabi_ldivmod",
+            "size_bytes": 20
+          },
+          {
+            "name": "__aeabi_llsl",
+            "size_bytes": 46
+          },
+          {
+            "name": "__aeabi_llsr",
+            "size_bytes": 48
+          },
+          {
+            "name": "__aeabi_lmul",
+            "size_bytes": 74
+          },
+          {
+            "name": "__aeabi_memclr4",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memclr8",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memcpy",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_memcpy4",
+            "size_bytes": 118
+          },
+          {
+            "name": "__aeabi_memcpy8",
+            "size_bytes": 118
+          },
+          {
+            "name": "__aeabi_memset",
+            "size_bytes": 184
+          },
+          {
+            "name": "__aeabi_uldivmod",
+            "size_bytes": 20
+          }
+        ]
+      }
+    },
+    "q16_engine": {
+      "e_machine": 40,
+      "e_entry_hex": "0x080003a1",
+      "load_image_sha256": "0a85a6b1d128a92d5bb642e67cde3aab1c8cd9b327ea9ef4bfebcb4c7c165aa3",
+      "sections": {
+        "text_bytes": 43900,
+        "rodata_bytes": 6620,
+        "data_bytes": 0,
+        "bss_bytes": 1040,
+        "text_plus_rodata_bytes": 50520,
+        "text_plus_rodata_excl_font_rom_bytes": 44432,
+        "flash_total_bytes": 50520,
+        "ram_total_bytes": 1040,
+        "font_core_rom_bytes": 6088,
+        "all_alloc_sections": {
+          ".text": {
+            "addr_hex": "0x08000000",
+            "size_bytes": 43900
+          },
+          ".rodata": {
+            "addr_hex": "0x0800ab7c",
+            "size_bytes": 6620
+          },
+          ".bss": {
+            "addr_hex": "0x20000000",
+            "size_bytes": 1040
+          }
+        }
+      },
+      "symbols": {
+        "defined_symbol_count": 366,
+        "aeabi_d_count": 0,
+        "aeabi_d_symbols": [],
+        "aeabi_d_total_bytes": 0,
+        "aeabi_f_count": 0,
+        "aeabi_f_symbols": [],
+        "compiler_builtins_float_count": 0,
+        "compiler_builtins_float_total_bytes": 0,
+        "compiler_builtins_float_symbols": [],
+        "alloc_count": 0,
+        "alloc_symbols": [],
+        "aeabi_int_count": 12,
+        "aeabi_int_symbols": [
+          {
+            "name": "__aeabi_idiv",
+            "size_bytes": 36
+          },
+          {
+            "name": "__aeabi_ldivmod",
+            "size_bytes": 20
+          },
+          {
+            "name": "__aeabi_llsl",
+            "size_bytes": 46
+          },
+          {
+            "name": "__aeabi_llsr",
+            "size_bytes": 48
+          },
+          {
+            "name": "__aeabi_lmul",
+            "size_bytes": 74
+          },
+          {
+            "name": "__aeabi_memclr4",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memclr8",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memcpy",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_memcpy4",
+            "size_bytes": 118
+          },
+          {
+            "name": "__aeabi_memcpy8",
+            "size_bytes": 118
+          },
+          {
+            "name": "__aeabi_memset",
+            "size_bytes": 184
+          },
+          {
+            "name": "__aeabi_uldivmod",
+            "size_bytes": 20
+          }
+        ]
+      }
+    },
+    "q16_math_kernel": {
+      "e_machine": 40,
+      "e_entry_hex": "0x0800036d",
+      "load_image_sha256": "17d1adea962d7250fb7506466d1f519f26d01d6b33099b86bb3a7dbb676866cc",
+      "sections": {
+        "text_bytes": 6056,
+        "rodata_bytes": 0,
+        "data_bytes": 0,
+        "bss_bytes": 16,
+        "text_plus_rodata_bytes": 6056,
+        "text_plus_rodata_excl_font_rom_bytes": 6056,
+        "flash_total_bytes": 6056,
+        "ram_total_bytes": 16,
+        "font_core_rom_bytes": 0,
+        "all_alloc_sections": {
+          ".text": {
+            "addr_hex": "0x08000000",
+            "size_bytes": 6056
+          },
+          ".bss": {
+            "addr_hex": "0x20000000",
+            "size_bytes": 16
+          }
+        }
+      },
+      "symbols": {
+        "defined_symbol_count": 60,
+        "aeabi_d_count": 0,
+        "aeabi_d_symbols": [],
+        "aeabi_d_total_bytes": 0,
+        "aeabi_f_count": 0,
+        "aeabi_f_symbols": [],
+        "compiler_builtins_float_count": 0,
+        "compiler_builtins_float_total_bytes": 0,
+        "compiler_builtins_float_symbols": [],
+        "alloc_count": 0,
+        "alloc_symbols": [],
+        "aeabi_int_count": 5,
+        "aeabi_int_symbols": [
+          {
+            "name": "__aeabi_llsl",
+            "size_bytes": 46
+          },
+          {
+            "name": "__aeabi_llsr",
+            "size_bytes": 48
+          },
+          {
+            "name": "__aeabi_lmul",
+            "size_bytes": 74
+          },
+          {
+            "name": "__aeabi_memcpy",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_uldivmod",
+            "size_bytes": 20
+          }
+        ]
+      }
+    },
+    "softfloat_f64_baseline": {
+      "e_machine": 40,
+      "e_entry_hex": "0x08000561",
+      "load_image_sha256": "55dfa4cc3c3f94eab3fcaaaaadfb5dde7cb5354cc664d2fdf12d287d392d2a76",
+      "sections": {
+        "text_bytes": 19420,
+        "rodata_bytes": 288,
+        "data_bytes": 0,
+        "bss_bytes": 16,
+        "text_plus_rodata_bytes": 19708,
+        "text_plus_rodata_excl_font_rom_bytes": 19708,
+        "flash_total_bytes": 19708,
+        "ram_total_bytes": 16,
+        "font_core_rom_bytes": 0,
+        "all_alloc_sections": {
+          ".text": {
+            "addr_hex": "0x08000000",
+            "size_bytes": 19420
+          },
+          ".rodata": {
+            "addr_hex": "0x08004be0",
+            "size_bytes": 288
+          },
+          ".bss": {
+            "addr_hex": "0x20000000",
+            "size_bytes": 16
+          }
+        }
+      },
+      "symbols": {
+        "defined_symbol_count": 211,
+        "aeabi_d_count": 15,
+        "aeabi_d_symbols": [
+          {
+            "name": "__aeabi_d2iz",
+            "size_bytes": 92
+          },
+          {
+            "name": "__aeabi_d2lz",
+            "size_bytes": 136
+          },
+          {
+            "name": "__aeabi_d2uiz",
+            "size_bytes": 88
+          },
+          {
+            "name": "__aeabi_dadd",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_dcmpeq",
+            "size_bytes": 84
+          },
+          {
+            "name": "__aeabi_dcmpge",
+            "size_bytes": 140
+          },
+          {
+            "name": "__aeabi_dcmpgt",
+            "size_bytes": 108
+          },
+          {
+            "name": "__aeabi_dcmple",
+            "size_bytes": 132
+          },
+          {
+            "name": "__aeabi_dcmplt",
+            "size_bytes": 108
+          },
+          {
+            "name": "__aeabi_dcmpun",
+            "size_bytes": 44
+          },
+          {
+            "name": "__aeabi_ddiv",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_dmul",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_dsub",
+            "size_bytes": 16
+          },
+          {
+            "name": "__aeabi_i2d",
+            "size_bytes": 76
+          },
+          {
+            "name": "__aeabi_ul2d",
+            "size_bytes": 104
+          }
+        ],
+        "aeabi_d_total_bytes": 1158,
+        "aeabi_f_count": 0,
+        "aeabi_f_symbols": [],
+        "compiler_builtins_float_count": 3,
+        "compiler_builtins_float_total_bytes": 2736,
+        "compiler_builtins_float_symbols": [
+          {
+            "name": "_RNvNtNtCs9h2JxFoKx9u_17compiler_builtins5float3add8___adddf3",
+            "size_bytes": 888
+          },
+          {
+            "name": "_RNvNtNtCs9h2JxFoKx9u_17compiler_builtins5float3div8___divdf3",
+            "size_bytes": 1024
+          },
+          {
+            "name": "_RNvNtNtCs9h2JxFoKx9u_17compiler_builtins5float3mul8___muldf3",
+            "size_bytes": 824
+          }
+        ],
+        "alloc_count": 0,
+        "alloc_symbols": [],
+        "aeabi_int_count": 6,
+        "aeabi_int_symbols": [
+          {
+            "name": "__aeabi_llsl",
+            "size_bytes": 46
+          },
+          {
+            "name": "__aeabi_llsr",
+            "size_bytes": 48
+          },
+          {
+            "name": "__aeabi_lmul",
+            "size_bytes": 74
+          },
+          {
+            "name": "__aeabi_memclr8",
+            "size_bytes": 158
+          },
+          {
+            "name": "__aeabi_memcpy",
+            "size_bytes": 10
+          },
+          {
+            "name": "__aeabi_memcpy8",
+            "size_bytes": 118
+          }
+        ]
+      }
+    }
+  },
+  "comparisons": {
+    "softfloat_f64_over_q16_math_kernel_flash_ratio": 3.2543,
+    "softfloat_f64_aeabi_d_symbol_count": 15,
+    "softfloat_f64_total_float_runtime_symbols": 18,
+    "softfloat_f64_total_float_runtime_bytes": 3894,
+    "q16_class1a_core_headroom_to_32kb_bytes": 6877,
+    "q16_class1a_with_font_excl_rom_headroom_to_32kb_bytes": 164,
+    "q16_dual_backend_headroom_to_64kb_bytes": 15016
+  },
+  "checks": [
+    {
+      "name": "source_zero_unsafe_blocks_and_no_std_guards",
+      "measured": 0,
+      "threshold": "== 0 (with #![no_std], #![no_main], #![deny(unsafe_code)])",
+      "unit": "blocks",
+      "passed": true
+    },
+    {
+      "name": "q16_class1a_core_zero_softfloat_and_alloc",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "symbols",
+      "passed": true
+    },
+    {
+      "name": "adr01_q16_class1a_core_flash_le_32kb",
+      "measured": 25891,
+      "threshold": "<= 32768",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "q16_class1a_core_sram_le_16kb",
+      "measured": 1040,
+      "threshold": "<= 16384",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "q16_class1a_with_font_zero_softfloat_and_alloc",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "symbols",
+      "passed": true
+    },
+    {
+      "name": "adr06_font_core_ascii_ui_rom_le_10kb",
+      "measured": 6088,
+      "threshold": "<= 10240",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "adr01_q16_class1a_with_font_excl_rom_le_32kb",
+      "measured": 32604,
+      "threshold": "<= 32768",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "spec51_q16_class1a_with_font_total_flash_le_64kb",
+      "measured": 38692,
+      "threshold": "<= 65536",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "q16_engine_dual_backend_zero_softfloat_and_alloc",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "symbols",
+      "passed": true
+    },
+    {
+      "name": "q16_engine_dual_backend_flash_le_64kb_mcu",
+      "measured": 50520,
+      "threshold": "<= 65536",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "q16_engine_dual_backend_sram_le_16kb",
+      "measured": 1040,
+      "threshold": "<= 16384",
+      "unit": "bytes",
+      "passed": true
+    },
+    {
+      "name": "q16_math_kernel_zero_softfloat_and_alloc",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "symbols",
+      "passed": true
+    },
+    {
+      "name": "softfloat_f64_baseline_negative_control_aeabi_d_gt_0",
+      "measured": 15,
+      "threshold": "> 0",
+      "unit": "symbols",
+      "passed": true
+    },
+    {
+      "name": "adr03_softfloat_f64_vs_q16_math_kernel_flash_ratio_ge_2x",
+      "measured": 3.2543,
+      "threshold": ">= 2.0",
+      "unit": "ratio",
+      "passed": true
+    },
+    {
+      "name": "elf32_reproducible_load_image_sha256",
+      "measured": 1,
+      "threshold": "== 1",
+      "unit": "bool",
+      "passed": true
+    }
+  ],
+  "passed_count": 15,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "toolchain": {
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "host_triple": "x86_64-pc-windows-msvc",
+    "target_audited": "thumbv6m-none-eabi"
+  },
+  "deterministic_payload_sha256": "7fef4c5291eb047c8ad1286bb1e77efbcafb145d523ff2c1721524c122a0fb64",
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:25:11Z",
+    "wall_clock_ms": 4424.3
+  }
+}

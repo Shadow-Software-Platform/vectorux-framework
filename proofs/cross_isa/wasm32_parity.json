@@ -1,0 +1,183 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "CROSS-ISA-WASM32-PARITY",
+  "adrs_verified": [
+    "ADR-01",
+    "ADR-07"
+  ],
+  "targets_verified": [
+    "x86_64-pc-windows-msvc (-O0 debug)",
+    "x86_64-pc-windows-msvc (-O3 release)",
+    "wasm32-unknown-unknown (-O3 release)"
+  ],
+  "source_audit": {
+    "has_no_std": true,
+    "has_extern_crate_alloc": true,
+    "has_deny_unsafe_code": true,
+    "unsafe_block_count": 0
+  },
+  "wasm_artifact": {
+    "size_bytes": 3062661,
+    "sha256": "5261cf6f8ea4e8fc41d97203e91941bcb63496257b68e6da5e39bc5051cc4592",
+    "import_count": 0,
+    "exports": [
+      "memory:memory",
+      "wasm_digest_byte:function",
+      "wasm_metric:function",
+      "wasm_run_canonical_hash_suite:function",
+      "wasm_studio_active_preset_len:function",
+      "wasm_studio_active_preset_ptr:function",
+      "wasm_studio_fs_len:function",
+      "wasm_studio_fs_ptr:function",
+      "wasm_studio_hitzone_labels_ptr:function",
+      "wasm_studio_hitzones_ptr:function",
+      "wasm_studio_html_buf_cap:function",
+      "wasm_studio_html_buf_ptr:function",
+      "wasm_studio_init:function",
+      "wasm_studio_key_down:function",
+      "wasm_studio_load_html:function",
+      "wasm_studio_load_preset:function",
+      "wasm_studio_meta_ptr:function",
+      "wasm_studio_pointer_down:function",
+      "wasm_studio_pointer_move:function",
+      "wasm_studio_pointer_up:function",
+      "wasm_studio_render_frame:function",
+      "wasm_studio_scene_ptr:function",
+      "wasm_studio_set_builder_mode:function",
+      "wasm_studio_set_param:function",
+      "wasm_studio_set_preview_target:function",
+      "wasm_studio_sor_json_len:function",
+      "wasm_studio_sor_json_ptr:function",
+      "wasm_studio_ui_ptr:function",
+      "wasm_studio_vs_len:function",
+      "wasm_studio_vs_ptr:function",
+      "wasm_studio_wheel:function"
+    ],
+    "arena_peak_bytes": 38806879
+  },
+  "telemetry": {
+    "tier1_glyph_count": 486,
+    "vuxb_lossless_f32_bytes": 4715,
+    "html_compiled_primitives": 22,
+    "backends_verified_in_workload_3": [
+      "braille_tty",
+      "mono_1bit",
+      "rgb_raster_png",
+      "svg_path",
+      "plotter_hpgl",
+      "canvas2d_js",
+      "webgl2_sdf"
+    ]
+  },
+  "workloads": [
+    {
+      "workload": "math",
+      "x86_64_debug_O0_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "x86_64_release_O3_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "wasm32_release_O3_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "bit_exact_match": true
+    },
+    {
+      "workload": "font",
+      "x86_64_debug_O0_sha256": "19d73bff8113368d6924f3086a22453a4c80b09ac4b15a2b74b98603a6baf911",
+      "x86_64_release_O3_sha256": "19d73bff8113368d6924f3086a22453a4c80b09ac4b15a2b74b98603a6baf911",
+      "wasm32_release_O3_sha256": "19d73bff8113368d6924f3086a22453a4c80b09ac4b15a2b74b98603a6baf911",
+      "bit_exact_match": true
+    },
+    {
+      "workload": "bsp",
+      "x86_64_debug_O0_sha256": "be314bdff4ad9bf075b5d185afaf4ab80916df51e6ec4b8e7bdd0fab5ca95705",
+      "x86_64_release_O3_sha256": "be314bdff4ad9bf075b5d185afaf4ab80916df51e6ec4b8e7bdd0fab5ca95705",
+      "wasm32_release_O3_sha256": "be314bdff4ad9bf075b5d185afaf4ab80916df51e6ec4b8e7bdd0fab5ca95705",
+      "bit_exact_match": true
+    },
+    {
+      "workload": "html_render",
+      "x86_64_debug_O0_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
+      "x86_64_release_O3_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
+      "wasm32_release_O3_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
+      "bit_exact_match": true
+    }
+  ],
+  "checks": [
+    {
+      "name": "source_no_std_alloc_deny_unsafe_zero_unsafe_blocks",
+      "measured": 0,
+      "threshold": "== 0 (with #![no_std], extern crate alloc, #![deny(unsafe_code)])",
+      "unit": "blocks",
+      "passed": true
+    },
+    {
+      "name": "wasm32_zero_host_wasi_std_imports",
+      "measured": 0,
+      "threshold": "== 0",
+      "unit": "imports",
+      "passed": true
+    },
+    {
+      "name": "wasm32_repeated_instantiation_determinism",
+      "measured": 4,
+      "threshold": "== 4",
+      "unit": "digests",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_workload_0_vux_math_sha256_parity",
+      "measured": 1,
+      "threshold": "== 1 (x86_64 -O0 == x86_64 -O3 == wasm32)",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_workload_1_vux_font_sha256_parity",
+      "measured": 1,
+      "threshold": "== 1 (x86_64 -O0 == x86_64 -O3 == wasm32)",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_workload_2_vux_bsp_sha256_parity",
+      "measured": 1,
+      "threshold": "== 1 (x86_64 -O0 == x86_64 -O3 == wasm32)",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_workload_3_vux_html_render_sha256_parity",
+      "measured": 1,
+      "threshold": "== 1 (x86_64 -O0 == x86_64 -O3 == wasm32)",
+      "unit": "bool",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_all_4_workloads_100pct_bit_exact",
+      "measured": 4,
+      "threshold": "== 4",
+      "unit": "workloads",
+      "passed": true
+    },
+    {
+      "name": "cross_isa_telemetry_counts_identical",
+      "measured": 1,
+      "threshold": "== 1",
+      "unit": "bool",
+      "passed": true
+    }
+  ],
+  "passed_count": 9,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "toolchain": {
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "node": "v24.16.0",
+    "host_triple": "x86_64-pc-windows-msvc",
+    "wasm_target": "wasm32-unknown-unknown"
+  },
+  "deterministic_payload_sha256": "52220582ed067ff3ab21b81cf172bd31d203fc1d0b97435b806e2ba64cadfca7",
+  "run_metadata": {
+    "timestamp_utc": "2026-11-30T18:02:39Z",
+    "wasm_run1_ms": 393.49,
+    "wall_clock_ms": 52814.26
+  }
+}

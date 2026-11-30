@@ -1,0 +1,280 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "zero_ulp_lossless_all_datasets",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "mismatches"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "signed_zero_and_row_id_bit_exact",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 3.442952,
+      "name": "class_a_f32_lossless_vs_json_min",
+      "passed": true,
+      "threshold": ">= 2.5",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 1.59078,
+      "name": "class_a_f32_lossless_vs_cbor8949_min",
+      "passed": true,
+      "threshold": ">= 1.3",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 2.852849,
+      "name": "class_a_f64_lossless_vs_json_min",
+      "passed": true,
+      "threshold": ">= 2.5",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.860708,
+      "name": "class_a_f64_lossless_vs_raw_max_expansion",
+      "passed": true,
+      "threshold": "<= 1.05",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 5.487156,
+      "name": "class_a_lossy_vs_cbor8949_min",
+      "passed": true,
+      "threshold": ">= 3.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 4.335616,
+      "name": "class_a_lossy_vs_cbor8746_min",
+      "passed": true,
+      "threshold": ">= 3.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 1.00111,
+      "name": "class_b_noise_max_expansion",
+      "passed": true,
+      "threshold": "<= 1.05",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 1650,
+      "name": "class_b3_constant_k_1_and_tiny",
+      "passed": true,
+      "threshold": "<= 25600",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 4.240136,
+      "name": "streaming_query_bytes_scanned_pct",
+      "passed": true,
+      "threshold": "<= 5.0",
+      "unit": "%"
+    },
+    {
+      "deterministic": false,
+      "measured": 0.322,
+      "name": "streaming_query_median_ms",
+      "passed": true,
+      "threshold": "<= 0.5",
+      "unit": "ms"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "oom_dos_bombs_all_rejected",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 100000,
+      "name": "fuzz_100k_mutations_zero_panics",
+      "passed": true,
+      "threshold": "== 100000",
+      "unit": "mutations"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "ac14ec7c7aa9d518941c64c68f2ed98c3d3e43f4652b306e3059d999c7d3097f",
+  "failed_count": 0,
+  "gate_id": "ADR-07",
+  "metrics": {
+    "a1_point_scan_pct": 0.863,
+    "a1_range_scan_pct": 4.24,
+    "datasets": {
+      "A1": {
+        "f32_vs_cbor8746_ratio": 1.373,
+        "f32_vs_cbor8949_ratio": 1.738,
+        "f32_vs_json_ratio": 3.802,
+        "f64_vs_cbor8746_ratio": 1.215,
+        "f64_vs_cbor8949_ratio": 1.377,
+        "f64_vs_json_ratio": 3.005,
+        "f64_vs_raw_expansion": 0.823,
+        "lossy_hausdorff_l2": 0.534249,
+        "lossy_rel_rmse": 0.044915,
+        "lossy_rmse": 0.036433,
+        "lossy_vs_cbor8746_ratio": 140.56,
+        "lossy_vs_cbor8949_ratio": 177.895,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 1864162,
+        "vuxb_lossless_f64_bytes": 4213145,
+        "vuxb_lossy_f32_bytes": 18213
+      },
+      "A2": {
+        "f32_vs_cbor8746_ratio": 1.257,
+        "f32_vs_cbor8949_ratio": 1.591,
+        "f32_vs_json_ratio": 3.443,
+        "f64_vs_cbor8746_ratio": 1.162,
+        "f64_vs_cbor8949_ratio": 1.316,
+        "f64_vs_json_ratio": 2.853,
+        "f64_vs_raw_expansion": 0.861,
+        "lossy_hausdorff_l2": 0.761548,
+        "lossy_rel_rmse": 0.044995,
+        "lossy_rmse": 0.035136,
+        "lossy_vs_cbor8746_ratio": 4.336,
+        "lossy_vs_cbor8949_ratio": 5.487,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 509186,
+        "vuxb_lossless_f64_bytes": 1101706,
+        "vuxb_lossy_f32_bytes": 147618
+      },
+      "A3": {
+        "f32_vs_cbor8746_ratio": 2.72,
+        "f32_vs_cbor8949_ratio": 3.442,
+        "f32_vs_json_ratio": 5.554,
+        "f64_vs_cbor8746_ratio": 2.758,
+        "f64_vs_cbor8949_ratio": 3.125,
+        "f64_vs_json_ratio": 4.003,
+        "f64_vs_raw_expansion": 0.363,
+        "lossy_hausdorff_l2": 0.838833,
+        "lossy_rel_rmse": 0.034961,
+        "lossy_rmse": 0.086757,
+        "lossy_vs_cbor8746_ratio": 711.515,
+        "lossy_vs_cbor8949_ratio": 900.502,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 470676,
+        "vuxb_lossless_f64_bytes": 928068,
+        "vuxb_lossy_f32_bytes": 1799
+      },
+      "A4": {
+        "f32_vs_cbor8746_ratio": 4.465,
+        "f32_vs_cbor8949_ratio": 5.674,
+        "f32_vs_json_ratio": 6.11,
+        "f64_vs_cbor8746_ratio": 4.261,
+        "f64_vs_cbor8949_ratio": 4.838,
+        "f64_vs_json_ratio": 4.407,
+        "f64_vs_raw_expansion": 0.235,
+        "lossy_hausdorff_l2": 240.385555,
+        "lossy_rel_rmse": 0.044826,
+        "lossy_rmse": 26.920097,
+        "lossy_vs_cbor8746_ratio": 187.114,
+        "lossy_vs_cbor8949_ratio": 237.788,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 344004,
+        "vuxb_lossless_f64_bytes": 720897,
+        "vuxb_lossy_f32_bytes": 8209
+      },
+      "B1": {
+        "f32_vs_cbor8746_ratio": 1.057,
+        "f32_vs_cbor8949_ratio": 1.338,
+        "f32_vs_json_ratio": 2.973,
+        "f64_vs_cbor8746_ratio": 1.043,
+        "f64_vs_cbor8949_ratio": 1.182,
+        "f64_vs_json_ratio": 2.595,
+        "f64_vs_raw_expansion": 0.958,
+        "lossy_hausdorff_l2": 2.445564,
+        "lossy_rel_rmse": 0.660294,
+        "lossy_rmse": 0.381266,
+        "lossy_vs_cbor8746_ratio": 3.355,
+        "lossy_vs_cbor8949_ratio": 4.246,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 605419,
+        "vuxb_lossless_f64_bytes": 1226869,
+        "vuxb_lossy_f32_bytes": 190780
+      },
+      "B2": {
+        "f32_vs_cbor8746_ratio": 0.999,
+        "f32_vs_cbor8949_ratio": 1.256,
+        "f32_vs_json_ratio": 2.732,
+        "f64_vs_cbor8746_ratio": 0.999,
+        "f64_vs_cbor8949_ratio": 1.128,
+        "f64_vs_json_ratio": 2.456,
+        "f64_vs_raw_expansion": 1.001,
+        "lossy_hausdorff_l2": 8.945917,
+        "lossy_rel_rmse": 0.858217,
+        "lossy_rmse": 0.857274,
+        "lossy_vs_cbor8746_ratio": 3.536,
+        "lossy_vs_cbor8949_ratio": 4.448,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 1025137,
+        "vuxb_lossless_f64_bytes": 2050161,
+        "vuxb_lossy_f32_bytes": 289561
+      },
+      "B3": {
+        "f32_vs_cbor8746_ratio": 1551.525,
+        "f32_vs_cbor8949_ratio": 1951.517,
+        "f32_vs_json_ratio": 1745.455,
+        "f64_vs_cbor8746_ratio": 1747.446,
+        "f64_vs_cbor8949_ratio": 1972.697,
+        "f64_vs_json_ratio": 982.935,
+        "f64_vs_raw_expansion": 0.001,
+        "lossy_hausdorff_l2": 0,
+        "lossy_rel_rmse": 0,
+        "lossy_rmse": 0,
+        "lossy_vs_cbor8746_ratio": 1718.132,
+        "lossy_vs_cbor8949_ratio": 2161.076,
+        "ulp_mismatches_f32": 0,
+        "ulp_mismatches_f64": 0,
+        "vuxb_lossless_f32_bytes": 1650,
+        "vuxb_lossless_f64_bytes": 2930,
+        "vuxb_lossy_f32_bytes": 1490
+      }
+    },
+    "fuzz_accepted_valid": 16794,
+    "fuzz_rejected_cleanly": 83206,
+    "fuzz_total_mutations": 100000
+  },
+  "passed_count": 14,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:22:38Z",
+    "wall_clock_ms": 7782.117
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {
+    "a1_point_median_us": 1.6,
+    "a1_range_median_us": 322
+  },
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

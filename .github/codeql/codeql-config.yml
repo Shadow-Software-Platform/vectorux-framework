@@ -1,0 +1,6 @@
+name: "VectorUXFramework CodeQL Configuration"
+queries:
+  - uses: security-extended
+paths-ignore:
+  - proofs/renders
+  - docs/whitepaper/figures

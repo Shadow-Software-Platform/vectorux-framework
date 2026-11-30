@@ -1,0 +1,3947 @@
+//! Pure-Rust Zero-HTML/CSS Interactive 3D VectorUX Studio Engine (`DIR-05`, `ADR-11`).
+//!
+//! Runs identically on `x86_64` (native tests/parity) and `wasm32-unknown-unknown` (zero-import
+//! browser WebGL2 demo & `vux serve` live HTML compiler):
+//! - Computes live 16D Sylvester-Hadamard `StiefelFrame::from_pca` + Padé(13) `evolve_geodesic`,
+//!   `RenderBsp3D::build_static`, and Scene 05 live compiled `vux-html` 3D BSP scenes directly in
+//!   `#![no_std]` Rust.
+//! - Supports 5 procedural GLSL 300 es shaders (`01 PBR ANISO`, `02 HOLO GLASS`, `03 CYBER CRT`,
+//!   `04 TOON CAD`, `05 WEB UI`), 4 closed-outline manifold vector font masters (`vector_foundry`),
+//!   and `2D FLATTEN UI` maximum-performance mode (`0` sort ops, `-83%` slab faces).
+//! - Emits 100% of both the active scene AND the interactive UI (navbar, docks, rounded cards,
+//!   soft vector drop shadows, buttons, sliders, toggles, audit telemetry, and closed-outline
+//!   typography) as packed 18-float (`72 B`) WebGL2 barycentric vertices with **0-byte Z-buffer**.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use vux_bsp::{RenderBsp3D, StiefelFrame};
+use vux_math::{
+    Aabb3D, MaterialStyle, OklchColor, PI, PaintStyle, PrimitiveGeom, RationalConicArc3,
+    RenderPrimitive, Sha256Hasher, Transform3D, Vec2, Vec3, cos_f64, sin_cos_f64,
+    sin_f64, wcag_contrast_ratio,
+};
+
+use crate::backend::NoStdBackend;
+use crate::braille_tty::BrailleTtyBackend;
+use crate::mono_1bit::Mono1BitBackend;
+use crate::plotter_hpgl::PlotterHpglBackend;
+use crate::screen_sor::{
+    BuilderMode, LayoutRule, ProjectionResult, RuntimeTarget, ScreenNode, ScreenTextSpec,
+    SnapBlockBinding, SnapBlockOp, SpringPreset, TargetDiagnostics, VuxScreenGraph,
+    compute_primitive_aabb, preset_app_inspector, preset_cinematic_pulse, preset_gaming_mech_hud,
+    preset_physical_gauge, project_screen,
+};
+use crate::tessellator::{
+    LAYER_BSP_ACCENT, LAYER_GLYPH, LAYER_SCENE_SOLID, LAYER_UI_PANEL, LAYER_UI_WIDGET,
+    LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator, ShaderPreset, TessRenderMode,
+    TriBuffer, emit_circle_2d, emit_line_2d, emit_rounded_rect_2d, emit_rounded_rect_bordered_2d,
+    emit_stage_box_pub, emit_stage_quad_pub, emit_web_shadow_2d, mat4_look_at_col_major,
+    mat4_mul_col_major, mat4_ortho_2d_col_major, mat4_ortho_world_col_major,
+    mat4_perspective_col_major, oklch_deg_to_lin_f32, tessellate_bezier_ribbon,
+    tessellate_braille_tty_preview, tessellate_bsp_plane, tessellate_capsule,
+    tessellate_color_slice_2d, tessellate_extruded_rounded_rect, tessellate_live_html_scene,
+    tessellate_mono_1bit_oled_preview, tessellate_plotter_hpgl_preview,
+    tessellate_quad_panel_slab_3d, tessellate_rational_arc_3d, tessellate_sphere,
+    tessellate_superquadric, tessellate_torus, tessellate_vux_font_mode2_glyph_3d,
+    triangulate_closed_contours_2d,
+};
+use crate::vector_foundry::{GlyphMeshCache, VECTOR_FONT_COUNT, VectorFontMaster, build_closed_band_outline};
+
+/// Total number of studio scenes (`0..6`, including Scene 05 `LIVE HTML -> 3D` and Scene 06 `SCREEN BUILDER`).
+pub const STUDIO_SCENE_COUNT: u32 = 6;
+
+/// Canonical UI widget IDs exposed deterministically in hit-zone tables.
+pub const WIDGET_NONE: u32 = 0;
+pub const WIDGET_MODE_0: u32 = 1;
+pub const WIDGET_MODE_1: u32 = 2;
+pub const WIDGET_MODE_2: u32 = 3;
+pub const WIDGET_SCENE_0: u32 = 4;
+pub const WIDGET_SCENE_1: u32 = 5;
+pub const WIDGET_SCENE_2: u32 = 6;
+pub const WIDGET_SCENE_3: u32 = 7;
+pub const WIDGET_TOG_ALLTRIS: u32 = 8;
+pub const WIDGET_TOG_BSP: u32 = 9;
+pub const WIDGET_TOG_ORBIT: u32 = 10;
+pub const WIDGET_SL_TESS: u32 = 11;
+pub const WIDGET_SL_ZOOM: u32 = 12;
+pub const WIDGET_SL_STIEFEL: u32 = 13;
+pub const WIDGET_SL_WIRE_W: u32 = 14;
+pub const WIDGET_BTN_RESET: u32 = 15;
+pub const WIDGET_SCENE_4: u32 = 16;
+pub const WIDGET_BTN_FLATTEN: u32 = 17;
+pub const WIDGET_TOG_FLATTEN: u32 = 18;
+pub const WIDGET_FONT_0: u32 = 19;
+pub const WIDGET_FONT_1: u32 = 20;
+pub const WIDGET_FONT_2: u32 = 21;
+pub const WIDGET_FONT_3: u32 = 22;
+pub const WIDGET_SHADER_0: u32 = 23;
+pub const WIDGET_SHADER_1: u32 = 24;
+pub const WIDGET_SHADER_2: u32 = 25;
+pub const WIDGET_SHADER_3: u32 = 26;
+pub const WIDGET_SHADER_4: u32 = 27;
+pub const WIDGET_SL_EXPLODE: u32 = 28;
+pub const WIDGET_TOG_ARIA: u32 = 29;
+pub const WIDGET_SCENE_5: u32 = 30;
+pub const WIDGET_BUILDER_PLAY: u32 = 31;
+pub const WIDGET_BUILDER_CRAFT: u32 = 32;
+pub const WIDGET_BUILDER_ENG: u32 = 33;
+pub const WIDGET_PRESET_0: u32 = 34;
+pub const WIDGET_PRESET_1: u32 = 35;
+pub const WIDGET_PRESET_2: u32 = 36;
+pub const WIDGET_PRESET_3: u32 = 37;
+pub const WIDGET_STAMP_0: u32 = 38;
+pub const WIDGET_STAMP_1: u32 = 39;
+pub const WIDGET_STAMP_2: u32 = 40;
+pub const WIDGET_STAMP_3: u32 = 41;
+pub const WIDGET_STAMP_4: u32 = 42;
+pub const WIDGET_STAMP_5: u32 = 43;
+pub const WIDGET_SNAP_0: u32 = 44;
+pub const WIDGET_SNAP_1: u32 = 45;
+pub const WIDGET_SNAP_2: u32 = 46;
+pub const WIDGET_SNAP_3: u32 = 47;
+pub const WIDGET_SNAP_4: u32 = 48;
+pub const WIDGET_SNAP_5: u32 = 49;
+pub const WIDGET_SWATCH_0: u32 = 50;
+pub const WIDGET_SWATCH_1: u32 = 51;
+pub const WIDGET_SWATCH_2: u32 = 52;
+pub const WIDGET_SWATCH_3: u32 = 53;
+pub const WIDGET_SWATCH_4: u32 = 54;
+pub const WIDGET_SWATCH_5: u32 = 55;
+pub const WIDGET_TARGET_0: u32 = 56;
+pub const WIDGET_TARGET_1: u32 = 57;
+pub const WIDGET_TARGET_2: u32 = 58;
+pub const WIDGET_TARGET_3: u32 = 59;
+pub const WIDGET_TARGET_4: u32 = 60;
+pub const WIDGET_TARGET_5: u32 = 61;
+pub const WIDGET_LAYOUT_0: u32 = 62;
+pub const WIDGET_LAYOUT_1: u32 = 63;
+pub const WIDGET_LAYOUT_2: u32 = 64;
+pub const WIDGET_STATE_FLIP: u32 = 65;
+pub const WIDGET_EXPORT_VUX: u32 = 66;
+pub const WIDGET_NODE_0: u32 = 67;
+pub const WIDGET_NODE_1: u32 = 68;
+pub const WIDGET_NODE_2: u32 = 69;
+pub const WIDGET_NODE_3: u32 = 70;
+pub const WIDGET_NODE_4: u32 = 71;
+pub const WIDGET_NODE_5: u32 = 72;
+pub const WIDGET_NEXT_TARGET: u32 = 73;
+pub const WIDGET_CANVAS_HANDLE_MOVE: u32 = 80;
+pub const WIDGET_CANVAS_HANDLE_RESIZE: u32 = 81;
+pub const WIDGET_PANEL_LEFT: u32 = 100;
+pub const WIDGET_PANEL_RIGHT: u32 = 101;
+
+/// Hit-zone kind (`0 = panel`, `1 = button`, `2 = slider`, `10..12 = builder modes`).
+pub const HIT_KIND_PANEL: u32 = 0;
+pub const HIT_KIND_BUTTON: u32 = 1;
+pub const HIT_KIND_SLIDER: u32 = 2;
+pub const HIT_KIND_BUILDER_PLAY: u32 = 10;
+pub const HIT_KIND_BUILDER_CRAFT: u32 = 11;
+pub const HIT_KIND_BUILDER_ENGINEER: u32 = 12;
+
+/// Deterministic UTF-8 label for any studio widget ID (exposed to WASM hit-zone table).
+pub fn widget_label(id: u32) -> &'static str {
+    match id {
+        WIDGET_MODE_0 => "mode_solid",
+        WIDGET_MODE_1 => "mode_occluded",
+        WIDGET_MODE_2 => "mode_xray",
+        WIDGET_SCENE_0 => "scene_01_sdf",
+        WIDGET_SCENE_1 => "scene_02_stiefel",
+        WIDGET_SCENE_2 => "scene_03_font",
+        WIDGET_SCENE_3 => "scene_04_occlusion",
+        WIDGET_SCENE_4 => "scene_05_live_html",
+        WIDGET_SCENE_5 => "scene_06_screen_builder",
+        WIDGET_TOG_ALLTRIS => "toggle_all_tris",
+        WIDGET_TOG_BSP => "toggle_bsp_planes",
+        WIDGET_TOG_ORBIT => "toggle_auto_orbit",
+        WIDGET_SL_TESS => "slider_tessellation",
+        WIDGET_SL_ZOOM => "slider_zoom",
+        WIDGET_SL_STIEFEL => "slider_stiefel",
+        WIDGET_SL_WIRE_W => "slider_wire_width",
+        WIDGET_BTN_RESET => "reset_camera",
+        WIDGET_BTN_FLATTEN | WIDGET_TOG_FLATTEN => "toggle_flatten_2d",
+        WIDGET_FONT_0 => "font_neo_geometric",
+        WIDGET_FONT_1 => "font_eurostile",
+        WIDGET_FONT_2 => "font_didone_serif",
+        WIDGET_FONT_3 => "font_tech_mono",
+        WIDGET_SHADER_0 => "shader_pbr_aniso",
+        WIDGET_SHADER_1 => "shader_holo_glass",
+        WIDGET_SHADER_2 => "shader_cyber_crt",
+        WIDGET_SHADER_3 => "shader_toon_cad",
+        WIDGET_SHADER_4 => "shader_web_ui",
+        WIDGET_SL_EXPLODE => "slider_z_explode",
+        WIDGET_TOG_ARIA => "toggle_aria_bounds",
+        WIDGET_BUILDER_PLAY => "Play",
+        WIDGET_BUILDER_CRAFT => "Craft",
+        WIDGET_BUILDER_ENG => "Engineer",
+        WIDGET_PRESET_0 => "app-inspector",
+        WIDGET_PRESET_1 => "mech-hud",
+        WIDGET_PRESET_2 => "cinema-pulse",
+        WIDGET_PRESET_3 => "physical-gauge",
+        WIDGET_STAMP_0 => "stamp_box",
+        WIDGET_STAMP_1 => "stamp_pill",
+        WIDGET_STAMP_2 => "stamp_sphere",
+        WIDGET_STAMP_3 => "stamp_torus",
+        WIDGET_STAMP_4 => "stamp_gauge",
+        WIDGET_STAMP_5 => "stamp_label",
+        WIDGET_SNAP_0 => "snap_melt_glue",
+        WIDGET_SNAP_1 => "snap_stack_row",
+        WIDGET_SNAP_2 => "snap_stack_col",
+        WIDGET_SNAP_3 => "snap_bounce_spring",
+        WIDGET_SNAP_4 => "snap_swirl_field",
+        WIDGET_SNAP_5 => "snap_state_flip",
+        WIDGET_SWATCH_0 => "oklch_swatch_0",
+        WIDGET_SWATCH_1 => "oklch_swatch_1",
+        WIDGET_SWATCH_2 => "oklch_swatch_2",
+        WIDGET_SWATCH_3 => "oklch_swatch_3",
+        WIDGET_SWATCH_4 => "oklch_swatch_4",
+        WIDGET_SWATCH_5 => "oklch_swatch_5",
+        WIDGET_TARGET_0 => "target_app_ui",
+        WIDGET_TARGET_1 => "target_gaming_hud",
+        WIDGET_TARGET_2 => "target_cinematic",
+        WIDGET_TARGET_3 => "target_physical_oled",
+        WIDGET_TARGET_4 => "target_physical_braille",
+        WIDGET_TARGET_5 => "target_physical_plotter",
+        WIDGET_LAYOUT_0 => "layout_fixed",
+        WIDGET_LAYOUT_1 => "layout_hug",
+        WIDGET_LAYOUT_2 => "layout_fill",
+        WIDGET_STATE_FLIP => "state_flip",
+        WIDGET_EXPORT_VUX => "export_vux_sor",
+        WIDGET_NODE_0 => "node_0",
+        WIDGET_NODE_1 => "node_1",
+        WIDGET_NODE_2 => "node_2",
+        WIDGET_NODE_3 => "node_3",
+        WIDGET_NODE_4 => "node_4",
+        WIDGET_NODE_5 => "node_5",
+        WIDGET_NEXT_TARGET => "next_preview_target",
+        WIDGET_CANVAS_HANDLE_MOVE => "canvas_handle_move",
+        WIDGET_CANVAS_HANDLE_RESIZE => "canvas_handle_resize",
+        WIDGET_PANEL_LEFT => "panel_left_dock",
+        WIDGET_PANEL_RIGHT => "panel_right_dock",
+        _ => "widget",
+    }
+}
+
+/// Canonical CLI slug for preset index `0..=3`.
+pub fn preset_slug(idx: u32) -> &'static str {
+    match idx {
+        0 => "app-inspector",
+        1 => "mech-hud",
+        2 => "cinema-pulse",
+        3 => "physical-gauge",
+        _ => "custom",
+    }
+}
+
+/// Maps `0..=5` to `RuntimeTarget`.
+pub const fn runtime_target_from_u32(idx: u32) -> RuntimeTarget {
+    match idx % 6 {
+        0 => RuntimeTarget::AppUi,
+        1 => RuntimeTarget::GamingHud,
+        2 => RuntimeTarget::Cinematic,
+        3 => RuntimeTarget::PhysicalOled,
+        4 => RuntimeTarget::PhysicalBraille,
+        _ => RuntimeTarget::PhysicalPlotter,
+    }
+}
+
+/// Maps `0..=2` to `BuilderMode`.
+pub const fn builder_mode_from_u32(idx: u32) -> BuilderMode {
+    match idx % 3 {
+        0 => BuilderMode::Play,
+        1 => BuilderMode::Craft,
+        _ => BuilderMode::Engineer,
+    }
+}
+
+/// Pure-analytical 2D UI hit rectangle (screen pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiHitZone {
+    pub id: u32,
+    pub kind: u32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub track_x: f32,
+    pub track_w: f32,
+    pub min_v: f32,
+    pub max_v: f32,
+}
+
+#[inline]
+fn clamp_finite_f32(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    let (min_v, max_v) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    if v.is_finite() {
+        v.clamp(min_v, max_v)
+    } else {
+        fallback.clamp(min_v, max_v)
+    }
+}
+
+#[inline]
+fn clamp_finite_f64(v: f64, lo: f64, hi: f64, fallback: f64) -> f64 {
+    let (min_v, max_v) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    if v.is_finite() {
+        v.clamp(min_v, max_v)
+    } else {
+        fallback.clamp(min_v, max_v)
+    }
+}
+
+/// Compact serializable state of the VectorUX 3D Studio (fits cleanly in `[u32; 40]` atomics!).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StudioState {
+    pub render_mode: u32,
+    pub scene_index: u32,
+    pub shader_preset: u32,
+    pub font_style: u32,
+    pub flatten_2d: bool,
+    pub wire_all_tris: bool,
+    pub show_bsp_planes: bool,
+    pub show_aria: bool,
+    pub auto_orbit: bool,
+    pub tess_level: u32,
+    pub zoom: f32,
+    pub stiefel_t: f32,
+    pub z_explode: f32,
+    pub wire_width: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub anim_time: f32,
+    pub fps: f32,
+    pub frame_count: u32,
+    pub hover_id: u32,
+    pub active_slider: u32,
+    pub dragging_orbit: bool,
+    pub last_mx: f32,
+    pub last_my: f32,
+    pub depth_bits: u32,
+    pub wasm_imports: u32,
+    pub live_html_rev: u32,
+    pub live_dom_nodes: u32,
+    pub live_aria_nodes: u32,
+    pub last_scene_tris: u32,
+    pub last_ui_tris: u32,
+    pub last_opaque_tris: u32,
+    pub last_trans_tris: u32,
+    pub last_glyph_tris: u32,
+    pub last_bsp_depth: u32,
+    pub viewport_w: f32,
+    pub viewport_h: f32,
+    pub builder_mode: u32,
+    pub preview_target: u32,
+    pub active_preset: u32,
+    pub selected_node_id: u32,
+    pub active_state_id: u8,
+    pub active_swatch: u8,
+    pub active_stamp: u8,
+    pub active_snap: u8,
+    pub active_layout: u8,
+    pub builder_active: bool,
+}
+
+impl Default for StudioState {
+    fn default() -> Self {
+        Self {
+            render_mode: 0,
+            scene_index: 0,
+            shader_preset: ShaderPreset::WebUi as u32,
+            font_style: 0,
+            flatten_2d: false,
+            wire_all_tris: true,
+            show_bsp_planes: true,
+            show_aria: false,
+            auto_orbit: true,
+            tess_level: 2,
+            zoom: 1.0,
+            stiefel_t: 0.45,
+            z_explode: 1.35,
+            wire_width: 1.35,
+            yaw: 0.36,
+            pitch: 0.22,
+            anim_time: 0.0,
+            fps: 60.0,
+            frame_count: 0,
+            hover_id: WIDGET_NONE,
+            active_slider: WIDGET_NONE,
+            dragging_orbit: false,
+            last_mx: 0.0,
+            last_my: 0.0,
+            depth_bits: 0,
+            wasm_imports: 0,
+            live_html_rev: 1,
+            live_dom_nodes: 0,
+            live_aria_nodes: 0,
+            last_scene_tris: 0,
+            last_ui_tris: 0,
+            last_opaque_tris: 0,
+            last_trans_tris: 0,
+            last_glyph_tris: 0,
+            last_bsp_depth: 0,
+            viewport_w: 1280.0,
+            viewport_h: 720.0,
+            builder_mode: 0,
+            preview_target: 0,
+            active_preset: 0,
+            selected_node_id: 1,
+            active_state_id: 0,
+            active_swatch: 0,
+            active_stamp: 0,
+            active_snap: 0,
+            active_layout: 0,
+            builder_active: false,
+        }
+    }
+}
+
+impl StudioState {
+    /// Packs `StudioState` deterministically into 40 `u32` words (zero `unsafe`, atomic-friendly).
+    pub fn to_words(&self) -> [u32; 40] {
+        let packed_builder = (self.builder_mode.min(2) & 0x3)
+            | ((self.preview_target.min(5) & 0x7) << 2)
+            | ((self.active_preset & 0xF) << 5)
+            | (((self.active_state_id as u32) & 0xF) << 9)
+            | (((self.active_swatch as u32) & 0x7) << 13)
+            | (((self.active_stamp as u32) & 0x7) << 16)
+            | (((self.active_snap as u32) & 0x7) << 19)
+            | (((self.active_layout as u32) & 0x3) << 22)
+            | (u32::from(self.builder_active) << 24)
+            | (1u32 << 31);
+        [
+            self.render_mode,
+            self.scene_index,
+            u32::from(self.wire_all_tris),
+            u32::from(self.show_bsp_planes),
+            u32::from(self.auto_orbit),
+            self.tess_level,
+            self.zoom.to_bits(),
+            self.stiefel_t.to_bits(),
+            self.wire_width.to_bits(),
+            self.yaw.to_bits(),
+            self.pitch.to_bits(),
+            self.anim_time.to_bits(),
+            self.fps.to_bits(),
+            self.frame_count,
+            self.hover_id,
+            self.active_slider,
+            u32::from(self.dragging_orbit),
+            self.last_mx.to_bits(),
+            self.last_my.to_bits(),
+            self.depth_bits,
+            self.wasm_imports,
+            self.last_scene_tris,
+            self.last_ui_tris,
+            self.last_opaque_tris,
+            self.last_trans_tris,
+            self.last_glyph_tris,
+            self.last_bsp_depth,
+            self.viewport_w.to_bits(),
+            self.viewport_h.to_bits(),
+            self.shader_preset,
+            self.font_style,
+            u32::from(self.flatten_2d),
+            self.z_explode.to_bits(),
+            u32::from(self.show_aria),
+            self.live_html_rev,
+            self.live_dom_nodes,
+            self.live_aria_nodes,
+            packed_builder,
+            self.selected_node_id,
+            0x5655_5832, // Magic "VUX2" initialized sentinel
+        ]
+    }
+
+    /// Unpacks `StudioState` from 40 `u32` words (returns `Default` if uninitialized).
+    pub fn from_words(w: &[u32; 40]) -> Self {
+        if w[39] != 0x5655_5832 {
+            return Self::default();
+        }
+        let pb = w[37];
+        let has_pb = (pb & (1u32 << 31)) != 0;
+        let scene_index = w[1] % STUDIO_SCENE_COUNT;
+        Self {
+            render_mode: w[0] % 3,
+            scene_index,
+            wire_all_tris: w[2] != 0,
+            show_bsp_planes: w[3] != 0,
+            auto_orbit: w[4] != 0,
+            tess_level: w[5].clamp(1, 4),
+            zoom: clamp_finite_f32(f32::from_bits(w[6]), 0.5, 6.0, 1.0),
+            stiefel_t: clamp_finite_f32(f32::from_bits(w[7]), 0.0, core::f32::consts::TAU, 0.45),
+            wire_width: clamp_finite_f32(f32::from_bits(w[8]), 0.8, 2.6, 1.35),
+            yaw: clamp_finite_f32(f32::from_bits(w[9]), -1000.0, 1000.0, 0.36),
+            pitch: clamp_finite_f32(f32::from_bits(w[10]), -1.25, 1.25, 0.22),
+            anim_time: clamp_finite_f32(f32::from_bits(w[11]), -10000.0, 10000.0, 0.0),
+            fps: clamp_finite_f32(f32::from_bits(w[12]), 1.0, 240.0, 60.0),
+            frame_count: w[13],
+            hover_id: w[14],
+            active_slider: w[15],
+            dragging_orbit: w[16] != 0,
+            last_mx: clamp_finite_f32(f32::from_bits(w[17]), -10000.0, 10000.0, 0.0),
+            last_my: clamp_finite_f32(f32::from_bits(w[18]), -10000.0, 10000.0, 0.0),
+            depth_bits: w[19],
+            wasm_imports: w[20],
+            last_scene_tris: w[21],
+            last_ui_tris: w[22],
+            last_opaque_tris: w[23],
+            last_trans_tris: w[24],
+            last_glyph_tris: w[25],
+            last_bsp_depth: w[26],
+            viewport_w: clamp_finite_f32(f32::from_bits(w[27]), 320.0, 8192.0, 1280.0),
+            viewport_h: clamp_finite_f32(f32::from_bits(w[28]), 240.0, 8192.0, 720.0),
+            shader_preset: w[29] % SHADER_PRESET_COUNT,
+            font_style: w[30] % VECTOR_FONT_COUNT,
+            flatten_2d: w[31] != 0,
+            z_explode: clamp_finite_f32(f32::from_bits(w[32]), 0.15, 3.0, 1.35),
+            show_aria: w[33] != 0,
+            live_html_rev: w[34],
+            live_dom_nodes: w[35],
+            live_aria_nodes: w[36],
+            builder_mode: if has_pb { (pb & 0x3).min(2) } else { 0 },
+            preview_target: if has_pb { ((pb >> 2) & 0x7).min(5) } else { 0 },
+            active_preset: if has_pb { (pb >> 5) & 0xF } else { 0 },
+            selected_node_id: if has_pb { w[38] } else { 1 },
+            active_state_id: if has_pb { ((pb >> 9) & 0xF) as u8 } else { 0 },
+            active_swatch: if has_pb { ((pb >> 13) & 0x7) as u8 } else { 0 },
+            active_stamp: if has_pb { ((pb >> 16) & 0x7) as u8 } else { 0 },
+            active_snap: if has_pb { ((pb >> 19) & 0x7) as u8 } else { 0 },
+            active_layout: if has_pb { ((pb >> 22) & 0x3).min(2) as u8 } else { 0 },
+            builder_active: if has_pb { ((pb >> 24) & 1) != 0 } else { scene_index == 5 },
+        }
+    }
+}
+
+/// Active canvas manipulation operation in Scene 06 Visual Builder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuilderDragOp {
+    None,
+    MoveNode(u32),
+    ResizeNode(u32),
+}
+
+/// Complete mutable controller wrapping `VuxScreenGraph` SoR for `studio_app`.
+#[derive(Debug, Clone)]
+pub struct ScreenBuilderSession {
+    pub graph: VuxScreenGraph,
+    pub drag_op: BuilderDragOp,
+    pub drag_last_px: [f32; 2],
+    pub last_diagnostics: TargetDiagnostics,
+    pub last_sor_sha256: [u8; 32],
+    pub last_proj_sha256: [u8; 32],
+    pub last_braille_bytes: u32,
+    pub last_sor_json_bytes: u32,
+    pub sor_dirty: bool,
+}
+
+impl Default for ScreenBuilderSession {
+    fn default() -> Self {
+        Self::from_preset(0)
+    }
+}
+
+impl ScreenBuilderSession {
+    /// Builds a new builder session from preset `0..=3`.
+    pub fn from_preset(idx: u32) -> Self {
+        let graph = match idx % 4 {
+            0 => preset_app_inspector(),
+            1 => preset_gaming_mech_hud(),
+            2 => preset_cinematic_pulse(),
+            _ => preset_physical_gauge(),
+        };
+        let target = match idx % 4 {
+            0 => RuntimeTarget::AppUi,
+            1 => RuntimeTarget::GamingHud,
+            2 => RuntimeTarget::Cinematic,
+            _ => RuntimeTarget::PhysicalOled,
+        };
+        let sor_json_bytes = graph.to_canonical_json().map(|s| s.len() as u32).unwrap_or(0);
+        let sor_sha = graph.sha256().unwrap_or([0u8; 32]);
+        let proj = project_screen(&graph, target, 0.0, graph.state_machine.initial_state);
+        let (diag, proj_sha) = match proj {
+            Ok(p) => (p.diagnostics, p.projection_sha256),
+            Err(_) => (
+                TargetDiagnostics {
+                    dq_in_bounds: true,
+                    out_of_dq_nodes: Vec::new(),
+                    nyquist_worst: vux_font::NyquistStatus::FullAsciiLegible,
+                    nyquist_warnings: 0,
+                    braille_estimated_bytes: 5784,
+                    braille_within_cap: true,
+                    min_wcag_contrast: 21.0,
+                    wcag_aa_failures: 0,
+                    wcag_warnings: Vec::new(),
+                    bsp_max_depth: 0,
+                    bsp_depth_ok: true,
+                    smin_samples: Vec::new(),
+                    morph_samples: Vec::new(),
+                },
+                [0u8; 32],
+            ),
+        };
+        let braille_bytes = diag.braille_estimated_bytes;
+        Self {
+            graph,
+            drag_op: BuilderDragOp::None,
+            drag_last_px: [0.0, 0.0],
+            last_diagnostics: diag,
+            last_sor_sha256: sor_sha,
+            last_proj_sha256: proj_sha,
+            last_braille_bytes: braille_bytes,
+            last_sor_json_bytes: sor_json_bytes,
+            sor_dirty: true,
+        }
+    }
+
+    /// Loads preset `0..=3`, aligning `StudioState` camera/shader/target defaults.
+    pub fn apply_preset(state: &mut StudioState, idx: u32) -> Self {
+        let p = idx % 4;
+        state.active_preset = p;
+        state.builder_active = true;
+        state.scene_index = 5;
+        state.auto_orbit = false;
+        state.active_state_id = 0;
+        state.render_mode = 0;
+        match p {
+            0 => {
+                state.preview_target = 0;
+                state.flatten_2d = true;
+                state.shader_preset = ShaderPreset::WebUi as u32;
+                state.selected_node_id = 3;
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+                state.zoom = 1.0;
+            }
+            1 => {
+                state.preview_target = 1;
+                state.flatten_2d = false;
+                state.shader_preset = ShaderPreset::PbrAniso as u32;
+                state.selected_node_id = 3;
+                state.yaw = 0.28;
+                state.pitch = 0.16;
+                state.zoom = 1.0;
+            }
+            2 => {
+                state.preview_target = 2;
+                state.flatten_2d = false;
+                state.shader_preset = ShaderPreset::HoloGlass as u32;
+                state.selected_node_id = 1;
+                state.yaw = 0.18;
+                state.pitch = 0.12;
+                state.zoom = 1.0;
+            }
+            _ => {
+                state.preview_target = 3;
+                state.flatten_2d = true;
+                state.shader_preset = ShaderPreset::PbrAniso as u32;
+                state.selected_node_id = 1;
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+                state.zoom = 1.0;
+            }
+        }
+        Self::from_preset(p)
+    }
+
+    /// Recomputes cached SHA-256 and `TargetDiagnostics` for `(state.preview_target, state.anim_time)`.
+    pub fn refresh_diagnostics(&mut self, state: &StudioState) {
+        let target = runtime_target_from_u32(state.preview_target);
+        if let Ok(json) = self.graph.to_canonical_json() {
+            self.last_sor_json_bytes = json.len() as u32;
+        }
+        if let Ok(sha) = self.graph.sha256() {
+            self.last_sor_sha256 = sha;
+        }
+        if let Ok(proj) = project_screen(&self.graph, target, state.anim_time as f64, state.active_state_id) {
+            self.last_braille_bytes = proj.diagnostics.braille_estimated_bytes;
+            self.last_diagnostics = proj.diagnostics;
+            self.last_proj_sha256 = proj.projection_sha256;
+        }
+    }
+
+    /// Stamps a new centered primitive at canvas center `(0, 0)` (screen `(640, 360)`) and selects it.
+    pub fn create_centered_stamp(&mut self, state: &mut StudioState, stamp_kind: u8) {
+        let next_id = self.graph.nodes.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1);
+        let sk = stamp_kind % 6;
+        state.active_stamp = sk;
+        let light_bg = self.graph.background.l >= 0.45;
+        let fill_l = if light_bg { 0.28 } else { 0.78 };
+        let hue_table = [2.6, 4.1, 1.3, 5.4, 3.3, 2.0];
+        let fill = OklchColor::new(fill_l, 0.14, hue_table[sk as usize], 1.0);
+        let stroke = OklchColor::new(if light_bg { 0.15 } else { 0.96 }, 0.04, hue_table[sk as usize], 1.0);
+        let geom = match sk {
+            0 => PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::ZERO,
+                half_extents_xy: [4.2, 2.6],
+                corner_radius: 0.7,
+                half_depth_z: 0.35,
+                bevel_radius: 0.1,
+            },
+            1 => PrimitiveGeom::Capsule {
+                a: Vec3::new(-3.2, 0.0, 0.0),
+                b: Vec3::new(3.2, 0.0, 0.0),
+                radius: 1.35,
+            },
+            2 => PrimitiveGeom::Sphere {
+                center: Vec3::ZERO,
+                radius: 2.8,
+            },
+            3 => PrimitiveGeom::Torus {
+                center: Vec3::ZERO,
+                normal: Vec3::Z,
+                major_r: 3.4,
+                minor_r: 0.75,
+            },
+            4 => PrimitiveGeom::RationalArc(RationalConicArc3::new(
+                Vec3::new(-4.5, -1.2, 0.0),
+                Vec3::new(0.0, 4.8, 0.0),
+                Vec3::new(4.5, -1.2, 0.0),
+                1.0,
+                core::f64::consts::FRAC_1_SQRT_2,
+                1.0,
+            )),
+            _ => PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::ZERO,
+                half_extents_xy: [5.0, 2.0],
+                corner_radius: 0.6,
+                half_depth_z: 0.25,
+                bevel_radius: 0.1,
+            },
+        };
+        let text = if sk == 5 {
+            Some(ScreenTextSpec {
+                content: format!("NODE {}", next_id),
+                style: vux_font::FontStyle {
+                    size_em: 1.8,
+                    weight: 700,
+                    ..vux_font::FontStyle::default()
+                },
+                color: stroke,
+                offset: Vec3::new(-3.4, -0.6, 0.35),
+            })
+        } else {
+            None
+        };
+        self.graph.nodes.push(ScreenNode {
+            id: next_id,
+            name: format!("stamp_{}", next_id),
+            role: "region".to_string(),
+            aria_label: format!("Stamped Primitive {}", next_id),
+            focusable: true,
+            tab_index: Some(next_id as i32),
+            parent: None,
+            layout: LayoutRule::Fixed {
+                x: 0.0,
+                y: 0.0,
+                w: 8.4,
+                h: 5.2,
+                depth_z: 1.6,
+            },
+            geom: Some(geom),
+            material: MaterialStyle {
+                fill: PaintStyle::Solid(fill),
+                stroke: PaintStyle::Solid(stroke),
+                stroke_width: 0.35,
+                bevel_radius: 0.1,
+                sdf_feather: 0.05,
+                clip_id: None,
+                mask_id: None,
+                opaque: true,
+                zero_thickness_cull: false,
+            },
+            transform: Transform3D::IDENTITY,
+            text,
+            spring: None,
+            field: None,
+            smin_k: None,
+            morph_target_center: None,
+            visible_in_states: None,
+        });
+        state.selected_node_id = next_id;
+        state.builder_active = true;
+        state.scene_index = 5;
+        self.sor_dirty = true;
+        self.refresh_diagnostics(state);
+    }
+
+    /// Attaches a typed `SnapBlockOp` to `state.selected_node_id` and compiles via `compile_snap_blocks()`.
+    pub fn apply_snap_block(&mut self, state: &mut StudioState, snap_kind: u8) {
+        let sk = snap_kind % 6;
+        state.active_snap = sk;
+        let target_id = if self.graph.nodes.iter().any(|n| n.id == state.selected_node_id) {
+            state.selected_node_id
+        } else if let Some(n) = self.graph.nodes.last() {
+            state.selected_node_id = n.id;
+            n.id
+        } else {
+            return;
+        };
+        let geom_count = self.graph.nodes.iter().filter(|n| n.geom.is_some()).count();
+        let target_has_geom = self
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == target_id)
+            .is_some_and(|n| n.geom.is_some());
+        let op = match sk {
+            0 if geom_count >= 2 && target_has_geom => SnapBlockOp::MeltGlue(2.2),
+            1 => SnapBlockOp::StackRow(1.2),
+            2 => SnapBlockOp::StackColumn(1.2),
+            3 => SnapBlockOp::BounceSpring(SpringPreset::Bouncy),
+            4 if target_has_geom => SnapBlockOp::SwirlField(4.5),
+            5 if !self.graph.state_machine.states.is_empty() => {
+                let st_id = self.graph.state_machine.states.last().map(|s| s.id).unwrap_or(0);
+                SnapBlockOp::StateFlip(st_id)
+            }
+            _ => SnapBlockOp::BounceSpring(SpringPreset::Bouncy),
+        };
+        let next_bid = self.graph.snap_blocks.iter().map(|b| b.id).max().unwrap_or(0).saturating_add(1);
+        self.graph.snap_blocks.push(SnapBlockBinding {
+            id: next_bid,
+            target_node_id: target_id,
+            port: op.required_port(),
+            op,
+        });
+        if self.graph.compile_snap_blocks().is_err() {
+            self.graph.snap_blocks.pop();
+            return;
+        }
+        state.builder_active = true;
+        state.scene_index = 5;
+        self.sor_dirty = true;
+        self.refresh_diagnostics(state);
+    }
+
+    /// Applies one of 6 gamut-safe OKLCH swatches to `selected_node_id`, preserving WCAG AA `>= 4.5:1`.
+    pub fn apply_oklch_swatch(&mut self, state: &mut StudioState, swatch_idx: u8) {
+        let idx = (swatch_idx % 6) as usize;
+        state.active_swatch = idx as u8;
+        let target_id = if self.graph.nodes.iter().any(|n| n.id == state.selected_node_id) {
+            state.selected_node_id
+        } else if let Some(n) = self.graph.nodes.first() {
+            state.selected_node_id = n.id;
+            n.id
+        } else {
+            return;
+        };
+        let parent_bg = self
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == target_id)
+            .and_then(|n| n.parent)
+            .and_then(|pid| self.graph.nodes.iter().find(|p| p.id == pid))
+            .and_then(|p| match p.material.fill {
+                PaintStyle::Solid(c) if c.a > 0.5 => Some(c),
+                _ => None,
+            })
+            .unwrap_or(self.graph.background);
+        let hues_rad = [4.36, 2.70, 1.31, 0.44, 5.15, 3.49];
+        let mut l_cand = if parent_bg.l < 0.45 { 0.84 } else { 0.28 };
+        let mut col = OklchColor::new(l_cand, 0.12, hues_rad[idx], 1.0);
+        if wcag_contrast_ratio(col, parent_bg).unwrap_or(0.0) < 5.0 {
+            l_cand = if parent_bg.l < 0.5 { 0.92 } else { 0.18 };
+            col = OklchColor::new(l_cand, 0.08, hues_rad[idx], 1.0);
+        }
+        let ink = if col.l >= 0.55 {
+            OklchColor::new(0.10, 0.02, hues_rad[idx], 1.0)
+        } else {
+            OklchColor::new(0.97, 0.01, hues_rad[idx], 1.0)
+        };
+        if let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == target_id) {
+            node.material.fill = PaintStyle::Solid(col);
+            node.material.stroke = PaintStyle::Solid(ink);
+            if let Some(ref mut txt) = node.text {
+                txt.color = ink;
+            }
+        }
+        state.builder_active = true;
+        state.scene_index = 5;
+        self.sor_dirty = true;
+        self.refresh_diagnostics(state);
+    }
+
+    /// Applies layout rule (`0=Fixed, 1=Hug, 2=Fill`) to `selected_node_id`.
+    pub fn apply_layout_rule(&mut self, state: &mut StudioState, layout_idx: u8) {
+        let li = layout_idx % 3;
+        state.active_layout = li;
+        if let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == state.selected_node_id) {
+            let (ox, oy) = node.layout.origin_xy();
+            let dz = node.layout.depth_z();
+            node.layout = match li {
+                0 => LayoutRule::Fixed {
+                    x: ox,
+                    y: oy,
+                    w: 10.0,
+                    h: 6.0,
+                    depth_z: dz,
+                },
+                1 => LayoutRule::Hug {
+                    pad_x: 1.0,
+                    pad_y: 0.8,
+                    depth_z: dz,
+                },
+                _ => LayoutRule::Fill {
+                    margin: 1.0,
+                    depth_z: dz,
+                },
+            };
+            self.sor_dirty = true;
+            self.refresh_diagnostics(state);
+        }
+    }
+
+    /// Flips `state.active_state_id` through the SoR `state_machine.states`.
+    pub fn flip_state(&mut self, state: &mut StudioState) {
+        let n = self.graph.state_machine.states.len();
+        if n > 0 {
+            let cur_pos = self
+                .graph
+                .state_machine
+                .states
+                .iter()
+                .position(|s| s.id == state.active_state_id)
+                .unwrap_or(0);
+            let next_pos = (cur_pos + 1) % n;
+            state.active_state_id = self.graph.state_machine.states[next_pos].id;
+        } else {
+            state.active_state_id = u8::from(state.active_state_id == 0);
+        }
+        state.builder_active = true;
+        state.scene_index = 5;
+        self.refresh_diagnostics(state);
+    }
+
+    /// Translates or resizes `node_id` in graph coordinates with finite/D_Q-safe clamping.
+    pub fn move_or_resize_node(
+        &mut self,
+        state: &StudioState,
+        node_id: u32,
+        dx_px: f32,
+        dy_px: f32,
+        resize: bool,
+    ) {
+        if !dx_px.is_finite() || !dy_px.is_finite() {
+            return;
+        }
+        let scale = compute_graph_stage_scale(&self.graph);
+        let h_px = clamp_finite_f64(state.viewport_h as f64, 240.0, 8192.0, 720.0);
+        let zoom_c = clamp_finite_f64(state.zoom as f64, 0.5, 6.0, 1.0);
+        let px_per_stage = if state.flatten_2d {
+            h_px / (2.0 * (2.28 / zoom_c))
+        } else {
+            let half_h_at_z0 = (5.4 / zoom_c) * vux_math::tan_f64(PI / 8.4);
+            h_px / (2.0 * half_h_at_z0.max(0.2))
+        };
+        let dx_g = (dx_px as f64) / (px_per_stage * scale).max(1.0);
+        let dy_g = -(dy_px as f64) / (px_per_stage * scale).max(1.0);
+        if !dx_g.is_finite() || !dy_g.is_finite() {
+            return;
+        }
+        if let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == node_id) {
+            if resize {
+                let d_size = dx_g - dy_g * 0.5;
+                if let Some(ref mut g) = node.geom {
+                    match g {
+                        PrimitiveGeom::ExtrudedRoundedRect { half_extents_xy, .. } => {
+                            half_extents_xy[0] = (half_extents_xy[0] + dx_g * 0.6).clamp(1.2, 16.0);
+                            half_extents_xy[1] = (half_extents_xy[1] - dy_g * 0.6).clamp(1.0, 12.0);
+                        }
+                        PrimitiveGeom::RoundedBox { half_extents, .. } => {
+                            half_extents.x = (half_extents.x + dx_g * 0.6).clamp(1.0, 16.0);
+                            half_extents.y = (half_extents.y - dy_g * 0.6).clamp(1.0, 12.0);
+                        }
+                        PrimitiveGeom::Sphere { radius, .. } => {
+                            *radius = (*radius + d_size * 0.4).clamp(0.8, 10.0);
+                        }
+                        PrimitiveGeom::Torus { major_r, .. } => {
+                            *major_r = (*major_r + d_size * 0.4).clamp(1.2, 11.0);
+                        }
+                        PrimitiveGeom::Capsule { a, b, radius } => {
+                            a.x = (a.x - dx_g * 0.3).clamp(-16.0, -0.5);
+                            b.x = (b.x + dx_g * 0.3).clamp(0.5, 16.0);
+                            *radius = (*radius - dy_g * 0.25).clamp(0.5, 6.0);
+                        }
+                        PrimitiveGeom::QuadPanel { corners, .. } => {
+                            corners[1].x = (corners[1].x + dx_g * 0.6).clamp(-22.0, 22.0);
+                            corners[2].x = (corners[2].x + dx_g * 0.6).clamp(-22.0, 22.0);
+                            corners[2].y = (corners[2].y + dy_g * 0.6).clamp(-13.0, 13.0);
+                            corners[3].y = (corners[3].y + dy_g * 0.6).clamp(-13.0, 13.0);
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                match &mut node.layout {
+                    LayoutRule::Fixed { x, y, .. }
+                    | LayoutRule::StackRow { x, y, .. }
+                    | LayoutRule::StackCol { x, y, .. } => {
+                        *x = (*x + dx_g).clamp(-22.0, 22.0);
+                        *y = (*y + dy_g).clamp(-13.0, 13.0);
+                    }
+                    LayoutRule::Anchor { offset_x, offset_y, .. } => {
+                        *offset_x = (*offset_x + dx_g).clamp(-22.0, 22.0);
+                        *offset_y = (*offset_y + dy_g).clamp(-13.0, 13.0);
+                    }
+                    LayoutRule::Hug { .. } | LayoutRule::Fill { .. } => {
+                        let c = node.layout.depth_z();
+                        node.layout = LayoutRule::Fixed {
+                            x: dx_g.clamp(-22.0, 22.0),
+                            y: dy_g.clamp(-13.0, 13.0),
+                            w: 10.0,
+                            h: 6.0,
+                            depth_z: c,
+                        };
+                    }
+                }
+            }
+            self.sor_dirty = true;
+            self.refresh_diagnostics(state);
+        }
+    }
+}
+
+/// Consistent world-to-studio-stage scale keeping graph `(0, 0)` centered at stage `(0, 0)`.
+#[inline]
+pub fn compute_graph_stage_scale(graph: &VuxScreenGraph) -> f64 {
+    let mut max_ax = 22.0_f64;
+    let mut max_ay = 13.0_f64;
+    for node in &graph.nodes {
+        let (ox, oy) = node.layout.origin_xy();
+        if let Some(g) = node.geom {
+            let b = compute_primitive_aabb(g, &graph.contour_segs);
+            max_ax = max_ax.max(vux_math::abs_f64(ox + b.min.x)).max(vux_math::abs_f64(ox + b.max.x));
+            max_ay = max_ay.max(vux_math::abs_f64(oy + b.min.y)).max(vux_math::abs_f64(oy + b.max.y));
+        } else {
+            max_ax = max_ax.max(vux_math::abs_f64(ox));
+            max_ay = max_ay.max(vux_math::abs_f64(oy));
+        }
+    }
+    let sx = 2.08 / max_ax.max(12.0);
+    let sy = 1.24 / max_ay.max(8.0);
+    sx.min(sy).clamp(0.035, 0.14)
+}
+
+/// Complete output of one pure-Rust VectorUX Studio frame.
+#[derive(Debug, Clone)]
+pub struct StudioFrameOutput {
+    pub scene: TriBuffer,
+    pub ui: TriBuffer,
+    pub mvp_3d: [f32; 16],
+    pub mvp_ui: [f32; 16],
+    pub eye_3d: [f32; 3],
+    pub hit_zones: Vec<UiHitZone>,
+    pub bsp_max_depth: u32,
+    pub sort_bypassed: bool,
+    pub frame_sha256: [u8; 32],
+}
+
+#[inline]
+fn hex_lin(r8: u8, g8: u8, b8: u8, a: f32) -> [f32; 4] {
+    let conv = |u: u8| -> f32 {
+        let s = (u as f64) / 255.0;
+        let lin = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            vux_math::pow_f64((s + 0.055) / 1.055, 2.4)
+        };
+        lin as f32
+    };
+    [conv(r8), conv(g8), conv(b8), a]
+}
+
+/// Dual palette supporting both `05 WEB UI` daylight SaaS theme and dark studio themes `01..04`.
+struct StudioPalette {
+    web_mode: bool,
+    nav_bg: [f32; 4],
+    panel_bg: [f32; 4],
+    panel_border: [f32; 4],
+    panel_header: [f32; 4],
+    panel_sub: [f32; 4],
+    btn_idle: [f32; 4],
+    btn_idle_border: [f32; 4],
+    btn_hover: [f32; 4],
+    btn_active: [f32; 4],
+    btn_active_font: [f32; 4],
+    btn_active_flat: [f32; 4],
+    btn_active_wire: [f32; 4],
+    btn_active_xray: [f32; 4],
+    track_bg: [f32; 4],
+    track_fill: [f32; 4],
+    thumb: [f32; 4],
+    thumb_border: [f32; 4],
+    toggle_on: [f32; 4],
+    toggle_off: [f32; 4],
+    text_bright: [f32; 4],
+    text_on_active: [f32; 4],
+    text_muted: [f32; 4],
+    text_accent: [f32; 4],
+    text_emerald: [f32; 4],
+    badge_bg: [f32; 4],
+    badge_border: [f32; 4],
+    badge_text: [f32; 4],
+    solid_cyan: [f32; 4],
+    solid_indigo: [f32; 4],
+    solid_emerald: [f32; 4],
+    solid_amber: [f32; 4],
+    solid_coral: [f32; 4],
+    solid_slate: [f32; 4],
+    bsp_plane_a: [f32; 4],
+    bsp_plane_b: [f32; 4],
+}
+
+impl StudioPalette {
+    fn for_shader(shader_preset: u32) -> Self {
+        let web_mode = ShaderPreset::from_u32(shader_preset) == ShaderPreset::WebUi;
+        if web_mode {
+            Self {
+                web_mode: true,
+                nav_bg: hex_lin(255, 255, 255, 1.0),
+                panel_bg: hex_lin(255, 255, 255, 1.0),
+                panel_border: hex_lin(226, 232, 240, 1.0), // #e2e8f0
+                panel_header: hex_lin(226, 232, 240, 1.0),
+                panel_sub: hex_lin(248, 250, 252, 1.0),    // #f8fafc
+                btn_idle: hex_lin(255, 255, 255, 1.0),
+                btn_idle_border: hex_lin(226, 232, 240, 1.0),
+                btn_hover: hex_lin(241, 245, 249, 1.0),    // #f1f5f9
+                btn_active: hex_lin(37, 99, 235, 1.0),     // #2563eb
+                btn_active_font: hex_lin(79, 70, 229, 1.0), // #4f46e5
+                btn_active_flat: hex_lin(5, 150, 105, 1.0), // #059669
+                btn_active_wire: hex_lin(37, 99, 235, 1.0),
+                btn_active_xray: hex_lin(217, 119, 6, 1.0),
+                track_bg: hex_lin(226, 232, 240, 1.0),
+                track_fill: hex_lin(37, 99, 235, 1.0),
+                thumb: hex_lin(255, 255, 255, 1.0),
+                thumb_border: hex_lin(37, 99, 235, 1.0),
+                toggle_on: hex_lin(37, 99, 235, 1.0),
+                toggle_off: hex_lin(203, 213, 225, 1.0),   // #cbd5e1
+                text_bright: hex_lin(15, 23, 42, 1.0),     // #0f172a
+                text_on_active: hex_lin(255, 255, 255, 1.0),
+                text_muted: hex_lin(100, 116, 139, 1.0),   // #64748b
+                text_accent: hex_lin(37, 99, 235, 1.0),    // #2563eb
+                text_emerald: hex_lin(5, 150, 105, 1.0),   // #059669
+                badge_bg: hex_lin(236, 253, 245, 1.0),     // #ecfdf5
+                badge_border: hex_lin(167, 243, 208, 1.0), // #a7f3d0
+                badge_text: hex_lin(4, 120, 87, 1.0),      // #047857
+                solid_cyan: hex_lin(37, 99, 235, 1.0),
+                solid_indigo: hex_lin(79, 70, 229, 1.0),
+                solid_emerald: hex_lin(16, 185, 129, 1.0),
+                solid_amber: hex_lin(245, 158, 11, 1.0),
+                solid_coral: hex_lin(239, 68, 68, 1.0),
+                solid_slate: hex_lin(226, 232, 240, 1.0),
+                bsp_plane_a: oklch_deg_to_lin_f32(0.60, 0.135, 240.0, 0.22),
+                bsp_plane_b: oklch_deg_to_lin_f32(0.72, 0.145, 78.0, 0.24),
+            }
+        } else {
+            Self {
+                web_mode: false,
+                nav_bg: oklch_deg_to_lin_f32(0.15, 0.028, 255.0, 0.96),
+                panel_bg: oklch_deg_to_lin_f32(0.16, 0.028, 255.0, 0.94),
+                panel_border: oklch_deg_to_lin_f32(0.28, 0.055, 245.0, 1.0),
+                panel_header: oklch_deg_to_lin_f32(0.22, 0.038, 252.0, 1.0),
+                panel_sub: oklch_deg_to_lin_f32(0.19, 0.030, 255.0, 1.0),
+                btn_idle: oklch_deg_to_lin_f32(0.22, 0.035, 252.0, 1.0),
+                btn_idle_border: oklch_deg_to_lin_f32(0.30, 0.050, 248.0, 1.0),
+                btn_hover: oklch_deg_to_lin_f32(0.30, 0.068, 240.0, 1.0),
+                btn_active: oklch_deg_to_lin_f32(0.56, 0.135, 228.0, 1.0),
+                btn_active_font: oklch_deg_to_lin_f32(0.52, 0.150, 285.0, 1.0),
+                btn_active_flat: oklch_deg_to_lin_f32(0.62, 0.145, 160.0, 1.0),
+                btn_active_wire: oklch_deg_to_lin_f32(0.68, 0.140, 165.0, 1.0),
+                btn_active_xray: oklch_deg_to_lin_f32(0.72, 0.145, 78.0, 1.0),
+                track_bg: oklch_deg_to_lin_f32(0.24, 0.032, 255.0, 1.0),
+                track_fill: oklch_deg_to_lin_f32(0.64, 0.145, 224.0, 1.0),
+                thumb: oklch_deg_to_lin_f32(0.92, 0.040, 220.0, 1.0),
+                thumb_border: oklch_deg_to_lin_f32(0.64, 0.145, 224.0, 1.0),
+                toggle_on: oklch_deg_to_lin_f32(0.66, 0.150, 160.0, 1.0),
+                toggle_off: oklch_deg_to_lin_f32(0.28, 0.032, 255.0, 1.0),
+                text_bright: oklch_deg_to_lin_f32(0.95, 0.015, 230.0, 1.0),
+                text_on_active: oklch_deg_to_lin_f32(0.12, 0.025, 255.0, 1.0),
+                text_muted: oklch_deg_to_lin_f32(0.72, 0.035, 240.0, 1.0),
+                text_accent: oklch_deg_to_lin_f32(0.82, 0.120, 220.0, 1.0),
+                text_emerald: oklch_deg_to_lin_f32(0.82, 0.140, 158.0, 1.0),
+                badge_bg: oklch_deg_to_lin_f32(0.22, 0.065, 165.0, 0.95),
+                badge_border: oklch_deg_to_lin_f32(0.45, 0.110, 160.0, 1.0),
+                badge_text: oklch_deg_to_lin_f32(0.82, 0.140, 158.0, 1.0),
+                solid_cyan: oklch_deg_to_lin_f32(0.66, 0.145, 225.0, 1.0),
+                solid_indigo: oklch_deg_to_lin_f32(0.54, 0.155, 275.0, 1.0),
+                solid_emerald: oklch_deg_to_lin_f32(0.68, 0.150, 158.0, 1.0),
+                solid_amber: oklch_deg_to_lin_f32(0.75, 0.150, 75.0, 1.0),
+                solid_coral: oklch_deg_to_lin_f32(0.64, 0.165, 28.0, 1.0),
+                solid_slate: oklch_deg_to_lin_f32(0.32, 0.042, 250.0, 1.0),
+                bsp_plane_a: oklch_deg_to_lin_f32(0.68, 0.135, 215.0, 0.24),
+                bsp_plane_b: oklch_deg_to_lin_f32(0.76, 0.145, 80.0, 0.24),
+            }
+        }
+    }
+}
+
+/// Builds deterministic 16D Sylvester-Hadamard rotated manifold (`18` leaves × `16` dims)
+/// and executes REAL `StiefelFrame::from_pca` + Padé(13) `evolve_geodesic` + `RenderBsp3D`.
+#[allow(clippy::too_many_arguments)]
+fn build_stiefel_16d_scene(
+    col: &mut Scene3DTessellator,
+    stiefel_t: f64,
+    anim_t: f64,
+    seg_u: usize,
+    seg_v: usize,
+    tl: usize,
+    show_bsp: bool,
+    pal: &StudioPalette,
+    mode: TessRenderMode,
+    eye: Vec3,
+) -> u32 {
+    const K: usize = 18;
+    const DIMS: usize = 16;
+    let mut records = Vec::with_capacity(K * DIMS);
+
+    for i in 0..K {
+        let ang = (i as f64 / K as f64) * (2.0 * PI);
+        let branch = (i % 3) as f64;
+        let (sa, ca) = sin_cos_f64(ang);
+        let z4 = [
+            ca * (0.98 + 0.24 * branch),
+            sa * (0.94 + 0.22 * branch),
+            sin_f64(ang * 2.0 + branch * 2.094) * 0.72,
+            cos_f64(ang * 3.0 - branch) * 0.64,
+        ];
+        for j in 0..DIMS {
+            let mut acc = 0.0;
+            for (c, &zc) in z4.iter().enumerate() {
+                let sign = if ((j & (c + 1)).count_ones() & 1) == 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                acc += sign * 0.5 * zc;
+            }
+            records.push(acc);
+        }
+    }
+
+    let y0 = StiefelFrame::from_pca(&records, K, DIMS).unwrap_or_else(|_| {
+        StiefelFrame::canonical(DIMS).expect("canonical 16D frame")
+    });
+    let mut tangent = vec![[0.0f64; 3]; DIMS];
+    for (j, row) in tangent.iter_mut().enumerate() {
+        row[0] = 0.22 * sin_f64((j as f64) * 0.85 + 0.2);
+        row[1] = 0.19 * cos_f64((j as f64) * 1.15 + 0.5);
+        row[2] = 0.16 * sin_f64((j as f64) * 1.55 + 0.9);
+    }
+    let y_t = y0.evolve_geodesic(&tangent, stiefel_t).unwrap_or(y0);
+
+    let mut bsp_prims = Vec::with_capacity(K);
+    let global_min = [-2.0f64; DIMS];
+    let global_max = [2.0f64; DIMS];
+    let leaf_std = [0.22f64; DIMS];
+
+    for i in 0..K {
+        let rec = &records[i * DIMS..(i + 1) * DIMS];
+        if let Ok(vis) = y_t.project_leaf_visual(i as u32, rec, &leaf_std, &global_min, &global_max)
+        {
+            bsp_prims.push(vis.to_render_primitive(i as u32 + 1, i as u32 + 1));
+            let pos = vis.position_3d * 0.56;
+            let axes = Vec3::new(
+                (0.17 + (i % 3) as f64 * 0.04).min(0.28),
+                (0.15 + ((i + 1) % 3) as f64 * 0.035).min(0.26),
+                (0.16 + ((i + 2) % 3) as f64 * 0.035).min(0.26),
+            );
+            let hue = (200.0 + (i % 3) as f64 * 96.0 + (i as f64) * 7.5) % 360.0;
+            let leaf_col = oklch_deg_to_lin_f32(0.64, 0.145, hue, 1.0);
+            tessellate_superquadric(
+                col,
+                pos,
+                axes,
+                vis.eps1.clamp(0.32, 1.25),
+                vis.eps2.clamp(0.32, 1.25),
+                [anim_t * 0.25 + i as f64 * 0.2, anim_t * 0.35 + i as f64 * 0.15, 0.0],
+                seg_u.saturating_sub(4).max(8),
+                seg_v.saturating_sub(2).max(6),
+                leaf_col,
+                true,
+                mode,
+                eye,
+            );
+        }
+    }
+
+    tessellate_capsule(col, Vec3::new(-1.8, 0.0, 0.0), Vec3::new(1.8, 0.0, 0.0), 0.032, 8, 3, pal.solid_cyan, true, mode, eye);
+    tessellate_capsule(col, Vec3::new(0.0, -1.45, 0.0), Vec3::new(0.0, 1.45, 0.0), 0.032, 8, 3, pal.solid_emerald, true, mode, eye);
+
+    if show_bsp {
+        tessellate_bsp_plane(col, Vec3::ZERO, Vec3::X, Vec3::Z, 1.95, 1.65, 5 + tl, pal.bsp_plane_a, mode, eye);
+        tessellate_bsp_plane(col, Vec3::ZERO, Vec3::Y, Vec3::Z, 1.55, 1.65, 5 + tl, pal.bsp_plane_b, mode, eye);
+    }
+
+    RenderBsp3D::build_static(&bsp_prims, 2.5)
+        .map(|b| b.max_depth as u32)
+        .unwrap_or(0)
+}
+
+/// Built-in fallback HTML card showcase rendered when Scene 05 runs without external `LiveHtmlSceneInput`.
+#[allow(clippy::too_many_arguments)]
+fn build_builtin_html_fallback(
+    col3d: &mut Scene3DTessellator,
+    mut flat_out: Option<&mut TriBuffer>,
+    glyphs: &mut GlyphMeshCache,
+    z_explode: f64,
+    rev: u32,
+    web_mode: bool,
+    mode: TessRenderMode,
+    eye: Vec3,
+) -> u32 {
+    let is_flat = flat_out.is_some();
+    let z = |layer: f64| if is_flat { 0.0 } else { (layer - 1.2) * 0.24 * z_explode };
+    let c_stage = if web_mode { hex_lin(248, 250, 252, 1.0) } else { hex_lin(15, 23, 42, 1.0) };
+    let c_card = if web_mode { hex_lin(255, 255, 255, 1.0) } else { hex_lin(30, 41, 59, 1.0) };
+    let c_title = if web_mode { hex_lin(15, 23, 42, 1.0) } else { hex_lin(248, 250, 252, 1.0) };
+    let c_accent = if web_mode { hex_lin(37, 99, 235, 1.0) } else { hex_lin(56, 189, 248, 1.0) };
+    let c_emerald = hex_lin(16, 185, 129, 1.0);
+    let c_glass = if web_mode { hex_lin(239, 246, 255, 0.90) } else { oklch_deg_to_lin_f32(0.35, 0.09, 250.0, 0.50) };
+
+    let mut push_card = |cx: f64, cy: f64, cz: f64, w: f64, h: f64, col: [f32; 4], opaque: bool, zl: f64| {
+        let x0 = cx - w * 0.5;
+        let x1 = cx + w * 0.5;
+        let y0 = cy - h * 0.5;
+        let y1 = cy + h * 0.5;
+        if let Some(buf) = flat_out.as_deref_mut() {
+            let nf = [0.0f32, 0.0, 1.0];
+            buf.push_tri([x0 as f32, y0 as f32, 0.0], [x1 as f32, y0 as f32, 0.0], [x1 as f32, y1 as f32, 0.0], nf, nf, nf, col, 1.0, 1.0, 0.25, opaque, LAYER_SCENE_SOLID);
+            buf.push_tri([x0 as f32, y0 as f32, 0.0], [x1 as f32, y1 as f32, 0.0], [x0 as f32, y1 as f32, 0.0], nf, nf, nf, col, 0.25, 1.0, 1.0, opaque, LAYER_SCENE_SOLID);
+        } else {
+            col3d.add_tri_layered(Vec3::new(x0, y0, cz), Vec3::new(x1, y0, cz), Vec3::new(x1, y1, cz), Vec3::Z, Vec3::Z, Vec3::Z, col, 1.0, 1.0, 0.25, opaque, LAYER_SCENE_SOLID, false, mode, eye, zl);
+            col3d.add_tri_layered(Vec3::new(x0, y0, cz), Vec3::new(x1, y1, cz), Vec3::new(x0, y1, cz), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.25, 1.0, 1.0, opaque, LAYER_SCENE_SOLID, false, mode, eye, zl);
+        }
+    };
+
+    push_card(0.0, 0.0, z(0.0), 4.65, 2.75, c_stage, true, 0.0);
+    push_card(0.0, 0.92, z(1.0), 4.30, 0.56, c_card, true, 0.02);
+    push_card(-1.08, -0.32, z(1.0), 2.08, 1.72, c_card, true, 0.02);
+    push_card(1.10, -0.32, z(1.0), 2.08, 1.72, c_card, true, 0.02);
+    push_card(-1.42, -0.58, z(2.0), 1.05, 0.24, c_accent, true, 0.05);
+    push_card(1.10, -0.82, z(2.0), 1.82, 0.44, c_glass, false, 0.05);
+    push_card(1.10, 0.02, z(1.8), 1.82, 0.68, c_emerald, true, 0.04);
+
+    let sub = format!("LIVE HTML -> 3D BSP  |  REV #{}  |  0 DOM UI", rev);
+    if let Some(buf) = flat_out {
+        glyphs.emit_text_flat_world(buf, "VECTORUX EQUATION ARCHITECTURE", -2.02, 0.96, 0.125, c_title);
+        glyphs.emit_text_flat_world(buf, &sub, -2.02, 0.76, 0.072, c_accent);
+        glyphs.emit_text_flat_world(buf, "INTERACTIVE VECTOR FORM", -2.00, 0.36, 0.084, c_title);
+        glyphs.emit_text_flat_world(buf, "INSPECT CELL", -1.84, -0.62, 0.068, hex_lin(255, 255, 255, 1.0));
+        glyphs.emit_text_flat_world(buf, "SVG 2.0 & MATHML CORE", 0.20, 0.36, 0.084, c_title);
+        glyphs.emit_text_flat_world(buf, "J = D + LAMBDA * R", 0.34, -0.44, 0.082, c_accent);
+        glyphs.emit_text_flat_world(buf, "0 OCCLUSION INVERSIONS", 0.32, -0.86, 0.066, c_title);
+    } else {
+        glyphs.emit_text_3d(col3d, "VECTORUX EQUATION ARCHITECTURE", -2.02, 0.96, z(1.0) + 0.04, 0.125, c_title, 0.04, mode, eye);
+        glyphs.emit_text_3d(col3d, &sub, -2.02, 0.76, z(1.0) + 0.04, 0.072, c_accent, 0.04, mode, eye);
+        glyphs.emit_text_3d(col3d, "INTERACTIVE VECTOR FORM", -2.00, 0.36, z(1.0) + 0.04, 0.084, c_title, 0.04, mode, eye);
+        glyphs.emit_text_3d(col3d, "INSPECT CELL", -1.84, -0.62, z(2.0) + 0.04, 0.068, hex_lin(255, 255, 255, 1.0), 0.08, mode, eye);
+        glyphs.emit_text_3d(col3d, "SVG 2.0 & MATHML CORE", 0.20, 0.36, z(1.0) + 0.04, 0.084, c_title, 0.04, mode, eye);
+        glyphs.emit_text_3d(col3d, "J = D + LAMBDA * R", 0.34, -0.44, z(1.8) + 0.04, 0.082, c_accent, 0.07, mode, eye);
+        glyphs.emit_text_3d(col3d, "0 OCCLUSION INVERSIONS", 0.32, -0.86, z(2.0) + 0.04, 0.066, c_title, 0.08, mode, eye);
+    }
+    4
+}
+
+fn proxy_sphere_prim(id: u32, center: Vec3, r: f64) -> RenderPrimitive {
+    RenderPrimitive {
+        id,
+        dom_node_id: id,
+        geom: PrimitiveGeom::Sphere { center, radius: r },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3D {
+            min: center - Vec3::new(r, r, r),
+            max: center + Vec3::new(r, r, r),
+        },
+        material: MaterialStyle {
+            fill: PaintStyle::Solid(OklchColor::new(0.6, 0.1, 2.0, 1.0)),
+            stroke: PaintStyle::Solid(OklchColor::new(0.6, 0.1, 2.0, 0.0)),
+            stroke_width: 0.0,
+            bevel_radius: 0.0,
+            sdf_feather: 0.0,
+            clip_id: None,
+            mask_id: None,
+            opaque: true,
+            zero_thickness_cull: false,
+        },
+        portal_id: 0,
+    }
+}
+
+#[inline]
+fn push_btn_zone(zones: &mut Vec<UiHitZone>, id: u32, kind: u32, x: f64, y: f64, w: f64, h: f64) {
+    zones.push(UiHitZone {
+        id,
+        kind,
+        x: x as f32,
+        y: y as f32,
+        w: w as f32,
+        h: h as f32,
+        track_x: 0.0,
+        track_w: 0.0,
+        min_v: 0.0,
+        max_v: 0.0,
+    });
+}
+
+#[inline]
+fn push_slider_zone(
+    zones: &mut Vec<UiHitZone>,
+    id: u32,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    min_v: f32,
+    max_v: f32,
+) {
+    zones.push(UiHitZone {
+        id,
+        kind: HIT_KIND_SLIDER,
+        x: (rx - 4.0) as f32,
+        y: (ry - 2.0) as f32,
+        w: (rw + 8.0) as f32,
+        h: 28.0,
+        track_x: rx as f32,
+        track_w: rw as f32,
+        min_v,
+        max_v,
+    });
+}
+
+/// Computes exact hit-zone layout for `(W, H)` for the default studio state.
+pub fn compute_ui_layout(w: f64, h: f64) -> Vec<UiHitZone> {
+    compute_ui_layout_for_state(&StudioState::default(), w, h)
+}
+
+/// Computes exact hit-zone layout for `(state, W, H)` so pointer events and rendering
+/// share identical pixel coordinates across legacy scenes and all 3 Visual Builder modes.
+pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<UiHitZone> {
+    let w = clamp_finite_f64(w, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f64(h, 240.0, 8192.0, 720.0);
+    let mut zones = Vec::with_capacity(64);
+    let pad = 14.0;
+    let dock_y = 58.0;
+    let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+
+    // Top bar builder mode pills (`Play` / `Craft` / `Engineer`) — always reachable
+    let b_widths = [52.0, 58.0, 74.0];
+    let b_ids = [
+        (WIDGET_BUILDER_PLAY, HIT_KIND_BUILDER_PLAY),
+        (WIDGET_BUILDER_CRAFT, HIT_KIND_BUILDER_CRAFT),
+        (WIDGET_BUILDER_ENG, HIT_KIND_BUILDER_ENGINEER),
+    ];
+    let mut bx_mode = 124.0;
+    for (i, (id, kind)) in b_ids.into_iter().enumerate() {
+        push_btn_zone(&mut zones, id, kind, bx_mode, 11.0, b_widths[i], 28.0);
+        bx_mode += b_widths[i] + 5.0;
+    }
+
+    // Top bar centered render mode pills + 2D FLATTEN pill
+    let mode_w = [78.0, 102.0, 82.0];
+    let flat_w = 134.0;
+    let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
+    let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+    for (i, id) in [WIDGET_MODE_0, WIDGET_MODE_1, WIDGET_MODE_2].iter().enumerate() {
+        push_btn_zone(&mut zones, *id, HIT_KIND_BUTTON, mx, 11.0, mode_w[i], 28.0);
+        mx += mode_w[i] + 6.0;
+    }
+    mx += 6.0;
+    push_btn_zone(&mut zones, WIDGET_BTN_FLATTEN, HIT_KIND_BUTTON, mx, 11.0, flat_w, 28.0);
+
+    // Left dock (strictly x < W/2)
+    let left_w = 236.0;
+    push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, pad, dock_y, left_w, dock_h);
+
+    let lx = pad + 10.0;
+    let lw = left_w - 20.0;
+    let in_builder = state.builder_active || state.scene_index == 5;
+
+    if !in_builder {
+        let mut cy = dock_y + 25.0;
+        for id in [
+            WIDGET_SCENE_0,
+            WIDGET_SCENE_1,
+            WIDGET_SCENE_2,
+            WIDGET_SCENE_3,
+            WIDGET_SCENE_4,
+            WIDGET_SCENE_5,
+        ] {
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+            cy += 23.0;
+        }
+        cy += 18.0;
+        for id in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3] {
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+            cy += 23.0;
+        }
+        cy += 18.0;
+        for id in [
+            WIDGET_SHADER_0,
+            WIDGET_SHADER_1,
+            WIDGET_SHADER_2,
+            WIDGET_SHADER_3,
+            WIDGET_SHADER_4,
+        ] {
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+            cy += 23.0;
+        }
+        cy += 18.0;
+        for id in [
+            WIDGET_TOG_FLATTEN,
+            WIDGET_TOG_ALLTRIS,
+            WIDGET_TOG_BSP,
+            WIDGET_TOG_ORBIT,
+            WIDGET_TOG_ARIA,
+        ] {
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+            cy += 23.0;
+        }
+    } else {
+        let mut cy = dock_y + 25.0;
+        for id in [
+            WIDGET_PRESET_0,
+            WIDGET_PRESET_1,
+            WIDGET_PRESET_2,
+            WIDGET_PRESET_3,
+        ] {
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+            cy += 22.0;
+        }
+        cy += 20.0;
+        let col_w = (lw - 8.0) * 0.5;
+        match state.builder_mode % 3 {
+            0 => {
+                // Play Mode: Stamps + SnapBlocks + OKLCH Swatches + Next Target
+                let stamps = [
+                    WIDGET_STAMP_0,
+                    WIDGET_STAMP_1,
+                    WIDGET_STAMP_2,
+                    WIDGET_STAMP_3,
+                    WIDGET_STAMP_4,
+                    WIDGET_STAMP_5,
+                ];
+                for (i, id) in stamps.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                }
+                cy += 78.0 + 20.0;
+                let snaps = [
+                    WIDGET_SNAP_0,
+                    WIDGET_SNAP_1,
+                    WIDGET_SNAP_2,
+                    WIDGET_SNAP_3,
+                    WIDGET_SNAP_4,
+                    WIDGET_SNAP_5,
+                ];
+                for (i, id) in snaps.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                }
+                cy += 78.0 + 20.0;
+                let swatches = [
+                    WIDGET_SWATCH_0,
+                    WIDGET_SWATCH_1,
+                    WIDGET_SWATCH_2,
+                    WIDGET_SWATCH_3,
+                    WIDGET_SWATCH_4,
+                    WIDGET_SWATCH_5,
+                ];
+                for (i, id) in swatches.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                }
+                cy += 78.0 + 12.0;
+                push_btn_zone(&mut zones, WIDGET_NEXT_TARGET, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            }
+            1 => {
+                // Craft Mode: Preview Targets + Layout Rules + Swatches + StateFlip + Node list
+                let targets = [
+                    WIDGET_TARGET_0,
+                    WIDGET_TARGET_1,
+                    WIDGET_TARGET_2,
+                    WIDGET_TARGET_3,
+                    WIDGET_TARGET_4,
+                    WIDGET_TARGET_5,
+                ];
+                for (i, id) in targets.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                }
+                cy += 75.0 + 20.0;
+                let lw3 = (lw - 8.0) / 3.0;
+                for (i, id) in [WIDGET_LAYOUT_0, WIDGET_LAYOUT_1, WIDGET_LAYOUT_2]
+                    .into_iter()
+                    .enumerate()
+                {
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 22.0);
+                }
+                cy += 26.0 + 20.0;
+                let swatches = [
+                    WIDGET_SWATCH_0,
+                    WIDGET_SWATCH_1,
+                    WIDGET_SWATCH_2,
+                    WIDGET_SWATCH_3,
+                    WIDGET_SWATCH_4,
+                    WIDGET_SWATCH_5,
+                ];
+                for (i, id) in swatches.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                }
+                cy += 75.0 + 10.0;
+                push_btn_zone(&mut zones, WIDGET_STATE_FLIP, HIT_KIND_BUTTON, lx, cy, lw, 22.0);
+                cy += 26.0 + 18.0;
+                for id in [
+                    WIDGET_NODE_0,
+                    WIDGET_NODE_1,
+                    WIDGET_NODE_2,
+                    WIDGET_NODE_3,
+                    WIDGET_NODE_4,
+                    WIDGET_NODE_5,
+                ] {
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+                    cy += 22.0;
+                }
+            }
+            _ => {
+                // Engineer Mode: Preview Targets + Shaders + Toggles + Export + Back
+                let targets = [
+                    WIDGET_TARGET_0,
+                    WIDGET_TARGET_1,
+                    WIDGET_TARGET_2,
+                    WIDGET_TARGET_3,
+                    WIDGET_TARGET_4,
+                    WIDGET_TARGET_5,
+                ];
+                for (i, id) in targets.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                }
+                cy += 75.0 + 20.0;
+                for id in [
+                    WIDGET_SHADER_0,
+                    WIDGET_SHADER_1,
+                    WIDGET_SHADER_2,
+                    WIDGET_SHADER_3,
+                    WIDGET_SHADER_4,
+                ] {
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+                    cy += 22.0;
+                }
+                cy += 18.0;
+                for id in [WIDGET_TOG_FLATTEN, WIDGET_TOG_ALLTRIS, WIDGET_TOG_BSP] {
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
+                    cy += 22.0;
+                }
+                cy += 8.0;
+                push_btn_zone(&mut zones, WIDGET_EXPORT_VUX, HIT_KIND_BUTTON, lx, cy, lw, 22.0);
+            }
+        }
+    }
+
+    // Right dock (strictly x > W/2)
+    let right_w = 242.0;
+    let rx0 = w - pad - right_w;
+    push_btn_zone(&mut zones, WIDGET_PANEL_RIGHT, HIT_KIND_PANEL, rx0, dock_y, right_w, dock_h);
+    let rx = rx0 + 10.0;
+    let rw = right_w - 20.0;
+    let mut ry: f64 = dock_y + 26.0;
+
+    if !in_builder {
+        let sliders = [
+            (WIDGET_SL_TESS, 1.0f32, 4.0f32),
+            (WIDGET_SL_EXPLODE, 0.15f32, 3.0f32),
+            (WIDGET_SL_ZOOM, 0.5f32, 6.0f32),
+            (WIDGET_SL_STIEFEL, 0.0f32, core::f32::consts::TAU),
+            (WIDGET_SL_WIRE_W, 0.8f32, 2.6f32),
+        ];
+        for (id, min_v, max_v) in sliders {
+            push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
+            ry += 32.0;
+        }
+        push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 23.0);
+    } else {
+        match state.builder_mode % 3 {
+            0 => {
+                push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
+                ry += 34.0;
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 23.0);
+                ry += 28.0;
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+            }
+            1 => {
+                push_slider_zone(&mut zones, WIDGET_SL_EXPLODE, rx, ry, rw, 0.15, 3.0);
+                ry += 32.0;
+                push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
+                ry += 32.0;
+                push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, rx, ry, rw, 21.0);
+                ry += 26.0;
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 23.0);
+                ry += 27.0;
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+            }
+            _ => {
+                let sliders = [
+                    (WIDGET_SL_TESS, 1.0f32, 4.0f32),
+                    (WIDGET_SL_EXPLODE, 0.15f32, 3.0f32),
+                    (WIDGET_SL_ZOOM, 0.5f32, 6.0f32),
+                    (WIDGET_SL_WIRE_W, 0.8f32, 2.6f32),
+                ];
+                for (id, min_v, max_v) in sliders {
+                    push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
+                    ry += 32.0;
+                }
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 22.0);
+                ry += 28.0;
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+            }
+        }
+    }
+
+    let vw = w as f32;
+    let vh = h as f32;
+    zones.retain_mut(|z| {
+        if !z.x.is_finite() || !z.y.is_finite() || !z.w.is_finite() || !z.h.is_finite() {
+            return false;
+        }
+        let x0 = z.x.clamp(0.0, vw);
+        let y0 = z.y.clamp(0.0, vh);
+        let x1 = (z.x + z.w).clamp(0.0, vw);
+        let y1 = (z.y + z.h).clamp(0.0, vh);
+        z.x = x0;
+        z.y = y0;
+        z.w = x1 - x0;
+        z.h = y1 - y0;
+        z.w >= 4.0 && z.h >= 4.0
+    });
+
+    zones
+}
+
+fn pick_zone(zones: &[UiHitZone], mx: f32, my: f32) -> Option<UiHitZone> {
+    zones
+        .iter()
+        .rev()
+        .find(|&&z| mx >= z.x && mx <= z.x + z.w && my >= z.y && my <= z.y + z.h)
+        .copied()
+}
+
+fn apply_slider(state: &mut StudioState, z: &UiHitZone, mx: f32) {
+    if !mx.is_finite() {
+        return;
+    }
+    let t = clamp_finite_f32((mx - z.track_x) / z.track_w.max(1.0), 0.0, 1.0, 0.0);
+    let val = z.min_v + t * (z.max_v - z.min_v);
+    match z.id {
+        WIDGET_SL_TESS => state.tess_level = if val.is_finite() { ((val + 0.5) as u32).clamp(1, 4) } else { 2 },
+        WIDGET_SL_EXPLODE => {
+            state.flatten_2d = false;
+            state.z_explode = clamp_finite_f32(val, 0.15, 3.0, 1.35);
+        }
+        WIDGET_SL_ZOOM => state.zoom = clamp_finite_f32(val, 0.5, 6.0, 1.0),
+        WIDGET_SL_STIEFEL => state.stiefel_t = clamp_finite_f32(val, 0.0, core::f32::consts::TAU, 0.45),
+        WIDGET_SL_WIRE_W => state.wire_width = clamp_finite_f32(val, 0.8, 2.6, 1.35),
+        _ => {}
+    }
+}
+
+/// Pure-Rust pointer down handler (legacy signature).
+pub fn studio_pointer_down(state: &mut StudioState, mx: f32, my: f32) -> u32 {
+    studio_pointer_down_with_builder(state, mx, my, None)
+}
+
+/// Pure-Rust pointer down handler with optional `ScreenBuilderSession` SoR controller.
+pub fn studio_pointer_down_with_builder(
+    state: &mut StudioState,
+    mx: f32,
+    my: f32,
+    mut builder: Option<&mut ScreenBuilderSession>,
+) -> u32 {
+    if !mx.is_finite() || !my.is_finite() {
+        return 0;
+    }
+    let w = clamp_finite_f32(state.viewport_w, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f32(state.viewport_h, 240.0, 8192.0, 720.0);
+    state.viewport_w = w;
+    state.viewport_h = h;
+    if mx < 0.0 || my < 0.0 || mx > w || my > h {
+        return 0;
+    }
+    state.last_mx = mx;
+    state.last_my = my;
+
+    let zones = compute_ui_layout_for_state(state, w as f64, h as f64);
+    if let Some(hit) = pick_zone(&zones, mx, my) {
+        if hit.kind == HIT_KIND_BUTTON
+            || hit.kind == HIT_KIND_BUILDER_PLAY
+            || hit.kind == HIT_KIND_BUILDER_CRAFT
+            || hit.kind == HIT_KIND_BUILDER_ENGINEER
+        {
+            match hit.id {
+                WIDGET_MODE_0 => state.render_mode = 0,
+                WIDGET_MODE_1 => state.render_mode = 1,
+                WIDGET_MODE_2 => state.render_mode = 2,
+                WIDGET_SCENE_0 => {
+                    state.scene_index = 0;
+                    state.builder_active = false;
+                }
+                WIDGET_SCENE_1 => {
+                    state.scene_index = 1;
+                    state.builder_active = false;
+                }
+                WIDGET_SCENE_2 => {
+                    state.scene_index = 2;
+                    state.builder_active = false;
+                }
+                WIDGET_SCENE_3 => {
+                    state.scene_index = 3;
+                    state.builder_active = false;
+                }
+                WIDGET_SCENE_4 => {
+                    state.scene_index = 4;
+                    state.builder_active = false;
+                }
+                WIDGET_SCENE_5 => {
+                    state.scene_index = 5;
+                    state.builder_active = true;
+                }
+                WIDGET_BUILDER_PLAY => {
+                    state.builder_mode = 0;
+                    state.builder_active = true;
+                    state.scene_index = 5;
+                }
+                WIDGET_BUILDER_CRAFT => {
+                    state.builder_mode = 1;
+                    state.builder_active = true;
+                    state.scene_index = 5;
+                }
+                WIDGET_BUILDER_ENG => {
+                    state.builder_mode = 2;
+                    state.builder_active = true;
+                    state.scene_index = 5;
+                }
+                WIDGET_PRESET_0..=WIDGET_PRESET_3 => {
+                    let pidx = hit.id - WIDGET_PRESET_0;
+                    let next_sess = ScreenBuilderSession::apply_preset(state, pidx);
+                    if let Some(sess) = builder.as_deref_mut() {
+                        *sess = next_sess;
+                    }
+                }
+                WIDGET_STAMP_0..=WIDGET_STAMP_5 => {
+                    let sk = (hit.id - WIDGET_STAMP_0) as u8;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.create_centered_stamp(state, sk);
+                    }
+                }
+                WIDGET_SNAP_0..=WIDGET_SNAP_5 => {
+                    let sk = (hit.id - WIDGET_SNAP_0) as u8;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.apply_snap_block(state, sk);
+                    }
+                }
+                WIDGET_SWATCH_0..=WIDGET_SWATCH_5 => {
+                    let sw = (hit.id - WIDGET_SWATCH_0) as u8;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.apply_oklch_swatch(state, sw);
+                    }
+                }
+                WIDGET_TARGET_0..=WIDGET_TARGET_5 => {
+                    state.preview_target = hit.id - WIDGET_TARGET_0;
+                    state.builder_active = true;
+                    state.scene_index = 5;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.refresh_diagnostics(state);
+                    }
+                }
+                WIDGET_NEXT_TARGET => {
+                    state.preview_target = (state.preview_target + 1) % 6;
+                    state.builder_active = true;
+                    state.scene_index = 5;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.refresh_diagnostics(state);
+                    }
+                }
+                WIDGET_LAYOUT_0..=WIDGET_LAYOUT_2 => {
+                    let li = (hit.id - WIDGET_LAYOUT_0) as u8;
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.apply_layout_rule(state, li);
+                    }
+                }
+                WIDGET_STATE_FLIP => {
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.flip_state(state);
+                    }
+                }
+                WIDGET_EXPORT_VUX => {
+                    if let Some(sess) = builder.as_deref_mut() {
+                        sess.sor_dirty = true;
+                        sess.refresh_diagnostics(state);
+                    }
+                }
+                WIDGET_NODE_0..=WIDGET_NODE_5 => {
+                    let idx = (hit.id - WIDGET_NODE_0) as usize;
+                    if let Some(sess) = builder.as_deref()
+                        && let Some(node) = sess.graph.nodes.get(idx)
+                    {
+                        state.selected_node_id = node.id;
+                    }
+                }
+                WIDGET_BTN_FLATTEN | WIDGET_TOG_FLATTEN => state.flatten_2d = !state.flatten_2d,
+                WIDGET_FONT_0 => state.font_style = 0,
+                WIDGET_FONT_1 => state.font_style = 1,
+                WIDGET_FONT_2 => state.font_style = 2,
+                WIDGET_FONT_3 => state.font_style = 3,
+                WIDGET_SHADER_0 => state.shader_preset = 0,
+                WIDGET_SHADER_1 => state.shader_preset = 1,
+                WIDGET_SHADER_2 => state.shader_preset = 2,
+                WIDGET_SHADER_3 => state.shader_preset = 3,
+                WIDGET_SHADER_4 => state.shader_preset = 4,
+                WIDGET_TOG_ALLTRIS => state.wire_all_tris = !state.wire_all_tris,
+                WIDGET_TOG_BSP => state.show_bsp_planes = !state.show_bsp_planes,
+                WIDGET_TOG_ORBIT => state.auto_orbit = !state.auto_orbit,
+                WIDGET_TOG_ARIA => state.show_aria = !state.show_aria,
+                WIDGET_BTN_RESET => {
+                    state.yaw = 0.36;
+                    state.pitch = 0.22;
+                    state.zoom = 1.0;
+                    state.stiefel_t = 0.45;
+                    state.z_explode = 1.35;
+                    if state.builder_active && state.flatten_2d {
+                        state.yaw = 0.0;
+                        state.pitch = 0.0;
+                    }
+                }
+                _ => {}
+            }
+            return 1;
+        }
+        if hit.kind == HIT_KIND_SLIDER {
+            state.active_slider = hit.id;
+            apply_slider(state, &hit, mx);
+            return 1;
+        }
+        return 0;
+    }
+
+    if (state.builder_active || state.scene_index == 5)
+        && let Some(sess) = builder
+    {
+        let nid = if sess.graph.nodes.iter().any(|n| n.id == state.selected_node_id) {
+            state.selected_node_id
+        } else if let Some(n) = sess.graph.nodes.last() {
+            state.selected_node_id = n.id;
+            n.id
+        } else {
+            0
+        };
+        if nid > 0 {
+            // Check if pointer is near right/bottom corner of selected node's projected box for resize
+            if let Some((x0, y0, x1, y1)) = projected_node_screen_rect(state, &sess.graph, nid) {
+                let near_corner = (mx - x1).abs() <= 16.0 && (my - y1).abs() <= 16.0;
+                let inside_node = mx >= x0 - 16.0 && mx <= x1 + 16.0 && my >= y0 - 16.0 && my <= y1 + 16.0;
+                sess.drag_last_px = [mx, my];
+                if near_corner {
+                    sess.drag_op = BuilderDragOp::ResizeNode(nid);
+                    return 1;
+                }
+                if inside_node || state.flatten_2d {
+                    sess.drag_op = BuilderDragOp::MoveNode(nid);
+                    return 1;
+                }
+            } else if state.flatten_2d {
+                sess.drag_last_px = [mx, my];
+                sess.drag_op = BuilderDragOp::MoveNode(nid);
+                return 1;
+            }
+        }
+    }
+
+    if !state.flatten_2d {
+        state.dragging_orbit = true;
+    }
+    0
+}
+
+/// Pure-Rust pointer move handler (legacy signature).
+pub fn studio_pointer_move(state: &mut StudioState, mx: f32, my: f32) -> u32 {
+    studio_pointer_move_with_builder(state, mx, my, None)
+}
+
+/// Pure-Rust pointer move handler with optional `ScreenBuilderSession` SoR controller.
+pub fn studio_pointer_move_with_builder(
+    state: &mut StudioState,
+    mx: f32,
+    my: f32,
+    builder: Option<&mut ScreenBuilderSession>,
+) -> u32 {
+    if !mx.is_finite() || !my.is_finite() {
+        return 0;
+    }
+    let w = clamp_finite_f32(state.viewport_w, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f32(state.viewport_h, 240.0, 8192.0, 720.0);
+    state.viewport_w = w;
+    state.viewport_h = h;
+    let cmx = mx.clamp(0.0, w);
+    let cmy = my.clamp(0.0, h);
+
+    let zones = compute_ui_layout_for_state(state, w as f64, h as f64);
+    if state.active_slider != WIDGET_NONE {
+        if let Some(z) = zones.iter().find(|hz| hz.id == state.active_slider) {
+            apply_slider(state, z, cmx);
+        }
+        return 1;
+    }
+
+    if let Some(sess) = builder {
+        match sess.drag_op {
+            BuilderDragOp::MoveNode(nid) => {
+                let dx = cmx - sess.drag_last_px[0];
+                let dy = cmy - sess.drag_last_px[1];
+                sess.drag_last_px = [cmx, cmy];
+                sess.move_or_resize_node(state, nid, dx, dy, false);
+                return 1;
+            }
+            BuilderDragOp::ResizeNode(nid) => {
+                let dx = cmx - sess.drag_last_px[0];
+                let dy = cmy - sess.drag_last_px[1];
+                sess.drag_last_px = [cmx, cmy];
+                sess.move_or_resize_node(state, nid, dx, dy, true);
+                return 1;
+            }
+            BuilderDragOp::None => {}
+        }
+    }
+
+    if state.dragging_orbit && !state.flatten_2d {
+        let last_mx = clamp_finite_f32(state.last_mx, 0.0, w, cmx);
+        let last_my = clamp_finite_f32(state.last_my, 0.0, h, cmy);
+        let dx = cmx - last_mx;
+        let dy = cmy - last_my;
+        state.yaw = clamp_finite_f32(state.yaw - dx * 0.008, -10000.0, 10000.0, 0.36);
+        state.pitch = clamp_finite_f32(state.pitch + dy * 0.008, -1.25, 1.25, 0.22);
+        state.last_mx = cmx;
+        state.last_my = cmy;
+        return 0;
+    }
+    if let Some(hit) = pick_zone(&zones, cmx, cmy)
+        && (hit.kind == HIT_KIND_BUTTON
+            || hit.kind == HIT_KIND_SLIDER
+            || hit.kind == HIT_KIND_BUILDER_PLAY
+            || hit.kind == HIT_KIND_BUILDER_CRAFT
+            || hit.kind == HIT_KIND_BUILDER_ENGINEER)
+    {
+        state.hover_id = hit.id;
+        return 1;
+    }
+    state.hover_id = WIDGET_NONE;
+    0
+}
+
+pub fn studio_pointer_up(state: &mut StudioState) {
+    state.active_slider = WIDGET_NONE;
+    state.dragging_orbit = false;
+}
+
+/// Pure-Rust pointer up handler clearing active builder drag ops.
+pub fn studio_pointer_up_with_builder(
+    state: &mut StudioState,
+    builder: Option<&mut ScreenBuilderSession>,
+) {
+    studio_pointer_up(state);
+    if let Some(sess) = builder {
+        sess.drag_op = BuilderDragOp::None;
+    }
+}
+
+pub fn studio_wheel(state: &mut StudioState, delta_y: f32) {
+    if !delta_y.is_finite() {
+        return;
+    }
+    let factor = if delta_y < 0.0 { 1.12f32 } else { 0.89f32 };
+    let z = clamp_finite_f32(state.zoom, 0.5, 6.0, 1.0);
+    state.zoom = clamp_finite_f32(z * factor, 0.5, 6.0, 1.0);
+}
+
+/// Pure-Rust keyboard shortcut handler (legacy signature).
+pub fn studio_key_down(state: &mut StudioState, ascii: u32) {
+    studio_key_down_with_builder(state, ascii, None);
+}
+
+/// Pure-Rust keyboard shortcut handler with optional `ScreenBuilderSession` SoR controller.
+pub fn studio_key_down_with_builder(
+    state: &mut StudioState,
+    ascii: u32,
+    mut builder: Option<&mut ScreenBuilderSession>,
+) {
+    if ascii > 127 {
+        return;
+    }
+    match ascii as u8 {
+        b'w' | b'W' => state.render_mode = (state.render_mode + 1) % 3,
+        b'f' | b'F' => state.flatten_2d = !state.flatten_2d,
+        b's' | b'S' => state.shader_preset = (state.shader_preset + 1) % SHADER_PRESET_COUNT,
+        b'y' | b'Y' => state.font_style = (state.font_style + 1) % VECTOR_FONT_COUNT,
+        b'n' | b'N' => {
+            if let Some(sess) = builder.as_deref_mut() {
+                let next_stamp = (state.active_stamp + 1) % 6;
+                sess.create_centered_stamp(state, next_stamp);
+            } else {
+                state.builder_active = true;
+                state.scene_index = 5;
+            }
+        }
+        b't' | b'T' => {
+            if builder.is_some() {
+                state.preview_target = (state.preview_target + 1) % 6;
+                state.builder_active = true;
+                state.scene_index = 5;
+                if let Some(sess) = builder.as_deref_mut() {
+                    sess.refresh_diagnostics(state);
+                }
+            } else {
+                state.tess_level = (state.tess_level % 4) + 1;
+            }
+        }
+        b'b' | b'B' => {
+            if state.builder_active || state.scene_index == 5 {
+                if let Some(sess) = builder {
+                    let sk = state.active_snap;
+                    state.active_snap = (state.active_snap + 1) % 6;
+                    sess.apply_snap_block(state, sk);
+                }
+            } else {
+                state.show_bsp_planes = !state.show_bsp_planes;
+            }
+        }
+        b' ' => state.auto_orbit = !state.auto_orbit,
+        b'r' | b'R' => {
+            state.yaw = 0.36;
+            state.pitch = 0.22;
+            state.zoom = 1.0;
+            state.stiefel_t = 0.45;
+            state.z_explode = 1.35;
+            if state.builder_active && state.flatten_2d {
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+            }
+        }
+        b'1' => {
+            if state.builder_active || state.scene_index == 5 {
+                state.builder_mode = 0;
+            } else {
+                state.scene_index = 0;
+            }
+        }
+        b'2' => {
+            if state.builder_active || state.scene_index == 5 {
+                state.builder_mode = 1;
+            } else {
+                state.scene_index = 1;
+            }
+        }
+        b'3' => {
+            if state.builder_active || state.scene_index == 5 {
+                state.builder_mode = 2;
+            } else {
+                state.scene_index = 2;
+            }
+        }
+        b'4' => {
+            state.scene_index = 3;
+            state.builder_active = false;
+        }
+        b'5' => {
+            state.scene_index = 4;
+            state.builder_active = false;
+        }
+        b'6' => {
+            state.scene_index = 5;
+            state.builder_active = true;
+        }
+        _ => {}
+    }
+}
+
+fn compute_mvp_3d(state: &StudioState, w: f64, h: f64, eye: Vec3) -> [f32; 16] {
+    let vw = clamp_finite_f64(w, 320.0, 8192.0, 1280.0);
+    let vh = clamp_finite_f64(h, 240.0, 8192.0, 720.0);
+    let aspect = vw / vh;
+    let zoom_c = clamp_finite_f64(state.zoom as f64, 0.5, 6.0, 1.0);
+    if state.flatten_2d {
+        let half_h = 2.28 / zoom_c;
+        mat4_ortho_world_col_major(half_h * aspect, half_h)
+    } else {
+        let proj = mat4_perspective_col_major(PI / 4.2, aspect, 0.1, 100.0);
+        let view = mat4_look_at_col_major(eye, Vec3::ZERO, Vec3::Y);
+        mat4_mul_col_major(&proj, &view)
+    }
+}
+
+fn project_stage_point_to_px(mvp: &[f32; 16], p: Vec3, w: f64, h: f64) -> Option<(f32, f32)> {
+    let x = p.x as f32;
+    let y = p.y as f32;
+    let z = p.z as f32;
+    let cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+    let cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+    let cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+    if cw.abs() < 1.0e-5 || !cw.is_finite() {
+        return None;
+    }
+    let ndc_x = cx / cw;
+    let ndc_y = cy / cw;
+    let px = ((ndc_x + 1.0) * 0.5) * (w as f32);
+    let py = ((1.0 - ndc_y) * 0.5) * (h as f32);
+    if px.is_finite() && py.is_finite() {
+        Some((px, py))
+    } else {
+        None
+    }
+}
+
+fn projected_node_screen_rect(
+    state: &StudioState,
+    graph: &VuxScreenGraph,
+    node_id: u32,
+) -> Option<(f32, f32, f32, f32)> {
+    let node = graph.nodes.iter().find(|n| n.id == node_id)?;
+    let w = clamp_finite_f64(state.viewport_w as f64, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f64(state.viewport_h as f64, 240.0, 8192.0, 720.0);
+    let zoom_c = clamp_finite_f64(state.zoom as f64, 0.5, 6.0, 1.0);
+    let pitch_c = clamp_finite_f64(state.pitch as f64, -1.25, 1.25, 0.22);
+    let yaw_c = clamp_finite_f64(state.yaw as f64, -10000.0, 10000.0, 0.36);
+    let dist = 5.4 / zoom_c;
+    let (sp, cp) = sin_cos_f64(pitch_c);
+    let (sy, cy) = sin_cos_f64(yaw_c);
+    let eye = if state.flatten_2d {
+        Vec3::new(0.0, 0.0, 6.0)
+    } else {
+        Vec3::new(cp * sy * dist, sp * dist, cp * cy * dist)
+    };
+    let mvp = compute_mvp_3d(state, w, h, eye);
+    let scale = compute_graph_stage_scale(graph);
+    let (ox, oy) = node.layout.origin_xy();
+    let oz = node.layout.depth_z();
+    let aabb = if let Some(g) = node.geom {
+        compute_primitive_aabb(g, &graph.contour_segs)
+    } else {
+        vux_math::Aabb3 {
+            min: Vec3::new(-4.0, -2.0, -0.2),
+            max: Vec3::new(4.0, 2.0, 0.2),
+        }
+    };
+    let min_s = Vec3::new((ox + aabb.min.x) * scale, (oy + aabb.min.y) * scale, if state.flatten_2d { 0.0 } else { (oz + aabb.min.z) * scale });
+    let max_s = Vec3::new((ox + aabb.max.x) * scale, (oy + aabb.max.y) * scale, if state.flatten_2d { 0.0 } else { (oz + aabb.max.z) * scale });
+    let (ax, ay) = project_stage_point_to_px(&mvp, Vec3::new(min_s.x, max_s.y, max_s.z), w, h)?;
+    let (bx, by) = project_stage_point_to_px(&mvp, Vec3::new(max_s.x, min_s.y, max_s.z), w, h)?;
+    Some((ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)))
+}
+
+#[inline]
+fn sor_paint_to_lin_f32(paint: PaintStyle, stops: &[vux_math::GradientStop]) -> [f32; 4] {
+    match crate::backend::eval_paint_style(paint, Vec2::new(0.5, 0.5), stops, &[]) {
+        Ok(c) => [c.r as f32, c.g as f32, c.b as f32, c.a as f32],
+        Err(_) => [0.6, 0.7, 0.85, 1.0],
+    }
+}
+
+/// Tessellates a `ProjectionResult` for `Scene 06: SCREEN BUILDER` across all 6 `RuntimeTarget`s.
+#[allow(clippy::too_many_arguments)]
+fn tessellate_builder_projection(
+    proj: &ProjectionResult,
+    graph: &VuxScreenGraph,
+    col3d: &mut Scene3DTessellator,
+    mut flat_out: Option<&mut TriBuffer>,
+    glyphs: &mut GlyphMeshCache,
+    z_explode: f64,
+    show_bsp: bool,
+    tl: usize,
+    mode: TessRenderMode,
+    eye: Vec3,
+    pal: &StudioPalette,
+) -> u32 {
+    match proj.target {
+        RuntimeTarget::PhysicalOled => {
+            if let Some(q16) = proj.as_q16_projection() {
+                let mut vram = [0u8; 1024];
+                if Mono1BitBackend::packed_vram()
+                    .render_q16(&q16.input, q16.bsp.as_ref(), &mut vram)
+                    .is_ok()
+                {
+                    tessellate_mono_1bit_oled_preview(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        &vram,
+                        128,
+                        64,
+                        mode,
+                        eye,
+                    );
+                    return proj.diagnostics.bsp_max_depth as u32;
+                }
+            }
+            emit_stage_box_pub(
+                col3d, flat_out, 0.0, 0.0, 0.0, 3.6, 1.8, 0.08,
+                [0.05, 0.08, 0.14, 1.0], Some(pal.solid_amber), true, 0.0, mode, eye,
+            );
+            return proj.diagnostics.bsp_max_depth as u32;
+        }
+        RuntimeTarget::PhysicalBraille => {
+            if let Some(q16) = proj.as_q16_projection() {
+                let mut tty_buf = vec![0u8; 8192];
+                if let Ok(rep) = BrailleTtyBackend::mono().render_q16(&q16.input, q16.bsp.as_ref(), &mut tty_buf) {
+                    tessellate_braille_tty_preview(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        &tty_buf[..rep.bytes_written],
+                        80,
+                        24,
+                        mode,
+                        eye,
+                    );
+                    return proj.diagnostics.bsp_max_depth as u32;
+                }
+            }
+            emit_stage_box_pub(
+                col3d, flat_out, 0.0, 0.0, 0.0, 3.6, 2.0, 0.08,
+                [0.02, 0.08, 0.04, 1.0], Some(pal.solid_emerald), true, 0.0, mode, eye,
+            );
+            return proj.diagnostics.bsp_max_depth as u32;
+        }
+        RuntimeTarget::PhysicalPlotter => {
+            if let Ok(vis) = PlotterHpglBackend::hpgl2().extract_visible_segments(&proj.as_render_input()) {
+                tessellate_plotter_hpgl_preview(
+                    col3d,
+                    flat_out,
+                    &vis.segments,
+                    proj.viewport.width as f64,
+                    proj.viewport.height as f64,
+                    mode,
+                    eye,
+                );
+                return proj.diagnostics.bsp_max_depth as u32;
+            }
+            return proj.diagnostics.bsp_max_depth as u32;
+        }
+        RuntimeTarget::AppUi | RuntimeTarget::GamingHud | RuntimeTarget::Cinematic => {}
+    }
+
+    let is_flat = flat_out.is_some();
+    let scale = compute_graph_stage_scale(graph);
+    let z_ex = clamp_finite_f64(z_explode, 0.15, 3.0, 1.35);
+    let seg_u = 10 + tl * 6;
+    let seg_v = 7 + tl * 4;
+    let c_segs = 2 + tl * 2;
+
+    // Background stage card
+    let bg_lin = match vux_math::oklch_to_linear_srgb_clamped(proj.background) {
+        Ok(c) => [c.r as f32, c.g as f32, c.b as f32, 1.0],
+        Err(_) => [0.02, 0.03, 0.06, 1.0],
+    };
+    let z_bg = if is_flat { 0.0 } else { -0.42 };
+    if proj.target == RuntimeTarget::AppUi {
+        emit_stage_box_pub(
+            col3d,
+            flat_out.as_deref_mut(),
+            0.0,
+            0.0,
+            z_bg,
+            4.35,
+            2.65,
+            0.05,
+            bg_lin,
+            Some([0.22, 0.34, 0.56, 1.0]),
+            true,
+            0.0,
+            mode,
+            eye,
+        );
+    }
+
+    let mut order: Vec<usize> = (0..proj.primitives.len()).collect();
+    order.sort_by(|&a, &b| {
+        let za = 0.5 * (proj.primitives[a].aabb.min.z + proj.primitives[a].aabb.max.z);
+        let zb = 0.5 * (proj.primitives[b].aabb.min.z + proj.primitives[b].aabb.max.z);
+        za.total_cmp(&zb).then_with(|| a.cmp(&b))
+    });
+
+    for (rank, &idx) in order.iter().enumerate() {
+        let p = &proj.primitives[idx];
+        let fill = sor_paint_to_lin_f32(p.material.fill, &proj.gradient_stops);
+        let stroke = sor_paint_to_lin_f32(p.material.stroke, &proj.gradient_stops);
+        let border = if stroke[3] > 0.05 && p.material.stroke_width > 0.0 {
+            Some(stroke)
+        } else {
+            None
+        };
+        let opaque = p.material.opaque && fill[3] >= 0.99;
+        let z_layer = 0.02 + (rank as f64) * 0.004;
+        let map_pt = |v: Vec3| -> Vec3 {
+            let wp = p.transform.transform_point(v);
+            Vec3::new(
+                wp.x * scale,
+                wp.y * scale,
+                if is_flat { 0.0 } else { wp.z * scale * 2.2 * z_ex + (rank as f64) * 0.003 },
+            )
+        };
+
+        match p.geom {
+            PrimitiveGeom::ExtrudedRoundedRect {
+                center,
+                half_extents_xy,
+                half_depth_z,
+                corner_radius,
+                ..
+            } => {
+                let c = map_pt(center);
+                let rw = (half_extents_xy[0] * 2.0 * scale).max(0.03);
+                let rh = (half_extents_xy[1] * 2.0 * scale).max(0.03);
+                let rd = (half_depth_z * 2.0 * scale * z_ex).clamp(0.05, 0.22);
+                if is_flat {
+                    emit_stage_box_pub(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        c.x,
+                        c.y,
+                        0.0,
+                        rw,
+                        rh,
+                        rd,
+                        if fill[3] > 0.02 { fill } else { stroke },
+                        border,
+                        opaque,
+                        z_layer,
+                        mode,
+                        eye,
+                    );
+                } else {
+                    let max_cr = (rw.min(rh) * 0.42).max(0.005);
+                    let min_cr = 0.02_f64.min(max_cr);
+                    tessellate_extruded_rounded_rect(
+                        col3d,
+                        c,
+                        rw * 0.5,
+                        rh * 0.5,
+                        rd * 0.5,
+                        clamp_finite_f64(corner_radius * scale, min_cr, max_cr, min_cr),
+                        [0.0, 0.0, 0.0],
+                        c_segs,
+                        if fill[3] > 0.02 { fill } else { stroke },
+                        opaque,
+                        mode,
+                        eye,
+                    );
+                }
+            }
+            PrimitiveGeom::RoundedBox {
+                center,
+                half_extents,
+                ..
+            } => {
+                let c = map_pt(center);
+                emit_stage_box_pub(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    c.x,
+                    c.y,
+                    c.z,
+                    (half_extents.x * 2.0 * scale).max(0.03),
+                    (half_extents.y * 2.0 * scale).max(0.03),
+                    (half_extents.z * 2.0 * scale * z_ex).clamp(0.05, 0.25),
+                    fill,
+                    border,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::QuadPanel {
+                corners,
+                thickness,
+                ..
+            } => {
+                let cs = [
+                    map_pt(corners[0]),
+                    map_pt(corners[1]),
+                    map_pt(corners[2]),
+                    map_pt(corners[3]),
+                ];
+                let use_col = if fill[3] > 0.02 { fill } else { stroke };
+                tessellate_quad_panel_slab_3d(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    cs,
+                    (thickness * scale * 2.0 * z_ex).max(0.06),
+                    use_col,
+                    border,
+                    opaque,
+                    p.material.opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::Sphere { center, radius } => {
+                let c = map_pt(center);
+                let r = (radius * scale).max(0.12);
+                let col = if fill[3] > 0.02 { fill } else { stroke };
+                if let Some(buf) = flat_out.as_deref_mut() {
+                    let segs = 22usize;
+                    let nf = [0.0f32, 0.0, 1.0];
+                    for i in 0..segs {
+                        let a0 = (i as f64 / segs as f64) * 2.0 * PI;
+                        let a1 = ((i + 1) as f64 / segs as f64) * 2.0 * PI;
+                        let (s0, c0) = sin_cos_f64(a0);
+                        let (s1, c1) = sin_cos_f64(a1);
+                        buf.push_tri(
+                            [c.x as f32, c.y as f32, 0.0],
+                            [(c.x + c0 * r) as f32, (c.y + s0 * r) as f32, 0.0],
+                            [(c.x + c1 * r) as f32, (c.y + s1 * r) as f32, 0.0],
+                            nf,
+                            nf,
+                            nf,
+                            col,
+                            0.25,
+                            1.0,
+                            0.25,
+                            opaque,
+                            LAYER_SCENE_SOLID,
+                        );
+                    }
+                } else {
+                    tessellate_sphere(col3d, c, r, seg_u, seg_v, col, opaque, mode, eye);
+                }
+            }
+            PrimitiveGeom::Torus {
+                center,
+                major_r,
+                minor_r,
+                ..
+            } => {
+                let c = map_pt(center);
+                let maj = (major_r * scale).max(0.18);
+                let min_r = (minor_r * scale).max(0.055);
+                let col = if fill[3] > 0.02 { fill } else { stroke };
+                if let Some(buf) = flat_out.as_deref_mut() {
+                    let segs = 28usize;
+                    let nf = [0.0f32, 0.0, 1.0];
+                    let r_in = (maj - min_r).max(0.02);
+                    let r_out = maj + min_r;
+                    for i in 0..segs {
+                        let a0 = (i as f64 / segs as f64) * 2.0 * PI;
+                        let a1 = ((i + 1) as f64 / segs as f64) * 2.0 * PI;
+                        let (s0, c0) = sin_cos_f64(a0);
+                        let (s1, c1) = sin_cos_f64(a1);
+                        let i0 = [(c.x + c0 * r_in) as f32, (c.y + s0 * r_in) as f32, 0.0];
+                        let o0 = [(c.x + c0 * r_out) as f32, (c.y + s0 * r_out) as f32, 0.0];
+                        let o1 = [(c.x + c1 * r_out) as f32, (c.y + s1 * r_out) as f32, 0.0];
+                        let i1 = [(c.x + c1 * r_in) as f32, (c.y + s1 * r_in) as f32, 0.0];
+                        buf.push_tri(i0, o0, o1, nf, nf, nf, col, 0.4, 1.0, 0.35, opaque, LAYER_SCENE_SOLID);
+                        buf.push_tri(i0, o1, i1, nf, nf, nf, col, 0.35, 0.4, 1.0, opaque, LAYER_SCENE_SOLID);
+                    }
+                } else {
+                    tessellate_torus(
+                        col3d,
+                        c,
+                        maj,
+                        min_r,
+                        [PI * 0.5, 0.0, 0.0],
+                        seg_u + 4,
+                        seg_v.max(8),
+                        col,
+                        opaque,
+                        mode,
+                        eye,
+                    );
+                }
+            }
+            PrimitiveGeom::Capsule { a, b, radius } => {
+                let pa = map_pt(a);
+                let pb = map_pt(b);
+                let r = (radius * scale).max(0.04);
+                let col = if fill[3] > 0.02 { fill } else { stroke };
+                if is_flat {
+                    let d = pb - pa;
+                    let len = vux_math::sqrt_f64(d.x * d.x + d.y * d.y).max(1.0e-5);
+                    let perp = Vec3::new(-d.y / len, d.x / len, 0.0) * r;
+                    emit_stage_quad_pub(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        pa - perp,
+                        pb - perp,
+                        pb + perp,
+                        pa + perp,
+                        Vec3::Z,
+                        col,
+                        opaque,
+                        LAYER_SCENE_SOLID,
+                        z_layer,
+                        false,
+                        mode,
+                        eye,
+                    );
+                } else {
+                    tessellate_capsule(col3d, pa, pb, r, seg_u.max(8), tl + 3, col, opaque, mode, eye);
+                }
+            }
+            PrimitiveGeom::RationalArc(arc) => {
+                let col = if stroke[3] > 0.02 { stroke } else { fill };
+                tessellate_rational_arc_3d(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    map_pt(arc.p0),
+                    map_pt(arc.p1),
+                    map_pt(arc.p2),
+                    arc.w0,
+                    arc.w1,
+                    arc.w2,
+                    18 + tl * 4,
+                    (p.material.stroke_width * scale).clamp(0.025, 0.07),
+                    col,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::ColorSlice2D {
+                center,
+                half_extents,
+                hue_rad,
+            } => {
+                let c = map_pt(center);
+                tessellate_color_slice_2d(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    c.x,
+                    c.y,
+                    c.z + if is_flat { 0.0 } else { 0.03 },
+                    half_extents.x * scale,
+                    half_extents.y * scale,
+                    hue_rad,
+                    z_layer + 0.002,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::CubicBezier(cb) => {
+                let a = map_pt(cb.p0);
+                let b = map_pt(cb.p1);
+                let c = map_pt(cb.p2);
+                let d = map_pt(cb.p3);
+                let col = if stroke[3] > 0.02 { stroke } else { fill };
+                let steps = 16usize;
+                let mut spine = Vec::with_capacity(steps + 1);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let mt = 1.0 - t;
+                    let c0 = mt * mt * mt;
+                    let c1 = 3.0 * mt * mt * t;
+                    let c2 = 3.0 * mt * t * t;
+                    let c3 = t * t * t;
+                    spine.push(Vec2::new(
+                        c0 * a.x + c1 * b.x + c2 * c.x + c3 * d.x,
+                        c0 * a.y + c1 * b.y + c2 * c.y + c3 * d.y,
+                    ));
+                }
+                let hw = (p.material.stroke_width * scale).clamp(0.02, 0.055);
+                let poly = build_closed_band_outline(&spine, hw, hw);
+                let tris = triangulate_closed_contours_2d(&[poly]);
+                for [u, v, wv] in tris {
+                    if let Some(buf) = flat_out.as_deref_mut() {
+                        let nf = [0.0f32, 0.0, 1.0];
+                        buf.push_tri([u.x as f32, u.y as f32, 0.0], [v.x as f32, v.y as f32, 0.0], [wv.x as f32, wv.y as f32, 0.0], nf, nf, nf, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH);
+                    } else {
+                        col3d.add_tri_layered(Vec3::new(u.x, u.y, a.z), Vec3::new(v.x, v.y, a.z), Vec3::new(wv.x, wv.y, a.z), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH, false, mode, eye, z_layer);
+                    }
+                }
+            }
+            PrimitiveGeom::QuadBezier(q) => {
+                let a = map_pt(q.p0);
+                let b = map_pt(q.p1);
+                let c = map_pt(q.p2);
+                let col = if stroke[3] > 0.02 { stroke } else { fill };
+                tessellate_rational_arc_3d(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    a,
+                    b,
+                    c,
+                    1.0,
+                    1.0,
+                    1.0,
+                    16,
+                    (p.material.stroke_width * scale).clamp(0.02, 0.055),
+                    col,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::Line(l) => {
+                let a = map_pt(l.p0);
+                let b = map_pt(l.p1);
+                let col = if stroke[3] > 0.02 { stroke } else { fill };
+                let d = b - a;
+                let len = vux_math::sqrt_f64(d.x * d.x + d.y * d.y);
+                if len > 1.0e-5 {
+                    let hw = (p.material.stroke_width * scale).clamp(0.015, 0.05);
+                    let perp = Vec3::new(-d.y / len, d.x / len, 0.0) * hw;
+                    emit_stage_quad_pub(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        a - perp,
+                        b - perp,
+                        b + perp,
+                        a + perp,
+                        Vec3::Z,
+                        col,
+                        opaque,
+                        LAYER_GLYPH,
+                        z_layer,
+                        false,
+                        mode,
+                        eye,
+                    );
+                }
+            }
+            PrimitiveGeom::Superquadric {
+                center,
+                semi_axes,
+                eps1,
+                eps2,
+                ..
+            } => {
+                let c = map_pt(center);
+                let col = if fill[3] > 0.02 { fill } else { stroke };
+                if is_flat {
+                    emit_stage_box_pub(
+                        col3d,
+                        flat_out.as_deref_mut(),
+                        c.x,
+                        c.y,
+                        0.0,
+                        semi_axes.x * 2.0 * scale,
+                        semi_axes.y * 2.0 * scale,
+                        0.04,
+                        col,
+                        border,
+                        opaque,
+                        z_layer,
+                        mode,
+                        eye,
+                    );
+                } else {
+                    tessellate_superquadric(
+                        col3d,
+                        c,
+                        semi_axes * scale,
+                        eps1,
+                        eps2,
+                        [0.0, 0.0, 0.0],
+                        seg_u,
+                        seg_v,
+                        col,
+                        opaque,
+                        mode,
+                        eye,
+                    );
+                }
+            }
+            PrimitiveGeom::Superellipse(se) => {
+                let c = map_pt(se.center);
+                emit_stage_box_pub(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    c.x,
+                    c.y,
+                    c.z,
+                    se.a * 2.0 * scale,
+                    se.b * 2.0 * scale,
+                    0.04,
+                    if fill[3] > 0.02 { fill } else { stroke },
+                    border,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+            PrimitiveGeom::ClosedContour2D { z_center, .. } => {
+                let c = map_pt(Vec3::new(0.0, 0.0, z_center));
+                let ext = p.aabb.max - p.aabb.min;
+                emit_stage_box_pub(
+                    col3d,
+                    flat_out.as_deref_mut(),
+                    c.x,
+                    c.y,
+                    c.z,
+                    (ext.x * scale).max(0.05),
+                    (ext.y * scale).max(0.05),
+                    0.04,
+                    if fill[3] > 0.02 { fill } else { stroke },
+                    border,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+        }
+    }
+
+    // Emit analytical glyph runs
+    let base_text_z = 0.04 + (proj.primitives.len() as f64) * 0.004;
+    for (r_idx, run) in proj.glyph_runs.iter().enumerate() {
+        let start = run.start as usize;
+        let end = start.saturating_add(run.len as usize).min(proj.positioned_glyphs.len());
+        if start >= end {
+            continue;
+        }
+        let col = match vux_math::oklch_to_linear_srgb_clamped(run.color) {
+            Ok(c) => [c.r as f32, c.g as f32, c.b as f32, c.a.max(0.95) as f32],
+            Err(_) => [0.95, 0.97, 1.0, 1.0],
+        };
+        for g in &proj.positioned_glyphs[start..end] {
+            let Some(ch) = char::from_u32(g.codepoint) else {
+                continue;
+            };
+            if ch == ' ' || ch.is_control() {
+                continue;
+            }
+            let lp = run.transform.transform_point(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
+            let wx = lp.x * scale;
+            let wy = lp.y * scale;
+            let wz = if is_flat {
+                0.0
+            } else {
+                lp.z * scale * 2.2 * z_ex + 0.08 + (r_idx as f64) * 0.002
+            };
+            let cap_h = (g.scale * 0.72 * scale).clamp(0.035, 0.34);
+            if let Some(buf) = flat_out.as_deref_mut() {
+                glyphs.emit_codepoint_flat_world(buf, ch, wx, wy, cap_h, col);
+            } else {
+                glyphs.emit_codepoint_3d(col3d, ch, wx, wy, wz, cap_h, col, base_text_z + 0.1, mode, eye);
+            }
+        }
+    }
+
+    if show_bsp && !is_flat {
+        tessellate_bsp_plane(
+            col3d,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            1.85,
+            1.15,
+            4 + tl,
+            pal.bsp_plane_a,
+            mode,
+            eye,
+        );
+    }
+
+    proj.diagnostics.bsp_max_depth as u32
+}
+
+/// Executes one complete deterministic pure-Rust VectorUX Studio frame (backwards-compatible wrapper).
+pub fn studio_render_frame(
+    state: &mut StudioState,
+    width: f32,
+    height: f32,
+    dt_sec: f32,
+) -> StudioFrameOutput {
+    studio_render_frame_with_builder(state, width, height, dt_sec, None, None)
+}
+
+/// Executes one complete deterministic pure-Rust VectorUX Studio frame with optional live compiled
+/// `vux-html` Scene IR input for Scene 05 (`LIVE HTML -> 3D`).
+pub fn studio_render_frame_with_html(
+    state: &mut StudioState,
+    width: f32,
+    height: f32,
+    dt_sec: f32,
+    live_html: Option<&LiveHtmlSceneInput<'_>>,
+) -> StudioFrameOutput {
+    studio_render_frame_with_builder(state, width, height, dt_sec, live_html, None)
+}
+
+/// Executes one complete deterministic pure-Rust VectorUX Studio frame with optional live HTML
+/// AND optional mutable `ScreenBuilderSession` for Scene 06 (`SCREEN BUILDER`).
+pub fn studio_render_frame_with_builder(
+    state: &mut StudioState,
+    width: f32,
+    height: f32,
+    dt_sec: f32,
+    live_html: Option<&LiveHtmlSceneInput<'_>>,
+    mut builder: Option<&mut ScreenBuilderSession>,
+) -> StudioFrameOutput {
+    let w = clamp_finite_f64(width as f64, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f64(height as f64, 240.0, 8192.0, 720.0);
+    state.viewport_w = w as f32;
+    state.viewport_h = h as f32;
+    state.zoom = clamp_finite_f32(state.zoom, 0.5, 6.0, 1.0);
+    state.pitch = clamp_finite_f32(state.pitch, -1.25, 1.25, 0.22);
+    state.yaw = clamp_finite_f32(state.yaw, -10000.0, 10000.0, 0.36);
+    state.anim_time = clamp_finite_f32(state.anim_time, -10000.0, 10000.0, 0.0);
+    state.stiefel_t = clamp_finite_f32(state.stiefel_t, 0.0, core::f32::consts::TAU, 0.45);
+    state.wire_width = clamp_finite_f32(state.wire_width, 0.8, 2.6, 1.35);
+    state.z_explode = clamp_finite_f32(state.z_explode, 0.15, 3.0, 1.35);
+    state.fps = clamp_finite_f32(state.fps, 1.0, 240.0, 60.0);
+
+    let dt = clamp_finite_f64(dt_sec as f64, 0.0, 0.05, 0.0);
+    if dt > 1.0e-5 {
+        let inst_fps = clamp_finite_f64(1.0 / dt, 1.0, 240.0, 60.0) as f32;
+        state.fps = state.fps * 0.90 + inst_fps * 0.10;
+    }
+    if state.auto_orbit && !state.flatten_2d && dt > 0.0 {
+        state.anim_time = clamp_finite_f32(state.anim_time + dt as f32, -10000.0, 10000.0, 0.0);
+        state.yaw = clamp_finite_f32(state.yaw + (dt * 0.28) as f32, -10000.0, 10000.0, 0.36);
+        if state.scene_index == 1 {
+            let mut next_t = state.stiefel_t as f64 + dt * 0.32;
+            if next_t >= 2.0 * PI {
+                next_t -= 2.0 * PI;
+            }
+            state.stiefel_t = clamp_finite_f32(next_t as f32, 0.0, core::f32::consts::TAU, 0.45);
+        }
+    }
+
+    let shader = ShaderPreset::from_u32(state.shader_preset);
+    let pal = StudioPalette::for_shader(state.shader_preset);
+    let web_mode = pal.web_mode;
+    let mode = TessRenderMode::from_u32(state.render_mode);
+    let tl = state.tess_level.clamp(1, 4) as usize;
+    let seg_u = 10 + tl * 6;
+    let seg_v = 7 + tl * 4;
+    let corner_segs = 2 + tl * 2;
+    let t = state.anim_time as f64;
+    let mut glyphs = GlyphMeshCache::new(state.font_style);
+    let font_master = VectorFontMaster::from_id(state.font_style);
+
+    let dist = 5.4 / (state.zoom as f64).clamp(0.5, 6.0);
+    let (sp, cp) = sin_cos_f64(state.pitch as f64);
+    let (sy, cy) = sin_cos_f64(state.yaw as f64);
+    let eye = if state.flatten_2d {
+        Vec3::new(0.0, 0.0, 6.0)
+    } else {
+        Vec3::new(cp * sy * dist, sp * dist, cp * cy * dist)
+    };
+
+    // 1. Tessellate active scene (3D BSP OR O(N) Zero-Sort 2D Flatten!)
+    let mut scene = TriBuffer::with_capacity_tris(4096);
+    let mut col3d = Scene3DTessellator::with_capacity(4096);
+    let mut sort_bypassed = false;
+    let in_builder = state.builder_active || state.scene_index == 5;
+
+    let mut fallback_session: Option<ScreenBuilderSession> = if in_builder && builder.is_none() {
+        Some(ScreenBuilderSession::from_preset(state.active_preset))
+    } else {
+        None
+    };
+
+    let bsp_max_depth = if in_builder {
+        let sess_ref = builder
+            .as_deref_mut()
+            .or(fallback_session.as_mut())
+            .expect("builder session present");
+        let target = runtime_target_from_u32(state.preview_target);
+        if let Ok(proj) = project_screen(&sess_ref.graph, target, t, state.active_state_id) {
+            sess_ref.last_diagnostics = proj.diagnostics.clone();
+            sess_ref.last_sor_sha256 = proj.sor_sha256;
+            sess_ref.last_proj_sha256 = proj.projection_sha256;
+            sess_ref.last_braille_bytes = proj.diagnostics.braille_estimated_bytes;
+            let flat_arg = if state.flatten_2d {
+                sort_bypassed = true;
+                Some(&mut scene)
+            } else {
+                None
+            };
+            let d = tessellate_builder_projection(
+                &proj,
+                &sess_ref.graph,
+                &mut col3d,
+                flat_arg,
+                &mut glyphs,
+                state.z_explode as f64,
+                state.show_bsp_planes,
+                tl,
+                mode,
+                eye,
+                &pal,
+            );
+            if !state.flatten_2d {
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+            }
+            d
+        } else {
+            0
+        }
+    } else {
+        match state.scene_index % STUDIO_SCENE_COUNT {
+            0 => {
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(-0.4, 0.1, -1.15), 1.65, 1.05, 0.08, 0.18,
+                    [0.05, 0.18, 0.0], corner_segs, pal.solid_slate, true, mode, eye,
+                );
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(-0.85, 0.22, -0.35), 0.72, 0.46, 0.09, 0.12,
+                    [0.08, 0.24, 0.0], corner_segs, pal.solid_cyan, true, mode, eye,
+                );
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.95, 0.20, 0.35), 0.68, 0.21,
+                    [0.55 + t * 0.45, 0.35 + t * 0.6, 0.15], seg_u + 6, seg_v.max(8),
+                    pal.solid_amber, true, mode, eye,
+                );
+                tessellate_sphere(
+                    &mut col3d, Vec3::new(0.55, -0.35, -0.10), 0.48, seg_u, seg_v,
+                    pal.solid_emerald, true, mode, eye,
+                );
+                tessellate_capsule(
+                    &mut col3d, Vec3::new(-1.35, -0.78, 0.32), Vec3::new(0.10, -0.62, 0.58), 0.16,
+                    seg_u.saturating_sub(4).max(8), (tl + 2).max(4), pal.solid_coral, true, mode, eye,
+                );
+                tessellate_bezier_ribbon(
+                    &mut col3d,
+                    Vec3::new(-1.85, -0.45, 0.75), Vec3::new(-0.55, 1.35, 0.95),
+                    Vec3::new(0.85, -1.15, 1.05), Vec3::new(1.95, 0.55, 0.45),
+                    12 + tl * 6, 0.055, pal.solid_indigo, true, mode, eye,
+                );
+                if state.show_bsp_planes {
+                    tessellate_bsp_plane(
+                        &mut col3d, Vec3::new(0.05, 0.0, 0.02), Vec3::Z, Vec3::Y,
+                        1.65, 1.25, 4 + tl, pal.bsp_plane_a, mode, eye,
+                    );
+                }
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                let proxies = [
+                    proxy_sphere_prim(1, Vec3::new(-0.4, 0.1, -1.15), 1.2),
+                    proxy_sphere_prim(2, Vec3::new(-0.85, 0.22, -0.35), 0.6),
+                    proxy_sphere_prim(3, Vec3::new(0.95, 0.20, 0.35), 0.8),
+                    proxy_sphere_prim(4, Vec3::new(0.55, -0.35, -0.10), 0.48),
+                    proxy_sphere_prim(5, Vec3::new(-0.6, -0.7, 0.45), 0.5),
+                ];
+                RenderBsp3D::build_static(&proxies, 2.5).map(|b| b.max_depth as u32).unwrap_or(2)
+            }
+            1 => {
+                let d = build_stiefel_16d_scene(
+                    &mut col3d, state.stiefel_t as f64, t, seg_u, seg_v, tl,
+                    state.show_bsp_planes, &pal, mode, eye,
+                );
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                d
+            }
+            2 => {
+                let csteps = 1 + tl * 2;
+                let ry_osc = sin_f64(t * 0.45) * 0.22;
+                tessellate_vux_font_mode2_glyph_3d(
+                    &mut col3d, 'O', 650, Vec3::new(-1.28, 0.14, 0.24), 1.55, 0.14,
+                    [0.08, ry_osc, 0.0], csteps, pal.solid_cyan, true, mode, eye,
+                );
+                tessellate_vux_font_mode2_glyph_3d(
+                    &mut col3d, 'V', 650, Vec3::new(-0.42, 0.14, 0.46), 1.35, 0.11,
+                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_emerald, true, mode, eye,
+                );
+                tessellate_vux_font_mode2_glyph_3d(
+                    &mut col3d, 'H', 650, Vec3::new(0.36, 0.14, 0.46), 1.35, 0.11,
+                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_emerald, true, mode, eye,
+                );
+                tessellate_vux_font_mode2_glyph_3d(
+                    &mut col3d, '8', 650, Vec3::new(1.22, 0.14, 0.24), 1.55, 0.14,
+                    [0.08, -ry_osc, 0.0], csteps, pal.solid_amber, true, mode, eye,
+                );
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(0.0, 0.08, -0.58), 2.18, 1.18, 0.07, 0.16,
+                    [0.04, 0.0, 0.0], corner_segs, pal.solid_slate, true, mode, eye,
+                );
+                if state.show_bsp_planes {
+                    tessellate_bsp_plane(
+                        &mut col3d, Vec3::new(0.0, -1.02, 0.0), Vec3::X, Vec3::Z,
+                        2.2, 1.3, 4 + tl, pal.bsp_plane_a, mode, eye,
+                    );
+                }
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                3
+            }
+            3 => {
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(-0.62, 0.08, 1.15), 0.82, 0.66, 0.06, 0.14,
+                    [0.03, 0.10, 0.0], corner_segs, pal.solid_cyan, true, mode, eye,
+                );
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.12, 0.05, 0.05), 0.78, 0.22,
+                    [0.45 + t * 0.35, 0.55 + t * 0.45, 0.0], seg_u + 6, seg_v.max(8),
+                    pal.solid_amber, true, mode, eye,
+                );
+                tessellate_sphere(
+                    &mut col3d, Vec3::new(0.62, -0.15, -0.68), 0.62, seg_u, seg_v,
+                    pal.solid_coral, true, mode, eye,
+                );
+                tessellate_superquadric(
+                    &mut col3d, Vec3::new(-0.88, -0.22, -0.82), Vec3::new(0.58, 0.54, 0.52), 0.45, 0.45,
+                    [0.2, t * 0.4, 0.1], seg_u, seg_v, pal.solid_emerald, true, mode, eye,
+                );
+                if state.show_bsp_planes {
+                    tessellate_bsp_plane(
+                        &mut col3d, Vec3::new(0.62, 0.12, 1.48), Vec3::new(1.0, 0.0, -0.15), Vec3::Y,
+                        0.86, 0.82, 4 + tl, pal.bsp_plane_b, mode, eye,
+                    );
+                }
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                let proxies = [
+                    proxy_sphere_prim(1, Vec3::new(-0.62, 0.08, 1.15), 0.7),
+                    proxy_sphere_prim(2, Vec3::new(0.12, 0.05, 0.05), 0.8),
+                    proxy_sphere_prim(3, Vec3::new(0.62, -0.15, -0.68), 0.62),
+                    proxy_sphere_prim(4, Vec3::new(-0.88, -0.22, -0.82), 0.58),
+                ];
+                RenderBsp3D::build_static(&proxies, 2.5).map(|b| b.max_depth as u32).unwrap_or(2)
+            }
+            _ => {
+                if let Some(html) = live_html {
+                    state.live_html_rev = html.rev;
+                    state.live_dom_nodes = html.dom_node_count;
+                    state.live_aria_nodes = html.aria_node_count;
+                    if state.flatten_2d {
+                        sort_bypassed = true;
+                        tessellate_live_html_scene(
+                            html, &mut col3d, Some(&mut scene), &mut glyphs,
+                            state.z_explode as f64, state.show_bsp_planes, state.show_aria,
+                            web_mode, mode, eye,
+                        );
+                    } else {
+                        tessellate_live_html_scene(
+                            html, &mut col3d, None, &mut glyphs,
+                            state.z_explode as f64, state.show_bsp_planes, state.show_aria,
+                            web_mode, mode, eye,
+                        );
+                        col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                    }
+                    html.bsp_max_depth
+                } else if state.flatten_2d {
+                    sort_bypassed = true;
+                    build_builtin_html_fallback(
+                        &mut col3d, Some(&mut scene), &mut glyphs, state.z_explode as f64,
+                        state.live_html_rev, web_mode, mode, eye,
+                    )
+                } else {
+                    let d = build_builtin_html_fallback(
+                        &mut col3d, None, &mut glyphs, state.z_explode as f64,
+                        state.live_html_rev, web_mode, mode, eye,
+                    );
+                    col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                    d
+                }
+            }
+        }
+    };
+
+    // 2. Tessellate 100% Pure-Vector Studio UI
+    let mut ui = TriBuffer::with_capacity_tris(8192);
+    let mut hit_zones = compute_ui_layout_for_state(state, w, h);
+    let c_segs = if state.flatten_2d { 2 } else { 4 };
+    let pad = 14.0;
+    let dock_y = 58.0;
+    let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+
+    let draw_btn = |ui_buf: &mut TriBuffer,
+                    gcache: &mut GlyphMeshCache,
+                    id: u32,
+                    x: f64,
+                    y: f64,
+                    bw: f64,
+                    bh: f64,
+                    label: &str,
+                    active: bool,
+                    active_col: [f32; 4],
+                    centered: bool| {
+        let hov = state.hover_id == id;
+        let bg = if active {
+            if state.render_mode == 0 {
+                active_col
+            } else if web_mode {
+                hex_lin(219, 234, 254, 0.90)
+            } else {
+                active_col
+            }
+        } else if hov {
+            pal.btn_hover
+        } else {
+            pal.btn_idle
+        };
+        let bd = if state.render_mode == 0 {
+            Some(if active { active_col } else { pal.btn_idle_border })
+        } else {
+            None
+        };
+        let txt_col = if active {
+            if state.render_mode == 0 {
+                pal.text_on_active
+            } else {
+                active_col
+            }
+        } else {
+            pal.text_bright
+        };
+        if web_mode && state.render_mode == 0 && !active {
+            emit_rounded_rect_2d(ui_buf, x, y + 1.0, bw, bh, 6.0, [0.004, 0.008, 0.022, 0.03], false, LAYER_UI_WIDGET, 2);
+        }
+        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 6.0, bg, bd, true, LAYER_UI_WIDGET, c_segs);
+        let fsz = if bh >= 26.0 { 8.0 } else { 7.4 };
+        let tx = if centered {
+            x + (bw - gcache.measure_text(label, fsz)) * 0.5
+        } else {
+            x + 8.0
+        };
+        gcache.emit_text_2d(ui_buf, label, tx, y + (bh - fsz) * 0.5, fsz, txt_col);
+    };
+
+    let draw_toggle = |ui_buf: &mut TriBuffer, gcache: &mut GlyphMeshCache, id: u32, x: f64, y: f64, bw: f64, bh: f64, label: &str, is_on: bool, on_col: [f32; 4]| {
+        let hov = state.hover_id == id;
+        let bg = if hov { pal.btn_hover } else { pal.panel_sub };
+        let bd = if state.render_mode == 0 { Some(pal.panel_border) } else { None };
+        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 6.0, bg, bd, true, LAYER_UI_WIDGET, 2);
+        gcache.emit_text_2d(ui_buf, label, x + 8.0, y + (bh - 7.4) * 0.5, 7.4, pal.text_bright);
+        let sw = 28.0;
+        let sh = 14.0;
+        let sx = x + bw - sw - 6.0;
+        let sy = y + (bh - sh) * 0.5;
+        emit_rounded_rect_2d(ui_buf, sx, sy, sw, sh, 7.0, if is_on { on_col } else { pal.toggle_off }, true, LAYER_UI_WIDGET, 3);
+        let kx = if is_on { sx + sw - 7.0 } else { sx + 7.0 };
+        emit_circle_2d(ui_buf, kx, sy + sh * 0.5, 5.2, 8, pal.thumb, true, LAYER_UI_WIDGET);
+    };
+
+    let draw_slider = |ui_buf: &mut TriBuffer, gcache: &mut GlyphMeshCache, id: u32, x: f64, y: f64, sw: f64, label: &str, val_str: &str, norm: f64| {
+        let n_clamped = clamp_finite_f64(norm, 0.0, 1.0, 0.0);
+        gcache.emit_text_2d(ui_buf, label, x, y, 7.5, pal.text_muted);
+        let vw = gcache.measure_text(val_str, 7.5);
+        gcache.emit_text_2d(ui_buf, val_str, x + sw - vw, y, 7.5, pal.text_accent);
+        let ty = y + 14.0;
+        let th = 5.0;
+        emit_rounded_rect_2d(ui_buf, x, ty, sw, th, 2.5, pal.track_bg, true, LAYER_UI_WIDGET, 2);
+        let fw = (sw * n_clamped).max(5.0);
+        emit_rounded_rect_2d(ui_buf, x, ty, fw, th, 2.5, pal.track_fill, true, LAYER_UI_WIDGET, 2);
+        let kx = x + n_clamped * sw;
+        let hov = state.hover_id == id || state.active_slider == id;
+        let rad = if hov { 6.6 } else { 5.4 };
+        emit_circle_2d(ui_buf, kx, ty + th * 0.5, rad + 1.2, 8, pal.thumb_border, true, LAYER_UI_WIDGET);
+        emit_circle_2d(ui_buf, kx, ty + th * 0.5, rad, 8, pal.thumb, true, LAYER_UI_WIDGET);
+    };
+
+    // A. TOP NAVBAR
+    if web_mode {
+        if state.render_mode == 0 {
+            emit_rounded_rect_2d(&mut ui, 0.0, 50.0, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
+        }
+        emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_bright);
+    } else {
+        emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.4, pal.panel_border, LAYER_UI_WIDGET);
+        glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_accent);
+    }
+
+    // Builder progressive disclosure tabs (PLAY / CRAFT / ENGINEER)
+    let b_tabs = [
+        (WIDGET_BUILDER_PLAY, 0u32, 52.0, "PLAY", pal.btn_active_flat),
+        (WIDGET_BUILDER_CRAFT, 1u32, 58.0, "CRAFT", pal.btn_active),
+        (WIDGET_BUILDER_ENG, 2u32, 74.0, "ENGINEER", pal.btn_active_font),
+    ];
+    let mut bx_m = 124.0;
+    for (id, bm, bw, lbl, acol) in b_tabs {
+        let is_act = in_builder && (state.builder_mode % 3) == bm;
+        draw_btn(&mut ui, &mut glyphs, id, bx_m, 11.0, bw, 28.0, lbl, is_act, acol, true);
+        bx_m += bw + 5.0;
+    }
+
+    // Center render mode pills + 2D FLATTEN MAX-PERF pill
+    let mode_w = [78.0, 102.0, 82.0];
+    let flat_w = 134.0;
+    let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
+    let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+    let mode_defs = [
+        (WIDGET_MODE_0, 0u32, "01 SOLID", pal.btn_active),
+        (WIDGET_MODE_1, 1u32, "02 OCCLUDED", pal.btn_active_wire),
+        (WIDGET_MODE_2, 2u32, "03 X-RAY", pal.btn_active_xray),
+    ];
+    for (i, (id, m_idx, lbl, acol)) in mode_defs.into_iter().enumerate() {
+        draw_btn(&mut ui, &mut glyphs, id, mx, 11.0, mode_w[i], 28.0, lbl, state.render_mode == m_idx, acol, true);
+        mx += mode_w[i] + 6.0;
+    }
+    mx += 6.0;
+    let flat_lbl = if state.flatten_2d { "2D FLATTEN: ON" } else { "2D FLATTEN: OFF" };
+    draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_FLATTEN, mx, 11.0, flat_w, 28.0, flat_lbl, state.flatten_2d, pal.btn_active_flat, true);
+
+    // Top-right live status badge
+    let badge_str = format!(
+        "REV #{} | 0 DOM UI | {}B Z-BUF | {} IMP",
+        state.live_html_rev, state.depth_bits, state.wasm_imports
+    );
+    let badge_w = glyphs.measure_text(&badge_str, 7.8) + 20.0;
+    let bx = w - badge_w - pad;
+    if bx > mx + flat_w + 12.0 {
+        let b_bd = if state.render_mode == 0 { Some(pal.badge_border) } else { None };
+        emit_rounded_rect_bordered_2d(&mut ui, bx, 12.0, badge_w, 26.0, 13.0, pal.badge_bg, b_bd, true, LAYER_UI_WIDGET, c_segs);
+        glyphs.emit_text_2d(&mut ui, &badge_str, bx + 10.0, 21.0, 7.8, pal.badge_text);
+    }
+
+    // B. LEFT DOCK
+    let left_w = 236.0;
+    if web_mode && state.render_mode == 0 {
+        emit_web_shadow_2d(&mut ui, pad, dock_y, left_w, dock_h, 10.0);
+    }
+    emit_rounded_rect_bordered_2d(
+        &mut ui,
+        pad,
+        dock_y,
+        left_w,
+        dock_h,
+        10.0,
+        pal.panel_bg,
+        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+        true,
+        LAYER_UI_PANEL,
+        c_segs,
+    );
+
+    let lx = pad + 10.0;
+    let lw = left_w - 20.0;
+
+    if !in_builder {
+        let mut cy = dock_y + 10.0;
+        glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, cy, 7.6, pal.text_muted);
+        cy += 15.0;
+
+        let scene_defs = [
+            (WIDGET_SCENE_0, 0u32, "01 3D UI + SDF"),
+            (WIDGET_SCENE_1, 1u32, "02 STIEFEL 16D"),
+            (WIDGET_SCENE_2, 2u32, "03 VUX-FONT 3D"),
+            (WIDGET_SCENE_3, 3u32, "04 OCCLUSION LAB"),
+            (WIDGET_SCENE_4, 4u32, "05 LIVE HTML -> 3D"),
+            (WIDGET_SCENE_5, 5u32, "06 SCREEN BUILDER"),
+        ];
+        for (id, idx, lbl) in scene_defs {
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, lbl, state.scene_index == idx, pal.btn_active, true);
+            cy += 23.0;
+        }
+
+        cy += 3.0;
+        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        cy += 5.0;
+        glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
+        cy += 10.0;
+        for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
+            let m = VectorFontMaster::from_id(i as u32);
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+            cy += 23.0;
+        }
+
+        cy += 3.0;
+        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        cy += 5.0;
+        glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
+        cy += 10.0;
+        for (i, id) in [
+            WIDGET_SHADER_0,
+            WIDGET_SHADER_1,
+            WIDGET_SHADER_2,
+            WIDGET_SHADER_3,
+            WIDGET_SHADER_4,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sh = ShaderPreset::from_u32(i as u32);
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+            cy += 23.0;
+        }
+
+        cy += 3.0;
+        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        cy += 5.0;
+        glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
+        cy += 10.0;
+
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 20.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
+        cy += 23.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 20.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
+        cy += 23.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 20.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
+        cy += 23.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 20.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
+        cy += 23.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 20.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
+    } else {
+        let sess_ref = builder
+            .as_deref()
+            .or(fallback_session.as_ref())
+            .expect("builder session present");
+        let mut cy = dock_y + 10.0;
+        glyphs.emit_text_2d(&mut ui, "EMBLEMATIC PRESETS", lx + 2.0, cy, 7.6, pal.text_muted);
+        cy += 15.0;
+        let presets = [
+            (WIDGET_PRESET_0, 0u32, "01 APP INSPECTOR"),
+            (WIDGET_PRESET_1, 1u32, "02 MECH VISOR HUD"),
+            (WIDGET_PRESET_2, 2u32, "03 CINEMA PULSE"),
+            (WIDGET_PRESET_3, 3u32, "04 PHYSICAL GAUGE"),
+        ];
+        for (id, pidx, lbl) in presets {
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, lbl, state.active_preset == pidx, pal.btn_active, true);
+            cy += 22.0;
+        }
+
+        cy += 4.0;
+        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        cy += 6.0;
+        let col_w = (lw - 8.0) * 0.5;
+        let swatch_cols = [
+            oklch_deg_to_lin_f32(0.58, 0.14, 250.0, 1.0),
+            oklch_deg_to_lin_f32(0.64, 0.14, 155.0, 1.0),
+            oklch_deg_to_lin_f32(0.72, 0.14, 75.0, 1.0),
+            oklch_deg_to_lin_f32(0.60, 0.15, 25.0, 1.0),
+            oklch_deg_to_lin_f32(0.56, 0.14, 295.0, 1.0),
+            oklch_deg_to_lin_f32(0.68, 0.13, 200.0, 1.0),
+        ];
+
+        match state.builder_mode % 3 {
+            0 => {
+                glyphs.emit_text_2d(&mut ui, "PLAY: SHAPE STAMPS", lx + 2.0, cy, 7.5, pal.text_emerald);
+                cy += 10.0;
+                let stamp_defs = [
+                    (WIDGET_STAMP_0, "BOX"),
+                    (WIDGET_STAMP_1, "PILL"),
+                    (WIDGET_STAMP_2, "SPHERE"),
+                    (WIDGET_STAMP_3, "TORUS"),
+                    (WIDGET_STAMP_4, "GAUGE"),
+                    (WIDGET_STAMP_5, "LABEL"),
+                ];
+                for (i, (id, lbl)) in stamp_defs.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 23.0, lbl, state.active_stamp == i as u8, pal.btn_active_flat, true);
+                }
+                cy += 78.0 + 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "SNAP BLOCKS (TYPED)", lx + 2.0, cy, 7.5, pal.text_accent);
+                cy += 10.0;
+                let snap_defs = [
+                    (WIDGET_SNAP_0, "MELT GLUE"),
+                    (WIDGET_SNAP_1, "STACK ROW"),
+                    (WIDGET_SNAP_2, "STACK COL"),
+                    (WIDGET_SNAP_3, "BOUNCE"),
+                    (WIDGET_SNAP_4, "SWIRL"),
+                    (WIDGET_SNAP_5, "STATE FLIP"),
+                ];
+                for (i, (id, lbl)) in snap_defs.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 23.0, lbl, state.active_snap == i as u8, pal.btn_active_font, true);
+                }
+                cy += 78.0 + 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "OKLCH SAFE COLORS", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 10.0;
+                let sw_names = ["COBALT", "MINT", "AMBER", "CORAL", "VIOLET", "CYAN"];
+                for i in 0..6usize {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 23.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
+                }
+                cy += 78.0 + 12.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_NEXT_TARGET, lx, cy, lw, 24.0, "NEXT PREVIEW [T]", false, pal.btn_active, true);
+            }
+            1 => {
+                glyphs.emit_text_2d(&mut ui, "CRAFT: RUNTIME PREVIEW", lx + 2.0, cy, 7.5, pal.text_accent);
+                cy += 10.0;
+                let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
+                for (i, lbl) in t_names.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 22.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
+                }
+                cy += 75.0 + 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "LAYOUT EQUATION", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 10.0;
+                let lw3 = (lw - 8.0) / 3.0;
+                for (i, lbl) in ["FIXED", "HUG", "FILL"].into_iter().enumerate() {
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_LAYOUT_0 + i as u32, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 22.0, lbl, state.active_layout == i as u8, pal.btn_active_flat, true);
+                }
+                cy += 26.0 + 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "OKLCH SWATCH + WCAG", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 10.0;
+                let sw_names = ["COBALT", "MINT", "AMBER", "CORAL", "VIOLET", "CYAN"];
+                for i in 0..6usize {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 22.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
+                }
+                cy += 75.0 + 10.0;
+                let st_lbl = format!("STATE FLIP (S{})", state.active_state_id);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_STATE_FLIP, lx, cy, lw, 22.0, &st_lbl, state.active_state_id > 0, pal.btn_active_font, true);
+                cy += 26.0 + 4.0;
+                glyphs.emit_text_2d(&mut ui, "SCREEN NODES (SOR)", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 14.0;
+                for i in 0..6usize {
+                    if let Some(node) = sess_ref.graph.nodes.get(i) {
+                        let nl = format!("#{} {}", node.id, node.name.to_uppercase());
+                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 20.0, &nl, state.selected_node_id == node.id, pal.btn_active, false);
+                    } else {
+                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 20.0, "-- EMPTY --", false, pal.btn_idle, true);
+                    }
+                    cy += 22.0;
+                }
+            }
+            _ => {
+                glyphs.emit_text_2d(&mut ui, "ENG: TARGET RUNTIME", lx + 2.0, cy, 7.5, pal.text_accent);
+                cy += 10.0;
+                let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
+                for (i, lbl) in t_names.into_iter().enumerate() {
+                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                    let ry = cy + ((i / 2) as f64) * 25.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 22.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
+                }
+                cy += 75.0 + 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 10.0;
+                for (i, id) in [
+                    WIDGET_SHADER_0,
+                    WIDGET_SHADER_1,
+                    WIDGET_SHADER_2,
+                    WIDGET_SHADER_3,
+                    WIDGET_SHADER_4,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let sh = ShaderPreset::from_u32(i as u32);
+                    draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+                    cy += 22.0;
+                }
+                cy += 4.0;
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                cy += 6.0;
+                glyphs.emit_text_2d(&mut ui, "BSP & WIRE CONTROLS", lx + 2.0, cy, 7.5, pal.text_muted);
+                cy += 8.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 20.0, "2D FLATTEN", state.flatten_2d, pal.btn_active_flat);
+                cy += 22.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 20.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
+                cy += 22.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 20.0, "BSP PLANES", state.show_bsp_planes, pal.toggle_on);
+                cy += 22.0 + 8.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_EXPORT_VUX, lx, cy, lw, 22.0, "EXPORT .VUX SOR", false, pal.btn_active_flat, true);
+            }
+        }
+    }
+
+    // C. RIGHT DOCK
+    let right_w = 242.0;
+    let rx0 = w - pad - right_w;
+    if web_mode && state.render_mode == 0 {
+        emit_web_shadow_2d(&mut ui, rx0, dock_y, right_w, dock_h, 10.0);
+    }
+    emit_rounded_rect_bordered_2d(
+        &mut ui,
+        rx0,
+        dock_y,
+        right_w,
+        dock_h,
+        10.0,
+        pal.panel_bg,
+        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+        true,
+        LAYER_UI_PANEL,
+        c_segs,
+    );
+    let rx = rx0 + 10.0;
+    let rw = right_w - 20.0;
+    let mut ry = dock_y + 10.0;
+
+    if !in_builder {
+        glyphs.emit_text_2d(&mut ui, "VIEWPORT & COMPILER", rx + 2.0, ry, 7.8, pal.text_muted);
+        ry += 16.0;
+        let s_tess = format!("L{}", state.tess_level);
+        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_TESS, rx, ry, rw, "TESSELLATION", &s_tess, (state.tess_level as f64 - 1.0) / 3.0);
+        ry += 32.0;
+        let s_exp = if state.flatten_2d { String::from("0.00X (FLAT)") } else { format!("{:.2}X", state.z_explode) };
+        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_EXPLODE, rx, ry, rw, "Z-LAYER EXPLODE", &s_exp, if state.flatten_2d { 0.0 } else { (state.z_explode as f64 - 0.15) / 2.85 });
+        ry += 32.0;
+        let s_zoom = format!("{:.2}X", state.zoom);
+        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
+        ry += 32.0;
+        let s_stief = format!("{:.2}R", state.stiefel_t);
+        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_STIEFEL, rx, ry, rw, "STIEFEL GEODESIC", &s_stief, state.stiefel_t as f64 / (2.0 * PI));
+        ry += 32.0;
+        let s_wire = format!("{:.2}PX", state.wire_width);
+        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
+        ry += 34.0;
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET CAMERA", false, pal.btn_active, true);
+        ry += 31.0;
+        emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        ry += 10.0;
+        glyphs.emit_text_2d(&mut ui, "LIVE DIR-05 + PERF AUDIT", rx + 2.0, ry, 7.8, pal.text_emerald);
+        ry += 16.0;
+
+        let pipe_str = if state.flatten_2d { "2D FLAT O(N)" } else { "3D BSP SORT" };
+        let sort_str = if sort_bypassed { "0 (BYPASSED)" } else { "N LOG N" };
+        let r_scene_tris = format!("{}", scene.tri_count);
+        let r_opq_trn = format!("{} / {}", scene.opaque_tris, scene.trans_tris);
+        let r_bsp = if sort_bypassed { String::from("FLAT (LAYER)") } else { format!("DEPTH {}", bsp_max_depth) };
+        let r_zbuf = format!("{} (0 B Z-BUF)", state.depth_bits);
+        let r_wasm = format!("{} IMPORTS", state.wasm_imports);
+        let r_dom_n = format!("{}", state.live_dom_nodes);
+        let r_aria_n = format!("{}", state.live_aria_nodes);
+
+        let audit_rows = [
+            ("PIPELINE", pipe_str, if state.flatten_2d { pal.text_emerald } else { pal.text_bright }),
+            ("SHADER", shader.short_label(), pal.text_accent),
+            ("FONT", font_master.short_name, pal.text_bright),
+            ("SORT OPS", sort_str, if sort_bypassed { pal.text_emerald } else { pal.text_bright }),
+            ("3D TRIS", r_scene_tris.as_str(), pal.text_bright),
+            ("OPQ / TRN", r_opq_trn.as_str(), pal.text_bright),
+            ("TIER-2 BSP", r_bsp.as_str(), pal.text_accent),
+            ("DOM / ARIA", if state.live_dom_nodes > 0 { r_dom_n.as_str() } else { "READY" }, pal.text_bright),
+            ("ARIA NODES", if state.live_aria_nodes > 0 { r_aria_n.as_str() } else { "0" }, pal.text_bright),
+            ("DEPTH BITS", r_zbuf.as_str(), pal.text_emerald),
+            ("WASM32 ABI", r_wasm.as_str(), pal.text_emerald),
+            ("DOM UI ELS", "0 (PURE VECTOR)", pal.text_emerald),
+        ];
+        for (k, v, vc) in audit_rows {
+            glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.6, pal.text_muted);
+            let vw = glyphs.measure_text(v, 7.6);
+            glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.6, vc);
+            ry += 20.0;
+        }
+    } else {
+        let sess_ref = builder
+            .as_deref()
+            .or(fallback_session.as_ref())
+            .expect("builder session present");
+        let target = runtime_target_from_u32(state.preview_target);
+        match state.builder_mode % 3 {
+            0 => {
+                glyphs.emit_text_2d(&mut ui, "PLAY MODE (CHILD-SAFE)", rx + 2.0, ry, 7.6, pal.text_emerald);
+                ry += 16.0;
+                let s_zoom = format!("{:.2}X", state.zoom);
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CANVAS ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
+                ry += 34.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                ry += 28.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                ry += 32.0;
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                ry += 12.0;
+                let r_sel = format!("SELECTED #{}", state.selected_node_id);
+                let r_nodes = format!("{} SHAPES", sess_ref.graph.nodes.len());
+                let r_snaps = format!("{} BLOCKS", sess_ref.graph.snap_blocks.len());
+                for (k, v, vc) in [
+                    ("PRESET", preset_slug(state.active_preset), pal.text_accent),
+                    ("TARGET", target.as_str(), pal.text_bright),
+                    ("ACTIVE", r_sel.as_str(), pal.text_emerald),
+                    ("CANVAS", r_nodes.as_str(), pal.text_bright),
+                    ("GLUE", r_snaps.as_str(), pal.text_accent),
+                ] {
+                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.5, pal.text_muted);
+                    let vw = glyphs.measure_text(v, 7.5);
+                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.5, vc);
+                    ry += 22.0;
+                }
+            }
+            1 => {
+                glyphs.emit_text_2d(&mut ui, "CRAFT MODE (LAYOUT/WCAG)", rx + 2.0, ry, 7.6, pal.text_accent);
+                ry += 16.0;
+                let s_exp = if state.flatten_2d { String::from("0.00X (FLAT)") } else { format!("{:.2}X", state.z_explode) };
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_EXPLODE, rx, ry, rw, "Z-LAYER EXPLODE", &s_exp, if state.flatten_2d { 0.0 } else { (state.z_explode as f64 - 0.15) / 2.85 });
+                ry += 32.0;
+                let s_zoom = format!("{:.2}X", state.zoom);
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
+                ry += 32.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, rx, ry, rw, 21.0, "2D FLATTEN UI", state.flatten_2d, pal.btn_active_flat);
+                ry += 26.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                ry += 27.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                ry += 30.0;
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                ry += 12.0;
+                let diag = &sess_ref.last_diagnostics;
+                let r_wcag = format!("{:.2}:1", diag.min_wcag_contrast);
+                let r_aa = if diag.wcag_aa_failures == 0 { "AA PASS" } else { "AA WARN" };
+                let r_nyq = if diag.nyquist_warnings == 0 { "5X7 OK" } else { "FALLBACK" };
+                let r_st = format!("STATE {}", state.active_state_id);
+                let wcag_col = if diag.min_wcag_contrast >= 4.5 { pal.text_emerald } else { pal.solid_coral };
+                for (k, v, vc) in [
+                    ("WCAG MIN", r_wcag.as_str(), wcag_col),
+                    ("CONTRAST", r_aa, wcag_col),
+                    ("NYQUIST", r_nyq, pal.text_bright),
+                    ("ACTIVE ST", r_st.as_str(), pal.text_accent),
+                    ("TARGET", target.as_str(), pal.text_bright),
+                ] {
+                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.5, pal.text_muted);
+                    let vw = glyphs.measure_text(v, 7.5);
+                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.5, vc);
+                    ry += 21.0;
+                }
+            }
+            _ => {
+                glyphs.emit_text_2d(&mut ui, "ENGINEER: EQUATION SOR", rx + 2.0, ry, 7.6, pal.text_accent);
+                ry += 16.0;
+                let s_tess = format!("L{}", state.tess_level);
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_TESS, rx, ry, rw, "TESSELLATION", &s_tess, (state.tess_level as f64 - 1.0) / 3.0);
+                ry += 32.0;
+                let s_exp = if state.flatten_2d { String::from("0.00X (FLAT)") } else { format!("{:.2}X", state.z_explode) };
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_EXPLODE, rx, ry, rw, "Z-LAYER EXPLODE", &s_exp, if state.flatten_2d { 0.0 } else { (state.z_explode as f64 - 0.15) / 2.85 });
+                ry += 32.0;
+                let s_zoom = format!("{:.2}X", state.zoom);
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
+                ry += 32.0;
+                let s_wire = format!("{:.2}PX", state.wire_width);
+                draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
+                ry += 34.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 22.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                ry += 28.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                ry += 28.0;
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                ry += 10.0;
+
+                let diag = &sess_ref.last_diagnostics;
+                let sel_node = sess_ref.graph.nodes.iter().find(|n| n.id == state.selected_node_id);
+                let geom_lbl = sel_node
+                    .and_then(|n| n.geom.as_ref())
+                    .map(|g| match g {
+                        PrimitiveGeom::ExtrudedRoundedRect { .. } => "EXTRUDED RECT",
+                        PrimitiveGeom::QuadPanel { .. } => "QUAD PANEL",
+                        PrimitiveGeom::Sphere { .. } => "SPHERE SDF",
+                        PrimitiveGeom::Torus { .. } => "TORUS SDF",
+                        PrimitiveGeom::Capsule { .. } => "CAPSULE SDF",
+                        PrimitiveGeom::RationalArc(_) => "RATIONAL ARC",
+                        PrimitiveGeom::ColorSlice2D { .. } => "OKLCH SLICE",
+                        _ => "ANALYTICAL",
+                    })
+                    .unwrap_or("TEXT NODE");
+                let spring_str = sel_node
+                    .and_then(|n| n.spring)
+                    .map(|sp| format!("Z{:.2} W{:.0}", sp.params.zeta, sp.params.omega0))
+                    .unwrap_or_else(|| String::from("NONE"));
+                let dq_str = if diag.dq_in_bounds { "[-128,128] OK" } else { "OOB Q16" };
+                let nyq_str = format!("{} WARN", diag.nyquist_warnings);
+                let br_str = format!("{} B", diag.braille_estimated_bytes);
+                let wcag_str = format!("{:.2}:1", diag.min_wcag_contrast);
+                let bsp_str = format!("DEPTH {}", diag.bsp_max_depth);
+                let zbuf_str = format!("{} B Z-BUF", state.depth_bits);
+                let sha_prefix = format!(
+                    "{:02X}{:02X}{:02X}{:02X}..",
+                    sess_ref.last_sor_sha256[0],
+                    sess_ref.last_sor_sha256[1],
+                    sess_ref.last_sor_sha256[2],
+                    sess_ref.last_sor_sha256[3]
+                );
+                let vux_b = format!("{} B", sess_ref.last_sor_json_bytes);
+                let scene_t = format!("{}", scene.tri_count);
+
+                for (k, v, vc) in [
+                    ("GEOM", geom_lbl, pal.text_accent),
+                    ("SPRING", spring_str.as_str(), pal.text_bright),
+                    ("D_Q Q16", dq_str, if diag.dq_in_bounds { pal.text_emerald } else { pal.solid_coral }),
+                    ("NYQUIST", nyq_str.as_str(), pal.text_bright),
+                    ("BRAILLE", br_str.as_str(), pal.text_bright),
+                    ("WCAG AA", wcag_str.as_str(), pal.text_emerald),
+                    ("TIER-2 BSP", bsp_str.as_str(), pal.text_accent),
+                    ("DEPTH BITS", zbuf_str.as_str(), pal.text_emerald),
+                    ("SOR SHA", sha_prefix.as_str(), pal.text_accent),
+                    (".VUX JSON", vux_b.as_str(), pal.text_bright),
+                    ("3D TRIS", scene_t.as_str(), pal.text_bright),
+                ] {
+                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.2, pal.text_muted);
+                    let vw = glyphs.measure_text(v, 7.2);
+                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.2, vc);
+                    ry += 18.0;
+                }
+            }
+        }
+    }
+
+    // Selection gizmo & corner resize handle in Scene 06 Visual Builder
+    if in_builder {
+        let sess_ref = builder
+            .as_deref()
+            .or(fallback_session.as_ref())
+            .expect("builder session present");
+        if let Some((x0, y0, x1, y1)) = projected_node_screen_rect(state, &sess_ref.graph, state.selected_node_id) {
+            let min_cx = 256.0_f32;
+            let max_cx = (w as f32) - 262.0;
+            let min_cy = 56.0_f32;
+            let max_cy = (h as f32) - 36.0;
+            if max_cx > min_cx + 4.0 && max_cy > min_cy + 4.0 {
+                let cx0 = clamp_finite_f32(x0, min_cx, max_cx, min_cx) as f64;
+                let cx1 = clamp_finite_f32(x1, min_cx, max_cx, max_cx) as f64;
+                let cy0 = clamp_finite_f32(y0, min_cy, max_cy, min_cy) as f64;
+                let cy1 = clamp_finite_f32(y1, min_cy, max_cy, max_cy) as f64;
+                if cx1 > cx0 + 4.0 && cy1 > cy0 + 4.0 {
+                    let gcol = pal.solid_amber;
+                    emit_line_2d(&mut ui, cx0, cy0, cx1, cy0, 1.5, gcol, LAYER_BSP_ACCENT);
+                    emit_line_2d(&mut ui, cx1, cy0, cx1, cy1, 1.5, gcol, LAYER_BSP_ACCENT);
+                    emit_line_2d(&mut ui, cx1, cy1, cx0, cy1, 1.5, gcol, LAYER_BSP_ACCENT);
+                    emit_line_2d(&mut ui, cx0, cy1, cx0, cy0, 1.5, gcol, LAYER_BSP_ACCENT);
+                    emit_rounded_rect_2d(&mut ui, cx1 - 6.0, cy1 - 6.0, 12.0, 12.0, 2.0, gcol, true, LAYER_BSP_ACCENT, 2);
+                    push_btn_zone(&mut hit_zones, WIDGET_CANVAS_HANDLE_MOVE, HIT_KIND_BUTTON, cx0, cy0, cx1 - cx0, cy1 - cy0);
+                    push_btn_zone(&mut hit_zones, WIDGET_CANVAS_HANDLE_RESIZE, HIT_KIND_BUTTON, cx1 - 8.0, cy1 - 8.0, 16.0, 16.0);
+                }
+            }
+        }
+    }
+
+    // D. BOTTOM SHORTCUT PILL
+    let hint = if in_builder {
+        "N: NEW SHAPE | DRAG: MOVE/RESIZE | B: SNAP BLOCK | T: TARGET | 1-3: PLAY/CRAFT/ENG | W: WIRE"
+    } else {
+        "KEY F: 2D FLATTEN | 1-6: SCENES | W: WIRE | S: SHADER | Y: FONT | T: PREVIEW | ZERO DOM UI"
+    };
+    let hw = glyphs.measure_text(hint, 7.6) + 24.0;
+    let hx = ((w - hw) * 0.5).max(pad);
+    let hy = h - 30.0;
+    if web_mode && state.render_mode == 0 {
+        emit_web_shadow_2d(&mut ui, hx, hy, hw, 22.0, 11.0);
+    }
+    emit_rounded_rect_bordered_2d(
+        &mut ui,
+        hx,
+        hy,
+        hw,
+        22.0,
+        11.0,
+        pal.panel_bg,
+        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+        true,
+        LAYER_UI_PANEL,
+        3,
+    );
+    glyphs.emit_text_2d(&mut ui, hint, hx + 12.0, hy + 7.2, 7.6, pal.text_muted);
+
+    // Update persistent telemetry stats
+    state.last_scene_tris = scene.tri_count;
+    state.last_ui_tris = ui.tri_count;
+    state.last_opaque_tris = scene.opaque_tris.saturating_add(ui.opaque_tris);
+    state.last_trans_tris = scene.trans_tris.saturating_add(ui.trans_tris);
+    state.last_glyph_tris = ui.glyph_tris;
+    state.last_bsp_depth = bsp_max_depth;
+    state.frame_count = state.frame_count.saturating_add(1);
+
+    let mvp_3d = compute_mvp_3d(state, w, h, eye);
+    let mvp_ui = mat4_ortho_2d_col_major(w, h);
+
+    // Compute deterministic SHA-256 over emitted vertices + matrices for cross-ISA parity!
+    let mut hsh = Sha256Hasher::new();
+    hsh.update(&scene.tri_count.to_le_bytes());
+    hsh.update(&ui.tri_count.to_le_bytes());
+    for &f in &mvp_3d {
+        hsh.update(&f.to_bits().to_le_bytes());
+    }
+    for &f in &scene.data {
+        hsh.update(&f.to_bits().to_le_bytes());
+    }
+    for &f in &ui.data {
+        hsh.update(&f.to_bits().to_le_bytes());
+    }
+    let frame_sha256 = hsh.finalize();
+
+    StudioFrameOutput {
+        scene,
+        ui,
+        mvp_3d,
+        mvp_ui,
+        eye_3d: [eye.x as f32, eye.y as f32, eye.z as f32],
+        hit_zones,
+        bsp_max_depth,
+        sort_bypassed,
+        frame_sha256,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_renders_all_5_scenes_5_shaders_4_fonts_and_2d_flatten_deterministically() {
+        for scene_idx in 0..STUDIO_SCENE_COUNT {
+            for mode in 0..3u32 {
+                for flatten_2d in [false, true] {
+                    let mut st = StudioState {
+                        scene_index: scene_idx,
+                        render_mode: mode,
+                        shader_preset: (scene_idx + mode) % SHADER_PRESET_COUNT,
+                        font_style: scene_idx % VECTOR_FONT_COUNT,
+                        flatten_2d,
+                        auto_orbit: false,
+                        ..StudioState::default()
+                    };
+                    // Consecutive calls on SAME mutable StudioState MUST produce bit-identical SHA-256!
+                    let f1 = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+                    let f2 = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+                    assert_eq!(
+                        f1.frame_sha256, f2.frame_sha256,
+                        "scene {} mode {} flat={} drifted across consecutive frames",
+                        scene_idx, mode, flatten_2d
+                    );
+                    assert_eq!(
+                        f1.scene.opaque_tris + f1.scene.trans_tris,
+                        f1.scene.tri_count,
+                        "OPQ + TRN must equal scene tri_count"
+                    );
+                    assert!(f1.scene.tri_count > 100, "scene {} empty", scene_idx);
+                    assert!(f1.ui.glyph_tris > 1000, "scene {} missing vector glyph tris", scene_idx);
+                    assert!(f1.scene.data.iter().all(|v| v.is_finite()));
+                    assert!(f1.ui.data.iter().all(|v| v.is_finite()));
+                    if scene_idx == 4 {
+                        assert_eq!(f1.sort_bypassed, flatten_2d);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn studio_state_word_roundtrip_and_pointer_hit_testing() {
+        let mut st = StudioState::default();
+        let zones = compute_ui_layout(1280.0, 720.0);
+        let z_wire = zones.iter().find(|z| z.id == WIDGET_MODE_1).expect("mode_1");
+        assert_eq!(studio_pointer_down(&mut st, z_wire.x + 10.0, z_wire.y + 10.0), 1);
+        assert_eq!(st.render_mode, 1);
+
+        let z_flat = zones.iter().find(|z| z.id == WIDGET_BTN_FLATTEN).expect("btn_flatten");
+        assert_eq!(studio_pointer_down(&mut st, z_flat.x + 10.0, z_flat.y + 10.0), 1);
+        assert!(st.flatten_2d);
+
+        let z_s5 = zones.iter().find(|z| z.id == WIDGET_SCENE_4).expect("scene_4");
+        assert_eq!(studio_pointer_down(&mut st, z_s5.x + 10.0, z_s5.y + 10.0), 1);
+        assert_eq!(st.scene_index, 4);
+
+        let z_sh0 = zones.iter().find(|z| z.id == WIDGET_SHADER_0).expect("shader_0");
+        assert_eq!(studio_pointer_down(&mut st, z_sh0.x + 10.0, z_sh0.y + 10.0), 1);
+        assert_eq!(st.shader_preset, 0);
+
+        let z_f2 = zones.iter().find(|z| z.id == WIDGET_FONT_2).expect("font_2");
+        assert_eq!(studio_pointer_down(&mut st, z_f2.x + 10.0, z_f2.y + 10.0), 1);
+        assert_eq!(st.font_style, 2);
+
+        let words = st.to_words();
+        let restored = StudioState::from_words(&words);
+        assert_eq!(st, restored);
+    }
+}

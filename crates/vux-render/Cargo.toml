@@ -1,0 +1,20 @@
+[package]
+name = "vux-render"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"]
+f64 = ["vux-math/f64", "vux-font/f64", "vux-bsp/f64"]
+alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc"]
+std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std"]
+font-core-ascii-ui = ["vux-font/font-core-ascii-ui"]
+font-latin1 = ["vux-font/font-latin1"]
+font-rtl = ["vux-font/font-rtl"]
+font-cjk = ["vux-font/font-cjk"]
+font-mode2 = ["vux-font/font-mode2"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false }
+vux-font = { path = "../vux-font", default-features = false }
+vux-bsp = { path = "../vux-bsp", default-features = false }

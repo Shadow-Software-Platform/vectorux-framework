@@ -1,0 +1,54 @@
+name: BMAD GitHub Project Auto-Sync
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, assigned]
+  pull_request:
+    types: [opened, reopened, closed]
+  workflow_dispatch:
+
+concurrency:
+  group: bmad-project-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  sync-project-item:
+    name: Sync BMAD Story Status to Org Project v2
+    if: ${{ vars.BMAD_PROJECT_NUMBER != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Sync triggering issue or PR to GitHub Project v2
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_SYNC_TOKEN }}
+          ORG_OWNER: Shadow-Software-Platform
+          PROJECT_NUMBER: ${{ vars.BMAD_PROJECT_NUMBER }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
+          ISSUE_STATE: ${{ github.event.issue.state }}
+          ISSUE_ASSIGNEE: ${{ github.event.issue.assignee.login }}
+          PR_NODE_ID: ${{ github.event.pull_request.node_id }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "Skipping org Project v2 sync: secrets.PROJECT_SYNC_TOKEN not configured."
+            exit 0
+          fi
+          python scripts/sync_bmad_project.py --sync-event

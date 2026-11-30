@@ -1,0 +1,30 @@
+# Cargo build outputs (root workspace + excluded cross-ISA crate targets)
+target/
+crates/*/target/
+**/*.rs.bk
+*.pdb
+
+# Python bytecode & scratch virtualenvs
+**/__pycache__/
+*.py[cod]
+.venv/
+
+# LaTeX intermediate auxiliary artifacts (keep .tex, .bib, .pdf deliverables)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# Number One local event stream & projections (declarative config.json & whitepaper.json remain tracked)
+.numberone/stream/
+.numberone/projections/
+.numberone/daemon.*
+
+# OS metadata
+.DS_Store
+Thumbs.db

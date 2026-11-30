@@ -1,0 +1,39 @@
+[package]
+name = "vux-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VectorUXFramework Layer 0 deterministic no_std math kernel (Q16.16/Q2.30 integer core + deterministic f64 transcendentals, curves, SDFs, kinematics, OKLCH, DSP, hashes)"
+
+[features]
+default = ["f64", "alloc"]
+f64 = []
+alloc = []
+std = ["f64", "alloc"]
+
+[dependencies]
+# Zero third-party dependencies — strictly Rust core / alloc / std.
+
+[[test]]
+name = "no_std_q16_tests"
+path = "tests/no_std_q16_tests.rs"
+
+[[test]]
+name = "det_f64_tests"
+path = "tests/det_f64_tests.rs"
+required-features = ["f64"]
+
+[[test]]
+name = "q16_tests"
+path = "tests/q16_tests.rs"
+required-features = ["f64"]
+
+[[test]]
+name = "kinematics_color_dsp_hash_tests"
+path = "tests/kinematics_color_dsp_hash_tests.rs"
+required-features = ["f64"]
+
+[[test]]
+name = "curve_sdf_tests"
+path = "tests/curve_sdf_tests.rs"
+required-features = ["f64", "alloc"]

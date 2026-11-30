@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report (Private Advisory)
+    url: https://github.com/Shadow-Software-Platform/vectorux-framework/security/advisories/new
+    about: Privately report security vulnerabilities without opening a public issue.
+  - name: Live Pure-Vector Studio & Whitepaper Portal
+    url: https://shadow-software-platform.github.io/vectorux-framework/
+    about: Explore the Zero-HTML/CSS WebGL2 Studio and 12-page IEEEtran PDF whitepaper.

@@ -1,0 +1,15 @@
+# Default owners for everything in VectorUXFramework
+* @onimurasame
+
+# Core zero-dependency analytical crates & cross-ISA shims
+/crates/ @onimurasame
+
+# Specifications, living whitepaper, IEEEtran LaTeX/PDF & sealed proof ledger
+/docs/ @onimurasame
+/proofs/ @onimurasame
+/studio/ @onimurasame
+
+# CI/CD workflows, security policy & Number One configuration
+/.github/ @onimurasame
+/.numberone/ @onimurasame
+/SECURITY.md @onimurasame

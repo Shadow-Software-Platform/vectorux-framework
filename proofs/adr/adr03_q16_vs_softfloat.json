@@ -1,0 +1,194 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 3.254293,
+      "name": "elf_q16_smaller_than_softfloat_ge_2x",
+      "passed": true,
+      "threshold": ">= 2.0",
+      "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "elf_q16_zero_aeabi_d",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "symbols"
+    },
+    {
+      "deterministic": true,
+      "measured": 16,
+      "name": "elf_softfloat_has_aeabi_d",
+      "passed": true,
+      "threshold": "> 0",
+      "unit": "symbols"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.000016,
+      "name": "core_sdf_max_err_le_3_delta_q",
+      "passed": true,
+      "threshold": "<= 4.58e-5",
+      "unit": "units"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.000017,
+      "name": "grazing_capsule_max_err",
+      "passed": true,
+      "threshold": "<= 1.0e-4",
+      "unit": "units"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.000078,
+      "name": "depth16_chain_q30_max_drift",
+      "passed": true,
+      "threshold": "<= 4.397e-4",
+      "unit": "units"
+    },
+    {
+      "deterministic": true,
+      "measured": 3,
+      "name": "legacy_q16_fails_overflow_or_drift",
+      "passed": true,
+      "threshold": "> 0",
+      "unit": "overflows"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "q30_bsp_sign_flips_outside_2m14",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "flips"
+    },
+    {
+      "deterministic": true,
+      "measured": 227507,
+      "name": "mono1bit_weighted_armv6m_cycles_le_2m",
+      "passed": true,
+      "threshold": "<= 2000000",
+      "unit": "cycles"
+    },
+    {
+      "deterministic": true,
+      "measured": 48877,
+      "name": "mono1bit_raw_ops_le_1m",
+      "passed": true,
+      "threshold": "<= 1000000",
+      "unit": "ops"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "mono1bit_inner_loop_64bit_ops_zero",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "ops"
+    },
+    {
+      "deterministic": true,
+      "measured": 16.181841,
+      "name": "cycle_reduction_vs_softfloat_ge_4x",
+      "passed": true,
+      "threshold": ">= 4.0",
+      "unit": "ratio"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "d2541731b192d9ed83a59ce4c930c7deb8b27282ab4f6a4dfb7ad480c3010276",
+  "failed_count": 0,
+  "gate_id": "ADR-03",
+  "metrics": {
+    "bsp_predicates_tested_outside_2m14": 50000,
+    "elf_comparison_available": true,
+    "elf_q16_class1a_core": {
+      "aeabi_d_bytes": 0,
+      "aeabi_d_count": 0,
+      "aeabi_f_bytes": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 1040,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_class1a_core.elf",
+      "rodata_bytes": 483,
+      "rust_alloc_count": 0,
+      "static_sram_bytes": 1040,
+      "text_bytes": 25408,
+      "text_plus_rodata_bytes": 25891
+    },
+    "elf_q16_dual_backend": {
+      "aeabi_d_bytes": 0,
+      "aeabi_d_count": 0,
+      "aeabi_f_bytes": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 1040,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_engine.elf",
+      "rodata_bytes": 6620,
+      "rust_alloc_count": 0,
+      "static_sram_bytes": 1040,
+      "text_bytes": 43900,
+      "text_plus_rodata_bytes": 50520
+    },
+    "elf_q16_math_kernel": {
+      "aeabi_d_bytes": 0,
+      "aeabi_d_count": 0,
+      "aeabi_f_bytes": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 16,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_math_kernel.elf",
+      "rodata_bytes": 0,
+      "rust_alloc_count": 0,
+      "static_sram_bytes": 16,
+      "text_bytes": 6056,
+      "text_plus_rodata_bytes": 6056
+    },
+    "elf_softfloat_baseline": {
+      "aeabi_d_bytes": 1214,
+      "aeabi_d_count": 16,
+      "aeabi_f_bytes": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 16,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_softfloat_f64_baseline.elf",
+      "rodata_bytes": 288,
+      "rust_alloc_count": 0,
+      "static_sram_bytes": 16,
+      "text_bytes": 19420,
+      "text_plus_rodata_bytes": 19708
+    },
+    "elf_softfloat_over_q16_flash_ratio": 3.254293,
+    "legacy_q16_bsp_sign_flips": 0,
+    "legacy_q16_depth16_drift": 0.002624613712227818,
+    "legacy_q16_sdf_overflows_of_10k": 3,
+    "mono1bit_weighted_armv6m_cycles": 227507,
+    "mono1bit_z_buffer_bytes": 0,
+    "sdf_capsule_max_err": 0.00001618417664417393,
+    "sdf_rbox_max_err": 0.0000076233092443089845,
+    "sdf_sphere_max_err": 0.000007621374564337202,
+    "sdf_torus_max_err": 0.000014611674316711287,
+    "softfloat_model_armv6m_cycles": 3681482
+  },
+  "passed_count": 12,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:21:41Z",
+    "wall_clock_ms": 28.442
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

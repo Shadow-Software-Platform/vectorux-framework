@@ -1,0 +1,507 @@
+//! Feature F6 Verification Suite: Pure-Vector Dual-Audience Visual Screen Builder (`studio_app` + `tessellator`).
+
+use vux_math::{PI, RationalConicArc3, Vec2, Vec3};
+use vux_render::screen_sor::{RuntimeTarget, VuxScreenGraph, preset_app_inspector};
+use vux_render::studio_app::{
+    HIT_KIND_BUILDER_CRAFT, HIT_KIND_BUILDER_ENGINEER, HIT_KIND_BUILDER_PLAY, STUDIO_SCENE_COUNT,
+    ScreenBuilderSession, StudioState, WIDGET_BUILDER_CRAFT, WIDGET_BUILDER_ENG,
+    WIDGET_BUILDER_PLAY, WIDGET_MODE_1, WIDGET_PANEL_LEFT, WIDGET_PANEL_RIGHT, WIDGET_PRESET_0,
+    WIDGET_PRESET_1, WIDGET_PRESET_2, WIDGET_PRESET_3, WIDGET_SCENE_0, WIDGET_SCENE_4,
+    WIDGET_SNAP_0, WIDGET_STAMP_0, WIDGET_STAMP_3, WIDGET_SWATCH_0, WIDGET_SWATCH_3,
+    compute_ui_layout, compute_ui_layout_for_state, preset_slug, studio_key_down_with_builder,
+    studio_pointer_down, studio_pointer_down_with_builder, studio_pointer_move_with_builder,
+    studio_pointer_up_with_builder, studio_render_frame, studio_render_frame_with_builder,
+    widget_label,
+};
+use vux_render::tessellator::{
+    Scene3DTessellator, TessRenderMode, TriBuffer, tessellate_braille_tty_preview,
+    tessellate_mono_1bit_oled_preview, tessellate_plotter_hpgl_preview,
+    tessellate_quad_panel_slab_3d, tessellate_rational_arc_3d,
+};
+
+#[test]
+fn all_4_presets_x_3_builder_modes_x_6_targets_render_deterministically() {
+    let mut mode_ui_tris = [0u32; 3];
+    let mut preset_frame_shas = [[0u8; 32]; 4];
+
+    for p_idx in 0..4u32 {
+        let mut st_p = StudioState::default();
+        let mut sess_p = ScreenBuilderSession::apply_preset(&mut st_p, p_idx);
+        let out_p = studio_render_frame_with_builder(
+            &mut st_p,
+            1280.0,
+            720.0,
+            0.0,
+            None,
+            Some(&mut sess_p),
+        );
+        preset_frame_shas[p_idx as usize] = out_p.frame_sha256;
+        assert!(out_p.scene.tri_count > 50, "preset {} scene empty", preset_slug(p_idx));
+        assert!(out_p.ui.glyph_tris >= 1000, "preset {} missing UI glyphs", preset_slug(p_idx));
+        assert_eq!(
+            out_p.scene.opaque_tris + out_p.scene.trans_tris,
+            out_p.scene.tri_count
+        );
+        assert!(out_p.scene.data.iter().all(|v| v.is_finite()));
+        assert!(out_p.ui.data.iter().all(|v| v.is_finite()));
+    }
+
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            assert_ne!(
+                preset_frame_shas[i], preset_frame_shas[j],
+                "presets {} and {} produced identical frameSha256",
+                i, j
+            );
+        }
+    }
+
+    for mode in 0..3u32 {
+        let mut st = StudioState::default();
+        let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+        st.builder_mode = mode;
+        let f1 = studio_render_frame_with_builder(&mut st, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+        let f2 = studio_render_frame_with_builder(&mut st, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+        assert_eq!(f1.frame_sha256, f2.frame_sha256, "builder mode {} not deterministic", mode);
+        assert!(f1.ui.glyph_tris >= 1000);
+        mode_ui_tris[mode as usize] = f1.ui.tri_count;
+    }
+    assert_ne!(mode_ui_tris[0], mode_ui_tris[1]);
+    assert_ne!(mode_ui_tris[1], mode_ui_tris[2]);
+
+    for t_idx in 0..6u32 {
+        let mut st = StudioState::default();
+        let mut sess = ScreenBuilderSession::apply_preset(&mut st, 3);
+        let sha_before = sess.last_sor_sha256;
+        st.preview_target = t_idx;
+        let out = studio_render_frame_with_builder(&mut st, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+        assert!(out.scene.tri_count > 100, "target {} produced too few tris", t_idx);
+        assert_eq!(sess.last_sor_sha256, sha_before, "target switch {} mutated SoR", t_idx);
+    }
+}
+
+#[test]
+fn play_mode_create_drag_resize_and_snap_block_mutate_sor_cleanly() {
+    let mut st = StudioState {
+        flatten_2d: true,
+        shader_preset: 4,
+        auto_orbit: false,
+        scene_index: 4,
+        ..StudioState::default()
+    };
+    let mut sess = ScreenBuilderSession::from_preset(0);
+    let initial_sha = sess.last_sor_sha256;
+    let initial_cnt = sess.graph.nodes.len();
+
+    // Key 'n': create centered primitive and activate builder
+    studio_key_down_with_builder(&mut st, b'n' as u32, Some(&mut sess));
+    assert!(st.builder_active);
+    assert_eq!(st.scene_index, 5);
+    assert_eq!(sess.graph.nodes.len(), initial_cnt + 1);
+    let sha_after_create = sess.last_sor_sha256;
+    assert_ne!(sha_after_create, initial_sha);
+
+    // Drag (640, 360) -> (700, 390) moves selected node
+    let cur = studio_pointer_down_with_builder(&mut st, 640.0, 360.0, Some(&mut sess));
+    assert_eq!(cur, 1);
+    studio_pointer_move_with_builder(&mut st, 700.0, 390.0, Some(&mut sess));
+    studio_pointer_up_with_builder(&mut st, Some(&mut sess));
+    let sha_after_drag = sess.last_sor_sha256;
+    assert_ne!(sha_after_drag, sha_after_create);
+
+    // Key 'b': attach typed SnapBlockOp & compile
+    studio_key_down_with_builder(&mut st, b'b' as u32, Some(&mut sess));
+    let sha_after_snap = sess.last_sor_sha256;
+    assert_ne!(sha_after_snap, sha_after_drag);
+    assert!(!sess.graph.snap_blocks.is_empty());
+
+    // Canonical JSON round-trip preserves exact SHA-256
+    let json = sess.graph.to_canonical_json().expect("canonical json");
+    let parsed = VuxScreenGraph::from_canonical_json(&json).expect("roundtrip parse");
+    assert_eq!(parsed.sha256().expect("sha"), sha_after_snap);
+
+    // Stamp via UI button click + Resize
+    let zones = compute_ui_layout_for_state(&st, 1280.0, 720.0);
+    let z_stamp = zones.iter().find(|z| z.id == WIDGET_STAMP_3).expect("stamp_torus");
+    studio_pointer_down_with_builder(&mut st, z_stamp.x + 5.0, z_stamp.y + 5.0, Some(&mut sess));
+    assert_eq!(sess.graph.nodes.len(), initial_cnt + 2);
+
+    let z_snap = zones.iter().find(|z| z.id == WIDGET_SNAP_0).expect("snap_melt");
+    studio_pointer_down_with_builder(&mut st, z_snap.x + 5.0, z_snap.y + 5.0, Some(&mut sess));
+    assert!(sess.graph.validate().is_ok());
+
+    let z_box = zones.iter().find(|z| z.id == WIDGET_STAMP_0).expect("stamp_box");
+    studio_pointer_down_with_builder(&mut st, z_box.x + 5.0, z_box.y + 5.0, Some(&mut sess));
+    sess.move_or_resize_node(&st, st.selected_node_id, 24.0, 12.0, true);
+    assert!(sess.graph.validate().is_ok());
+}
+
+#[test]
+fn craft_mode_oklch_wcag_state_flip_and_target_invariance() {
+    let mut st = StudioState::default();
+    let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+    st.builder_mode = 1; // Craft
+
+    let zones = compute_ui_layout_for_state(&st, 1280.0, 720.0);
+    for z_id in [WIDGET_SWATCH_0, WIDGET_SWATCH_3] {
+        let z = zones.iter().find(|hz| hz.id == z_id).expect("swatch zone");
+        assert!(widget_label(z.id).contains("oklch"));
+        assert!(widget_label(z.id).contains("swatch"));
+        studio_pointer_down_with_builder(&mut st, z.x + 5.0, z.y + 5.0, Some(&mut sess));
+        assert!(
+            sess.last_diagnostics.min_wcag_contrast >= 4.5,
+            "swatch {} dropped contrast below AA: {}",
+            z_id,
+            sess.last_diagnostics.min_wcag_contrast
+        );
+    }
+
+    let sha_locked = sess.last_sor_sha256;
+    for _ in 0..6 {
+        let t_prev = st.preview_target;
+        studio_key_down_with_builder(&mut st, b't' as u32, Some(&mut sess));
+        assert_ne!(st.preview_target, t_prev);
+        assert_eq!(sess.last_sor_sha256, sha_locked, "'t' target cycle mutated SoR");
+    }
+
+    // Layout rule & state flip
+    sess.apply_layout_rule(&mut st, 1);
+    sess.apply_layout_rule(&mut st, 2);
+    sess.apply_layout_rule(&mut st, 0);
+    let s0 = st.active_state_id;
+    sess.flip_state(&mut st);
+    assert_ne!(st.active_state_id, s0);
+}
+
+#[test]
+fn gaming_mech_hud_occluded_wire_vs_xray_reveals_backface_geometry() {
+    let mut st_occ = StudioState::default();
+    let mut sess_occ = ScreenBuilderSession::apply_preset(&mut st_occ, 1); // mech-hud
+    st_occ.render_mode = 1; // OCCLUDED WIRE
+    let out_occ = studio_render_frame_with_builder(
+        &mut st_occ,
+        1280.0,
+        720.0,
+        0.0,
+        None,
+        Some(&mut sess_occ),
+    );
+
+    let mut st_xray = st_occ;
+    st_xray.render_mode = 2; // X-RAY WIRE
+    let out_xray = studio_render_frame_with_builder(
+        &mut st_xray,
+        1280.0,
+        720.0,
+        0.0,
+        None,
+        Some(&mut sess_occ),
+    );
+
+    assert!(out_occ.bsp_max_depth <= 64);
+    assert!(
+        out_xray.scene.tri_count > out_occ.scene.tri_count,
+        "X-RAY ({}) must retain culled back-face triangles vs OCCLUDED ({})",
+        out_xray.scene.tri_count,
+        out_occ.scene.tri_count
+    );
+}
+
+#[test]
+fn tessellator_new_pure_vector_primitives_and_physical_previews_produce_finite_tris() {
+    let eye = Vec3::new(0.0, 0.0, 5.4);
+    let mut col = Scene3DTessellator::with_capacity(1024);
+    let arc = RationalConicArc3::new(
+        Vec3::new(-1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.2, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        1.0,
+        core::f64::consts::FRAC_1_SQRT_2,
+        1.0,
+    );
+    tessellate_rational_arc_3d(
+        &mut col, None, arc.p0, arc.p1, arc.p2, arc.w0, arc.w1, arc.w2, 16, 0.04,
+        [0.2, 0.8, 1.0, 1.0], true, 0.1, TessRenderMode::SolidVector, eye,
+    );
+    tessellate_quad_panel_slab_3d(
+        &mut col,
+        None,
+        [
+            Vec3::new(-1.0, -0.5, 0.0),
+            Vec3::new(1.0, -0.5, 0.0),
+            Vec3::new(1.0, 0.5, 0.0),
+            Vec3::new(-1.0, 0.5, 0.0),
+        ],
+        0.12,
+        [0.1, 0.3, 0.7, 1.0],
+        Some([0.9, 0.9, 1.0, 1.0]),
+        true,
+        true,
+        0.2,
+        TessRenderMode::SolidVector,
+        eye,
+    );
+    let mut buf = TriBuffer::with_capacity_tris(256);
+    col.flush_back_to_front_with_eye_z(eye.z, &mut buf);
+    assert!(buf.tri_count >= 20);
+    assert!(buf.data.iter().all(|f| f.is_finite()));
+
+    // Physical OLED / Braille / Plotter pure-vector previews
+    let mut oled_buf = TriBuffer::with_capacity_tris(512);
+    let mut vram = [0u8; 1024];
+    vram[0] = 0b1010_1010;
+    vram[512] = 0b1111_0000;
+    tessellate_mono_1bit_oled_preview(
+        &mut col, Some(&mut oled_buf), &vram, 128, 64, TessRenderMode::SolidVector, eye,
+    );
+    assert!(oled_buf.tri_count >= 18);
+
+    let mut br_buf = TriBuffer::with_capacity_tris(512);
+    tessellate_braille_tty_preview(
+        &mut col, Some(&mut br_buf), "\u{28FF}\u{280F}\n\u{28F0}".as_bytes(), 80, 24, TessRenderMode::SolidVector, eye,
+    );
+    assert!(br_buf.tri_count >= 24);
+
+    let mut hp_buf = TriBuffer::with_capacity_tris(512);
+    tessellate_plotter_hpgl_preview(
+        &mut col, Some(&mut hp_buf), &[(Vec2::new(10.0, 10.0), Vec2::new(100.0, 80.0))], 640.0, 480.0, TessRenderMode::SolidVector, eye,
+    );
+    assert!(hp_buf.tri_count >= 4);
+}
+
+#[test]
+fn adversarial_oob_nan_pointer_and_rapid_mode_fuzz_never_traps_or_corrupts() {
+    let mut st = StudioState::default();
+    let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+
+    for (x, y) in [
+        (-50.0f32, -50.0f32),
+        (99999.0, 99999.0),
+        (f32::NAN, 360.0),
+        (640.0, f32::INFINITY),
+        (-1.0e9, 1.0e9),
+    ] {
+        studio_pointer_down_with_builder(&mut st, x, y, Some(&mut sess));
+        studio_pointer_move_with_builder(&mut st, x + 50.0, y - 50.0, Some(&mut sess));
+        studio_pointer_up_with_builder(&mut st, Some(&mut sess));
+    }
+
+    for ascii in [b'1', b'2', b'3', b'1', b'2', b'3', b't', b'w', b'f', 255] {
+        studio_key_down_with_builder(&mut st, ascii as u32, Some(&mut sess));
+    }
+
+    assert!(sess.graph.validate().is_ok());
+    let out = studio_render_frame_with_builder(&mut st, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+    assert!(out.scene.data.iter().all(|v| v.is_finite()));
+    assert!(out.ui.data.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn legacy_layout_and_mode_hitzone_contracts_preserved() {
+    let zones = compute_ui_layout(1280.0, 720.0);
+    let left = zones.iter().find(|z| z.id == WIDGET_PANEL_LEFT).expect("left");
+    let right = zones.iter().find(|z| z.id == WIDGET_PANEL_RIGHT).expect("right");
+    assert!(left.x + left.w < 640.0);
+    assert!(right.x > 640.0);
+
+    let play = zones.iter().find(|z| z.id == WIDGET_BUILDER_PLAY).expect("play");
+    let craft = zones.iter().find(|z| z.id == WIDGET_BUILDER_CRAFT).expect("craft");
+    let eng = zones.iter().find(|z| z.id == WIDGET_BUILDER_ENG).expect("eng");
+    assert_eq!(play.kind, HIT_KIND_BUILDER_PLAY);
+    assert_eq!(craft.kind, HIT_KIND_BUILDER_CRAFT);
+    assert_eq!(eng.kind, HIT_KIND_BUILDER_ENGINEER);
+    assert_eq!(widget_label(play.id), "Play");
+    assert_eq!(widget_label(craft.id), "Craft");
+    assert_eq!(widget_label(eng.id), "Engineer");
+
+    // Preset labels match CLI slugs
+    assert_eq!(widget_label(WIDGET_PRESET_0), "app-inspector");
+    assert_eq!(widget_label(WIDGET_PRESET_1), "mech-hud");
+    assert_eq!(widget_label(WIDGET_PRESET_2), "cinema-pulse");
+    assert_eq!(widget_label(WIDGET_PRESET_3), "physical-gauge");
+
+    // Legacy scenes 0..5 still render cleanly
+    let mut st = StudioState::default();
+    assert_eq!(STUDIO_SCENE_COUNT, 6);
+    let z_m1 = zones.iter().find(|z| z.id == WIDGET_MODE_1).expect("m1");
+    studio_pointer_down(&mut st, z_m1.x + 5.0, z_m1.y + 5.0);
+    assert_eq!(st.render_mode, 1);
+    assert!(!st.builder_active);
+
+    let z_s4 = zones.iter().find(|z| z.id == WIDGET_SCENE_4).expect("s4");
+    studio_pointer_down(&mut st, z_s4.x + 5.0, z_s4.y + 5.0);
+    assert_eq!(st.scene_index, 4);
+    assert!(!st.builder_active);
+
+    let out = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+    assert!(out.scene.tri_count > 100);
+
+    // Ensure preset_app_inspector canonical SHA matches ScreenBuilderSession initial SHA
+    let s0 = ScreenBuilderSession::from_preset(0);
+    assert_eq!(s0.last_sor_sha256, preset_app_inspector().sha256().unwrap());
+    let _ = WIDGET_SCENE_0;
+    let _ = RuntimeTarget::AppUi;
+    let _ = PI;
+}
+
+#[test]
+fn extreme_small_and_non_finite_viewports_produce_finite_frames_without_panic() {
+    let viewports = [
+        (320.0f32, 240.0f32, 0.0f32),
+        (480.0, 720.0, 0.016),
+        (517.0, 720.0, 0.016),
+        (518.0, 720.0, 0.016),
+        (0.0, 0.0, 0.0),
+        (f32::NAN, f32::NAN, f32::NAN),
+        (f32::INFINITY, 720.0, 0.0),
+        (1280.0, f32::INFINITY, 0.0),
+        (f32::NEG_INFINITY, -100.0, f32::INFINITY),
+        (1.0, 10000.0, -100.0),
+    ];
+
+    for (w, h, dt) in viewports {
+        for mode in 0..3u32 {
+            let mut st = StudioState::default();
+            let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+            st.builder_mode = mode;
+            let out = studio_render_frame_with_builder(&mut st, w, h, dt, None, Some(&mut sess));
+            assert!(st.viewport_w >= 320.0 && st.viewport_w <= 8192.0 && st.viewport_w.is_finite());
+            assert!(st.viewport_h >= 240.0 && st.viewport_h <= 8192.0 && st.viewport_h.is_finite());
+            assert!(out.mvp_3d.iter().all(|v| v.is_finite()), "non-finite mvp_3d for ({w}, {h}, {dt})");
+            assert!(out.mvp_ui.iter().all(|v| v.is_finite()), "non-finite mvp_ui for ({w}, {h}, {dt})");
+            assert!(out.scene.data.iter().all(|v| v.is_finite()), "non-finite scene for ({w}, {h}, {dt})");
+            assert!(out.ui.data.iter().all(|v| v.is_finite()), "non-finite ui for ({w}, {h}, {dt})");
+        }
+        let mut st_leg = StudioState::default();
+        let out_leg = studio_render_frame(&mut st_leg, w, h, dt);
+        assert!(out_leg.scene.data.iter().all(|v| v.is_finite()));
+        assert!(out_leg.ui.data.iter().all(|v| v.is_finite()));
+    }
+}
+
+#[test]
+fn hitzone_bounds_stay_within_viewport_at_320x240_800x600_and_1280x720() {
+    for &(vw, vh) in &[(320.0f64, 240.0f64), (800.0, 600.0), (1280.0, 720.0)] {
+        for in_builder in [false, true] {
+            let modes = if in_builder { vec![0u32, 1, 2] } else { vec![0u32] };
+            for bm in modes {
+                let mut st = StudioState {
+                    builder_active: in_builder,
+                    scene_index: if in_builder { 5 } else { 0 },
+                    builder_mode: bm,
+                    ..StudioState::default()
+                };
+                let mut sess = ScreenBuilderSession::from_preset(0);
+                let out = studio_render_frame_with_builder(
+                    &mut st,
+                    vw as f32,
+                    vh as f32,
+                    0.0,
+                    None,
+                    if in_builder { Some(&mut sess) } else { None },
+                );
+                let layout_zones = compute_ui_layout_for_state(&st, vw, vh);
+                for z in out.hit_zones.iter().chain(layout_zones.iter()) {
+                    assert!(
+                        z.x.is_finite() && z.y.is_finite() && z.w.is_finite() && z.h.is_finite(),
+                        "non-finite hitZone id={} at {}x{}",
+                        z.id,
+                        vw,
+                        vh
+                    );
+                    assert!(
+                        z.x >= 0.0
+                            && z.y >= 0.0
+                            && z.w > 0.0
+                            && z.h > 0.0
+                            && (z.x + z.w) <= (vw as f32) + 1.0e-3
+                            && (z.y + z.h) <= (vh as f32) + 1.0e-3,
+                        "OOB hitZone id={} rect=({},{},{},{}) at {}x{} builder={} mode={}",
+                        z.id,
+                        z.x,
+                        z.y,
+                        z.w,
+                        z.h,
+                        vw,
+                        vh,
+                        in_builder,
+                        bm
+                    );
+                }
+            }
+        }
+    }
+
+    // Verify 1280x720 dock panel coordinates preserved and 800x600 stays <= 600
+    let z720 = compute_ui_layout(1280.0, 720.0);
+    let left720 = z720.iter().find(|z| z.id == WIDGET_PANEL_LEFT).expect("left 720");
+    assert_eq!(left720.y, 58.0);
+    assert_eq!(left720.h, 624.0);
+
+    let z600 = compute_ui_layout(800.0, 600.0);
+    let left600 = z600.iter().find(|z| z.id == WIDGET_PANEL_LEFT).expect("left 600");
+    let right600 = z600.iter().find(|z| z.id == WIDGET_PANEL_RIGHT).expect("right 600");
+    assert!(left600.y + left600.h <= 600.0);
+    assert!(right600.y + right600.h <= 600.0);
+}
+
+#[test]
+fn large_graph_180_plus_nodes_capacity_safety_and_canonical_json() {
+    let mut st = StudioState {
+        flatten_2d: true,
+        auto_orbit: false,
+        ..StudioState::default()
+    };
+    let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+    let base_count = sess.graph.nodes.len();
+    for _ in 0..185 {
+        studio_key_down_with_builder(&mut st, b'n' as u32, Some(&mut sess));
+    }
+    studio_key_down_with_builder(&mut st, b'b' as u32, Some(&mut sess));
+    assert_eq!(sess.graph.nodes.len(), base_count + 185);
+    assert!(sess.graph.validate().is_ok());
+
+    let json = sess.graph.to_canonical_json().expect("large graph canonical json");
+    let parsed = VuxScreenGraph::from_canonical_json(&json).expect("large graph roundtrip parse");
+    assert_eq!(parsed.nodes.len(), sess.graph.nodes.len());
+    assert_eq!(parsed.sha256().expect("sha"), sess.last_sor_sha256);
+
+    let out = studio_render_frame_with_builder(&mut st, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+    assert!(out.scene.tri_count > 100);
+    assert!(out.scene.data.iter().all(|v| v.is_finite()));
+    assert!(out.ui.data.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn small_extruded_rounded_rect_and_non_finite_state_render_safely() {
+    let mut st = StudioState {
+        zoom: f32::NAN,
+        yaw: f32::INFINITY,
+        pitch: f32::NEG_INFINITY,
+        anim_time: f32::NAN,
+        z_explode: f32::NAN,
+        stiefel_t: f32::INFINITY,
+        wire_width: f32::NAN,
+        fps: f32::NAN,
+        flatten_2d: false,
+        auto_orbit: true,
+        ..StudioState::default()
+    };
+    let mut sess = ScreenBuilderSession::apply_preset(&mut st, 0);
+    st.flatten_2d = false;
+    // Shrink node to test rw.min(rh) * 0.42 < 0.02 corner_radius clamp safety
+    if let Some(node) = sess.graph.nodes.iter_mut().find(|n| n.geom.is_some()) {
+        node.geom = Some(vux_math::PrimitiveGeom::ExtrudedRoundedRect {
+            center: Vec3::ZERO,
+            half_extents_xy: [0.05, 0.05],
+            corner_radius: 0.01,
+            half_depth_z: 0.02,
+            bevel_radius: 0.0,
+        });
+    }
+    let out = studio_render_frame_with_builder(&mut st, 640.0, 480.0, 0.016, None, Some(&mut sess));
+    assert!(out.mvp_3d.iter().all(|v| v.is_finite()));
+    assert!(out.mvp_ui.iter().all(|v| v.is_finite()));
+    assert!(out.scene.data.iter().all(|v| v.is_finite()));
+    assert!(out.ui.data.iter().all(|v| v.is_finite()));
+}

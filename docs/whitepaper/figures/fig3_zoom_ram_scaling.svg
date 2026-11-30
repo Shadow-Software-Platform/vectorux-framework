@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="565" viewBox="0 0 1200 565" role="img" aria-label="Figure 3: Log-Log Zoom Scaling RAM and Hausdorff Fidelity from 0.25x to 1000x">
+  <title>Figure 3: Log-Log Zoom Scaling RAM and Hausdorff Fidelity from 0.25x to 1000x</title>
+  <defs>
+    <style type="text/css"><![CDATA[
+      text { font-family: "Inter", "Segoe UI", "DejaVu Sans", Arial, sans-serif; fill: #0F172A; }
+      .mono { font-family: "JetBrains Mono", "Consolas", "DejaVu Sans Mono", monospace; }
+      .title { font-size: 16.5px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 10.8px; fill: #475569; }
+      .panel-title { font-size: 12.5px; font-weight: 700; fill: #1E293B; }
+      .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+      .tick { font-size: 9.8px; fill: #475569; }
+      .val { font-size: 9px; font-weight: 600; fill: #0F172A; paint-order: stroke; stroke: #FFFFFF; stroke-width: 2.5px; stroke-linejoin: round; }
+      .legend { font-size: 10.2px; fill: #1E293B; }
+      .note { font-size: 9.2px; fill: #475569; }
+      .badge { font-size: 9.4px; font-weight: 700; }
+      .grid { stroke: #E2E8F0; stroke-width: 1; }
+      .axis { stroke: #334155; stroke-width: 1.3; }
+    ]]></style>
+  </defs>
+  <rect x="0" y="0" width="1200" height="565" rx="10" fill="#FAFBFD" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="28" y="34" class="title">Figure 3 — Resolution-Independent Zoom Scaling (0.25× to 1000×): VectorUX Dual-IR vs. Tessellated Meshes</text>
+  <text x="28" y="52" class="subtitle">50-Primitive 3D Scene @ 1920×1080 (tilts 0°, 45°, 75°). Sources: proofs/adr/adr02_dual_ir.json (4c05f5ef60d8...) &amp; proofs/adr/adr06_font_modes.json (728ff517ca40...)</text>
+  <text x="78" y="88" class="panel-title">Panel A — Geometry Memory Footprint vs. Zoom (log-log)</text>
+  <text x="78" y="102" class="note">Maintaining ≤ 0.50 px contour sagitta forces Adaptive Mesh RAM to explode 962.7×</text>
+  <rect x="78" y="106" width="496" height="338" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <line x1="90.32" y1="106" x2="90.32" y2="444" class="grid"/>
+  <text x="90.32" y="459" text-anchor="middle" class="tick">0.25×</text>
+  <line x1="166.82" y1="106" x2="166.82" y2="444" class="grid"/>
+  <text x="166.82" y="459" text-anchor="middle" class="tick">1×</text>
+  <line x1="293.90" y1="106" x2="293.90" y2="444" class="grid"/>
+  <text x="293.90" y="459" text-anchor="middle" class="tick">10×</text>
+  <line x1="420.98" y1="106" x2="420.98" y2="444" class="grid"/>
+  <text x="420.98" y="459" text-anchor="middle" class="tick">100×</text>
+  <line x1="548.06" y1="106" x2="548.06" y2="444" class="grid"/>
+  <text x="548.06" y="459" text-anchor="middle" class="tick">1000×</text>
+  <line x1="78" y1="444.00" x2="574" y2="444.00" class="grid"/>
+  <text x="71" y="447.50" text-anchor="end" class="tick">10 KB</text>
+  <line x1="78" y1="377.45" x2="574" y2="377.45" class="grid"/>
+  <text x="71" y="380.95" text-anchor="end" class="tick">100 KB</text>
+  <line x1="78" y1="310.91" x2="574" y2="310.91" class="grid"/>
+  <text x="71" y="314.41" text-anchor="end" class="tick">1 MB</text>
+  <line x1="78" y1="244.36" x2="574" y2="244.36" class="grid"/>
+  <text x="71" y="247.86" text-anchor="end" class="tick">10 MB</text>
+  <line x1="78" y1="177.82" x2="574" y2="177.82" class="grid"/>
+  <text x="71" y="181.32" text-anchor="end" class="tick">100 MB</text>
+  <line x1="78" y1="111.27" x2="574" y2="111.27" class="grid"/>
+  <text x="71" y="114.77" text-anchor="end" class="tick">1 GB</text>
+  <polygon points="90.32,369.96 166.82,328.72 293.90,263.27 420.98,196.68 548.06,130.18 548.06,419.18 420.98,419.18 293.90,419.18 166.82,419.18 90.32,419.18" fill="#FEE2E2" fill-opacity="0.45"/>
+  <polyline points="90.32,369.96 166.82,328.72 293.90,263.27 420.98,196.68 548.06,130.18" fill="none" stroke="#DC2626" stroke-width="2.6"/>
+  <rect x="86.32" y="365.96" width="8" height="8" fill="#DC2626" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="162.82" y="324.72" width="8" height="8" fill="#DC2626" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="289.90" y="259.27" width="8" height="8" fill="#DC2626" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="416.98" y="192.68" width="8" height="8" fill="#DC2626" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="544.06" y="126.18" width="8" height="8" fill="#DC2626" stroke="#FFFFFF" stroke-width="1"/>
+  <text x="158.82" y="318.72" text-anchor="end" class="val" fill="#B91C1C">540 KB (1×)</text>
+  <text x="538.06" y="121.18" text-anchor="end" class="val" fill="#B91C1C">519.84 MB (1000×)</text>
+  <line x1="90.32" y1="328.72" x2="548.06" y2="328.72" stroke="#D97706" stroke-width="1.8" stroke-dasharray="5,4"/>
+  <text x="408.67" y="321.72" text-anchor="middle" class="note" fill="#B45309">Static 1× Mesh (540 KB — breaks fidelity)</text>
+  <line x1="90.32" y1="419.18" x2="548.06" y2="419.18" stroke="#0284C7" stroke-width="3.0"/>
+  <circle cx="90.32" cy="419.18" r="4.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="166.82" cy="419.18" r="4.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="293.90" cy="419.18" r="4.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="420.98" cy="419.18" r="4.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="548.06" cy="419.18" r="4.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <text x="312.47" y="409.18" text-anchor="middle" class="badge" fill="#0369A1">VectorUX Dual-IR: 23,600 B constant (ΔRAM = 0 B)</text>
+  <line x1="548.06" y1="136.18" x2="548.06" y2="413.18" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="2,2"/>
+  <rect x="382.06" y="355.95" width="156" height="38" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="1"/>
+  <text x="460.06" y="370.95" text-anchor="middle" class="badge" fill="#B91C1C">22,027× smaller @ 1000×</text>
+  <text x="460.06" y="385.95" text-anchor="middle" class="note">(962.7× adaptive explosion)</text>
+  <line x1="78" y1="106" x2="78" y2="444" class="axis"/>
+  <line x1="78" y1="444" x2="574" y2="444" class="axis"/>
+  <text x="326.0" y="479" text-anchor="middle" class="axis-label">Camera Magnification Factor z (log10)</text>
+  <text x="20" y="275.0" text-anchor="middle" transform="rotate(-90 20 275.0)" class="axis-label">Scene Representation RAM (log10)</text>
+  <text x="662" y="88" class="panel-title">Panel B — Worst-Case Screen-Space Hausdorff Error (px, log-log)</text>
+  <text x="662" y="102" class="note">VectorUX stays ≤ 0.229 px (scene) &amp; ≤ 0.0061 px (font) across 0°–75° tilt</text>
+  <rect x="662" y="106" width="502" height="338" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <line x1="674.46" y1="106" x2="674.46" y2="444" class="grid"/>
+  <text x="674.46" y="459" text-anchor="middle" class="tick">0.25×</text>
+  <line x1="751.90" y1="106" x2="751.90" y2="444" class="grid"/>
+  <text x="751.90" y="459" text-anchor="middle" class="tick">1×</text>
+  <line x1="880.51" y1="106" x2="880.51" y2="444" class="grid"/>
+  <text x="880.51" y="459" text-anchor="middle" class="tick">10×</text>
+  <line x1="1009.13" y1="106" x2="1009.13" y2="444" class="grid"/>
+  <text x="1009.13" y="459" text-anchor="middle" class="tick">100×</text>
+  <line x1="1137.75" y1="106" x2="1137.75" y2="444" class="grid"/>
+  <text x="1137.75" y="459" text-anchor="middle" class="tick">1000×</text>
+  <line x1="662" y1="437.93" x2="1164" y2="437.93" class="grid"/>
+  <text x="655" y="441.43" text-anchor="end" class="tick">0.005</text>
+  <line x1="662" y1="419.08" x2="1164" y2="419.08" class="grid"/>
+  <text x="655" y="422.58" text-anchor="end" class="tick">0.01</text>
+  <line x1="662" y1="375.32" x2="1164" y2="375.32" class="grid"/>
+  <text x="655" y="378.82" text-anchor="end" class="tick">0.05</text>
+  <line x1="662" y1="356.47" x2="1164" y2="356.47" class="grid"/>
+  <text x="655" y="359.97" text-anchor="end" class="tick">0.1</text>
+  <line x1="662" y1="312.70" x2="1164" y2="312.70" stroke="#0F172A" stroke-width="1.4" stroke-dasharray="6,4"/>
+  <text x="655" y="316.20" text-anchor="end" class="tick" font-weight="700">0.5 px</text>
+  <text x="1154" y="306.70" text-anchor="end" class="badge" fill="#0F172A">Sub-Pixel Fidelity Limit (≤ 0.50 px)</text>
+  <line x1="662" y1="293.85" x2="1164" y2="293.85" class="grid"/>
+  <text x="655" y="297.35" text-anchor="end" class="tick">1</text>
+  <line x1="662" y1="231.23" x2="1164" y2="231.23" class="grid"/>
+  <text x="655" y="234.73" text-anchor="end" class="tick">10</text>
+  <line x1="662" y1="168.62" x2="1164" y2="168.62" class="grid"/>
+  <text x="655" y="172.12" text-anchor="end" class="tick">100</text>
+  <line x1="662" y1="124.85" x2="1164" y2="124.85" class="grid"/>
+  <text x="655" y="128.35" text-anchor="end" class="tick">500</text>
+  <polyline points="674.46,352.61 751.90,314.91 880.51,252.29 1009.13,189.68 1137.75,127.06" fill="none" stroke="#D97706" stroke-width="2.6"/>
+  <rect x="670.46" y="348.61" width="8" height="8" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="747.90" y="310.91" width="8" height="8" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="876.51" y="248.29" width="8" height="8" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="1005.13" y="185.68" width="8" height="8" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="1133.75" y="123.06" width="8" height="8" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <text x="1127.75" y="119.06" text-anchor="end" class="val" fill="#B45309">Static Mesh: 460.9 px</text>
+  <polygon points="1137.75,138.70 1142.75,143.70 1137.75,148.70 1132.75,143.70" fill="#DC2626"/>
+  <text x="1127.75" y="147.70" text-anchor="end" class="note" fill="#DC2626">48ppem Bitmap Font: 250 px</text>
+  <polygon points="1137.75,222.22 1142.75,227.22 1137.75,232.22 1132.75,227.22" fill="#7C3AED"/>
+  <text x="1127.75" y="231.22" text-anchor="end" class="note" fill="#6D28D9">64² MSDF Font (75°): 11.59 px</text>
+  <line x1="674.46" y1="333.90" x2="1137.75" y2="333.90" stroke="#0284C7" stroke-width="2.8"/>
+  <circle cx="674.46" cy="333.90" r="4.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="751.90" cy="333.90" r="4.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="880.51" cy="333.90" r="4.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="1009.13" cy="333.90" r="4.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="1137.75" cy="333.90" r="4.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1"/>
+  <text x="919.23" y="349.90" text-anchor="middle" class="badge" fill="#0369A1">VectorUX Dual-IR Scene Max: 0.229 px (all zooms/tilts)</text>
+  <line x1="674.46" y1="432.38" x2="1137.75" y2="432.38" stroke="#0D9488" stroke-width="2.4" stroke-dasharray="4,3"/>
+  <text x="919.23" y="425.38" text-anchor="middle" class="badge" fill="#0F766E">VectorUX vux-font Analytical Outlines Max: 0.0061 px (ΔRAM = 0 B)</text>
+  <line x1="662" y1="106" x2="662" y2="444" class="axis"/>
+  <line x1="662" y1="444" x2="1164" y2="444" class="axis"/>
+  <text x="913.0" y="479" text-anchor="middle" class="axis-label">Camera Magnification Factor z (log10)</text>
+  <text x="614" y="275.0" text-anchor="middle" transform="rotate(-90 614 275.0)" class="axis-label">Hausdorff Error (px, log10)</text>
+  <rect x="28" y="498" width="1144" height="50" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="42" y="518" class="note"><tspan font-weight="700" fill="#0F172A">Class 2 HPGL Plotter Extraction (ADR-02):</tspan> Dual-IR parametric extraction emits <tspan font-weight="700" fill="#0369A1">204 segments (61.65 μs)</tspan> vs. Adaptive Quadtree Marching Squares <tspan font-weight="700" fill="#B91C1C">7,972 segments (16,323.7 μs)</tspan> — <tspan font-weight="700" fill="#0D9488">39.08× fewer segments &amp; 264.8× faster</tspan>.</text>
+  <text x="42" y="536" class="note"><tspan font-weight="700" fill="#0F172A">Typography VRAM (ADR-06):</tspan> Mode 1 Full Tier-1 (486 glyphs) = 20,254 B ROM (ΔRAM = 0 B) vs. 48ppem Bitmap Atlas 1.12 MB (1×) → 11.20 GB (100× re-raster) &amp; 64² RGB MSDF Atlas 5.97 MB.</text>
+</svg>

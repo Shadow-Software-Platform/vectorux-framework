@@ -1,0 +1,29 @@
+[workspace]
+
+[package]
+name = "vux-wasm-shim"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Thin no_std wasm32-unknown-unknown cdylib shim proving 100% bit-exact x86_64 == wasm32 SHA-256 cross-ISA determinism across all VectorUX core crates"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Host-only native x86_64 test linkage (NEVER enabled on wasm32-unknown-unknown builds)
+host_parity = []
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
+vux-font = { path = "../vux-font", default-features = false, features = ["f64", "alloc", "font-tier1-full", "font-mode2"] }
+vux-bsp = { path = "../vux-bsp", default-features = false, features = ["f64", "alloc"] }
+vux-render = { path = "../vux-render", default-features = false, features = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"] }
+vux-html = { path = "../vux-html", default-features = false, features = ["f64", "alloc"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

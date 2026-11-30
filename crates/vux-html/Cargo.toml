@@ -1,0 +1,15 @@
+[package]
+name = "vux-html"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["f64", "alloc", "std"]
+f64 = ["vux-math/f64", "vux-font/f64", "vux-bsp/f64"]
+alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc"]
+std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false }
+vux-font = { path = "../vux-font", default-features = true }
+vux-bsp = { path = "../vux-bsp", default-features = false }

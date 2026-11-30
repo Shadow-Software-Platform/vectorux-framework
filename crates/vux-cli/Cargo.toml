@@ -1,0 +1,15 @@
+[package]
+name = "vux-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "vux"
+path = "src/main.rs"
+
+[dependencies]
+vux-math = { path = "../vux-math", features = ["std"] }
+vux-font = { path = "../vux-font", features = ["std"] }
+vux-bsp = { path = "../vux-bsp", features = ["std"] }
+vux-render = { path = "../vux-render", features = ["std"] }
+vux-html = { path = "../vux-html", features = ["std"] }

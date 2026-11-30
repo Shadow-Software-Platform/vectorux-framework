@@ -1,0 +1,159 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 25891,
+      "name": "thumbv6m_text_plus_rodata_le_32kb",
+      "passed": true,
+      "threshold": "<= 32768",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "thumbv6m_zero_softfloat_and_alloc",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "symbols"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "wasm32_zero_host_imports",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "imports"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "wasm32_4workload_repeat_exact",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "native_4stage_sha256_repeatability",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "rust_vs_node_f64_checksum_parity",
+      "passed": true,
+      "threshold": "<= 1e-6",
+      "unit": "abs_diff"
+    },
+    {
+      "deterministic": false,
+      "measured": 0.0347,
+      "name": "webgl2_2000_prim_flat_f32_pack_median_ms",
+      "passed": true,
+      "threshold": "<= 2.0",
+      "unit": "ms"
+    },
+    {
+      "deterministic": false,
+      "measured": 0.1442,
+      "name": "webgl2_2000_prim_full_rebased_payload_ms",
+      "passed": true,
+      "threshold": "<= 2.0",
+      "unit": "ms"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "webgl2_f64_to_f32_rebase_drift_1000x_px",
+      "passed": true,
+      "threshold": "<= 2.3e-4",
+      "unit": "px"
+    },
+    {
+      "deterministic": false,
+      "measured": 37.141498,
+      "name": "rust_q16_vs_node_bigint_exact_speedup",
+      "passed": true,
+      "threshold": ">= 3.0",
+      "unit": "ratio"
+    }
+  ],
+  "conditional_reasons": [
+    "Tight scalar Float64Array V8 JIT loop matches Rust (0.91x), while exact Q32.32/Q46 fixed-point Rust vs Node BigInt achieves 37.14x"
+  ],
+  "deterministic_payload_sha256": "adececb8b295d1ae32fd110aa231f7a9636fc9ddcc3904d3afbbee4af26cdf90",
+  "failed_count": 0,
+  "gate_id": "ADR-01",
+  "metrics": {
+    "bench_ops_per_run": 1000000,
+    "bench_runs": 10,
+    "native_4stage_sha256": {
+      "stage1_math_det_f64": "da70be076a4d8f1cde707ac91739bfdb7f7e6180d3b6e19203f799240d390f1a",
+      "stage2_q16_kernel": "47eb040d6ee49585477eeabbbe8b7690b133f1f381e0f8eba85b96c35332cdcd",
+      "stage3_bsp_vuxb_stiefel": "401003d0b2ecba6a058592e756832283b26506afa158d0da9ac4458e1fce4915",
+      "stage4_html_render_pipeline": "0e1f247b3781b22347c01d0ab709eb5da66e0bde159fc9e328275a2b5d056d55"
+    },
+    "node_version": "v24.16.0",
+    "rust_q16_checksum": -41261017813,
+    "thumbv6m_elf_audit": {
+      "aeabi_d_bytes": 0,
+      "aeabi_d_count": 0,
+      "aeabi_f_bytes": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 1040,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_class1a_core.elf",
+      "rodata_bytes": 483,
+      "rust_alloc_count": 0,
+      "static_sram_bytes": 1040,
+      "text_bytes": 25408,
+      "text_plus_rodata_bytes": 25891
+    },
+    "thumbv6m_elf_present": true,
+    "wasm32_4workload_sha256": {
+      "workload0_math": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "workload1_font": "19d73bff8113368d6924f3086a22453a4c80b09ac4b15a2b74b98603a6baf911",
+      "workload2_bsp": "80b5f142c7432ce26b32a3cdc589e4e93a150c50a591380d7cd0e214e1f532d0",
+      "workload3_html_render": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc"
+    },
+    "wasm_shim_bytes": 2385245,
+    "wasm_shim_path": "crates/vux-wasm-shim/target/wasm32-unknown-unknown/release/vux_wasm_shim.wasm",
+    "wasm_shim_present": true,
+    "wasm_shim_sha256": "47d0ffaf3406c0fe8b67545af90ce5348a296501841c41d5b403bf917ad44140",
+    "webgl2_rebased_prim_count": 2000
+  },
+  "passed_count": 10,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:21:41Z",
+    "wall_clock_ms": 3119.652
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {
+    "node_f64_iqr_ms": 0.046,
+    "node_f64_median_ms": 7.003,
+    "node_q16_bigint_iqr_ms": 31.889,
+    "node_q16_bigint_median_ms": 1553.536,
+    "rust_f64_iqr_ms": 0.059,
+    "rust_f64_median_ms": 7.738,
+    "rust_q16_iqr_ms": 0.196,
+    "rust_q16_median_ms": 41.828,
+    "speedup_f64_rust_vs_node": 0.905,
+    "speedup_q16_rust_vs_node_bigint": 37.141,
+    "wasm32_4workload_run_ms": 367.101,
+    "webgl2_2000_flat_pack_median_ms": 0.035,
+    "webgl2_2000_pack_median_ms": 0.144,
+    "webgl2_2000_pack_p99_ms": 0.158
+  },
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "CONDITIONAL"
+}

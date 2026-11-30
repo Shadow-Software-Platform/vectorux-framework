@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="VectorUXFramework" tests="99" failures="1" errors="0" time="72.577431">
+  <testsuite name="ADR-01" tests="10" failures="0" errors="0" time="3.119652">
+    <testcase classname="vux.adr.ADR-01" name="thumbv6m_text_plus_rodata_le_32kb" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="thumbv6m_zero_softfloat_and_alloc" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="wasm32_zero_host_imports" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="wasm32_4workload_repeat_exact" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="native_4stage_sha256_repeatability" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="rust_vs_node_f64_checksum_parity" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="webgl2_2000_prim_flat_f32_pack_median_ms" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="webgl2_2000_prim_full_rebased_payload_ms" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="webgl2_f64_to_f32_rebase_drift_1000x_px" time="0.311965"/>
+    <testcase classname="vux.adr.ADR-01" name="rust_q16_vs_node_bigint_exact_speedup" time="0.311965"/>
+  </testsuite>
+  <testsuite name="ADR-02" tests="8" failures="0" errors="0" time="0.145854">
+    <testcase classname="vux.adr.ADR-02" name="dual_ir_delta_ram_1x_to_1000x" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="dual_ir_max_hausdorff_px" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="mesh_ram_growth_ratio_1000x" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="static_mesh_z1000_hausdorff_exceeds_0.5px" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="hpgl_segment_reduction_vs_quadtree_ms" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="hpgl_extraction_speedup_vs_quadtree_ms" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="exact_sdf_scale_relative_boundary_err" time="0.018232"/>
+    <testcase classname="vux.adr.ADR-02" name="superquadric_boundary_err_over_amax_epsreg" time="0.018232"/>
+  </testsuite>
+  <testsuite name="ADR-03" tests="12" failures="0" errors="0" time="0.028442">
+    <testcase classname="vux.adr.ADR-03" name="elf_q16_smaller_than_softfloat_ge_2x" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="elf_q16_zero_aeabi_d" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="elf_softfloat_has_aeabi_d" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="core_sdf_max_err_le_3_delta_q" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="grazing_capsule_max_err" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="depth16_chain_q30_max_drift" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="legacy_q16_fails_overflow_or_drift" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="q30_bsp_sign_flips_outside_2m14" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="mono1bit_weighted_armv6m_cycles_le_2m" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="mono1bit_raw_ops_le_1m" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="mono1bit_inner_loop_64bit_ops_zero" time="0.002370"/>
+    <testcase classname="vux.adr.ADR-03" name="cycle_reduction_vs_softfloat_ge_4x" time="0.002370"/>
+  </testsuite>
+  <testsuite name="ADR-04" tests="13" failures="1" errors="0" time="45.436004">
+    <testcase classname="vux.adr.ADR-04" name="all_lossless_0_ulp_mismatches" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_a_f32_lossless_vs_json_min" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_a_f32_lossless_vs_cbor8949_min" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="a1_rotated_hybrid_vs_kd_mse_gain_pct" time="3.495077">
+      <failure message="measured=1.4961052682234122 % failed threshold &gt;= 15.0">measured=1.4961052682234122 % failed threshold &gt;= 15.0</failure>
+    </testcase>
+    <testcase classname="vux.adr.ADR-04" name="a2_hadamard_hybrid_vs_kd_mse_gain_pct" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="a3_axis_hybrid_vs_kd_overhead_pct" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_a_top3_pca_trustworthiness_t15_min" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_a_query_bytes_scanned_max_pct" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_a_query_median_latency_max_ms" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_b_noise_max_expansion_vs_c_codec" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_b3_constant_k_equals_1" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="class_b3_constant_bytes_within_cap" time="3.495077"/>
+    <testcase classname="vux.adr.ADR-04" name="degenerate_and_1e150_edge_controls" time="3.495077"/>
+  </testsuite>
+  <testsuite name="ADR-05" tests="12" failures="0" errors="0" time="0.353491">
+    <testcase classname="vux.adr.ADR-05" name="tier2_inversions_across_36_poses_incl_coplanar" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="direct_nd_projection_negative_control_fails" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="canonical_split_expansion_rho_le_2.5" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="max_render_bsp_depth_le_64" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="static_2000_prim_build_ms" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="dynamic_32_slab_update_ms" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="dynamic_64_slab_update_ms" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="dynamic_speedup_vs_full_rebuild" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="live_stiefel_k512_rebuild_p99_ms" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="desktop_btf_traversal_ms" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="stiefel_orthonormality_100_frames" time="0.029458"/>
+    <testcase classname="vux.adr.ADR-05" name="portal_depth8_ok_depth9_and_cyclic_rejected" time="0.029458"/>
+  </testsuite>
+  <testsuite name="ADR-06" tests="13" failures="0" errors="0" time="3.846987">
+    <testcase classname="vux.adr.ADR-06" name="tier1_glyph_count_ge_440" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="mode1_core_rom_le_12kb" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="mode1_modular_class1a_max_le_24kb" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="mode1_full_tier1_rom_le_32kb" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="compact_meta_is_8_bytes" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="vux_font_delta_ram_1x_to_1000x" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="vux_font_max_hausdorff_px" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="exhaustive_bold_kerning_f64_collisions" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="exhaustive_bold_kerning_q16_collisions" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="exhaustive_bold_kerning_nans" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="optical_av_kerning_negative" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="unicode_torture_zalgo_bidi_astral" time="0.295922"/>
+    <testcase classname="vux.adr.ADR-06" name="nyquist_5x7_floor_enforced" time="0.295922"/>
+  </testsuite>
+  <testsuite name="ADR-07" tests="14" failures="0" errors="0" time="7.782117">
+    <testcase classname="vux.adr.ADR-07" name="zero_ulp_lossless_all_datasets" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="signed_zero_and_row_id_bit_exact" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_f32_lossless_vs_json_min" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_f32_lossless_vs_cbor8949_min" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_f64_lossless_vs_json_min" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_f64_lossless_vs_raw_max_expansion" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_lossy_vs_cbor8949_min" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_a_lossy_vs_cbor8746_min" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_b_noise_max_expansion" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="class_b3_constant_k_1_and_tiny" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="streaming_query_bytes_scanned_pct" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="streaming_query_median_ms" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="oom_dos_bombs_all_rejected" time="0.555865"/>
+    <testcase classname="vux.adr.ADR-07" name="fuzz_100k_mutations_zero_panics" time="0.555865"/>
+  </testsuite>
+  <testsuite name="ADR-08" tests="10" failures="0" errors="0" time="0.803161">
+    <testcase classname="vux.adr.ADR-08" name="w1_10k_clearrect_delta_ram_zero" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w1_clearrect_median_us" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w2_opaque_100k_ring_bounded_and_readback_ok" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w3_translucent_watermark_le_0.75_cmax" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w3_canvas_ring_eviction_diag_emitted" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w3_amortized_draw_us" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="w3_compaction_p99_ms" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="pixel_mutation_rejected_diag" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="vectorizer_structured_src_localization_px" time="0.080316"/>
+    <testcase classname="vux.adr.ADR-08" name="vectorizer_100x_viewport_roughness_px" time="0.080316"/>
+  </testsuite>
+  <testsuite name="MultiDisplayShowcase7Backends" tests="7" failures="0" errors="0" time="11.061722">
+    <testcase classname="vux.render.showcase" name="backend_braille_tty" time="0.000761"/>
+    <testcase classname="vux.render.showcase" name="backend_mono_1bit" time="0.000675"/>
+    <testcase classname="vux.render.showcase" name="backend_rgb_raster" time="10.250032"/>
+    <testcase classname="vux.render.showcase" name="backend_svg_path" time="0.044650"/>
+    <testcase classname="vux.render.showcase" name="backend_plotter_hpgl" time="0.682390"/>
+    <testcase classname="vux.render.showcase" name="backend_canvas2d_js" time="0.039989"/>
+    <testcase classname="vux.render.showcase" name="backend_webgl2_sdf" time="0.043225"/>
+  </testsuite>
+</testsuites>

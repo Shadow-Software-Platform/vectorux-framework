@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a deterministic defect, numerical inaccuracy, or Vector Law invariant violation.
+title: "[Bug]: "
+labels: ["bug", "n1:kind:bug"]
+body:
+  - type: dropdown
+    id: crate
+    attributes:
+      label: Affected Crate / Surface
+      options:
+        - vux-math
+        - vux-font
+        - vux-bsp
+        - vux-html
+        - vux-render
+        - vux-cli
+        - vux-thumb-harness (ARMv6-M)
+        - vux-wasm-shim / studio (WebGL2)
+        - docs/whitepaper
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Deterministic Reproduction Steps
+      description: Provide exact command, seed, input coordinates, or HTML snippet.
+      placeholder: |
+        1. Run `cargo test ...` or `vux ...`
+        2. Observed error / numerical output
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Invariant / Bound
+      description: Cite the exact directive (DIR-01..06), ADR, or numerical bound violated.
+    validations:
+      required: true

@@ -1,0 +1,33 @@
+[workspace]
+
+[package]
+name = "vux-thumb-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Thin ARMv6-M Cortex-M0+ linked ELF32 audit harness proving ADR-01, ADR-03 & ADR-06 (0 soft-float, 0 alloc, Flash/SRAM bounds)"
+
+[features]
+default = []
+# Full dual-backend Class 0 + Class 1A pure-integer pipeline (math + font + bsp + mono_1bit + braille_tty)
+q16_engine = ["vux-font/font-core-ascii-ui", "vux-render/font-core-ascii-ui"]
+# Exact ADR-01 Class 1A engine (vux-math + vux-bsp + vux-render::mono_1bit, excl. vux-font ROM)
+q16_class1a_core = []
+# Full Class 1A OLED engine WITH vux-font `font-core-ascii-ui` (144 vector spline glyphs)
+q16_class1a_with_font = ["vux-font/font-core-ascii-ui", "vux-render/font-core-ascii-ui"]
+# Pure-integer Q16/Q30 math kernel matching `softfloat_f64_baseline` 1-to-1 (ADR-03)
+q16_math_kernel = []
+# Equivalent f64 math pipeline linking real `compiler-builtins` `__aeabi_d*` soft-float (negative control + ADR-03)
+softfloat_f64_baseline = ["vux-math/f64"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false }
+vux-font = { path = "../vux-font", default-features = false }
+vux-bsp = { path = "../vux-bsp", default-features = false }
+vux-render = { path = "../vux-render", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

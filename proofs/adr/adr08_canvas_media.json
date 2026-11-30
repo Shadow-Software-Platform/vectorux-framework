@@ -1,0 +1,170 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "w1_10k_clearrect_delta_ram_zero",
+      "passed": true,
+      "threshold": "== 0",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": false,
+      "measured": 0,
+      "name": "w1_clearrect_median_us",
+      "passed": true,
+      "threshold": "<= 10.0",
+      "unit": "us"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "w2_opaque_100k_ring_bounded_and_readback_ok",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 49152,
+      "name": "w3_translucent_watermark_le_0.75_cmax",
+      "passed": true,
+      "threshold": "<= 49152",
+      "unit": "primitives"
+    },
+    {
+      "deterministic": true,
+      "measured": 49152,
+      "name": "w3_canvas_ring_eviction_diag_emitted",
+      "passed": true,
+      "threshold": "> 0",
+      "unit": "evictions"
+    },
+    {
+      "deterministic": false,
+      "measured": 0.1144,
+      "name": "w3_amortized_draw_us",
+      "passed": true,
+      "threshold": "<= 5.0",
+      "unit": "us"
+    },
+    {
+      "deterministic": false,
+      "measured": 1.439,
+      "name": "w3_compaction_p99_ms",
+      "passed": true,
+      "threshold": "<= 16.67",
+      "unit": "ms"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "pixel_mutation_rejected_diag",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "vectorizer_structured_src_localization_px",
+      "passed": true,
+      "threshold": "<= 0.5",
+      "unit": "src-px"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "vectorizer_100x_viewport_roughness_px",
+      "passed": true,
+      "threshold": "<= 0.5",
+      "unit": "viewport-px"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "202b85564a1b85e545a8527ec085aec783f84498a175b2f510674fe257c33c14",
+  "failed_count": 0,
+  "gate_id": "ADR-08",
+  "metrics": {
+    "canvas_c_max": 65536,
+    "canvas_watermark_target": 49152,
+    "vectorized_images": {
+      "smooth_gradient": {
+        "png_bytes": 65737,
+        "polygon_count": 2,
+        "psnr_db": 38.086,
+        "raster_pixel_staircase_100x_px": 50,
+        "raw_rgba_bytes": 65536,
+        "rmse": 3.178651,
+        "source_edge_localization_err_src_px": 0,
+        "ssim": 0.997572,
+        "viewport_edge_roughness_100x_px": 0,
+        "vux_img_bytes": 306
+      },
+      "synthetic_high_freq_texture": {
+        "png_bytes": 65737,
+        "polygon_count": 512,
+        "psnr_db": 18.154,
+        "raster_pixel_staircase_100x_px": 50,
+        "raw_rgba_bytes": 65536,
+        "rmse": 31.538081,
+        "source_edge_localization_err_src_px": 0,
+        "ssim": 0.315214,
+        "viewport_edge_roughness_100x_px": 0,
+        "vux_img_bytes": 66606
+      },
+      "technical_schematic": {
+        "png_bytes": 65737,
+        "polygon_count": 28,
+        "psnr_db": 55.3,
+        "raster_pixel_staircase_100x_px": 50,
+        "raw_rgba_bytes": 65536,
+        "rmse": 0.438058,
+        "source_edge_localization_err_src_px": 0,
+        "ssim": 0.999968,
+        "viewport_edge_roughness_100x_px": 0,
+        "vux_img_bytes": 3686
+      },
+      "ui_card": {
+        "png_bytes": 65737,
+        "polygon_count": 118,
+        "psnr_db": 57.331,
+        "raster_pixel_staircase_100x_px": 50,
+        "raw_rgba_bytes": 65536,
+        "rmse": 0.346711,
+        "source_edge_localization_err_src_px": 0,
+        "ssim": 0.999495,
+        "viewport_edge_roughness_100x_px": 0,
+        "vux_img_bytes": 15386
+      }
+    },
+    "w3_compaction_count": 3,
+    "w3_eviction_count": 49152
+  },
+  "passed_count": 10,
+  "run_metadata": {
+    "timestamp_utc": "2026-11-27T21:22:39Z",
+    "wall_clock_ms": 803.161
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {
+    "vectorize_ms": {
+      "smooth_gradient": 94.864,
+      "synthetic_high_freq_texture": 116.736,
+      "technical_schematic": 109.46,
+      "ui_card": 116.56
+    },
+    "w1_clearrect_median_us": 0,
+    "w1_clearrect_p99_us": 0.1,
+    "w3_amortized_draw_us": 0.114,
+    "w3_compaction_p99_ms": 1.439
+  },
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

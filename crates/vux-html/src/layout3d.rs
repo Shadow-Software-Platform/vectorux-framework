@@ -246,6 +246,12 @@ impl ZLayerAllocator {
             + translate_z
     }
 
+    /// Computes child Z elevation relative to an explicit non-overlapping parent base Z plane.
+    #[inline]
+    pub fn eval_child_layer_z(&self, child_base_z: f64, z_index: i32, translate_z: f64) -> f64 {
+        child_base_z + (z_index as f64) * self.z_index_step + translate_z
+    }
+
     /// Allocates the next strictly increasing Top-Layer Z elevation for `<dialog>` / `popover`.
     #[inline]
     pub fn alloc_top_layer_z(&mut self) -> f64 {
@@ -339,6 +345,14 @@ pub fn compute_layout_3d(
             continue;
         }
 
+        let child_base_z = if frame.id == dom.root {
+            z_alloc.eval_layer_z(child_depth, 0, 0.0)
+        } else if node.html_tag() == Some(HtmlTag::Html) {
+            BASE_Z + 2.0 * z_alloc.layer_step
+        } else {
+            parent_box.z + parent_box.depth.max(4.0) + z_alloc.layer_step + 0.5
+        };
+
         match parent_style.display {
             CssDisplay::Flex => {
                 layout_flex_children(
@@ -348,7 +362,7 @@ pub fn compute_layout_3d(
                     &visible_children,
                     parent_style,
                     [cx, cy, cw, ch],
-                    child_depth,
+                    child_base_z,
                     &z_alloc,
                 );
             }
@@ -360,7 +374,7 @@ pub fn compute_layout_3d(
                     &visible_children,
                     parent_style,
                     [cx, cy, cw, ch],
-                    child_depth,
+                    child_base_z,
                     &z_alloc,
                 );
             }
@@ -371,7 +385,7 @@ pub fn compute_layout_3d(
                     &mut boxes,
                     &visible_children,
                     [cx, top_y, cw, ch],
-                    child_depth,
+                    child_base_z,
                     &z_alloc,
                 );
             }
@@ -566,16 +580,16 @@ fn layout_flow_children(
     boxes: &mut [LayoutBox3D],
     children: &[NodeId],
     rect: [f64; 4], // [origin_x, top_y, avail_w, avail_h]
-    depth: usize,
+    child_base_z: f64,
     z_alloc: &ZLayerAllocator,
 ) {
     let [ox, top_y, avail_w, avail_h] = rect;
-    let mut cursor = LayoutCursor3D::new(ox, top_y, z_alloc.eval_layer_z(depth, 0, 0.0), avail_w);
+    let mut cursor = LayoutCursor3D::new(ox, top_y, child_base_z, avail_w);
 
     for &cid in children {
         let st = &styles[cid.as_usize()];
         let (w, h) = intrinsic_box_size(dom, cid, st, avail_w, avail_h);
-        let z = z_alloc.eval_layer_z(depth, st.z_index, st.translate_z);
+        let z = z_alloc.eval_child_layer_z(child_base_z, st.z_index, st.translate_z);
         let is_inline = matches!(st.display, CssDisplay::Inline | CssDisplay::InlineBlock);
 
         let (x, y, _) = if is_inline {
@@ -596,7 +610,7 @@ fn layout_flex_children(
     children: &[NodeId],
     parent_style: &ComputedStyle3D,
     content_rect: [f64; 4],
-    depth: usize,
+    child_base_z: f64,
     z_alloc: &ZLayerAllocator,
 ) {
     let [cx, cy, cw, ch] = content_rect;
@@ -679,7 +693,7 @@ fn layout_flex_children(
         let cid = children[i];
         let st = &styles[cid.as_usize()];
         let (main, cross) = final_sizes[i];
-        let z = z_alloc.eval_layer_z(depth, st.z_index, st.translate_z);
+        let z = z_alloc.eval_child_layer_z(child_base_z, st.z_index, st.translate_z);
 
         let (x, y, w, h) = if is_row {
             let x = cx + offset;
@@ -712,7 +726,7 @@ fn layout_grid_children(
     children: &[NodeId],
     parent_style: &ComputedStyle3D,
     content_rect: [f64; 4],
-    depth: usize,
+    child_base_z: f64,
     z_alloc: &ZLayerAllocator,
 ) {
     let [cx, cy, cw, ch] = content_rect;
@@ -788,7 +802,7 @@ fn layout_grid_children(
             }
             let cid = children[idx];
             let st = &styles[cid.as_usize()];
-            let z = z_alloc.eval_layer_z(depth, st.z_index, st.translate_z);
+            let z = z_alloc.eval_child_layer_z(child_base_z, st.z_index, st.translate_z);
             let y = row_top - row_h;
             boxes[cid.as_usize()] = make_box(col_x, y, z, col_w, row_h, st);
             col_x += col_w + col_gap;

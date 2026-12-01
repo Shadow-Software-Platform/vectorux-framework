@@ -954,9 +954,24 @@ pub fn run_workload_4_html_render() -> Result<[u8; 32], VuxError> {
         orthographic: false,
     };
 
+    let base_len = scene.primitives.len();
+    let mut resolved_prims = Vec::with_capacity(base_len + scene.top_layer_primitives.len());
+    resolved_prims.extend_from_slice(&scene.primitives);
+    resolved_prims.extend_from_slice(&scene.top_layer_primitives);
+    let mut resolved_slabs = Vec::with_capacity(scene.dynamic_slabs.len());
+    for slab in &scene.dynamic_slabs {
+        if slab.is_top_layer {
+            let mut adjusted = *slab;
+            adjusted.prim_index = (base_len as u32).saturating_add(slab.prim_index);
+            resolved_slabs.push(adjusted);
+        } else {
+            resolved_slabs.push(*slab);
+        }
+    }
+
     let make_input = |vp: Viewport| -> RenderInput<'_> {
         let mut inp = RenderInput::new(
-            &scene.primitives,
+            &resolved_prims,
             &scene.positioned_glyphs,
             &scene.glyph_runs,
             camera,
@@ -966,7 +981,7 @@ pub fn run_workload_4_html_render() -> Result<[u8; 32], VuxError> {
         inp.contour_segs = &scene.contour_segs;
         inp.pattern_prims = &scene.pattern_prims;
         inp.clip_contours = &scene.clip_contours;
-        inp.dynamic_slabs = &scene.dynamic_slabs;
+        inp.dynamic_slabs = &resolved_slabs;
         inp.portals = &scene.portals;
         inp.background = scene.background;
         inp.bsp = Some(&scene.bsp_static);
@@ -977,7 +992,7 @@ pub fn run_workload_4_html_render() -> Result<[u8; 32], VuxError> {
     // Similarity-map compiled HTML SceneIr strictly into D_Q = [-32, +32] for Class 0/1A integer backends.
     let mut bb_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut bb_max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for p in &scene.primitives {
+    for p in scene.primitives.iter().chain(scene.top_layer_primitives.iter()) {
         bb_min.x = bb_min.x.min(p.aabb.min.x);
         bb_min.y = bb_min.y.min(p.aabb.min.y);
         bb_min.z = bb_min.z.min(p.aabb.min.z);
@@ -999,6 +1014,7 @@ pub fn run_workload_4_html_render() -> Result<[u8; 32], VuxError> {
     let dq_prims: Vec<RenderPrimitive> = scene
         .primitives
         .iter()
+        .chain(scene.top_layer_primitives.iter())
         .map(|p| map_prim_to_dq(p, origin, dq_scale))
         .collect();
     let dq_xf = Transform3D::from_rows([
@@ -1016,7 +1032,7 @@ pub fn run_workload_4_html_render() -> Result<[u8; 32], VuxError> {
             copy
         })
         .collect();
-    let dq_bsp = RenderBsp3D::build_static(&dq_prims, 2.5)?;
+    let dq_bsp = RenderBsp3D::build_layered(&dq_prims, 2.5)?;
     let dq_cam = Camera3D {
         eye: Vec3::new(0.0, 0.0, 60.0),
         target: Vec3::ZERO,
@@ -1555,7 +1571,10 @@ pub extern "C" fn wasm_studio_load_html(len: u32, rev: u32) -> u32 {
                     st.live_dom_nodes = scene.dom.nodes.len() as u32;
                     st.live_aria_nodes = scene.aria_tree.nodes.len() as u32;
                     store_studio_state(&st);
-                    scene.primitives.len() as u32
+                    scene
+                        .primitives
+                        .len()
+                        .saturating_add(scene.top_layer_primitives.len()) as u32
                 }
                 Err(_) => 0,
             }
@@ -1589,7 +1608,7 @@ pub extern "C" fn wasm_studio_init(depth_bits: u32, wasm_imports: u32) {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_studio_load_preset(preset_idx: u32) -> u32 {
-    let mark = arena_mark();
+    arena_reset(0);
     let node_cnt = {
         let mut st = load_studio_state();
         let sess = ScreenBuilderSession::apply_preset(&mut st, preset_idx);
@@ -1598,7 +1617,7 @@ pub extern "C" fn wasm_studio_load_preset(preset_idx: u32) -> u32 {
         store_studio_state(&st);
         cnt
     };
-    arena_reset(mark);
+    arena_reset(0);
     STUDIO_META_WORDS[53].store(arena_mark() as u32, Ordering::Relaxed);
     node_cnt
 }
@@ -1831,6 +1850,8 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
                     let rev = STUDIO_HTML_REV.load(Ordering::Relaxed);
                     let live_in = LiveHtmlSceneInput {
                         primitives: &ir.primitives,
+                        top_layer_primitives: &ir.top_layer_primitives,
+                        dynamic_slabs: &ir.dynamic_slabs,
                         positioned_glyphs: &ir.positioned_glyphs,
                         glyph_runs: &ir.glyph_runs,
                         gradient_stops: &ir.gradient_stops,

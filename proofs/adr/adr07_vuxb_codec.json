@@ -91,7 +91,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.322,
+      "measured": 0.2835,
       "name": "streaming_query_median_ms",
       "passed": true,
       "threshold": "<= 0.5",
@@ -262,14 +262,14 @@
   },
   "passed_count": 14,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:22:38Z",
-    "wall_clock_ms": 7782.117
+    "timestamp_utc": "2026-11-30T21:11:06Z",
+    "wall_clock_ms": 6642.564
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "a1_point_median_us": 1.6,
-    "a1_range_median_us": 322
+    "a1_point_median_us": 1.5,
+    "a1_range_median_us": 283.5
   },
   "toolchain": {
     "host_arch": "x86_64",

@@ -687,3 +687,216 @@ fn regression_def_w0_12_wav_header_block_align_and_byte_rate() {
     let bad_rate = build_wav(2, 44_100, 88_200, 4);
     assert_eq!(parse_wav_pcm16(&bad_rate, &mut out), Err(VuxError::InvalidFormat));
 }
+
+#[test]
+fn spring_params_invalid_dimension_and_settle_inf() {
+    let init = SpringState::new(Vec3::new(1.0, -0.5, 0.25), Vec3::new(0.2, 0.0, -0.1));
+    let dt = 1.0 / 60.0;
+
+    let invalid_cases = [
+        // omega0 <= 0
+        SpringParams { omega0: 0.0, zeta: 0.8, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: -2.0, zeta: 0.8, eps_pos: 1e-4, eps_vel: 1e-4 },
+        // zeta < 0
+        SpringParams { omega0: 12.0, zeta: -0.01, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: -1.0, eps_pos: 1e-4, eps_vel: 1e-4 },
+        // eps_pos <= 0
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: 0.0, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: -1e-4, eps_vel: 1e-4 },
+        // eps_vel <= 0
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: 1e-4, eps_vel: 0.0 },
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: 1e-4, eps_vel: -1e-4 },
+    ];
+    for p in invalid_cases {
+        assert_eq!(p.validate(), Err(VuxError::InvalidDimension));
+        assert_eq!(spring_settle_time(&p, &init), Err(VuxError::InvalidDimension));
+        assert_eq!(spring_eval_f64(&p, &init, 0.1), Err(VuxError::InvalidDimension));
+        assert_eq!(
+            SpringStepperQ30::from_params(&p, 1.0, 0.0, dt).err(),
+            Some(VuxError::InvalidDimension)
+        );
+    }
+
+    let non_finite_cases = [
+        SpringParams { omega0: f64::NAN, zeta: 0.8, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: f64::INFINITY, zeta: 0.8, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: f64::NAN, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: f64::NEG_INFINITY, eps_pos: 1e-4, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: f64::NAN, eps_vel: 1e-4 },
+        SpringParams { omega0: 12.0, zeta: 0.8, eps_pos: 1e-4, eps_vel: f64::INFINITY },
+    ];
+    for p in non_finite_cases {
+        assert_eq!(p.validate(), Err(VuxError::NonFiniteInput));
+        assert_eq!(spring_settle_time(&p, &init), Err(VuxError::NonFiniteInput));
+        assert_eq!(spring_eval_f64(&p, &init, 0.1), Err(VuxError::NonFiniteInput));
+        assert_eq!(
+            SpringStepperQ30::from_params(&p, 1.0, 0.0, dt).err(),
+            Some(VuxError::NonFiniteInput)
+        );
+    }
+
+    let valid = SpringParams {
+        omega0: 16.0,
+        zeta: 0.85,
+        eps_pos: 1e-4,
+        eps_vel: 1e-4,
+    };
+    assert_eq!(spring_eval_f64(&valid, &init, f64::NAN), Err(VuxError::NonFiniteInput));
+    assert_eq!(
+        spring_eval_f64(&valid, &init, f64::NEG_INFINITY),
+        Err(VuxError::NonFiniteInput)
+    );
+    assert_eq!(spring_eval_f64(&valid, &init, f64::INFINITY), Ok(SpringState::default()));
+
+    // Undamped cyclic spring (zeta == 0.0) -> +Inf settling time & u32::MAX Q30 cyclic guard
+    let undamped = SpringParams {
+        omega0: 12.0,
+        zeta: 0.0,
+        eps_pos: 1e-4,
+        eps_vel: 1e-4,
+    };
+    assert!(undamped.validate().is_ok());
+    assert_eq!(spring_settle_time(&undamped, &init), Ok(f64::INFINITY));
+    assert_eq!(
+        spring_settle_time(&undamped, &SpringState::default()),
+        Ok(f64::INFINITY)
+    );
+    assert_eq!(
+        spring_eval_f64(&undamped, &init, f64::INFINITY),
+        Err(VuxError::NonFiniteInput)
+    );
+    let q30_cyc = SpringStepperQ30::from_params(&undamped, 1.0, 0.0, dt).unwrap();
+    assert_eq!(q30_cyc.settle_ticks, u32::MAX);
+
+    // Damped equilibrium rest -> Ok(0.0) settle time and SpringState::default() across t >= 0
+    assert_eq!(spring_settle_time(&valid, &SpringState::default()), Ok(0.0));
+    assert_eq!(
+        spring_eval_f64(&valid, &SpringState::default(), 0.25),
+        Ok(SpringState::default())
+    );
+}
+
+#[test]
+fn t2_f1_04_challenger_overflow_and_nan_immunity() {
+    let check_eval_no_inf_nan = |p: SpringParams, init: SpringState, t: f64| -> Result<SpringState, VuxError> {
+        let ts = spring_settle_time(&p, &init)?;
+        assert!(!ts.is_nan(), "spring_settle_time returned Ok(NaN) for {p:?}, {init:?}");
+        if p.zeta == 0.0 {
+            assert_eq!(ts, f64::INFINITY);
+        }
+        let res = spring_eval_f64(&p, &init, t);
+        if let Ok(st) = res {
+            assert!(
+                st.pos.is_finite() && st.vel.is_finite(),
+                "spring_eval_f64 returned non-finite Ok({st:?}) for {p:?}, {init:?}, t={t}"
+            );
+        } else {
+            assert_eq!(res, Err(VuxError::DomainOverflow));
+        }
+        res
+    };
+
+    // 1-4: omega0=1e-100, zeta=0.8, v0=1e300 at t in {1e-160, 0.01, 1.0, 1e10}
+    let p_slow = SpringParams { omega0: 1.0e-100, zeta: 0.8, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let st_v300 = SpringState::new(Vec3::ZERO, Vec3::new(1.0e300, 0.0, 0.0));
+    let ts_slow = spring_settle_time(&p_slow, &st_v300).unwrap();
+    assert!(ts_slow.is_finite() && ts_slow > 1.0e100, "ts_slow={ts_slow}");
+    for t in [1.0e-160, 0.01, 1.0] {
+        let out = check_eval_no_inf_nan(p_slow, st_v300, t).unwrap();
+        assert!(out.pos.x.is_finite() && out.vel.x.is_finite());
+    }
+    assert_eq!(
+        check_eval_no_inf_nan(p_slow, st_v300, 1.0e10),
+        Err(VuxError::DomainOverflow)
+    );
+
+    // 5: omega0=1e160, zeta=1.0, u0=1e300, t=1e-160 -> true vel = -3.68e459 => Err(DomainOverflow)
+    let p_crit = SpringParams { omega0: 1.0e160, zeta: 1.0, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let st_u300 = SpringState::new(Vec3::new(1.0e300, 0.0, 0.0), Vec3::ZERO);
+    assert_eq!(
+        check_eval_no_inf_nan(p_crit, st_u300, 1.0e-160),
+        Err(VuxError::DomainOverflow)
+    );
+
+    // 6-7: omega0=12.0, zeta=1e12, u0=1e300 or v0=1e300, t=1e-160 -> true outputs finite!
+    let p_high_z = SpringParams { omega0: 12.0, zeta: 1.0e12, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let r6 = check_eval_no_inf_nan(p_high_z, st_u300, 1.0e-160).unwrap();
+    assert!((r6.pos.x - 1.0e300).abs() / 1.0e300 <= 1.0e-12);
+    let r7 = check_eval_no_inf_nan(p_high_z, st_v300, 1.0e-160).unwrap();
+    assert!((r7.vel.x - 1.0e300).abs() / 1.0e300 <= 1.0e-12);
+
+    // 8-10: omega0=1e10, zeta=1e-12, u0=1e300 at t in {1e-160, 0.01, 1.0}
+    let p_under = SpringParams { omega0: 1.0e10, zeta: 1.0e-12, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let r8 = check_eval_no_inf_nan(p_under, st_u300, 1.0e-160).unwrap();
+    assert!(r8.vel.x.is_finite());
+    assert_eq!(check_eval_no_inf_nan(p_under, st_u300, 0.01), Err(VuxError::DomainOverflow));
+    assert_eq!(check_eval_no_inf_nan(p_under, st_u300, 1.0), Err(VuxError::DomainOverflow));
+
+    // Branch 3 extreme cases
+    let p_b3_a = SpringParams { omega0: 1.0e-200, zeta: 1.0e200, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let st_b3_a = SpringState::new(Vec3::ZERO, Vec3::new(1.0e200, 0.0, 0.0));
+    let r_b3_a = check_eval_no_inf_nan(p_b3_a, st_b3_a, 1.0).unwrap();
+    assert!((r_b3_a.pos.x - 4.323_323_583_816_936e199).abs() / 1.0e199 <= 1.0e-10);
+
+    let p_b3_b = SpringParams { omega0: 1.0e308, zeta: 1.1, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let st_b3_b = SpringState::new(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+    let r_b3_b = check_eval_no_inf_nan(p_b3_b, st_b3_b, 1.0e-308).unwrap();
+    assert!(r_b3_b.pos.is_finite() && r_b3_b.vel.is_finite());
+
+    let p_b3_c = SpringParams { omega0: 1.0e160, zeta: 1.0e308, eps_pos: 1.0e-4, eps_vel: 1.0e-4 };
+    let r_b3_c = check_eval_no_inf_nan(p_b3_c, SpringState::new(Vec3::X, Vec3::ZERO), 1.0e150).unwrap();
+    assert!(r_b3_c.pos.x > 0.0 && r_b3_c.pos.x < 1.0);
+
+    // PeriodicOscillator hardening
+    let osc1 = PeriodicOscillator::new(0.0, 1.0, 1.0e200, 0.0).unwrap();
+    assert_eq!(osc1.eval(1.0e200), Err(VuxError::DomainOverflow));
+    let osc2 = PeriodicOscillator::new(0.0, 1.0e200, 1.0e200, 0.0).unwrap();
+    assert_eq!(osc2.eval(0.0), Ok((1.0e200, 0.0)));
+    assert_eq!(osc2.eval(0.1), Err(VuxError::DomainOverflow));
+    let osc3 = PeriodicOscillator::new(1.5e308, 1.5e308, 1.0, 0.0).unwrap();
+    assert_eq!(osc3.eval(0.0), Err(VuxError::DomainOverflow));
+
+    // PlummerGravityField hardening
+    let pf_far = PlummerGravityField::new(Vec3::new(-1.0e308, 0.0, 0.0), 1.0, 1.0).unwrap();
+    let f_far = pf_far.eval(Vec3::new(1.0e308, 0.0, 0.0)).unwrap();
+    assert!(f_far.is_finite() && f_far.x <= 0.0);
+    let pf_far_pos = PlummerGravityField::new(Vec3::new(-1.0e100, 0.0, 0.0), 1.0e308, 1.0).unwrap();
+    let f_far_pos = pf_far_pos.eval(Vec3::new(1.0e100, 0.0, 0.0)).unwrap();
+    assert!(f_far_pos.is_finite() && f_far_pos.x < 0.0);
+    let pf_ov = PlummerGravityField::new(Vec3::ZERO, 1.0, 1.0e-200).unwrap();
+    assert_eq!(pf_ov.eval(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
+
+    // LambOseenVortexField hardening
+    let vf_far = LambOseenVortexField::new(
+        Vec3::new(-1.0e308, -1.0e308, -1.0e308),
+        Vec3::new(1.0, 1.0, 1.0),
+        1.0,
+        1.0,
+    )
+    .unwrap();
+    let v_far = vf_far.eval(Vec3::new(1.0e308, 1.0e308, 1.0e308)).unwrap();
+    assert!(v_far.is_finite());
+    let vf_ov = LambOseenVortexField::new(Vec3::ZERO, Vec3::Z, 1.0e200, 1.0e-200).unwrap();
+    assert_eq!(vf_ov.eval(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
+
+    // fd_divergence_f64 / fd_curl_f64 overflow guard
+    struct HugeSignField;
+    impl VectorField3D for HugeSignField {
+        fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+            let s = |v: f64| if v >= 0.0 { 1.0e308 } else { -1.0e308 };
+            Ok(Vec3::new(s(p.x) + s(p.y), s(p.y) + s(p.z), s(p.z) + s(p.x)))
+        }
+    }
+    assert_eq!(fd_divergence_f64(&HugeSignField, Vec3::ZERO), Err(VuxError::DomainOverflow));
+    assert_eq!(fd_curl_f64(&HugeSignField, Vec3::ZERO), Err(VuxError::DomainOverflow));
+
+    // rk4_step_guarded subnormal underflow guard (h_try = 5e-324)
+    let pf_ok = PlummerGravityField::new(Vec3::ZERO, 1.0, 1.0).unwrap();
+    assert_eq!(
+        rk4_step_guarded(&pf_ok, Vec3::new(2.0, 0.0, 0.0), 5.0e-324, 1.0e-3),
+        Err(VuxError::InvalidDimension)
+    );
+    let tiny_ok = rk4_step_guarded(&pf_ok, Vec3::new(2.0, 0.0, 0.0), 1.0e-322, 1.0e-3).unwrap();
+    assert!(tiny_ok.is_some());
+}
+

@@ -43,7 +43,7 @@
     },
     {
       "deterministic": false,
-      "measured": 264.780211,
+      "measured": 355.577419,
       "name": "hpgl_extraction_speedup_vs_quadtree_ms",
       "passed": true,
       "threshold": ">= 10.0",
@@ -81,14 +81,14 @@
   },
   "passed_count": 8,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:21:41Z",
-    "wall_clock_ms": 145.854
+    "timestamp_utc": "2026-11-30T21:10:55Z",
+    "wall_clock_ms": 141.517
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "dual_ir_extract_us": 61.65,
-    "quadtree_ms_extract_us": 16323.7
+    "dual_ir_extract_us": 42.69,
+    "quadtree_ms_extract_us": 15179.6
   },
   "toolchain": {
     "host_arch": "x86_64",

@@ -1,0 +1,21 @@
+[Unit]
+Description=VectorUX OS Pure-Vector Desktop Compositor (/dev/fb0)
+Documentation=https://github.com/Shadow-Software-Platform/vectorux-framework
+After=systemd-udevd.service local-fs.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vux-desktop --fb /dev/fb0
+Restart=always
+RestartSec=2
+StandardInput=tty
+StandardOutput=journal+console
+StandardError=journal+console
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Environment=VUX_OS_MODE=framebuffer
+
+[Install]
+WantedBy=multi-user.target

@@ -2251,6 +2251,186 @@ fn sor_paint_to_lin_f32(paint: PaintStyle, stops: &[vux_math::GradientStop]) -> 
     }
 }
 
+/// Hard triangle budget for Scene 06 (`SCREEN BUILDER`) to keep WASM bump-arena peak < 40 MiB
+/// and stay strictly within `MAX_STUDIO_SCENE_F32 / 54` (`48,545` tris).
+pub const MAX_BUILDER_SCENE_TRIS: usize = 40_000;
+
+#[derive(Debug, Clone, Copy)]
+struct BuilderTessParams {
+    eff_tl: usize,
+    seg_u: usize,
+    seg_v: usize,
+    c_segs: usize,
+    cap_segs: usize,
+    arc_steps: usize,
+}
+
+#[inline]
+fn compute_builder_tess_params(
+    node_count: usize,
+    tl: usize,
+    mode: TessRenderMode,
+) -> BuilderTessParams {
+    let base = tl.clamp(1, 4);
+    let eff_tl = if node_count > 100 {
+        1
+    } else if node_count > 56 {
+        base.min(2)
+    } else if node_count > 28 {
+        base.min(3)
+    } else {
+        base
+    };
+    if node_count > 140 {
+        if mode == TessRenderMode::XRayWire {
+            BuilderTessParams {
+                eff_tl: 1,
+                seg_u: 10,
+                seg_v: 6,
+                c_segs: 2,
+                cap_segs: 3,
+                arc_steps: 12,
+            }
+        } else {
+            BuilderTessParams {
+                eff_tl: 1,
+                seg_u: 12,
+                seg_v: 8,
+                c_segs: 3,
+                cap_segs: 3,
+                arc_steps: 14,
+            }
+        }
+    } else {
+        BuilderTessParams {
+            eff_tl,
+            seg_u: 10 + eff_tl * 6,
+            seg_v: 7 + eff_tl * 4,
+            c_segs: 2 + eff_tl * 2,
+            cap_segs: eff_tl + 3,
+            arc_steps: 18 + eff_tl * 4,
+        }
+    }
+}
+
+#[inline]
+fn estimate_builder_primitive_max_tris(
+    geom: &PrimitiveGeom,
+    is_flat: bool,
+    params: BuilderTessParams,
+) -> usize {
+    match geom {
+        PrimitiveGeom::ExtrudedRoundedRect { .. } => {
+            if is_flat {
+                10
+            } else {
+                16 * (params.c_segs.max(2) + 1)
+            }
+        }
+        PrimitiveGeom::RoundedBox { .. } | PrimitiveGeom::QuadPanel { .. } => {
+            if is_flat { 10 } else { 20 }
+        }
+        PrimitiveGeom::Sphere { .. } => {
+            if is_flat {
+                22
+            } else {
+                2 * params.seg_u.max(6) * (params.seg_v.max(4) - 1)
+            }
+        }
+        PrimitiveGeom::Torus { .. } => {
+            if is_flat {
+                56
+            } else {
+                2 * (params.seg_u + 4).max(8) * params.seg_v.max(8)
+            }
+        }
+        PrimitiveGeom::Capsule { .. } => {
+            if is_flat {
+                2
+            } else {
+                2 * params.seg_u.max(8) * (2 * params.cap_segs.max(3) + 1)
+            }
+        }
+        PrimitiveGeom::RationalArc(_) => 2 * params.arc_steps.max(6),
+        PrimitiveGeom::ColorSlice2D { .. } => 60,
+        PrimitiveGeom::CubicBezier(_) => 68,
+        PrimitiveGeom::QuadBezier(_) => 32,
+        PrimitiveGeom::Line(_) => 2,
+        PrimitiveGeom::Superquadric { .. } => {
+            if is_flat {
+                10
+            } else {
+                2 * params.seg_u.max(8) * (params.seg_v.max(6) - 1)
+            }
+        }
+        PrimitiveGeom::Superellipse(_) | PrimitiveGeom::ClosedContour2D { .. } => {
+            if is_flat { 10 } else { 20 }
+        }
+    }
+}
+
+fn estimate_builder_scene_tris(
+    proj: &ProjectionResult,
+    is_flat: bool,
+    show_bsp: bool,
+    params: BuilderTessParams,
+    glyphs: &mut GlyphMeshCache,
+) -> usize {
+    match proj.target {
+        RuntimeTarget::PhysicalOled => return 16_404,
+        RuntimeTarget::PhysicalBraille => return 30_744,
+        RuntimeTarget::PhysicalPlotter => {
+            return if proj.primitives.len() > 32 {
+                MAX_BUILDER_SCENE_TRIS
+            } else {
+                8_192
+            };
+        }
+        RuntimeTarget::AppUi | RuntimeTarget::GamingHud | RuntimeTarget::Cinematic => {}
+    }
+
+    let mut total: usize = if proj.target == RuntimeTarget::AppUi {
+        if is_flat { 10 } else { 20 }
+    } else {
+        0
+    };
+    for p in &proj.primitives {
+        total = total.saturating_add(estimate_builder_primitive_max_tris(&p.geom, is_flat, params));
+        if total >= MAX_BUILDER_SCENE_TRIS {
+            return MAX_BUILDER_SCENE_TRIS;
+        }
+    }
+    for run in &proj.glyph_runs {
+        let start = run.start as usize;
+        let end = start.saturating_add(run.len as usize).min(proj.positioned_glyphs.len());
+        if start >= end {
+            continue;
+        }
+        for g in &proj.positioned_glyphs[start..end] {
+            let Some(ch) = char::from_u32(g.codepoint) else {
+                continue;
+            };
+            if ch == ' ' || ch.is_control() {
+                continue;
+            }
+            let g_tris = if ch.is_ascii() {
+                glyphs.get_ascii(ch).tris.len()
+            } else {
+                512
+            };
+            total = total.saturating_add(g_tris);
+            if total >= MAX_BUILDER_SCENE_TRIS {
+                return MAX_BUILDER_SCENE_TRIS;
+            }
+        }
+    }
+    if show_bsp && !is_flat {
+        let gn = (4 + params.eff_tl).max(2);
+        total = total.saturating_add(2 * gn * gn);
+    }
+    total.min(MAX_BUILDER_SCENE_TRIS)
+}
+
 /// Tessellates a `ProjectionResult` for `Scene 06: SCREEN BUILDER` across all 6 `RuntimeTarget`s.
 #[allow(clippy::too_many_arguments)]
 fn tessellate_builder_projection(
@@ -2261,7 +2441,7 @@ fn tessellate_builder_projection(
     glyphs: &mut GlyphMeshCache,
     z_explode: f64,
     show_bsp: bool,
-    tl: usize,
+    params: BuilderTessParams,
     mode: TessRenderMode,
     eye: Vec3,
     pal: &StudioPalette,
@@ -2315,11 +2495,22 @@ fn tessellate_builder_projection(
             return proj.diagnostics.bsp_max_depth as u32;
         }
         RuntimeTarget::PhysicalPlotter => {
-            if let Ok(vis) = PlotterHpglBackend::hpgl2().extract_visible_segments(&proj.as_render_input()) {
+            let plotter = if proj.primitives.len() > 64 {
+                PlotterHpglBackend {
+                    flatten_tol: 0.05,
+                    enable_hidden_line_clip: false,
+                    ..PlotterHpglBackend::hpgl2()
+                }
+            } else {
+                PlotterHpglBackend::hpgl2()
+            };
+            if let Ok(vis) = plotter.extract_visible_segments(&proj.as_render_input()) {
+                let max_segs = (MAX_BUILDER_SCENE_TRIS.saturating_sub(24)) / 2;
+                let segs = &vis.segments[..vis.segments.len().min(max_segs)];
                 tessellate_plotter_hpgl_preview(
                     col3d,
                     flat_out,
-                    &vis.segments,
+                    segs,
                     proj.viewport.width as f64,
                     proj.viewport.height as f64,
                     mode,
@@ -2335,9 +2526,12 @@ fn tessellate_builder_projection(
     let is_flat = flat_out.is_some();
     let scale = compute_graph_stage_scale(graph);
     let z_ex = clamp_finite_f64(z_explode, 0.15, 3.0, 1.35);
-    let seg_u = 10 + tl * 6;
-    let seg_v = 7 + tl * 4;
-    let c_segs = 2 + tl * 2;
+    let seg_u = params.seg_u;
+    let seg_v = params.seg_v;
+    let c_segs = params.c_segs;
+    let cap_segs = params.cap_segs;
+    let arc_steps = params.arc_steps;
+    let mut emitted_tris_ub: usize = 0;
 
     // Background stage card
     let bg_lin = match vux_math::oklch_to_linear_srgb_clamped(proj.background) {
@@ -2346,22 +2540,26 @@ fn tessellate_builder_projection(
     };
     let z_bg = if is_flat { 0.0 } else { -0.42 };
     if proj.target == RuntimeTarget::AppUi {
-        emit_stage_box_pub(
-            col3d,
-            flat_out.as_deref_mut(),
-            0.0,
-            0.0,
-            z_bg,
-            4.35,
-            2.65,
-            0.05,
-            bg_lin,
-            Some([0.22, 0.34, 0.56, 1.0]),
-            true,
-            0.0,
-            mode,
-            eye,
-        );
+        let card_tris = if is_flat { 10 } else { 20 };
+        if emitted_tris_ub + card_tris <= MAX_BUILDER_SCENE_TRIS {
+            emitted_tris_ub += card_tris;
+            emit_stage_box_pub(
+                col3d,
+                flat_out.as_deref_mut(),
+                0.0,
+                0.0,
+                z_bg,
+                4.35,
+                2.65,
+                0.05,
+                bg_lin,
+                Some([0.22, 0.34, 0.56, 1.0]),
+                true,
+                0.0,
+                mode,
+                eye,
+            );
+        }
     }
 
     let mut order: Vec<usize> = (0..proj.primitives.len()).collect();
@@ -2373,6 +2571,12 @@ fn tessellate_builder_projection(
 
     for (rank, &idx) in order.iter().enumerate() {
         let p = &proj.primitives[idx];
+        let max_prim_tris = estimate_builder_primitive_max_tris(&p.geom, is_flat, params);
+        if !matches!(p.geom, PrimitiveGeom::CubicBezier(_))
+            && emitted_tris_ub.saturating_add(max_prim_tris) > MAX_BUILDER_SCENE_TRIS
+        {
+            continue;
+        }
         let fill = sor_paint_to_lin_f32(p.material.fill, &proj.gradient_stops);
         let stroke = sor_paint_to_lin_f32(p.material.stroke, &proj.gradient_stops);
         let border = if stroke[3] > 0.05 && p.material.stroke_width > 0.0 {
@@ -2399,6 +2603,7 @@ fn tessellate_builder_projection(
                 corner_radius,
                 ..
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 let rw = (half_extents_xy[0] * 2.0 * scale).max(0.03);
                 let rh = (half_extents_xy[1] * 2.0 * scale).max(0.03);
@@ -2444,6 +2649,7 @@ fn tessellate_builder_projection(
                 half_extents,
                 ..
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 emit_stage_box_pub(
                     col3d,
@@ -2467,6 +2673,7 @@ fn tessellate_builder_projection(
                 thickness,
                 ..
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let cs = [
                     map_pt(corners[0]),
                     map_pt(corners[1]),
@@ -2489,6 +2696,7 @@ fn tessellate_builder_projection(
                 );
             }
             PrimitiveGeom::Sphere { center, radius } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 let r = (radius * scale).max(0.12);
                 let col = if fill[3] > 0.02 { fill } else { stroke };
@@ -2525,6 +2733,7 @@ fn tessellate_builder_projection(
                 minor_r,
                 ..
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 let maj = (major_r * scale).max(0.18);
                 let min_r = (minor_r * scale).max(0.055);
@@ -2563,6 +2772,7 @@ fn tessellate_builder_projection(
                 }
             }
             PrimitiveGeom::Capsule { a, b, radius } => {
+                emitted_tris_ub += max_prim_tris;
                 let pa = map_pt(a);
                 let pb = map_pt(b);
                 let r = (radius * scale).max(0.04);
@@ -2588,10 +2798,11 @@ fn tessellate_builder_projection(
                         eye,
                     );
                 } else {
-                    tessellate_capsule(col3d, pa, pb, r, seg_u.max(8), tl + 3, col, opaque, mode, eye);
+                    tessellate_capsule(col3d, pa, pb, r, seg_u.max(8), cap_segs, col, opaque, mode, eye);
                 }
             }
             PrimitiveGeom::RationalArc(arc) => {
+                emitted_tris_ub += max_prim_tris;
                 let col = if stroke[3] > 0.02 { stroke } else { fill };
                 tessellate_rational_arc_3d(
                     col3d,
@@ -2602,7 +2813,7 @@ fn tessellate_builder_projection(
                     arc.w0,
                     arc.w1,
                     arc.w2,
-                    18 + tl * 4,
+                    arc_steps,
                     (p.material.stroke_width * scale).clamp(0.025, 0.07),
                     col,
                     opaque,
@@ -2616,6 +2827,7 @@ fn tessellate_builder_projection(
                 half_extents,
                 hue_rad,
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 tessellate_color_slice_2d(
                     col3d,
@@ -2654,16 +2866,20 @@ fn tessellate_builder_projection(
                 let hw = (p.material.stroke_width * scale).clamp(0.02, 0.055);
                 let poly = build_closed_band_outline(&spine, hw, hw);
                 let tris = triangulate_closed_contours_2d(&[poly]);
-                for [u, v, wv] in tris {
-                    if let Some(buf) = flat_out.as_deref_mut() {
-                        let nf = [0.0f32, 0.0, 1.0];
-                        buf.push_tri([u.x as f32, u.y as f32, 0.0], [v.x as f32, v.y as f32, 0.0], [wv.x as f32, wv.y as f32, 0.0], nf, nf, nf, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH);
-                    } else {
-                        col3d.add_tri_layered(Vec3::new(u.x, u.y, a.z), Vec3::new(v.x, v.y, a.z), Vec3::new(wv.x, wv.y, a.z), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH, false, mode, eye, z_layer);
+                if emitted_tris_ub.saturating_add(tris.len()) <= MAX_BUILDER_SCENE_TRIS {
+                    emitted_tris_ub += tris.len();
+                    for [u, v, wv] in tris {
+                        if let Some(buf) = flat_out.as_deref_mut() {
+                            let nf = [0.0f32, 0.0, 1.0];
+                            buf.push_tri([u.x as f32, u.y as f32, 0.0], [v.x as f32, v.y as f32, 0.0], [wv.x as f32, wv.y as f32, 0.0], nf, nf, nf, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH);
+                        } else {
+                            col3d.add_tri_layered(Vec3::new(u.x, u.y, a.z), Vec3::new(v.x, v.y, a.z), Vec3::new(wv.x, wv.y, a.z), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.8, 0.8, 0.8, opaque, LAYER_GLYPH, false, mode, eye, z_layer);
+                        }
                     }
                 }
             }
             PrimitiveGeom::QuadBezier(q) => {
+                emitted_tris_ub += max_prim_tris;
                 let a = map_pt(q.p0);
                 let b = map_pt(q.p1);
                 let c = map_pt(q.p2);
@@ -2693,6 +2909,7 @@ fn tessellate_builder_projection(
                 let d = b - a;
                 let len = vux_math::sqrt_f64(d.x * d.x + d.y * d.y);
                 if len > 1.0e-5 {
+                    emitted_tris_ub += max_prim_tris;
                     let hw = (p.material.stroke_width * scale).clamp(0.015, 0.05);
                     let perp = Vec3::new(-d.y / len, d.x / len, 0.0) * hw;
                     emit_stage_quad_pub(
@@ -2720,6 +2937,7 @@ fn tessellate_builder_projection(
                 eps2,
                 ..
             } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(center);
                 let col = if fill[3] > 0.02 { fill } else { stroke };
                 if is_flat {
@@ -2757,6 +2975,7 @@ fn tessellate_builder_projection(
                 }
             }
             PrimitiveGeom::Superellipse(se) => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(se.center);
                 emit_stage_box_pub(
                     col3d,
@@ -2776,6 +2995,7 @@ fn tessellate_builder_projection(
                 );
             }
             PrimitiveGeom::ClosedContour2D { z_center, .. } => {
+                emitted_tris_ub += max_prim_tris;
                 let c = map_pt(Vec3::new(0.0, 0.0, z_center));
                 let ext = p.aabb.max - p.aabb.min;
                 emit_stage_box_pub(
@@ -2798,9 +3018,9 @@ fn tessellate_builder_projection(
         }
     }
 
-    // Emit analytical glyph runs
+    // Emit analytical glyph runs within the hard triangle budget
     let base_text_z = 0.04 + (proj.primitives.len() as f64) * 0.004;
-    for (r_idx, run) in proj.glyph_runs.iter().enumerate() {
+    'glyph_loop: for (r_idx, run) in proj.glyph_runs.iter().enumerate() {
         let start = run.start as usize;
         let end = start.saturating_add(run.len as usize).min(proj.positioned_glyphs.len());
         if start >= end {
@@ -2817,6 +3037,15 @@ fn tessellate_builder_projection(
             if ch == ' ' || ch.is_control() {
                 continue;
             }
+            let g_tris = if ch.is_ascii() {
+                glyphs.get_ascii(ch).tris.len()
+            } else {
+                512
+            };
+            if emitted_tris_ub.saturating_add(g_tris) > MAX_BUILDER_SCENE_TRIS {
+                break 'glyph_loop;
+            }
+            emitted_tris_ub += g_tris;
             let lp = run.transform.transform_point(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
             let wx = lp.x * scale;
             let wy = lp.y * scale;
@@ -2835,18 +3064,22 @@ fn tessellate_builder_projection(
     }
 
     if show_bsp && !is_flat {
-        tessellate_bsp_plane(
-            col3d,
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::X,
-            Vec3::Y,
-            1.85,
-            1.15,
-            4 + tl,
-            pal.bsp_plane_a,
-            mode,
-            eye,
-        );
+        let gn = (4 + params.eff_tl).max(2);
+        let bsp_tris = 2 * gn * gn;
+        if emitted_tris_ub.saturating_add(bsp_tris) <= MAX_BUILDER_SCENE_TRIS {
+            tessellate_bsp_plane(
+                col3d,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::X,
+                Vec3::Y,
+                1.85,
+                1.15,
+                gn,
+                pal.bsp_plane_a,
+                mode,
+                eye,
+            );
+        }
     }
 
     proj.diagnostics.bsp_max_depth as u32
@@ -2936,9 +3169,6 @@ pub fn studio_render_frame_with_builder(
     };
 
     // 1. Tessellate active scene (3D BSP OR O(N) Zero-Sort 2D Flatten!)
-    let mut scene = TriBuffer::with_capacity_tris(4096);
-    let mut col3d = Scene3DTessellator::with_capacity(4096);
-    let mut sort_bypassed = false;
     let in_builder = state.builder_active || state.scene_index == 5;
 
     let mut fallback_session: Option<ScreenBuilderSession> = if in_builder && builder.is_none() {
@@ -2947,7 +3177,7 @@ pub fn studio_render_frame_with_builder(
         None
     };
 
-    let bsp_max_depth = if in_builder {
+    let (builder_proj, builder_params, scene_cap, col3d_cap) = if in_builder {
         let sess_ref = builder
             .as_deref_mut()
             .or(fallback_session.as_mut())
@@ -2958,6 +3188,38 @@ pub fn studio_render_frame_with_builder(
             sess_ref.last_sor_sha256 = proj.sor_sha256;
             sess_ref.last_proj_sha256 = proj.projection_sha256;
             sess_ref.last_braille_bytes = proj.diagnostics.braille_estimated_bytes;
+            let params = compute_builder_tess_params(sess_ref.graph.nodes.len(), tl, mode);
+            let est = estimate_builder_scene_tris(
+                &proj,
+                state.flatten_2d,
+                state.show_bsp_planes,
+                params,
+                &mut glyphs,
+            );
+            let cap = if sess_ref.graph.nodes.len() > 32 || est > 4096 {
+                est.clamp(4096, MAX_BUILDER_SCENE_TRIS)
+            } else {
+                4096
+            };
+            let c3d_cap = if state.flatten_2d { 0 } else { cap };
+            (Some(proj), params, cap, c3d_cap)
+        } else {
+            (None, compute_builder_tess_params(0, tl, mode), 4096, 4096)
+        }
+    } else {
+        (None, compute_builder_tess_params(0, tl, mode), 4096, 4096)
+    };
+
+    let mut scene = TriBuffer::with_capacity_tris(scene_cap);
+    let mut col3d = Scene3DTessellator::with_capacity(col3d_cap);
+    let mut sort_bypassed = false;
+
+    let bsp_max_depth = if in_builder {
+        let sess_ref = builder
+            .as_deref()
+            .or(fallback_session.as_ref())
+            .expect("builder session present");
+        if let Some(ref proj) = builder_proj {
             let flat_arg = if state.flatten_2d {
                 sort_bypassed = true;
                 Some(&mut scene)
@@ -2965,14 +3227,14 @@ pub fn studio_render_frame_with_builder(
                 None
             };
             let d = tessellate_builder_projection(
-                &proj,
+                proj,
                 &sess_ref.graph,
                 &mut col3d,
                 flat_arg,
                 &mut glyphs,
                 state.z_explode as f64,
                 state.show_bsp_planes,
-                tl,
+                builder_params,
                 mode,
                 eye,
                 &pal,

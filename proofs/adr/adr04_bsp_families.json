@@ -67,7 +67,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.16835,
+      "measured": 0.1912,
       "name": "class_a_query_median_latency_max_ms",
       "passed": true,
       "threshold": "<= 0.5",
@@ -2462,8 +2462,8 @@
   },
   "passed_count": 12,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:22:26Z",
-    "wall_clock_ms": 45436.004
+    "timestamp_utc": "2026-11-30T20:20:47Z",
+    "wall_clock_ms": 41293.74
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
@@ -2471,216 +2471,216 @@
     "datasets": {
       "A1": {
         "queries": {
-          "aggregate_median_us": 482.85,
-          "knn10_median_us": 292.55,
-          "point_median_us": 2.6,
-          "range_median_us": 168.35
+          "aggregate_median_us": 424.25,
+          "knn10_median_us": 243.85,
+          "point_median_us": 2.1,
+          "range_median_us": 191.2
         },
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 204.662,
-            "lossless_f64_build_ms": 277.403,
+            "lossless_f32_build_ms": 182.502,
+            "lossless_f64_build_ms": 189.765,
             "lossy_build_ms": [
-              218.964,
-              214.328,
-              202.837,
-              202.327,
-              212.05
+              198.733,
+              202.994,
+              197.521,
+              208.857,
+              208.926
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 540.448,
-            "lossless_f64_build_ms": 457.357,
+            "lossless_f32_build_ms": 423.602,
+            "lossless_f64_build_ms": 428.931,
             "lossy_build_ms": [
-              914.29,
-              938.252,
-              888.181,
-              867.943,
-              955.164
+              847.706,
+              843.827,
+              830.555,
+              830.514,
+              820.394
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 299.38,
-            "lossless_f64_build_ms": 318.221,
+            "lossless_f32_build_ms": 274.718,
+            "lossless_f64_build_ms": 284.572,
             "lossy_build_ms": [
-              691.764,
-              716.153,
-              682.788,
-              677.725,
-              689.114
+              646.172,
+              630.201,
+              633.79,
+              669.61,
+              628.979
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 308.019,
-            "lossless_f64_build_ms": 314.274,
+            "lossless_f32_build_ms": 279.152,
+            "lossless_f64_build_ms": 288.392,
             "lossy_build_ms": [
-              322.18,
-              314.202,
-              317.11,
-              306.45,
-              316.419
+              291.631,
+              301.07,
+              287.074,
+              288.885,
+              290.984
             ]
           }
         }
       },
       "A2": {
         "queries": {
-          "aggregate_median_us": 70.55,
-          "knn10_median_us": 123.15,
+          "aggregate_median_us": 72.7,
+          "knn10_median_us": 113.55,
           "point_median_us": 1.8,
-          "range_median_us": 48.85
+          "range_median_us": 45.8
         },
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 42.401,
-            "lossless_f64_build_ms": 48.884,
+            "lossless_f32_build_ms": 40.799,
+            "lossless_f64_build_ms": 43.006,
             "lossy_build_ms": [
-              49.847,
-              57.074,
-              53.887,
-              53.621,
-              54.513
+              48.299,
+              47.625,
+              49.962,
+              49.725,
+              48.649
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 106.114,
-            "lossless_f64_build_ms": 108.762,
+            "lossless_f32_build_ms": 96.352,
+            "lossless_f64_build_ms": 96.85,
             "lossy_build_ms": [
-              218.802,
-              226.704,
-              220.226,
-              218.501,
-              202.915
+              190.312,
+              191.596,
+              188.711,
+              191.594,
+              191.69
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 68.101,
-            "lossless_f64_build_ms": 65.234,
+            "lossless_f32_build_ms": 62.14,
+            "lossless_f64_build_ms": 62.862,
             "lossy_build_ms": [
-              172.672,
-              173.12,
-              170.209,
-              181.219,
-              168.531
+              156.055,
+              159.969,
+              177.748,
+              184.548,
+              175.746
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 76.664,
-            "lossless_f64_build_ms": 77.22,
+            "lossless_f32_build_ms": 59.222,
+            "lossless_f64_build_ms": 60.293,
             "lossy_build_ms": [
-              80.703,
-              73.524,
-              81.312,
-              81.263,
-              82.84
+              66.118,
+              65.807,
+              66.941,
+              68.673,
+              67.601
             ]
           }
         }
       },
       "A3": {
         "queries": {
-          "aggregate_median_us": 343.55,
-          "knn10_median_us": 467.35,
-          "point_median_us": 1.8,
-          "range_median_us": 47
+          "aggregate_median_us": 232.7,
+          "knn10_median_us": 506.05,
+          "point_median_us": 1.3,
+          "range_median_us": 47.3
         },
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 96.984,
-            "lossless_f64_build_ms": 104.592,
+            "lossless_f32_build_ms": 87.773,
+            "lossless_f64_build_ms": 88.863,
             "lossy_build_ms": [
-              118.498,
-              108.973,
-              112.883,
-              113.495,
-              112.323
+              104.545,
+              103.487,
+              104.385,
+              105.114,
+              102.917
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 296.17,
-            "lossless_f64_build_ms": 291.826,
+            "lossless_f32_build_ms": 246.58,
+            "lossless_f64_build_ms": 243.373,
             "lossy_build_ms": [
-              585.132,
-              540.38,
-              581.574,
-              601.919,
-              568.103
+              513.642,
+              504.742,
+              506.736,
+              506.319,
+              506.848
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 167.961,
-            "lossless_f64_build_ms": 153.239,
+            "lossless_f32_build_ms": 143.542,
+            "lossless_f64_build_ms": 143.953,
             "lossy_build_ms": [
-              486.181,
-              461.227,
-              445.609,
-              490.928,
-              478.808
+              421.307,
+              419.173,
+              421.373,
+              419.621,
+              425.148
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 164.19,
-            "lossless_f64_build_ms": 153.923,
+            "lossless_f32_build_ms": 142.021,
+            "lossless_f64_build_ms": 141.331,
             "lossy_build_ms": [
-              169.362,
-              151.276,
-              176.748,
-              182.317,
-              174.217
+              158.624,
+              153.191,
+              155.122,
+              155.05,
+              153.797
             ]
           }
         }
       },
       "A4": {
         "queries": {
-          "aggregate_median_us": 99.25,
-          "knn10_median_us": 83.65,
+          "aggregate_median_us": 59.15,
+          "knn10_median_us": 57.05,
           "point_median_us": 1.1,
-          "range_median_us": 69.6
+          "range_median_us": 52.55
         },
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 94.22,
-            "lossless_f64_build_ms": 91.577,
+            "lossless_f32_build_ms": 80.744,
+            "lossless_f64_build_ms": 79.301,
             "lossy_build_ms": [
-              96.653,
-              90.295,
-              90.512,
-              97.843,
-              99.948
+              85.32,
+              87.639,
+              86.385,
+              86.752,
+              84.925
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 198.8,
-            "lossless_f64_build_ms": 186.568,
+            "lossless_f32_build_ms": 165.818,
+            "lossless_f64_build_ms": 163.071,
             "lossy_build_ms": [
-              342.691,
-              346.869,
-              334.665,
-              331.574,
-              353.474
+              305.787,
+              304.398,
+              308.086,
+              306.289,
+              300.398
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 120.287,
-            "lossless_f64_build_ms": 124.049,
+            "lossless_f32_build_ms": 111.684,
+            "lossless_f64_build_ms": 109.377,
             "lossy_build_ms": [
-              230.478,
-              229.618,
-              239,
-              248.856,
-              249.639
+              203.227,
+              206.17,
+              204.88,
+              206.731,
+              204.218
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 112.75,
-            "lossless_f64_build_ms": 123.589,
+            "lossless_f32_build_ms": 107.91,
+            "lossless_f64_build_ms": 107.832,
             "lossy_build_ms": [
-              109.832,
-              120.386,
-              115.58,
-              116.239,
-              125.7
+              110.502,
+              112.04,
+              108.931,
+              110.654,
+              107.064
             ]
           }
         }
@@ -2688,47 +2688,47 @@
       "B1": {
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 41.182,
-            "lossless_f64_build_ms": 47.601,
+            "lossless_f32_build_ms": 41.177,
+            "lossless_f64_build_ms": 43.278,
             "lossy_build_ms": [
-              51.236,
-              50.59,
-              55.502,
-              54.687,
-              55.237
+              49.807,
+              49.797,
+              49.456,
+              49.466,
+              49.685
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 128.352,
-            "lossless_f64_build_ms": 123.53,
+            "lossless_f32_build_ms": 107.729,
+            "lossless_f64_build_ms": 113.209,
             "lossy_build_ms": [
-              280.417,
-              285.33,
-              251.169,
-              279.441,
-              278.9
+              247.695,
+              256.791,
+              249.702,
+              243.9,
+              244.435
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 61.691,
-            "lossless_f64_build_ms": 64.217,
+            "lossless_f32_build_ms": 63.468,
+            "lossless_f64_build_ms": 65.739,
             "lossy_build_ms": [
-              203.962,
-              223.189,
-              237.794,
-              234.138,
-              254.953
+              207.779,
+              205.386,
+              209.5,
+              204.78,
+              207.547
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 76.543,
-            "lossless_f64_build_ms": 77.615,
+            "lossless_f32_build_ms": 65.098,
+            "lossless_f64_build_ms": 68.508,
             "lossy_build_ms": [
-              81.642,
-              91.96,
-              90.798,
-              82.353,
-              76.219
+              74.605,
+              73.846,
+              74.575,
+              75.259,
+              72.431
             ]
           }
         }
@@ -2736,47 +2736,47 @@
       "B2": {
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 54.007,
-            "lossless_f64_build_ms": 65.47,
+            "lossless_f32_build_ms": 54.286,
+            "lossless_f64_build_ms": 56.98,
             "lossy_build_ms": [
-              63.029,
-              61.579,
-              62.944,
-              67.912,
-              68.818
+              61.616,
+              59.882,
+              59.871,
+              59.884,
+              59.665
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 159.916,
-            "lossless_f64_build_ms": 156.428,
+            "lossless_f32_build_ms": 139.825,
+            "lossless_f64_build_ms": 142.261,
             "lossy_build_ms": [
-              333.87,
-              332.064,
-              328.758,
-              326.223,
-              331.636
+              288.814,
+              290.243,
+              292.217,
+              290.866,
+              295.042
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 94.492,
-            "lossless_f64_build_ms": 96.468,
+            "lossless_f32_build_ms": 85.735,
+            "lossless_f64_build_ms": 86.902,
             "lossy_build_ms": [
-              265.3,
-              254.738,
-              235.554,
-              255.493,
-              264.643
+              238.484,
+              237.881,
+              238.475,
+              238.79,
+              241.008
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 102.29,
-            "lossless_f64_build_ms": 98.278,
+            "lossless_f32_build_ms": 87.755,
+            "lossless_f64_build_ms": 88.544,
             "lossy_build_ms": [
-              116.796,
-              110.099,
-              108.594,
-              104.656,
-              101.983
+              99.046,
+              99.973,
+              98.469,
+              100.046,
+              97.926
             ]
           }
         }
@@ -2784,31 +2784,31 @@
       "B3": {
         "strategies": {
           "AxisAligned": {
-            "lossless_f32_build_ms": 7.378,
-            "lossless_f64_build_ms": 7.955,
+            "lossless_f32_build_ms": 5.988,
+            "lossless_f64_build_ms": 5.331,
             "lossy_build_ms": [
-              6.247
+              5.422
             ]
           },
           "HybridBfos": {
-            "lossless_f32_build_ms": 5.865,
-            "lossless_f64_build_ms": 5.597,
+            "lossless_f32_build_ms": 6.212,
+            "lossless_f64_build_ms": 5.482,
             "lossy_build_ms": [
-              6.078
+              5.924
             ]
           },
           "ObliquePca": {
-            "lossless_f32_build_ms": 5.536,
-            "lossless_f64_build_ms": 5.469,
+            "lossless_f32_build_ms": 5.816,
+            "lossless_f64_build_ms": 5.486,
             "lossy_build_ms": [
-              7.559
+              6.51
             ]
           },
           "SparseKAxis": {
-            "lossless_f32_build_ms": 7.275,
-            "lossless_f64_build_ms": 7.516,
+            "lossless_f32_build_ms": 5.707,
+            "lossless_f64_build_ms": 5.95,
             "lossy_build_ms": [
-              4.784
+              5.116
             ]
           }
         }

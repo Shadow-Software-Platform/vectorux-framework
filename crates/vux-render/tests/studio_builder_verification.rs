@@ -1,23 +1,30 @@
 //! Feature F6 Verification Suite: Pure-Vector Dual-Audience Visual Screen Builder (`studio_app` + `tessellator`).
 
-use vux_math::{PI, RationalConicArc3, Vec2, Vec3};
+use vux_bsp::DynamicSlab;
+use vux_font::{FontStyle, GlyphRunSpan};
+use vux_math::{
+    Aabb3D, MaterialStyle, OklchColor, PI, PaintStyle, PositionedGlyph,
+    PrimitiveGeom, RationalConicArc3, RenderPrimitive, Transform3D, Vec2, Vec3,
+};
 use vux_render::screen_sor::{RuntimeTarget, VuxScreenGraph, preset_app_inspector};
 use vux_render::studio_app::{
-    HIT_KIND_BUILDER_CRAFT, HIT_KIND_BUILDER_ENGINEER, HIT_KIND_BUILDER_PLAY, STUDIO_SCENE_COUNT,
-    ScreenBuilderSession, StudioState, WIDGET_BUILDER_CRAFT, WIDGET_BUILDER_ENG,
-    WIDGET_BUILDER_PLAY, WIDGET_MODE_1, WIDGET_PANEL_LEFT, WIDGET_PANEL_RIGHT, WIDGET_PRESET_0,
-    WIDGET_PRESET_1, WIDGET_PRESET_2, WIDGET_PRESET_3, WIDGET_SCENE_0, WIDGET_SCENE_4,
-    WIDGET_SNAP_0, WIDGET_STAMP_0, WIDGET_STAMP_3, WIDGET_SWATCH_0, WIDGET_SWATCH_3,
-    compute_ui_layout, compute_ui_layout_for_state, preset_slug, studio_key_down_with_builder,
-    studio_pointer_down, studio_pointer_down_with_builder, studio_pointer_move_with_builder,
+    HIT_KIND_BUILDER_CRAFT, HIT_KIND_BUILDER_ENGINEER, HIT_KIND_BUILDER_PLAY,
+    MAX_BUILDER_SCENE_TRIS, STUDIO_SCENE_COUNT, ScreenBuilderSession, StudioState,
+    WIDGET_BUILDER_CRAFT, WIDGET_BUILDER_ENG, WIDGET_BUILDER_PLAY, WIDGET_MODE_1,
+    WIDGET_PANEL_LEFT, WIDGET_PANEL_RIGHT, WIDGET_PRESET_0, WIDGET_PRESET_1, WIDGET_PRESET_2,
+    WIDGET_PRESET_3, WIDGET_SCENE_0, WIDGET_SCENE_4, WIDGET_SNAP_0, WIDGET_STAMP_0,
+    WIDGET_STAMP_3, WIDGET_SWATCH_0, WIDGET_SWATCH_3, compute_ui_layout,
+    compute_ui_layout_for_state, preset_slug, studio_key_down_with_builder, studio_pointer_down,
+    studio_pointer_down_with_builder, studio_pointer_move_with_builder,
     studio_pointer_up_with_builder, studio_render_frame, studio_render_frame_with_builder,
-    widget_label,
+    studio_render_frame_with_html, widget_label,
 };
 use vux_render::tessellator::{
-    Scene3DTessellator, TessRenderMode, TriBuffer, tessellate_braille_tty_preview,
-    tessellate_mono_1bit_oled_preview, tessellate_plotter_hpgl_preview,
+    LiveHtmlSceneInput, Scene3DTessellator, TessRenderMode, TriBuffer, tessellate_braille_tty_preview,
+    tessellate_live_html_scene, tessellate_mono_1bit_oled_preview, tessellate_plotter_hpgl_preview,
     tessellate_quad_panel_slab_3d, tessellate_rational_arc_3d,
 };
+use vux_render::vector_foundry::GlyphMeshCache;
 
 #[test]
 fn all_4_presets_x_3_builder_modes_x_6_targets_render_deterministically() {
@@ -504,4 +511,199 @@ fn small_extruded_rounded_rect_and_non_finite_state_render_safely() {
     assert!(out.mvp_ui.iter().all(|v| v.is_finite()));
     assert!(out.scene.data.iter().all(|v| v.is_finite()));
     assert!(out.ui.data.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn capacity_218_plus_nodes_in_3d_mode_tess_4_bounds_triangles_and_stays_finite() {
+    for preset_idx in 0..=1u32 {
+        let mut st = StudioState::default();
+        let mut sess = ScreenBuilderSession::apply_preset(&mut st, preset_idx);
+        st.builder_mode = 2; // Engineer
+        st.flatten_2d = false;
+        st.tess_level = 4;
+        st.show_bsp_planes = true;
+
+        while sess.graph.nodes.len() < 220 {
+            studio_key_down_with_builder(&mut st, b'n' as u32, Some(&mut sess));
+        }
+        assert!(sess.graph.nodes.len() >= 218);
+
+        for render_mode in 0..=2u32 {
+            st.render_mode = render_mode;
+            let out = studio_render_frame_with_builder(
+                &mut st,
+                1280.0,
+                720.0,
+                0.016,
+                None,
+                Some(&mut sess),
+            );
+            assert!(
+                out.scene.tri_count > 1000,
+                "preset {} mode {} produced too few tris ({})",
+                preset_idx,
+                render_mode,
+                out.scene.tri_count
+            );
+            assert!(
+                out.scene.tri_count <= 48_545 && (out.scene.tri_count as usize) <= MAX_BUILDER_SCENE_TRIS,
+                "preset {} mode {} exceeded scene triangle budget: {}",
+                preset_idx,
+                render_mode,
+                out.scene.tri_count
+            );
+            assert!(out.scene.data.iter().all(|v| v.is_finite()));
+            assert!(out.ui.data.iter().all(|v| v.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn live_html_top_layer_primitives_emit_after_body_in_2d_flatten_and_3d_bsp() {
+    let make_box_prim = |id: u32, cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, fill: OklchColor| -> RenderPrimitive {
+        RenderPrimitive {
+            id,
+            dom_node_id: id + 1,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(cx, cy, cz),
+                half_extents_xy: [hx, hy],
+                corner_radius: 4.0,
+                half_depth_z: hz,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(
+                Vec3::new(cx - hx, cy - hy, cz - hz),
+                Vec3::new(cx + hx, cy + hy, cz + hz),
+            )
+            .expect("aabb"),
+            material: MaterialStyle {
+                fill: PaintStyle::Solid(fill),
+                stroke: PaintStyle::Solid(OklchColor::new(0.85, 0.05, 4.0, 1.0)),
+                stroke_width: 1.0,
+                bevel_radius: 0.0,
+                sdf_feather: 0.0,
+                clip_id: None,
+                mask_id: None,
+                opaque: fill.a >= 0.99,
+                zero_thickness_cull: false,
+            },
+            portal_id: 0,
+        }
+    };
+
+    let body_col = OklchColor::new(0.20, 0.02, 4.4, 1.0);
+    let modal_col = OklchColor::new(0.65, 0.20, 0.5, 1.0);
+    let normal_prims = [
+        make_box_prim(0, 360.0, 220.0, 0.0, 360.0, 220.0, 0.25, body_col),
+        make_box_prim(1, 360.0, 220.0, 4.0, 280.0, 140.0, 1.0, OklchColor::new(0.95, 0.01, 4.0, 1.0)),
+    ];
+    let top_prims = [
+        // <title> HUD bezel + <dialog open> scrim & modal card at z ~ 100+
+        make_box_prim(2, 160.0, 410.0, 100.0, 140.0, 14.0, 1.5, OklchColor::new(0.28, 0.04, 4.2, 1.0)),
+        make_box_prim(3, 360.0, 220.0, 99.0, 340.0, 200.0, 0.5, OklchColor::new(0.10, 0.01, 4.0, 0.65)),
+        make_box_prim(4, 360.0, 220.0, 105.0, 160.0, 90.0, 2.0, modal_col),
+    ];
+    let slabs = [
+        DynamicSlab { prim_index: 0, aabb: top_prims[0].aabb, is_top_layer: true, layer_order: 0 },
+        DynamicSlab { prim_index: 1, aabb: top_prims[1].aabb, is_top_layer: true, layer_order: 1 },
+        DynamicSlab { prim_index: 2, aabb: top_prims[2].aabb, is_top_layer: true, layer_order: 2 },
+    ];
+    let glyphs_pos = [
+        PositionedGlyph { codepoint: 'M' as u32, glyph_idx: 0, pen_x: 340.0, pen_y: 220.0, pen_z: 107.2, scale: 16.0, weight: 400, slant_rad: 0.0, is_combining: false },
+    ];
+    let glyph_runs = [
+        GlyphRunSpan {
+            start: 0,
+            len: 1,
+            style: FontStyle::default(),
+            transform: Transform3D::IDENTITY,
+            color: OklchColor::new(0.96, 0.01, 4.0, 1.0),
+            dom_node_id: 10,
+        },
+    ];
+
+    let base_in = LiveHtmlSceneInput {
+        primitives: &normal_prims,
+        top_layer_primitives: &[],
+        dynamic_slabs: &[],
+        positioned_glyphs: &glyphs_pos,
+        glyph_runs: &glyph_runs,
+        gradient_stops: &[],
+        contour_segs: &[],
+        background: body_col,
+        layout_width: 720.0,
+        layout_height: 440.0,
+        bsp_max_depth: 4,
+        dom_node_count: 6,
+        aria_node_count: 3,
+        rev: 1,
+    };
+    let with_top_in = LiveHtmlSceneInput {
+        top_layer_primitives: &top_prims,
+        dynamic_slabs: &slabs,
+        ..base_in
+    };
+
+    for flatten_2d in [true, false] {
+        let mut st_base = StudioState {
+            scene_index: 4,
+            flatten_2d,
+            auto_orbit: false,
+            ..StudioState::default()
+        };
+        let mut st_top = st_base;
+        let out_base = studio_render_frame_with_html(&mut st_base, 1280.0, 720.0, 0.0, Some(&base_in));
+        let out_top = studio_render_frame_with_html(&mut st_top, 1280.0, 720.0, 0.0, Some(&with_top_in));
+        assert!(
+            out_top.scene.tri_count > out_base.scene.tri_count,
+            "flatten_2d={flatten_2d}: top_layer_primitives must emit additional triangles ({} <= {})",
+            out_top.scene.tri_count,
+            out_base.scene.tri_count
+        );
+        assert!(out_top.scene.data.iter().all(|v| v.is_finite()));
+
+        // Direct tessellator order check: in 2D Flatten, body slab is emitted before modal slab and glyph is last;
+        // in 3D BSP, all top-layer + glyph Z positions remain strictly in front of camera near plane and behind eye.z = 5.4.
+        let eye = Vec3::new(0.0, 0.0, 5.4);
+        let mut col3d = Scene3DTessellator::with_capacity(512);
+        let mut gcache = GlyphMeshCache::new(0);
+        if flatten_2d {
+            let mut flat = TriBuffer::with_capacity_tris(512);
+            tessellate_live_html_scene(
+                &with_top_in, &mut col3d, Some(&mut flat), &mut gcache, 1.35, false, false, true,
+                TessRenderMode::SolidVector, eye,
+            );
+            assert!(flat.tri_count >= 50);
+            // Modal card red channel dominates body's low-L blue/gray; verify modal color appears AFTER body triangles.
+            let body_r = vux_math::oklch_to_linear_srgb_clamped(body_col).unwrap().r as f32;
+            let modal_r = vux_math::oklch_to_linear_srgb_clamped(modal_col).unwrap().r as f32;
+            let mut last_body_tri = None;
+            let mut first_modal_tri = None;
+            for t in 0..(flat.tri_count as usize) {
+                let r = flat.data[t * 54 + 6];
+                if (r - body_r).abs() < 0.01 {
+                    last_body_tri = Some(t);
+                }
+                if (r - modal_r).abs() < 0.01 && first_modal_tri.is_none() {
+                    first_modal_tri = Some(t);
+                }
+            }
+            let lb = last_body_tri.expect("body triangles present");
+            let fm = first_modal_tri.expect("modal top-layer triangles present");
+            assert!(fm > lb, "top-layer modal tri ({fm}) must paint AFTER body tri ({lb})");
+        } else {
+            let mut out_buf = TriBuffer::with_capacity_tris(512);
+            tessellate_live_html_scene(
+                &with_top_in, &mut col3d, None, &mut gcache, 1.35, false, false, true,
+                TessRenderMode::SolidVector, eye,
+            );
+            col3d.flush_back_to_front_with_eye_z(eye.z, &mut out_buf);
+            assert!(out_buf.tri_count >= 60);
+            for t in 0..(out_buf.tri_count as usize) {
+                let vz = out_buf.data[t * 54 + 2];
+                assert!(vz.is_finite() && vz < eye.z as f32, "vertex z {vz} must stay behind eye.z");
+            }
+        }
+    }
 }

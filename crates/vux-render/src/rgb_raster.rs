@@ -433,8 +433,57 @@ impl RgbRasterBackend {
                                 let dd = rig.pixel_footprint_at(dc);
                                 (p, hw_p, dc, dd, screen_gradient_aa(d2, 1.0, dd), world_n_flat)
                             } else {
-                                let Some((t_hit, min_d, p)) =
-                                    raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| {
+                                // Analytical flat-front ray-slab fast path for interior rays:
+                                // strictly exact zero-SDF intersection and Vec3::Z normal without sphere tracing.
+                                let z_front = center.z + half_depth_z;
+                                let flat_front_hit = if half_depth_z - clamped_bevel > 0.02
+                                    && lro.z > z_front
+                                    && lrd.z < -1.0e-12
+                                {
+                                    let t_f = (z_front - lro.z) / lrd.z;
+                                    if t_f > 0.0 {
+                                        let pf = lro + lrd * t_f;
+                                        let d2_f = sdf_rounded_rect_2d_f64(
+                                            Vec2::new(pf.x - center.x, pf.y - center.y),
+                                            Vec2::new(bx, by),
+                                            clamped_r,
+                                        )?;
+                                        if d2_f <= -clamped_bevel - 0.05 {
+                                            Some(pf)
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                };
+
+                                if let Some(p) = flat_front_hit {
+                                    let hw_p = prim.transform.transform_point(p);
+                                    let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
+                                    let dd = rig.pixel_footprint_at(dc);
+                                    (p, hw_p, dc, dd, 1.0, world_n_flat)
+                                } else {
+                                    let Some((t_hit, min_d, p)) =
+                                        raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| {
+                                            sdf_extruded_rounded_rect_f64(
+                                                q - center,
+                                                half_extents_xy,
+                                                clamped_r,
+                                                half_depth_z,
+                                                clamped_bevel,
+                                            )
+                                        })?
+                                    else {
+                                        continue;
+                                    };
+                                    let hw_p = prim.transform.transform_point(p);
+                                    let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
+                                    let dd = rig.pixel_footprint_at(dc);
+                                    let eps = (dd * 0.25).clamp(1.0e-9, 1.0e-2);
+                                    let nl = sdf_normal(p, eps, Vec3::Z, |q| {
                                         sdf_extruded_rounded_rect_f64(
                                             q - center,
                                             half_extents_xy,
@@ -442,30 +491,15 @@ impl RgbRasterBackend {
                                             half_depth_z,
                                             clamped_bevel,
                                         )
-                                    })?
-                                else {
-                                    continue;
-                                };
-                                let hw_p = prim.transform.transform_point(p);
-                                let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
-                                let dd = rig.pixel_footprint_at(dc);
-                                let eps = (dd * 0.25).clamp(1.0e-9, 1.0e-2);
-                                let nl = sdf_normal(p, eps, Vec3::Z, |q| {
-                                    sdf_extruded_rounded_rect_f64(
-                                        q - center,
-                                        half_extents_xy,
-                                        clamped_r,
-                                        half_depth_z,
-                                        clamped_bevel,
-                                    )
-                                })?;
-                                let nw = transform_normal_inv_transpose(&inv_xf, nl);
-                                let fcov = if t_hit.is_some() {
-                                    1.0
-                                } else {
-                                    screen_gradient_aa(min_d, 1.0, dd)
-                                };
-                                (p, hw_p, dc, dd, fcov, nw)
+                                    })?;
+                                    let nw = transform_normal_inv_transpose(&inv_xf, nl);
+                                    let fcov = if t_hit.is_some() {
+                                        1.0
+                                    } else {
+                                        screen_gradient_aa(min_d, 1.0, dd)
+                                    };
+                                    (p, hw_p, dc, dd, fcov, nw)
+                                }
                             };
                         let _ = depth_cam;
 

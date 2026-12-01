@@ -865,7 +865,23 @@ struct SplitCandidateEval {
 }
 
 #[cfg(feature = "alloc")]
-fn evaluate_candidate(entries: &[BuildEntry], plane: Plane3D) -> Option<SplitCandidateEval> {
+#[inline]
+fn split_candidate_penalty(splits: usize, len: usize, prefer_zero_split: bool) -> f64 {
+    if splits == 0 {
+        0.0
+    } else if prefer_zero_split {
+        (len as f64) * 0.8 + (splits as f64) * 6.0
+    } else {
+        (splits as f64) * 6.0
+    }
+}
+
+#[cfg(feature = "alloc")]
+fn evaluate_candidate(
+    entries: &[BuildEntry],
+    plane: Plane3D,
+    prefer_zero_split: bool,
+) -> Option<SplitCandidateEval> {
     let eps = 1.0e-6 * (1.0 + abs_f64(plane.dist));
     let mut neg = 0usize;
     let mut pos = 0usize;
@@ -903,7 +919,7 @@ fn evaluate_candidate(entries: &[BuildEntry], plane: Plane3D) -> Option<SplitCan
 
     let imbalance = left_total.abs_diff(right_total) as f64;
     // Heavily penalize splits to keep rho <= 2.5; reward balanced zero-split planes.
-    let split_penalty = (splits as f64) * 6.0;
+    let split_penalty = split_candidate_penalty(splits, len, prefer_zero_split);
     let empty_side_penalty = if left_total == 0 || right_total == 0 {
         (len as f64) * 0.25
     } else {
@@ -923,7 +939,11 @@ fn evaluate_candidate(entries: &[BuildEntry], plane: Plane3D) -> Option<SplitCan
 
 /// Fast O(|S| log |S|) sweep-line (small nodes) / O(|S|) binned SAH sweep (large nodes) across 3 axes.
 #[cfg(feature = "alloc")]
-fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<SplitCandidateEval> {
+fn find_best_axis_candidate(
+    entries: &[BuildEntry],
+    bins: usize,
+    prefer_zero_split: bool,
+) -> Option<SplitCandidateEval> {
     let len = entries.len();
     if len <= 1 {
         return None;
@@ -980,7 +1000,7 @@ fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<Split
                 let left = neg + splits;
                 let right = pos + splits;
                 if left < len && right < len {
-                    let score = (splits as f64) * 6.0
+                    let score = split_candidate_penalty(splits, len, prefer_zero_split)
                         + (left.abs_diff(right) as f64) * 0.35
                         + if left == 0 || right == 0 {
                             (len as f64) * 0.25
@@ -1008,7 +1028,7 @@ fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<Split
                         let left_m = neg_m + splits_m;
                         let right_m = pos_m + splits_m;
                         if left_m < len && right_m < len {
-                            let score = (splits_m as f64) * 6.0
+                            let score = split_candidate_penalty(splits_m, len, prefer_zero_split)
                                 + (left_m.abs_diff(right_m) as f64) * 0.35
                                 + if left_m == 0 || right_m == 0 {
                                     (len as f64) * 0.25
@@ -1025,7 +1045,8 @@ fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<Split
             }
 
             if let Some(pos_val) = best_sweep_pos
-                && let Some(ev) = evaluate_candidate(entries, axis_plane(axis, pos_val))
+                && let Some(ev) =
+                    evaluate_candidate(entries, axis_plane(axis, pos_val), prefer_zero_split)
                 && best.is_none_or(|b| ev.score < b.score)
             {
                 best = Some(ev);
@@ -1059,7 +1080,8 @@ fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<Split
                 let left = neg + splits;
                 let right = pos + splits;
                 if left < len && right < len {
-                    let score = (splits as f64) * 6.0 + (left.abs_diff(right) as f64) * 0.35;
+                    let score = split_candidate_penalty(splits, len, prefer_zero_split)
+                        + (left.abs_diff(right) as f64) * 0.35;
                     if score < best_bin_score {
                         best_bin_score = score;
                         best_bin = b;
@@ -1068,14 +1090,15 @@ fn find_best_axis_candidate(entries: &[BuildEntry], bins: usize) -> Option<Split
             }
 
             let split_pos = lo + span * (best_bin as f64) / (b_cnt as f64);
-            if let Some(ev) = evaluate_candidate(entries, axis_plane(axis, split_pos))
+            if let Some(ev) =
+                evaluate_candidate(entries, axis_plane(axis, split_pos), prefer_zero_split)
                 && best.is_none_or(|b| ev.score < b.score)
             {
                 best = Some(ev);
             }
             // Also test centroid midpoint for robust balance.
             let mid = 0.5 * (lo + hi);
-            if let Some(ev) = evaluate_candidate(entries, axis_plane(axis, mid))
+            if let Some(ev) = evaluate_candidate(entries, axis_plane(axis, mid), prefer_zero_split)
                 && best.is_none_or(|b| ev.score < b.score)
             {
                 best = Some(ev);
@@ -1116,6 +1139,23 @@ impl RenderBsp3D {
         prims: &[RenderPrimitive],
         max_split_factor: f64,
     ) -> Result<Self, VuxError> {
+        Self::build_static_inner(prims, max_split_factor, false)
+    }
+
+    /// Builds a layered 2.5D UI Tier 2 Render BSP that prioritizes 0-split separating planes
+    /// before spatial splits so full-viewport backdrop slabs never duplicate across foreground partitions.
+    pub fn build_layered(
+        prims: &[RenderPrimitive],
+        max_split_factor: f64,
+    ) -> Result<Self, VuxError> {
+        Self::build_static_inner(prims, max_split_factor, true)
+    }
+
+    fn build_static_inner(
+        prims: &[RenderPrimitive],
+        max_split_factor: f64,
+        prefer_zero_split: bool,
+    ) -> Result<Self, VuxError> {
         require_finite(max_split_factor)?;
         if max_split_factor < 1.0 {
             return Err(VuxError::InvalidDimension);
@@ -1137,7 +1177,7 @@ impl RenderBsp3D {
 
         let max_extra_splits = ((prims.len() as f64) * (max_split_factor - 1.0))
             .max(0.0) as usize;
-        Self::build_internal(entries, prims.len(), max_extra_splits, true, 16)
+        Self::build_internal(entries, prims.len(), max_extra_splits, true, 16, prefer_zero_split)
     }
 
     /// Fast `O(K log K)` Tier 2 Render BSP builder optimized for live Stiefel-orbiting
@@ -1173,7 +1213,7 @@ impl RenderBsp3D {
 
         // Fast 3-axis 8-bin SAH without oblique scan; allow modest 1.5x split factor for overlaps.
         let max_extra_splits = prims.len() / 2;
-        Self::build_internal(entries, prims.len(), max_extra_splits, false, 8)
+        Self::build_internal(entries, prims.len(), max_extra_splits, false, 8, false)
     }
 
     fn build_internal(
@@ -1182,6 +1222,7 @@ impl RenderBsp3D {
         mut remaining_split_budget: usize,
         allow_oblique_planes: bool,
         sah_bins: usize,
+        prefer_zero_split_root: bool,
     ) -> Result<Self, VuxError> {
         let mut nodes: Vec<RenderBspNode> = Vec::with_capacity(orig_prim_count.saturating_mul(2));
         let mut coplanar_prim_refs: Vec<u32> = Vec::with_capacity(orig_prim_count);
@@ -1263,7 +1304,8 @@ impl RenderBsp3D {
             }
 
             // Select best splitting plane: axis SAH + optional planar primitive auto-partitioning.
-            let mut best = find_best_axis_candidate(&entries, sah_bins);
+            let prefer_zero_split = prefer_zero_split_root && item.depth < 32;
+            let mut best = find_best_axis_candidate(&entries, sah_bins, prefer_zero_split);
 
             let need_oblique = allow_oblique_planes
                 && best.is_none_or(|b| b.splits > 0 || entries.len() <= 24);
@@ -1282,7 +1324,7 @@ impl RenderBsp3D {
                     let mut i = 0usize;
                     while i < planar_indices.len() && sampled < max_samples {
                         if let Some(plane) = entries[planar_indices[i]].own_plane
-                            && let Some(ev) = evaluate_candidate(&entries, plane)
+                            && let Some(ev) = evaluate_candidate(&entries, plane, prefer_zero_split)
                             && best.is_none_or(|b| ev.score < b.score)
                         {
                             best = Some(ev);

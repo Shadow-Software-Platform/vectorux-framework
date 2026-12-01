@@ -1,0 +1,17 @@
+[package]
+name = "vux-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency, zero-unsafe, pure-vector Linux Desktop Environment & Compositor for VectorUX OS (Debian)"
+
+[[bin]]
+name = "vux-desktop"
+path = "src/main.rs"
+
+[dependencies]
+vux-math = { path = "../vux-math", features = ["alloc", "f64"] }
+vux-font = { path = "../vux-font", features = ["alloc", "f64", "font-mode2"] }
+vux-bsp = { path = "../vux-bsp", features = ["alloc", "f64"] }
+vux-html = { path = "../vux-html" }
+vux-render = { path = "../vux-render", features = ["alloc", "f64", "font-mode2"] }

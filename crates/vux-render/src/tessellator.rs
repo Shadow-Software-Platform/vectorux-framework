@@ -15,6 +15,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use vux_bsp::DynamicSlab;
 use vux_font::{
     GlyphRunSpan, PositionedGlyph, StrokeSegmentF64, build_mode2_contours, for_each_stroke_f64,
     kern_pair_em_q16, lookup_glyph_mode1,
@@ -1807,6 +1808,8 @@ pub fn emit_web_shadow_2d(out: &mut TriBuffer, x: f64, y: f64, w: f64, h: f64, r
 #[derive(Debug, Clone, Copy)]
 pub struct LiveHtmlSceneInput<'a> {
     pub primitives: &'a [RenderPrimitive],
+    pub top_layer_primitives: &'a [RenderPrimitive],
+    pub dynamic_slabs: &'a [DynamicSlab],
     pub positioned_glyphs: &'a [PositionedGlyph],
     pub glyph_runs: &'a [GlyphRunSpan],
     pub gradient_stops: &'a [GradientStop],
@@ -1986,6 +1989,491 @@ fn emit_stage_disk(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn tessellate_live_html_primitive<Fxy, Fz>(
+    p: &RenderPrimitive,
+    gradient_stops: &[GradientStop],
+    contour_segs: &[ContourSeg2D],
+    col3d: &mut Scene3DTessellator,
+    mut flat_out: Option<&mut TriBuffer>,
+    scale: f64,
+    z_explode: f64,
+    is_flat: bool,
+    map_xy: Fxy,
+    map_z_fn: Fz,
+    z_layer: f64,
+    mode: TessRenderMode,
+    eye: Vec3,
+) where
+    Fxy: Fn(f64, f64) -> (f64, f64),
+    Fz: Fn(f64) -> f64,
+{
+    let fill = paint_to_lin_f32(p.material.fill, gradient_stops);
+    let stroke = paint_to_lin_f32(p.material.stroke, gradient_stops);
+    let border = if stroke[3] > 0.04 && p.material.stroke_width > 0.0 {
+        Some(stroke)
+    } else {
+        None
+    };
+    let opaque = p.material.opaque && fill[3] >= 0.99;
+
+    match p.geom {
+        PrimitiveGeom::ExtrudedRoundedRect {
+            center,
+            half_extents_xy,
+            half_depth_z,
+            ..
+        } => {
+            if fill[3] < 0.02 && border.is_none() {
+                return;
+            }
+            let w_pt = p.transform.transform_point(center);
+            let (wx, wy) = map_xy(w_pt.x, w_pt.y);
+            let wz = map_z_fn(w_pt.z);
+            let rw = (half_extents_xy[0] * 2.0 * scale).max(0.014);
+            let rh = (half_extents_xy[1] * 2.0 * scale).max(0.014);
+            let rd = ((half_depth_z * 2.0 * scale).max(0.036) * z_explode.clamp(0.4, 2.0)).min(0.16);
+            let use_fill = if fill[3] > 0.02 { fill } else { [0.0, 0.0, 0.0, 0.0] };
+            if use_fill[3] > 0.02 {
+                emit_stage_box(
+                    col3d,
+                    flat_out,
+                    wx,
+                    wy,
+                    wz,
+                    rw,
+                    rh,
+                    rd,
+                    use_fill,
+                    border,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            } else if let Some(bc) = border {
+                emit_stage_box(
+                    col3d,
+                    flat_out,
+                    wx,
+                    wy,
+                    wz,
+                    rw,
+                    rh,
+                    0.02,
+                    [bc[0], bc[1], bc[2], 0.12],
+                    Some(bc),
+                    false,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+        }
+        PrimitiveGeom::RoundedBox {
+            center,
+            half_extents,
+            ..
+        } => {
+            if fill[3] < 0.02 && border.is_none() {
+                return;
+            }
+            let w_pt = p.transform.transform_point(center);
+            let (wx, wy) = map_xy(w_pt.x, w_pt.y);
+            let wz = map_z_fn(w_pt.z);
+            let rw = (half_extents.x * 2.0 * scale).max(0.014);
+            let rh = (half_extents.y * 2.0 * scale).max(0.014);
+            let rd = (half_extents.z * 2.0 * scale).clamp(0.032, 0.16);
+            emit_stage_box(
+                col3d,
+                flat_out,
+                wx,
+                wy,
+                wz,
+                rw,
+                rh,
+                rd,
+                fill,
+                border,
+                opaque,
+                z_layer,
+                mode,
+                eye,
+            );
+        }
+        PrimitiveGeom::QuadPanel { corners, .. } => {
+            if fill[3] < 0.02 {
+                return;
+            }
+            let mut cs = [Vec3::ZERO; 4];
+            for (i, c) in corners.iter().enumerate() {
+                let wp = p.transform.transform_point(*c);
+                let (wx, wy) = map_xy(wp.x, wp.y);
+                cs[i] = Vec3::new(wx, wy, map_z_fn(wp.z));
+            }
+            emit_stage_quad(
+                col3d,
+                flat_out,
+                cs[0],
+                cs[1],
+                cs[2],
+                cs[3],
+                Vec3::Z,
+                fill,
+                opaque,
+                LAYER_SCENE_SOLID,
+                z_layer,
+                false,
+                mode,
+                eye,
+            );
+        }
+        PrimitiveGeom::Sphere { center, radius } => {
+            let wp = p.transform.transform_point(center);
+            let (wx, wy) = map_xy(wp.x, wp.y);
+            let wz = map_z_fn(wp.z) + if is_flat { 0.0 } else { 0.045 };
+            let r = (radius * scale).max(0.025);
+            emit_stage_disk(
+                col3d,
+                flat_out,
+                wx,
+                wy,
+                wz,
+                r,
+                if is_flat { 16 } else { 22 },
+                if fill[3] > 0.02 { fill } else { stroke },
+                opaque,
+                z_layer + 0.002,
+                mode,
+                eye,
+            );
+        }
+        PrimitiveGeom::Superellipse(se) => {
+            let wp = p.transform.transform_point(se.center);
+            let (wx, wy) = map_xy(wp.x, wp.y);
+            let wz = map_z_fn(wp.z) + if is_flat { 0.0 } else { 0.045 };
+            let rx = (se.a * scale).max(0.020);
+            let ry = (se.b * scale).max(0.020);
+            let col = if fill[3] > 0.02 { fill } else { stroke };
+            let segs = if is_flat { 18 } else { 24 };
+            let c3 = Vec3::new(wx, wy, wz);
+            for i in 0..segs {
+                let a0 = (i as f64 / segs as f64) * 2.0 * PI;
+                let a1 = ((i + 1) as f64 / segs as f64) * 2.0 * PI;
+                let (s0, c0) = sin_cos_f64(a0);
+                let (s1, c1) = sin_cos_f64(a1);
+                let p1 = Vec3::new(
+                    wx + rx * signed_pow_f64(c0, se.eps),
+                    wy + ry * signed_pow_f64(s0, se.eps),
+                    wz,
+                );
+                let p2 = Vec3::new(
+                    wx + rx * signed_pow_f64(c1, se.eps),
+                    wy + ry * signed_pow_f64(s1, se.eps),
+                    wz,
+                );
+                if let Some(buf) = flat_out.as_deref_mut() {
+                    let nf = [0.0f32, 0.0, 1.0];
+                    buf.push_tri(
+                        [wx as f32, wy as f32, 0.0],
+                        [p1.x as f32, p1.y as f32, 0.0],
+                        [p2.x as f32, p2.y as f32, 0.0],
+                        nf,
+                        nf,
+                        nf,
+                        col,
+                        0.25,
+                        1.0,
+                        0.25,
+                        opaque,
+                        LAYER_SCENE_SOLID,
+                    );
+                } else {
+                    col3d.add_tri_layered(
+                        c3, p1, p2, Vec3::Z, Vec3::Z, Vec3::Z, col, 0.25, 1.0, 0.25, opaque,
+                        LAYER_SCENE_SOLID, false, mode, eye, z_layer + 0.002,
+                    );
+                }
+            }
+        }
+        PrimitiveGeom::Line(line) => {
+            let a = p.transform.transform_point(line.p0);
+            let b = p.transform.transform_point(line.p1);
+            let (ax, ay) = map_xy(a.x, a.y);
+            let (bx, by) = map_xy(b.x, b.y);
+            let wz = map_z_fn(0.5 * (a.z + b.z)) + if is_flat { 0.0 } else { 0.03 };
+            let c = if stroke[3] > 0.02 { stroke } else { fill };
+            if c[3] > 0.02 {
+                let thick = (p.material.stroke_width * scale).clamp(0.012, 0.045);
+                let dx = bx - ax;
+                let dy = by - ay;
+                let len = sqrt_f64(dx * dx + dy * dy);
+                if len > 1.0e-5 {
+                    let nx = (-dy / len) * (thick * 0.5);
+                    let ny = (dx / len) * (thick * 0.5);
+                    emit_stage_quad(
+                        col3d,
+                        flat_out,
+                        Vec3::new(ax + nx, ay + ny, wz),
+                        Vec3::new(bx + nx, by + ny, wz),
+                        Vec3::new(bx - nx, by - ny, wz),
+                        Vec3::new(ax - nx, ay - ny, wz),
+                        Vec3::Z,
+                        c,
+                        c[3] >= 0.99,
+                        LAYER_GLYPH,
+                        z_layer + 0.001,
+                        false,
+                        mode,
+                        eye,
+                    );
+                }
+            }
+        }
+        PrimitiveGeom::QuadBezier(q) => {
+            let a = p.transform.transform_point(q.p0);
+            let b = p.transform.transform_point(q.p1);
+            let c = p.transform.transform_point(q.p2);
+            let (ax, ay) = map_xy(a.x, a.y);
+            let (bx, by) = map_xy(b.x, b.y);
+            let (cx, cy) = map_xy(c.x, c.y);
+            let wz = map_z_fn(a.z) + if is_flat { 0.0 } else { 0.045 };
+            let col = if stroke[3] > 0.02 { stroke } else { fill };
+            let steps = if is_flat { 10 } else { 16 };
+            let mut spine = Vec::with_capacity(steps + 1);
+            for s in 0..=steps {
+                let t = s as f64 / steps as f64;
+                let mt = 1.0 - t;
+                spine.push(Vec2::new(
+                    mt * mt * ax + 2.0 * mt * t * bx + t * t * cx,
+                    mt * mt * ay + 2.0 * mt * t * by + t * t * cy,
+                ));
+            }
+            let thick = (p.material.stroke_width * scale).clamp(0.016, 0.048);
+            let poly = build_closed_band_outline(&spine, thick * 0.5, thick * 0.5);
+            let tris = triangulate_closed_contours_2d(&[poly]);
+            for [u, v, wv] in tris {
+                if let Some(buf) = flat_out.as_deref_mut() {
+                    let nf = [0.0f32, 0.0, 1.0];
+                    buf.push_tri(
+                        [u.x as f32, u.y as f32, 0.0],
+                        [v.x as f32, v.y as f32, 0.0],
+                        [wv.x as f32, wv.y as f32, 0.0],
+                        nf,
+                        nf,
+                        nf,
+                        col,
+                        0.8,
+                        0.8,
+                        0.8,
+                        true,
+                        LAYER_GLYPH,
+                    );
+                } else {
+                    col3d.add_tri_layered(
+                        Vec3::new(u.x, u.y, wz),
+                        Vec3::new(v.x, v.y, wz),
+                        Vec3::new(wv.x, wv.y, wz),
+                        Vec3::Z,
+                        Vec3::Z,
+                        Vec3::Z,
+                        col,
+                        0.8,
+                        0.8,
+                        0.8,
+                        true,
+                        LAYER_GLYPH,
+                        false,
+                        mode,
+                        eye,
+                        z_layer + 0.001,
+                    );
+                }
+            }
+        }
+        PrimitiveGeom::CubicBezier(cb) => {
+            let p0 = p.transform.transform_point(cb.p0);
+            let p1 = p.transform.transform_point(cb.p1);
+            let p2 = p.transform.transform_point(cb.p2);
+            let p3 = p.transform.transform_point(cb.p3);
+            let (x0, y0) = map_xy(p0.x, p0.y);
+            let (x1, y1) = map_xy(p1.x, p1.y);
+            let (x2, y2) = map_xy(p2.x, p2.y);
+            let (x3, y3) = map_xy(p3.x, p3.y);
+            let wz = map_z_fn(p0.z) + if is_flat { 0.0 } else { 0.045 };
+            let col = if stroke[3] > 0.02 { stroke } else { fill };
+            let steps = if is_flat { 12 } else { 18 };
+            let mut spine = Vec::with_capacity(steps + 1);
+            for s in 0..=steps {
+                let t = s as f64 / steps as f64;
+                let mt = 1.0 - t;
+                let c0 = mt * mt * mt;
+                let c1 = 3.0 * mt * mt * t;
+                let c2 = 3.0 * mt * t * t;
+                let c3 = t * t * t;
+                spine.push(Vec2::new(
+                    c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3,
+                    c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3,
+                ));
+            }
+            let thick = (p.material.stroke_width * scale).clamp(0.016, 0.048);
+            let poly = build_closed_band_outline(&spine, thick * 0.5, thick * 0.5);
+            let tris = triangulate_closed_contours_2d(&[poly]);
+            for [u, v, wv] in tris {
+                if let Some(buf) = flat_out.as_deref_mut() {
+                    let nf = [0.0f32, 0.0, 1.0];
+                    buf.push_tri(
+                        [u.x as f32, u.y as f32, 0.0],
+                        [v.x as f32, v.y as f32, 0.0],
+                        [wv.x as f32, wv.y as f32, 0.0],
+                        nf,
+                        nf,
+                        nf,
+                        col,
+                        0.8,
+                        0.8,
+                        0.8,
+                        true,
+                        LAYER_GLYPH,
+                    );
+                } else {
+                    col3d.add_tri_layered(
+                        Vec3::new(u.x, u.y, wz),
+                        Vec3::new(v.x, v.y, wz),
+                        Vec3::new(wv.x, wv.y, wz),
+                        Vec3::Z,
+                        Vec3::Z,
+                        Vec3::Z,
+                        col,
+                        0.8,
+                        0.8,
+                        0.8,
+                        true,
+                        LAYER_GLYPH,
+                        false,
+                        mode,
+                        eye,
+                        z_layer + 0.001,
+                    );
+                }
+            }
+        }
+        PrimitiveGeom::ClosedContour2D {
+            seg_offset,
+            seg_len,
+            z_center,
+            ..
+        } => {
+            let start = seg_offset as usize;
+            let end = start.saturating_add(seg_len as usize).min(contour_segs.len());
+            if start < end {
+                let mut ring = Vec::with_capacity((end - start) * 2);
+                for seg in &contour_segs[start..end] {
+                    match *seg {
+                        ContourSeg2D::Line { p0, .. } => {
+                            let (ax, ay) = map_xy(p0.x, p0.y);
+                            ring.push(Vec2::new(ax, ay));
+                        }
+                        ContourSeg2D::Quad { p0, p1, p2 } => {
+                            for step in 0..3 {
+                                let t = step as f64 / 3.0;
+                                let mt = 1.0 - t;
+                                let x = mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x;
+                                let y = mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y;
+                                let (ax, ay) = map_xy(x, y);
+                                ring.push(Vec2::new(ax, ay));
+                            }
+                        }
+                        ContourSeg2D::Cubic { p0, p1, p2, p3 } => {
+                            for step in 0..4 {
+                                let t = step as f64 / 4.0;
+                                let mt = 1.0 - t;
+                                let c0 = mt * mt * mt;
+                                let c1 = 3.0 * mt * mt * t;
+                                let c2 = 3.0 * mt * t * t;
+                                let c3 = t * t * t;
+                                let (ax, ay) = map_xy(
+                                    c0 * p0.x + c1 * p1.x + c2 * p2.x + c3 * p3.x,
+                                    c0 * p0.y + c1 * p1.y + c2 * p2.y + c3 * p3.y,
+                                );
+                                ring.push(Vec2::new(ax, ay));
+                            }
+                        }
+                    }
+                }
+                if signed_area_2d(&ring) < 0.0 {
+                    ring.reverse();
+                }
+                let wz = map_z_fn(z_center) + if is_flat { 0.0 } else { 0.04 };
+                let col = if fill[3] > 0.02 { fill } else { stroke };
+                let tris = triangulate_closed_contours_2d(&[ring]);
+                for [u, v, wv] in tris {
+                    if let Some(buf) = flat_out.as_deref_mut() {
+                        let nf = [0.0f32, 0.0, 1.0];
+                        buf.push_tri(
+                            [u.x as f32, u.y as f32, 0.0],
+                            [v.x as f32, v.y as f32, 0.0],
+                            [wv.x as f32, wv.y as f32, 0.0],
+                            nf,
+                            nf,
+                            nf,
+                            col,
+                            0.8,
+                            0.8,
+                            0.8,
+                            opaque,
+                            LAYER_SCENE_SOLID,
+                        );
+                    } else {
+                        col3d.add_tri_layered(
+                            Vec3::new(u.x, u.y, wz),
+                            Vec3::new(v.x, v.y, wz),
+                            Vec3::new(wv.x, wv.y, wz),
+                            Vec3::Z,
+                            Vec3::Z,
+                            Vec3::Z,
+                            col,
+                            0.8,
+                            0.8,
+                            0.8,
+                            opaque,
+                            LAYER_SCENE_SOLID,
+                            false,
+                            mode,
+                            eye,
+                            z_layer + 0.001,
+                        );
+                    }
+                }
+            }
+        }
+        _ => {
+            // Fallback AABB card for any remaining analytical primitive
+            if fill[3] > 0.02 {
+                let c = (p.aabb.min + p.aabb.max) * 0.5;
+                let ext = p.aabb.max - p.aabb.min;
+                let (wx, wy) = map_xy(c.x, c.y);
+                emit_stage_box(
+                    col3d,
+                    flat_out,
+                    wx,
+                    wy,
+                    map_z_fn(c.z),
+                    (ext.x * scale).max(0.015),
+                    (ext.y * scale).max(0.015),
+                    0.03,
+                    fill,
+                    border,
+                    opaque,
+                    z_layer,
+                    mode,
+                    eye,
+                );
+            }
+        }
+    }
+}
+
 /// Tessellates a live compiled `vux-html` `SceneIr` into EITHER full 3D BSP extruded geometry
 /// (`flatten_2d == false`) OR direct zero-sort `O(N)` 2D Flatten quads (`flatten_2d == true`).
 #[allow(clippy::too_many_arguments)]
@@ -2001,37 +2489,65 @@ pub fn tessellate_live_html_scene(
     mode: TessRenderMode,
     eye: Vec3,
 ) {
-    // Compute content bounds to center and scale the HTML page cleanly onto the studio stage.
+    // Compute content X/Y bounds across normal + top_layer primitives, while keeping Z normalization
+    // strictly on normal primitives so TOP_LAYER_Z_OFFSET (100+) does not squash 3D card relief.
     let mut min_x = 0.0f64;
     let mut min_y = 0.0f64;
     let mut max_x = html.layout_width.max(120.0);
     let mut max_y = html.layout_height.max(90.0);
     let mut min_z = 0.0f64;
     let mut max_z = 1.0f64;
+    let mut bx0 = f64::INFINITY;
+    let mut by0 = f64::INFINITY;
+    let mut bx1 = f64::NEG_INFINITY;
+    let mut by1 = f64::NEG_INFINITY;
+    for p in html.primitives.iter().chain(html.top_layer_primitives.iter()) {
+        if p.aabb.min.x.is_finite()
+            && p.aabb.max.x.is_finite()
+            && p.aabb.min.y.is_finite()
+            && p.aabb.max.y.is_finite()
+        {
+            bx0 = bx0.min(p.aabb.min.x);
+            by0 = by0.min(p.aabb.min.y);
+            bx1 = bx1.max(p.aabb.max.x);
+            by1 = by1.max(p.aabb.max.y);
+        }
+    }
+    if bx0.is_finite() && bx1 > bx0 + 1.0 && by1 > by0 + 1.0 {
+        min_x = bx0;
+        min_y = by0;
+        max_x = bx1;
+        max_y = by1;
+    }
     if !html.primitives.is_empty() {
-        let mut bx0 = f64::INFINITY;
-        let mut by0 = f64::INFINITY;
-        let mut bx1 = f64::NEG_INFINITY;
-        let mut by1 = f64::NEG_INFINITY;
         let mut bz0 = f64::INFINITY;
         let mut bz1 = f64::NEG_INFINITY;
         for p in html.primitives {
-            if p.aabb.min.x.is_finite() && p.aabb.max.x.is_finite() {
-                bx0 = bx0.min(p.aabb.min.x);
-                by0 = by0.min(p.aabb.min.y);
-                bx1 = bx1.max(p.aabb.max.x);
-                by1 = by1.max(p.aabb.max.y);
+            if p.aabb.min.z.is_finite() && p.aabb.max.z.is_finite() {
                 bz0 = bz0.min(p.aabb.min.z);
                 bz1 = bz1.max(p.aabb.max.z);
             }
         }
-        if bx0.is_finite() && bx1 > bx0 + 1.0 && by1 > by0 + 1.0 {
-            min_x = bx0;
-            min_y = by0;
-            max_x = bx1;
-            max_y = by1;
+        if bz0.is_finite() {
             min_z = bz0;
             max_z = bz1.max(bz0 + 1.0);
+        }
+    }
+
+    let mut top_min_z = 100.0f64;
+    let mut top_max_z = 101.0f64;
+    if !html.top_layer_primitives.is_empty() {
+        let mut tz0 = f64::INFINITY;
+        let mut tz1 = f64::NEG_INFINITY;
+        for p in html.top_layer_primitives {
+            if p.aabb.min.z.is_finite() && p.aabb.max.z.is_finite() {
+                tz0 = tz0.min(p.aabb.min.z);
+                tz1 = tz1.max(p.aabb.max.z);
+            }
+        }
+        if tz0.is_finite() {
+            top_min_z = tz0;
+            top_max_z = tz1.max(tz0 + 1.0);
         }
     }
 
@@ -2040,8 +2556,9 @@ pub fn tessellate_live_html_scene(
     let cx_html = 0.5 * (min_x + max_x);
     let cy_html = 0.5 * (min_y + max_y);
     let scale = (4.28 / span_x).min(2.62 / span_y);
+    let z_exp_c = z_explode.clamp(0.15, 3.0);
     let z_span = (max_z - min_z).max(12.0);
-    let z_scale = (0.72 / z_span) * z_explode.clamp(0.15, 3.0);
+    let z_scale = (0.72 / z_span) * z_exp_c;
     let is_flat = flat_out.is_some();
 
     // `vux-html::layout3d` uses right-handed `+Y UP` coordinates — preserve +Y directly!
@@ -2051,6 +2568,22 @@ pub fn tessellate_live_html_scene(
             0.0
         } else {
             ((z - min_z) * z_scale) + (rank as f64) * 0.0022 * z_explode - 0.25
+        }
+    };
+    let max_normal_wz = if is_flat {
+        0.0
+    } else {
+        ((max_z - min_z) * z_scale) + (html.primitives.len() as f64) * 0.0022 * z_explode - 0.25
+    };
+    let top_z_span = (top_max_z - top_min_z).max(1.0);
+    let top_wz_base = max_normal_wz + 0.12 * z_exp_c;
+    let top_wz_range = 0.24 * z_exp_c;
+    let map_z_top = |z: f64, top_rank: usize| -> f64 {
+        if is_flat {
+            0.0
+        } else {
+            let frac = ((z - top_min_z) / top_z_span).clamp(0.0, 1.5);
+            top_wz_base + frac * top_wz_range + (top_rank as f64) * 0.0022 * z_exp_c
         }
     };
 
@@ -2110,8 +2643,7 @@ pub fn tessellate_live_html_scene(
         eye,
     );
 
-    // Emit every compiled RenderPrimitive preserving CSS z-center + DOM painter order!
-    // (Use center Z, not min Z, so SVG <circle>/Sphere primitives with radius R don't sort behind <rect>!)
+    // 1. Emit normal primitives preserving CSS z-center + DOM painter order!
     let mut order: Vec<usize> = (0..html.primitives.len()).collect();
     order.sort_by(|&a, &b| {
         let za = 0.5 * (html.primitives[a].aabb.min.z + html.primitives[a].aabb.max.z);
@@ -2121,416 +2653,72 @@ pub fn tessellate_live_html_scene(
 
     for (rank, &idx) in order.iter().enumerate() {
         let p = &html.primitives[idx];
-        let fill = paint_to_lin_f32(p.material.fill, html.gradient_stops);
-        let stroke = paint_to_lin_f32(p.material.stroke, html.gradient_stops);
-        let border = if stroke[3] > 0.04 && p.material.stroke_width > 0.0 {
-            Some(stroke)
-        } else {
-            None
-        };
-        let opaque = p.material.opaque && fill[3] >= 0.99;
         let z_center_p = 0.5 * (p.aabb.min.z + p.aabb.max.z);
         let z_layer = 0.01 + (rank as f64) * 0.002 + ((z_center_p - min_z) / z_span) * 0.5;
-
-        match p.geom {
-            PrimitiveGeom::ExtrudedRoundedRect {
-                center,
-                half_extents_xy,
-                half_depth_z,
-                ..
-            } => {
-                if fill[3] < 0.02 && border.is_none() {
-                    continue;
-                }
-                let w_pt = p.transform.transform_point(center);
-                let (wx, wy) = map_xy(w_pt.x, w_pt.y);
-                let wz = map_z(w_pt.z, rank);
-                let rw = (half_extents_xy[0] * 2.0 * scale).max(0.014);
-                let rh = (half_extents_xy[1] * 2.0 * scale).max(0.014);
-                let rd = ((half_depth_z * 2.0 * scale).max(0.036) * z_explode.clamp(0.4, 2.0)).min(0.16);
-                let use_fill = if fill[3] > 0.02 { fill } else { [0.0, 0.0, 0.0, 0.0] };
-                if use_fill[3] > 0.02 {
-                    emit_stage_box(
-                        col3d,
-                        flat_out.as_deref_mut(),
-                        wx,
-                        wy,
-                        wz,
-                        rw,
-                        rh,
-                        rd,
-                        use_fill,
-                        border,
-                        opaque,
-                        z_layer,
-                        mode,
-                        eye,
-                    );
-                } else if let Some(bc) = border {
-                    emit_stage_box(
-                        col3d,
-                        flat_out.as_deref_mut(),
-                        wx,
-                        wy,
-                        wz,
-                        rw,
-                        rh,
-                        0.02,
-                        [bc[0], bc[1], bc[2], 0.12],
-                        Some(bc),
-                        false,
-                        z_layer,
-                        mode,
-                        eye,
-                    );
-                }
-            }
-            PrimitiveGeom::RoundedBox {
-                center,
-                half_extents,
-                ..
-            } => {
-                if fill[3] < 0.02 && border.is_none() {
-                    continue;
-                }
-                let w_pt = p.transform.transform_point(center);
-                let (wx, wy) = map_xy(w_pt.x, w_pt.y);
-                let wz = map_z(w_pt.z, rank);
-                let rw = (half_extents.x * 2.0 * scale).max(0.014);
-                let rh = (half_extents.y * 2.0 * scale).max(0.014);
-                let rd = (half_extents.z * 2.0 * scale).clamp(0.032, 0.16);
-                emit_stage_box(
-                    col3d,
-                    flat_out.as_deref_mut(),
-                    wx,
-                    wy,
-                    wz,
-                    rw,
-                    rh,
-                    rd,
-                    fill,
-                    border,
-                    opaque,
-                    z_layer,
-                    mode,
-                    eye,
-                );
-            }
-            PrimitiveGeom::QuadPanel { corners, .. } => {
-                if fill[3] < 0.02 {
-                    continue;
-                }
-                let mut cs = [Vec3::ZERO; 4];
-                for (i, c) in corners.iter().enumerate() {
-                    let wp = p.transform.transform_point(*c);
-                    let (wx, wy) = map_xy(wp.x, wp.y);
-                    cs[i] = Vec3::new(wx, wy, map_z(wp.z, rank));
-                }
-                emit_stage_quad(
-                    col3d,
-                    flat_out.as_deref_mut(),
-                    cs[0],
-                    cs[1],
-                    cs[2],
-                    cs[3],
-                    Vec3::Z,
-                    fill,
-                    opaque,
-                    LAYER_SCENE_SOLID,
-                    z_layer,
-                    false,
-                    mode,
-                    eye,
-                );
-            }
-            PrimitiveGeom::Sphere { center, radius } => {
-                let wp = p.transform.transform_point(center);
-                let (wx, wy) = map_xy(wp.x, wp.y);
-                let wz = map_z(wp.z, rank) + if is_flat { 0.0 } else { 0.045 };
-                let r = (radius * scale).max(0.025);
-                emit_stage_disk(
-                    col3d,
-                    flat_out.as_deref_mut(),
-                    wx,
-                    wy,
-                    wz,
-                    r,
-                    if is_flat { 16 } else { 22 },
-                    if fill[3] > 0.02 { fill } else { stroke },
-                    opaque,
-                    z_layer + 0.002,
-                    mode,
-                    eye,
-                );
-            }
-            PrimitiveGeom::Superellipse(se) => {
-                let wp = p.transform.transform_point(se.center);
-                let (wx, wy) = map_xy(wp.x, wp.y);
-                let wz = map_z(wp.z, rank) + if is_flat { 0.0 } else { 0.045 };
-                let rx = (se.a * scale).max(0.020);
-                let ry = (se.b * scale).max(0.020);
-                let col = if fill[3] > 0.02 { fill } else { stroke };
-                let segs = if is_flat { 18 } else { 24 };
-                let c3 = Vec3::new(wx, wy, wz);
-                for i in 0..segs {
-                    let a0 = (i as f64 / segs as f64) * 2.0 * PI;
-                    let a1 = ((i + 1) as f64 / segs as f64) * 2.0 * PI;
-                    let (s0, c0) = sin_cos_f64(a0);
-                    let (s1, c1) = sin_cos_f64(a1);
-                    let p1 = Vec3::new(
-                        wx + rx * signed_pow_f64(c0, se.eps),
-                        wy + ry * signed_pow_f64(s0, se.eps),
-                        wz,
-                    );
-                    let p2 = Vec3::new(
-                        wx + rx * signed_pow_f64(c1, se.eps),
-                        wy + ry * signed_pow_f64(s1, se.eps),
-                        wz,
-                    );
-                    if let Some(buf) = flat_out.as_deref_mut() {
-                        let nf = [0.0f32, 0.0, 1.0];
-                        buf.push_tri(
-                            [wx as f32, wy as f32, 0.0],
-                            [p1.x as f32, p1.y as f32, 0.0],
-                            [p2.x as f32, p2.y as f32, 0.0],
-                            nf,
-                            nf,
-                            nf,
-                            col,
-                            0.25,
-                            1.0,
-                            0.25,
-                            opaque,
-                            LAYER_SCENE_SOLID,
-                        );
-                    } else {
-                        col3d.add_tri_layered(
-                            c3, p1, p2, Vec3::Z, Vec3::Z, Vec3::Z, col, 0.25, 1.0, 0.25, opaque,
-                            LAYER_SCENE_SOLID, false, mode, eye, z_layer + 0.002,
-                        );
-                    }
-                }
-            }
-            PrimitiveGeom::Line(line) => {
-                let a = p.transform.transform_point(line.p0);
-                let b = p.transform.transform_point(line.p1);
-                let (ax, ay) = map_xy(a.x, a.y);
-                let (bx, by) = map_xy(b.x, b.y);
-                let wz = map_z(0.5 * (a.z + b.z), rank) + if is_flat { 0.0 } else { 0.03 };
-                let c = if stroke[3] > 0.02 { stroke } else { fill };
-                if c[3] > 0.02 {
-                    let thick = (p.material.stroke_width * scale).clamp(0.012, 0.045);
-                    let dx = bx - ax;
-                    let dy = by - ay;
-                    let len = sqrt_f64(dx * dx + dy * dy);
-                    if len > 1.0e-5 {
-                        let nx = (-dy / len) * (thick * 0.5);
-                        let ny = (dx / len) * (thick * 0.5);
-                        emit_stage_quad(
-                            col3d,
-                            flat_out.as_deref_mut(),
-                            Vec3::new(ax + nx, ay + ny, wz),
-                            Vec3::new(bx + nx, by + ny, wz),
-                            Vec3::new(bx - nx, by - ny, wz),
-                            Vec3::new(ax - nx, ay - ny, wz),
-                            Vec3::Z,
-                            c,
-                            c[3] >= 0.99,
-                            LAYER_GLYPH,
-                            z_layer + 0.001,
-                            false,
-                            mode,
-                            eye,
-                        );
-                    }
-                }
-            }
-            PrimitiveGeom::QuadBezier(q) => {
-                let a = p.transform.transform_point(q.p0);
-                let b = p.transform.transform_point(q.p1);
-                let c = p.transform.transform_point(q.p2);
-                let (ax, ay) = map_xy(a.x, a.y);
-                let (bx, by) = map_xy(b.x, b.y);
-                let (cx, cy) = map_xy(c.x, c.y);
-                let wz = map_z(a.z, rank) + if is_flat { 0.0 } else { 0.045 };
-                let col = if stroke[3] > 0.02 { stroke } else { fill };
-                let steps = if is_flat { 10 } else { 16 };
-                let mut spine = Vec::with_capacity(steps + 1);
-                for s in 0..=steps {
-                    let t = s as f64 / steps as f64;
-                    let mt = 1.0 - t;
-                    spine.push(Vec2::new(
-                        mt * mt * ax + 2.0 * mt * t * bx + t * t * cx,
-                        mt * mt * ay + 2.0 * mt * t * by + t * t * cy,
-                    ));
-                }
-                let thick = (p.material.stroke_width * scale).clamp(0.016, 0.048);
-                let poly = build_closed_band_outline(&spine, thick * 0.5, thick * 0.5);
-                let tris = triangulate_closed_contours_2d(&[poly]);
-                for [u, v, wv] in tris {
-                    if let Some(buf) = flat_out.as_deref_mut() {
-                        let nf = [0.0f32, 0.0, 1.0];
-                        buf.push_tri(
-                            [u.x as f32, u.y as f32, 0.0],
-                            [v.x as f32, v.y as f32, 0.0],
-                            [wv.x as f32, wv.y as f32, 0.0],
-                            nf,
-                            nf,
-                            nf,
-                            col,
-                            0.8,
-                            0.8,
-                            0.8,
-                            true,
-                            LAYER_GLYPH,
-                        );
-                    } else {
-                        col3d.add_tri_layered(
-                            Vec3::new(u.x, u.y, wz),
-                            Vec3::new(v.x, v.y, wz),
-                            Vec3::new(wv.x, wv.y, wz),
-                            Vec3::Z,
-                            Vec3::Z,
-                            Vec3::Z,
-                            col,
-                            0.8,
-                            0.8,
-                            0.8,
-                            true,
-                            LAYER_GLYPH,
-                            false,
-                            mode,
-                            eye,
-                            z_layer + 0.001,
-                        );
-                    }
-                }
-            }
-            PrimitiveGeom::CubicBezier(cb) => {
-                let p0 = p.transform.transform_point(cb.p0);
-                let p1 = p.transform.transform_point(cb.p1);
-                let p2 = p.transform.transform_point(cb.p2);
-                let p3 = p.transform.transform_point(cb.p3);
-                let (x0, y0) = map_xy(p0.x, p0.y);
-                let (x1, y1) = map_xy(p1.x, p1.y);
-                let (x2, y2) = map_xy(p2.x, p2.y);
-                let (x3, y3) = map_xy(p3.x, p3.y);
-                let wz = map_z(p0.z, rank) + if is_flat { 0.0 } else { 0.045 };
-                let col = if stroke[3] > 0.02 { stroke } else { fill };
-                let steps = if is_flat { 12 } else { 18 };
-                let mut spine = Vec::with_capacity(steps + 1);
-                for s in 0..=steps {
-                    let t = s as f64 / steps as f64;
-                    let mt = 1.0 - t;
-                    let c0 = mt * mt * mt;
-                    let c1 = 3.0 * mt * mt * t;
-                    let c2 = 3.0 * mt * t * t;
-                    let c3 = t * t * t;
-                    spine.push(Vec2::new(
-                        c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3,
-                        c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3,
-                    ));
-                }
-                let thick = (p.material.stroke_width * scale).clamp(0.016, 0.048);
-                let poly = build_closed_band_outline(&spine, thick * 0.5, thick * 0.5);
-                let tris = triangulate_closed_contours_2d(&[poly]);
-                for [u, v, wv] in tris {
-                    if let Some(buf) = flat_out.as_deref_mut() {
-                        let nf = [0.0f32, 0.0, 1.0];
-                        buf.push_tri([u.x as f32, u.y as f32, 0.0], [v.x as f32, v.y as f32, 0.0], [wv.x as f32, wv.y as f32, 0.0], nf, nf, nf, col, 0.8, 0.8, 0.8, true, LAYER_GLYPH);
-                    } else {
-                        col3d.add_tri_layered(Vec3::new(u.x, u.y, wz), Vec3::new(v.x, v.y, wz), Vec3::new(wv.x, wv.y, wz), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.8, 0.8, 0.8, true, LAYER_GLYPH, false, mode, eye, z_layer + 0.001);
-                    }
-                }
-            }
-            PrimitiveGeom::ClosedContour2D {
-                seg_offset,
-                seg_len,
-                z_center,
-                ..
-            } => {
-                let start = seg_offset as usize;
-                let end = start.saturating_add(seg_len as usize).min(html.contour_segs.len());
-                if start < end {
-                    let mut ring = Vec::with_capacity((end - start) * 2);
-                    for seg in &html.contour_segs[start..end] {
-                        match *seg {
-                            ContourSeg2D::Line { p0, .. } => {
-                                let (ax, ay) = map_xy(p0.x, p0.y);
-                                ring.push(Vec2::new(ax, ay));
-                            }
-                            ContourSeg2D::Quad { p0, p1, p2 } => {
-                                for step in 0..3 {
-                                    let t = step as f64 / 3.0;
-                                    let mt = 1.0 - t;
-                                    let x = mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x;
-                                    let y = mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y;
-                                    let (ax, ay) = map_xy(x, y);
-                                    ring.push(Vec2::new(ax, ay));
-                                }
-                            }
-                            ContourSeg2D::Cubic { p0, p1, p2, p3 } => {
-                                for step in 0..4 {
-                                    let t = step as f64 / 4.0;
-                                    let mt = 1.0 - t;
-                                    let c0 = mt * mt * mt;
-                                    let c1 = 3.0 * mt * mt * t;
-                                    let c2 = 3.0 * mt * t * t;
-                                    let c3 = t * t * t;
-                                    let (ax, ay) = map_xy(
-                                        c0 * p0.x + c1 * p1.x + c2 * p2.x + c3 * p3.x,
-                                        c0 * p0.y + c1 * p1.y + c2 * p2.y + c3 * p3.y,
-                                    );
-                                    ring.push(Vec2::new(ax, ay));
-                                }
-                            }
-                        }
-                    }
-                    if signed_area_2d(&ring) < 0.0 {
-                        ring.reverse();
-                    }
-                    let wz = map_z(z_center, rank) + if is_flat { 0.0 } else { 0.04 };
-                    let col = if fill[3] > 0.02 { fill } else { stroke };
-                    let tris = triangulate_closed_contours_2d(&[ring]);
-                    for [u, v, wv] in tris {
-                        if let Some(buf) = flat_out.as_deref_mut() {
-                            let nf = [0.0f32, 0.0, 1.0];
-                            buf.push_tri([u.x as f32, u.y as f32, 0.0], [v.x as f32, v.y as f32, 0.0], [wv.x as f32, wv.y as f32, 0.0], nf, nf, nf, col, 0.8, 0.8, 0.8, opaque, LAYER_SCENE_SOLID);
-                        } else {
-                            col3d.add_tri_layered(Vec3::new(u.x, u.y, wz), Vec3::new(v.x, v.y, wz), Vec3::new(wv.x, wv.y, wz), Vec3::Z, Vec3::Z, Vec3::Z, col, 0.8, 0.8, 0.8, opaque, LAYER_SCENE_SOLID, false, mode, eye, z_layer + 0.001);
-                        }
-                    }
-                }
-            }
-            _ => {
-                // Fallback AABB card for any remaining analytical primitive
-                if fill[3] > 0.02 {
-                    let c = (p.aabb.min + p.aabb.max) * 0.5;
-                    let ext = p.aabb.max - p.aabb.min;
-                    let (wx, wy) = map_xy(c.x, c.y);
-                    emit_stage_box(
-                        col3d,
-                        flat_out.as_deref_mut(),
-                        wx,
-                        wy,
-                        map_z(c.z, rank),
-                        (ext.x * scale).max(0.015),
-                        (ext.y * scale).max(0.015),
-                        0.03,
-                        fill,
-                        border,
-                        opaque,
-                        z_layer,
-                        mode,
-                        eye,
-                    );
-                }
-            }
-        }
+        tessellate_live_html_primitive(
+            p,
+            html.gradient_stops,
+            html.contour_segs,
+            col3d,
+            flat_out.as_deref_mut(),
+            scale,
+            z_explode,
+            is_flat,
+            map_xy,
+            |z| map_z(z, rank),
+            z_layer,
+            mode,
+            eye,
+        );
     }
 
-    // Emit every compiled HTML/SVG/MathML glyph run using the active closed-outline VectorFontMaster!
-    let base_text_zlayer = 0.02 + (html.primitives.len() as f64) * 0.002 + 0.52;
+    // 2. Emit top-layer primitives (<title> HUD bezel, <dialog open> scrim/modal, popover)
+    // strictly above normal primitives in both 2D Flatten and 3D BSP!
+    let norm_end_zlayer = 0.52 + (html.primitives.len() as f64) * 0.002;
+    let top_base_zlayer = norm_end_zlayer + 0.04;
+    let mut top_order: Vec<(u32, f64, usize)> = (0..html.top_layer_primitives.len())
+        .map(|i| {
+            let layer_ord = html
+                .dynamic_slabs
+                .iter()
+                .find(|s| s.is_top_layer && (s.prim_index as usize) == i)
+                .map(|s| s.layer_order)
+                .unwrap_or(u32::MAX);
+            let p = &html.top_layer_primitives[i];
+            let zc = 0.5 * (p.aabb.min.z + p.aabb.max.z);
+            (layer_ord, zc, i)
+        })
+        .collect();
+    top_order.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    for (top_rank, &(_, z_center_p, idx)) in top_order.iter().enumerate() {
+        let p = &html.top_layer_primitives[idx];
+        let frac = ((z_center_p - top_min_z) / top_z_span).clamp(0.0, 1.5);
+        let z_layer = top_base_zlayer + (top_rank as f64) * 0.02 + frac * 0.01;
+        tessellate_live_html_primitive(
+            p,
+            html.gradient_stops,
+            html.contour_segs,
+            col3d,
+            flat_out.as_deref_mut(),
+            scale,
+            z_explode,
+            is_flat,
+            map_xy,
+            |z| map_z_top(z, top_rank),
+            z_layer,
+            mode,
+            eye,
+        );
+    }
+
+    // 3. Emit every compiled HTML/SVG/MathML glyph run on top using VectorFontMaster!
+    let top_end_zlayer = top_base_zlayer + (top_order.len() as f64) * 0.02 + 0.02;
+    let base_text_zlayer = top_end_zlayer + 0.08;
     for (r_idx, run) in html.glyph_runs.iter().enumerate() {
         let start = run.start as usize;
         let end = start.saturating_add(run.len as usize).min(html.positioned_glyphs.len());
@@ -2551,8 +2739,18 @@ pub fn tessellate_live_html_scene(
             let lp = run.transform.transform_point(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
             let (wx, wy) = map_xy(lp.x, lp.y);
             let cap_h = (g.scale * 0.72 * scale).clamp(0.024, 0.34);
-            let wz = map_z(lp.z, html.primitives.len() + r_idx) + if is_flat { 0.0 } else { 0.06 };
-            let zl = base_text_zlayer + ((lp.z - min_z) / z_span) * 0.5 + 0.004;
+            let (wz, zl) = if !html.top_layer_primitives.is_empty() && lp.z >= top_min_z - 2.0 {
+                let top_wz = map_z_top(lp.z, top_order.len() + r_idx) + if is_flat { 0.0 } else { 0.06 };
+                let top_zl = base_text_zlayer
+                    + 0.5
+                    + ((lp.z - top_min_z) / top_z_span).clamp(0.0, 1.5) * 0.1
+                    + 0.004;
+                (top_wz, top_zl)
+            } else {
+                let norm_wz = map_z(lp.z, html.primitives.len() + r_idx) + if is_flat { 0.0 } else { 0.06 };
+                let norm_zl = base_text_zlayer + ((lp.z - min_z) / z_span) * 0.5 + 0.004;
+                (norm_wz, norm_zl)
+            };
             if let Some(buf) = flat_out.as_deref_mut() {
                 glyphs.emit_codepoint_flat_world(buf, ch, wx, wy, cap_h, col);
             } else {
@@ -2587,7 +2785,7 @@ pub fn tessellate_live_html_scene(
         let sy = page_h * 0.5 + 0.03;
         let az = if is_flat { 0.0 } else { 0.62 };
         let t = 0.015;
-        let zl = base_text_zlayer + 0.65;
+        let zl = base_text_zlayer + 0.80;
         emit_stage_quad(col3d, flat_out.as_deref_mut(), Vec3::new(-sx, sy - t, az), Vec3::new(sx, sy - t, az), Vec3::new(sx, sy, az), Vec3::new(-sx, sy, az), Vec3::Z, ac, false, LAYER_BSP_ACCENT, zl, false, mode, eye);
         emit_stage_quad(col3d, flat_out.as_deref_mut(), Vec3::new(-sx, -sy, az), Vec3::new(sx, -sy, az), Vec3::new(sx, -sy + t, az), Vec3::new(-sx, -sy + t, az), Vec3::Z, ac, false, LAYER_BSP_ACCENT, zl, false, mode, eye);
         emit_stage_quad(col3d, flat_out.as_deref_mut(), Vec3::new(-sx, -sy, az), Vec3::new(-sx + t, -sy, az), Vec3::new(-sx + t, sy, az), Vec3::new(-sx, sy, az), Vec3::Z, ac, false, LAYER_BSP_ACCENT, zl, false, mode, eye);

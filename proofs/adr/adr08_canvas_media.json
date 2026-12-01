@@ -43,7 +43,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.1144,
+      "measured": 0.083057,
       "name": "w3_amortized_draw_us",
       "passed": true,
       "threshold": "<= 5.0",
@@ -51,7 +51,7 @@
     },
     {
       "deterministic": false,
-      "measured": 1.439,
+      "measured": 1.144,
       "name": "w3_compaction_p99_ms",
       "passed": true,
       "threshold": "<= 16.67",
@@ -144,22 +144,22 @@
   },
   "passed_count": 10,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:22:39Z",
-    "wall_clock_ms": 803.161
+    "timestamp_utc": "2026-11-30T21:11:07Z",
+    "wall_clock_ms": 708.783
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
     "vectorize_ms": {
-      "smooth_gradient": 94.864,
-      "synthetic_high_freq_texture": 116.736,
-      "technical_schematic": 109.46,
-      "ui_card": 116.56
+      "smooth_gradient": 87.858,
+      "synthetic_high_freq_texture": 106.179,
+      "technical_schematic": 99.301,
+      "ui_card": 99.331
     },
     "w1_clearrect_median_us": 0,
     "w1_clearrect_p99_us": 0.1,
-    "w3_amortized_draw_us": 0.114,
-    "w3_compaction_p99_ms": 1.439
+    "w3_amortized_draw_us": 0.083,
+    "w3_compaction_p99_ms": 1.144
   },
   "toolchain": {
     "host_arch": "x86_64",

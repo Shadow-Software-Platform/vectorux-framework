@@ -1,0 +1,44 @@
+{
+  "schema": "vectorux.desktop.verification.v1",
+  "distro": "VectorUX OS 1.0 (Debian Bookworm)",
+  "crate": "crates/vux-desktop",
+  "invariants": {
+    "forbid_unsafe_code": true,
+    "external_runtime_crates": 0,
+    "hardware_z_buffer_bytes": 0,
+    "os_bitmap_fonts": 0,
+    "xorg_wayland_gtk_qt_dependencies": 0
+  },
+  "headless_solid_1024x768": {
+    "path": "proofs/distro/vux_desktop_solid.png",
+    "width": 1024,
+    "height": 768,
+    "png_bytes": 3146804,
+    "rgba8_sha256": "f3901747bdda2f33a568ac18b460dbd2976f29438e936f18bf7b07183cc6819c",
+    "primitives_drawn": 49,
+    "glyphs_drawn": 760,
+    "z_buffer_bytes": 0
+  },
+  "headless_wireframe_1024x768": {
+    "path": "proofs/distro/vux_desktop_wireframe.png",
+    "width": 1024,
+    "height": 768,
+    "png_bytes": 3146804,
+    "rgba8_sha256": "932c74d50693d20eb0cd6118af77a6b7719fc3f17a2aaec26dd780d2d3031f00",
+    "primitives_drawn": 49,
+    "glyphs_drawn": 762,
+    "z_buffer_bytes": 0
+  },
+  "self_test_640x480": {
+    "status": "PASS",
+    "solid_sha256": "ae3c69f29c7ba2967da7acfd9da7f2be08b29d61efe747f09fed902dcbda3ecb",
+    "wireframe_sha256": "177264c832611d3afdad5fad3fbc0c251155876e3787b8688cce70b46434a552",
+    "primitives_drawn": 38,
+    "glyphs_drawn": 760,
+    "z_buffer_bytes": 0
+  },
+  "qemu_iso_boot": {
+    "status": "PIPELINE_READY_AWAITING_LINUX_DOCKER_ENGINE",
+    "reason": "Host Windows Docker Desktop Linux engine pipe (npipe:////./pipe/dockerDesktopLinuxEngine) was inactive during local run; full reproducible Debian Bookworm debootstrap + grub-mkrescue + QEMU screendump pipeline is ready in distro/build_all.sh."
+  }
+}

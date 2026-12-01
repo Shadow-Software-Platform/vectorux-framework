@@ -471,3 +471,354 @@ fn cli_screen_negative_controls_reject_invalid_inputs() {
         );
     }
 }
+
+#[test]
+fn cli_screen_remediation_bounds_state_and_out_conflicts() {
+    let td = TempDirGuard::new("remed");
+
+    // 1. Negative OOM / Bound Rejections (clean exit 1, stderr non-empty, no output created)
+    let oom_png = td.path().join("oom.png");
+    let wide_16k_svg = td.path().join("wide16k.svg");
+    let big_png = td.path().join("big_png.png");
+    let big_mono = td.path().join("big_mono.pbm");
+    let big_braille = td.path().join("big_braille.txt");
+    let vp_oom_png = td.path().join("vp_oom.png");
+    let atomic_all_dir = td.path().join("atomic_all_dir");
+    let atomic_override_dir = td.path().join("atomic_override_dir");
+
+    let app_json = stdout_str(&run_vux(&["screen", "export", "app-inspector"]));
+    assert!(
+        app_json.contains("\"design_viewport\":{\"width\":1280,\"height\":720"),
+        "expected canonical design_viewport in app-inspector JSON"
+    );
+    let huge_vp_json = app_json.replacen(
+        "\"design_viewport\":{\"width\":1280,\"height\":720",
+        "\"design_viewport\":{\"width\":99999,\"height\":99999",
+        1,
+    );
+    let huge_vp_path = td.path().join("huge_vp.vux");
+    fs::write(&huge_vp_path, huge_vp_json).unwrap();
+
+    let neg_bound_cases: &[(&[&str], &Path)] = &[
+        (
+            &[
+                "screen",
+                "render",
+                "app-inspector",
+                "--backend",
+                "png",
+                "--width",
+                "9999999",
+                "--height",
+                "9999999",
+                "-o",
+                &oom_png.to_string_lossy(),
+            ],
+            &oom_png,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                "app-inspector",
+                "--backend",
+                "svg",
+                "--width",
+                "16385",
+                "-o",
+                &wide_16k_svg.to_string_lossy(),
+            ],
+            &wide_16k_svg,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                "app-inspector",
+                "--backend",
+                "png",
+                "--width",
+                "8192",
+                "--height",
+                "8192",
+                "-o",
+                &big_png.to_string_lossy(),
+            ],
+            &big_png,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                "physical-gauge",
+                "--backend",
+                "mono1bit",
+                "--width",
+                "8192",
+                "--height",
+                "8192",
+                "-o",
+                &big_mono.to_string_lossy(),
+            ],
+            &big_mono,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                "physical-gauge",
+                "--backend",
+                "braille",
+                "--width",
+                "4096",
+                "--height",
+                "4096",
+                "-o",
+                &big_braille.to_string_lossy(),
+            ],
+            &big_braille,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                &huge_vp_path.to_string_lossy(),
+                "--target",
+                "app",
+                "--backend",
+                "png",
+                "-o",
+                &vp_oom_png.to_string_lossy(),
+            ],
+            &vp_oom_png,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                &huge_vp_path.to_string_lossy(),
+                "--target",
+                "app",
+                "--backend",
+                "all",
+                "--out-dir",
+                &atomic_all_dir.to_string_lossy(),
+            ],
+            &atomic_all_dir,
+        ),
+        (
+            &[
+                "screen",
+                "render",
+                "app-inspector",
+                "--backend",
+                "all",
+                "--width",
+                "8192",
+                "--height",
+                "8192",
+                "--out-dir",
+                &atomic_override_dir.to_string_lossy(),
+            ],
+            &atomic_override_dir,
+        ),
+    ];
+
+    for (args, expected_absent) in neg_bound_cases {
+        let out = run_vux(args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "expected clean exit(1) for {:?}, got {:?}, stdout: {}, stderr: {}",
+            args,
+            out.status.code(),
+            stdout_str(&out),
+            stderr_str(&out)
+        );
+        assert!(
+            !stderr_str(&out).trim().is_empty(),
+            "expected non-empty stderr for {:?}",
+            args
+        );
+        assert!(
+            !expected_absent.exists(),
+            "output '{}' must not be created on bound rejection for {:?}",
+            expected_absent.display(),
+            args
+        );
+    }
+
+    // 2. Negative Undefined --state Rejections (clean exit 1, non-empty stderr)
+    let bad_state_svg = td.path().join("bad_state.svg");
+    let bad_state_cases: &[&[&str]] = &[
+        &["screen", "project", "app-inspector", "--state", "99"],
+        &["screen", "inspect", "app-inspector", "--state", "99"],
+        &["screen", "hash", "app-inspector", "--state", "99"],
+        &[
+            "screen",
+            "render",
+            "app-inspector",
+            "--backend",
+            "svg",
+            "--state",
+            "99",
+            "-o",
+            &bad_state_svg.to_string_lossy(),
+        ],
+    ];
+    for args in bad_state_cases {
+        let out = run_vux(args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "expected exit(1) for {:?}, got {:?}",
+            args,
+            out.status.code()
+        );
+        assert!(
+            !stderr_str(&out).trim().is_empty(),
+            "expected stderr for {:?}",
+            args
+        );
+    }
+    assert!(!bad_state_svg.exists());
+
+    // 3. Negative Conflicting --out-dir + -o/--out Rejections
+    let d1 = td.path().join("d1");
+    let d2 = td.path().join("d2");
+    let d3 = td.path().join("d3");
+    let out_conflict_svg = td.path().join("out_conflict.svg");
+
+    let c1 = run_vux(&[
+        "screen",
+        "render",
+        "app-inspector",
+        "--backend",
+        "all",
+        "--out-dir",
+        &d1.to_string_lossy(),
+        "-o",
+        &d2.to_string_lossy(),
+    ]);
+    assert_eq!(c1.status.code(), Some(1));
+    assert!(!stderr_str(&c1).trim().is_empty());
+    assert!(!d1.exists() && !d2.exists());
+
+    let c2 = run_vux(&[
+        "screen",
+        "render",
+        "app-inspector",
+        "--backend",
+        "svg",
+        "--out-dir",
+        &d3.to_string_lossy(),
+        "-o",
+        &out_conflict_svg.to_string_lossy(),
+    ]);
+    assert_eq!(c2.status.code(), Some(1));
+    assert!(!stderr_str(&c2).trim().is_empty());
+    assert!(!d3.exists() && !out_conflict_svg.exists());
+
+    // 4. Positive Boundary Regressions
+    let plotter10k = td.path().join("plotter10k.hpgl");
+    let braille500 = td.path().join("braille500.txt");
+    let wide10k = td.path().join("wide10k.svg");
+
+    let ok_plotter = run_vux(&[
+        "screen",
+        "render",
+        "physical-gauge",
+        "--backend",
+        "hpgl",
+        "--width",
+        "10000",
+        "--height",
+        "7500",
+        "-o",
+        &plotter10k.to_string_lossy(),
+    ]);
+    assert!(
+        ok_plotter.status.success(),
+        "10000x7500 hpgl failed: {}",
+        stderr_str(&ok_plotter)
+    );
+    assert!(plotter10k.is_file());
+
+    let ok_braille = run_vux(&[
+        "screen",
+        "render",
+        "physical-gauge",
+        "--backend",
+        "braille",
+        "--width",
+        "500",
+        "--height",
+        "500",
+        "-o",
+        &braille500.to_string_lossy(),
+    ]);
+    assert!(
+        ok_braille.status.success(),
+        "500x500 braille failed: {}",
+        stderr_str(&ok_braille)
+    );
+    assert!(braille500.is_file());
+
+    let ok_wide_svg = run_vux(&[
+        "screen",
+        "render",
+        "app-inspector",
+        "--backend",
+        "svg",
+        "--width",
+        "10000",
+        "--height",
+        "2",
+        "-o",
+        &wide10k.to_string_lossy(),
+    ]);
+    assert!(
+        ok_wide_svg.status.success(),
+        "10000x2 svg failed: {}",
+        stderr_str(&ok_wide_svg)
+    );
+    assert!(wide10k.is_file());
+
+    let ok_state1 = run_vux(&["screen", "project", "app-inspector", "--state", "1"]);
+    assert!(
+        ok_state1.status.success(),
+        "project --state 1 failed: {}",
+        stderr_str(&ok_state1)
+    );
+    assert!(stdout_str(&ok_state1).contains("\"state_id\": 1"));
+
+    // Custom .vux with empty states: [] and transitions: [] succeeds with --state 0
+    let cinema_json = stdout_str(&run_vux(&["screen", "export", "cinema-pulse"]));
+    let sm_start = cinema_json
+        .find("\"state_machine\":{")
+        .expect("missing state_machine in cinema-pulse");
+    let kf_start = cinema_json
+        .find(",\"keyframes\":[")
+        .expect("missing keyframes in cinema-pulse");
+    let empty_states_json = format!(
+        "{}\"state_machine\":{{\"initial_state\":0,\"states\":[],\"transitions\":[],\"vars\":[]}}{}",
+        &cinema_json[..sm_start],
+        &cinema_json[kf_start..]
+    );
+    let empty_states_path = td.path().join("empty_states.vux");
+    fs::write(&empty_states_path, empty_states_json).unwrap();
+
+    let ok_empty_states = run_vux(&[
+        "screen",
+        "project",
+        &empty_states_path.to_string_lossy(),
+        "--state",
+        "0",
+    ]);
+    assert!(
+        ok_empty_states.status.success(),
+        "project with empty states failed: {}",
+        stderr_str(&ok_empty_states)
+    );
+    assert!(stdout_str(&ok_empty_states).contains("\"state_count\": 0"));
+}

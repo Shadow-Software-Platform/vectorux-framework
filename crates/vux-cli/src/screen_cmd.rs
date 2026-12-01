@@ -188,15 +188,79 @@ fn sanitize_stem(raw: &str) -> String {
 // Strict Numeric & Flag Validation Helpers
 // ============================================================================
 
+const MAX_VIEWPORT_DIM: u32 = 16_384;
+const MAX_RASTER_PIXELS: u64 = 16_777_216; // 4096x4096 (~576 MiB peak RGB raster, ~2.1 MiB 1-bit)
+const MAX_BRAILLE_CELLS: u64 = 4_194_304; // 2048x2048 cells (~12.6 MB UTF-8 Braille)
+
 fn parse_dim(flag: &str, s: &str) -> Result<u32, String> {
     let v: u32 = s
         .trim()
         .parse()
         .map_err(|_| format!("invalid integer '{}' for {}", s, flag))?;
-    if v < 2 {
-        return Err(format!("{} must be >= 2, got {}", flag, v));
+    if !(2..=MAX_VIEWPORT_DIM).contains(&v) {
+        return Err(format!(
+            "{} must be in 2..={}, got {}",
+            flag, MAX_VIEWPORT_DIM, v
+        ));
     }
     Ok(v)
+}
+
+fn validate_render_viewport(backend: BackendTarget, w: u32, h: u32) -> Result<(), String> {
+    if !(2..=MAX_VIEWPORT_DIM).contains(&w) || !(2..=MAX_VIEWPORT_DIM).contains(&h) {
+        return Err(format!(
+            "viewport {}x{} for backend '{}' must stay within 2..={}",
+            w,
+            h,
+            backend.cli_name(),
+            MAX_VIEWPORT_DIM
+        ));
+    }
+    let area = (w as u64).saturating_mul(h as u64);
+    match backend {
+        BackendTarget::Png | BackendTarget::Mono1Bit if area > MAX_RASTER_PIXELS => Err(format!(
+            "viewport {}x{} ({} pixels) for backend '{}' exceeds raster pixel budget ({})",
+            w,
+            h,
+            area,
+            backend.cli_name(),
+            MAX_RASTER_PIXELS
+        )),
+        BackendTarget::Braille if area > MAX_BRAILLE_CELLS => Err(format!(
+            "viewport {}x{} ({} cells) for backend '{}' exceeds terminal cell budget ({})",
+            w,
+            h,
+            area,
+            backend.cli_name(),
+            MAX_BRAILLE_CELLS
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn resolve_state_id(graph: &VuxScreenGraph, state_id: Option<u8>) -> Result<u8, String> {
+    match state_id {
+        Some(id) => {
+            if !graph.state_machine.states.is_empty()
+                && !graph.state_machine.states.iter().any(|s| s.id == id)
+            {
+                let defined: Vec<String> = graph
+                    .state_machine
+                    .states
+                    .iter()
+                    .map(|s| format!("{} ({})", s.id, s.name))
+                    .collect();
+                return Err(format!(
+                    "unknown state id {} for '{}' (defined states: {})",
+                    id,
+                    graph.id,
+                    defined.join(", ")
+                ));
+            }
+            Ok(id)
+        }
+        None => Ok(graph.state_machine.initial_state),
+    }
 }
 
 fn parse_zoom(s: &str) -> Result<f64, String> {
@@ -702,7 +766,7 @@ fn parse_common_query_args(args: &[String], allow_aria_diag: bool) -> Result<Com
 
     let source = resolve_loaded_source(preset_flag, file_flag, positional)?;
     let target = target_flag.unwrap_or_else(|| infer_default_target(&source.graph, source.preset));
-    let resolved_state = state_id.unwrap_or(source.graph.state_machine.initial_state);
+    let resolved_state = resolve_state_id(&source.graph, state_id)?;
 
     Ok(CommonQueryArgs {
         source,
@@ -1020,6 +1084,7 @@ fn render_projection_on_backend(
         BackendTarget::Braille | BackendTarget::Mono1Bit => 1,
         _ => 8,
     };
+    validate_render_viewport(backend, vp.width, vp.height)?;
 
     let cam = apply_camera_overrides(proj.camera, zoom_mult, tilt_deg)?;
     let mut inp: RenderInput<'_> = proj.as_render_input();
@@ -1183,26 +1248,33 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
         i += 1;
     }
 
+    if out_dir_flag.is_some() && out_flag.is_some() {
+        return Err("cannot specify both --out-dir and -o/--out".into());
+    }
+
     let source = resolve_loaded_source(preset_flag, file_flag, positional)?;
     let default_target = infer_default_target(&source.graph, source.preset);
-    let resolved_state = state_id.unwrap_or(source.graph.state_machine.initial_state);
+    let resolved_state = resolve_state_id(&source.graph, state_id)?;
 
     if backend_str.eq_ignore_ascii_case("all") {
         let out_dir = out_dir_flag
             .or(out_flag)
             .unwrap_or_else(|| PathBuf::from("proofs/screens").join(&source.stem));
-        fs::create_dir_all(&out_dir)
-            .map_err(|e| format!("mkdir '{}': {}", out_dir.display(), e))?;
 
-        let mut backend_entries = Vec::with_capacity(BackendTarget::ALL.len());
-        let mut primary_proj: Option<ProjectionResult> = None;
-
+        let mut planned = Vec::with_capacity(BackendTarget::ALL.len());
         for backend in BackendTarget::ALL {
             let target =
                 target_flag.unwrap_or_else(|| natural_target_for_backend(backend, default_target));
             let proj = project_screen(&source.graph, target, time_s, resolved_state)
                 .map_err(|e| format!("projection failed for {}: {:?}", target.as_str(), e))?;
+            let eff_w = width_override.unwrap_or(proj.viewport.width);
+            let eff_h = height_override.unwrap_or(proj.viewport.height);
+            validate_render_viewport(backend, eff_w, eff_h)?;
+            planned.push((backend, target, proj));
+        }
 
+        let mut rendered = Vec::with_capacity(planned.len());
+        for (backend, target, proj) in planned {
             let (out, js_clean) = render_projection_on_backend(
                 &proj,
                 backend,
@@ -1211,7 +1283,16 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
                 zoom_override,
                 tilt_override,
             )?;
+            rendered.push((backend, target, proj, out, js_clean));
+        }
 
+        fs::create_dir_all(&out_dir)
+            .map_err(|e| format!("mkdir '{}': {}", out_dir.display(), e))?;
+
+        let mut backend_entries = Vec::with_capacity(rendered.len());
+        let mut primary_proj: Option<ProjectionResult> = None;
+
+        for (backend, target, proj, out, js_clean) in rendered {
             let fname = backend_file_name(&source.stem, backend);
             let fpath = out_dir.join(&fname);
             write_bytes_file(&fpath, &out.bytes)?;

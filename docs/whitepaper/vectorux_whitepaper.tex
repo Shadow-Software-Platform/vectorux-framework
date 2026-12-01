@@ -230,7 +230,7 @@ Anchored to the pinned \texttt{2026-11-27} WHATWG inventory (\texttt{docs/specs/
 \end{tabularx}
 \end{table*}
 
-\textbf{Bounded Zero-Raster \texttt{<canvas>} \& Offline Media Vectorization (\texttt{adr08\_canvas\_media.json}):} \texttt{VuxEquationCanvas} enforces a bounded command ring ($C_{\max} = 65,536$) with $O(1)$ \texttt{clearRect} (0\,B $\Delta$RAM over 10k clears, 0.0\,$\mu$s median), 2-stage compaction (opaque BSP cull + $0.75\,C_{\max} = 49,152$ FIFO watermark emitting \texttt{CanvasRingEviction}, 0.114\,$\mu$s draw, 1.439\,ms p99), and deterministic \texttt{PixelMutationRejected} diagnostics. Legacy raster \texttt{<img>} assets ingest offline via BFOS/OKLab hierarchical vectorization into closed \texttt{.vux-img} polygons (0.0\,src-px localization error, 0.0\,viewport-px roughness at $100\times$ vs.\ 50.0\,px bitmap staircase).
+\textbf{Bounded Zero-Raster \texttt{<canvas>} \& Offline Media Vectorization (\texttt{adr08\_canvas\_media.json}):} \texttt{VuxEquationCanvas} enforces a bounded command ring ($C_{\max} = 65,536$) with $O(1)$ \texttt{clearRect} (0\,B $\Delta$RAM over 10k clears, 0.0\,$\mu$s median), 2-stage compaction (opaque BSP cull + $0.75\,C_{\max} = 49,152$ FIFO watermark emitting \texttt{CanvasRingEviction}, 0.109\,$\mu$s draw, 1.327\,ms p99), and deterministic \texttt{PixelMutationRejected} diagnostics. Legacy raster \texttt{<img>} assets ingest offline via BFOS/OKLab hierarchical vectorization into closed \texttt{.vux-img} polygons (0.0\,src-px localization error, 0.0\,viewport-px roughness at $100\times$ vs.\ 50.0\,px bitmap staircase).
 
 % ============================================================================
 \section{Two-Tier Coupled BSP Compression \& 3D Projection}
@@ -244,7 +244,7 @@ An $N$-D hyperplane $H_v = \{ \mathbf{x} \in \mathbb{R}^N : \mathbf{n}_v^\top \m
 
 VectorUX strictly decouples: (1) \textbf{Tier 1 ($\mathcal{T}_N$ in $\mathbb{R}^N$)} for $N$-D space partitioning, BFOS rate-distortion pruning, lossless/lossy encoding, and $O(h)$ machine querying; and (2) \textbf{Tier 2 ($\mathcal{T}_{3\text{D}}$ in $\mathbb{R}^3$)} partitioning projected 3D leaf superquadrics or native 3D UI primitives via Fuchs--Kedem--Naylor~\cite{fuchs1980bsp} explicit-stack traversal ($h_{\text{render}} \le 64$, 512\,B SRAM, explicit coplanar emission when $s_v(\mathbf{e}) = 0$, Paterson--Yao~\cite{paterson1990bsp} split control, and static-backdrop + dynamic-slab two-level updates).
 
-\textbf{Empirical Proof (\texttt{adr05\_two\_tier\_bsp.json}):} Across 36 orbital camera poses (including exact coplanar eyepoints), Tier 2 $\mathcal{T}_{3\text{D}}$ produces \textbf{0 occlusion inversions} against an independent \texttt{f64} ray-cast oracle, whereas direct $N$-D projection suffers \textbf{1,616 inversions}. Static 2,000-primitive UI builds finish in 2.454\,ms ($\rho=1$, depth 11), 32/64-slab dynamic updates run in 0.010/0.015\,ms (161.47$\times$ speedup), live Stiefel $K=512$ rebuilds finish in 2.813\,ms p99, and BTF traversal executes in 0.0025\,ms.
+\textbf{Empirical Proof (\texttt{adr05\_two\_tier\_bsp.json}):} Across 36 orbital camera poses (including exact coplanar eyepoints), Tier 2 $\mathcal{T}_{3\text{D}}$ produces \textbf{0 occlusion inversions} against an independent \texttt{f64} ray-cast oracle, whereas direct $N$-D projection suffers \textbf{1,616 inversions}. Static 2,000-primitive UI builds finish in 1.550\,ms ($\rho=1$, depth 11), 32/64-slab dynamic updates run in 0.008/0.016\,ms (96.55$\times$ speedup), live Stiefel $K=512$ rebuilds finish in 2.570\,ms p99, and BTF traversal executes in 0.0021\,ms.
 
 \subsection{Closed-Loop BFOS Direct-Cost DP \& Zero-ULP Leaves}
 
@@ -294,11 +294,11 @@ On \texttt{A2} ($10\text{k}\times 16$, 640\,KB raw \texttt{f32}) and \texttt{A1}
 Linking \texttt{vux-thumb-harness} with \texttt{--no-default-features --features q16\_class1a\_core} yields an ARM ELF32 (\texttt{e\_machine=40}, entry \texttt{0x080003a1}, load SHA-256 \texttt{03e4c8cb57ea3cb2}) occupying \texttt{.text = 25,408\,B}, \texttt{.rodata = 483\,B}, \texttt{.data = 0\,B}, and \texttt{.bss = 1,040\,B}---\textbf{25,891\,B Flash} ($+6,877$\,B headroom under 32\,KiB) and \textbf{1,040\,B SRAM}. Among 214 defined symbols, there are \textbf{0 \texttt{\_\_aeabi\_d*}}, \textbf{0 \texttt{\_\_aeabi\_f*}}, \textbf{0 \texttt{compiler\_builtins::float}}, and \textbf{0 \texttt{\_\_rust\_alloc}}, retaining only 11 integer/memory helpers. Rendering 64 primitives onto a $128\times 64$ 1-bit OLED executes 227,507 weighted ARMv6-M cycles (16.18$\times$ faster than the 3,681,482-cycle soft-float model, $>210$\,FPS ceiling at 48\,MHz).
 
 \subsection{Example 4: Zero-HTML/CSS WASM32 + WebGL2 Studio (\texttt{DIR-05})}
-To enforce the strictest browser Vector Law invariant (\texttt{DIR-05}: zero non-vectorized screen elements, full UI wireframe capability, and BSP/painter occlusion with 0-bit hardware Z-buffer), \texttt{vux-render} and \texttt{vux-wasm-shim} compile the entire interactive 3D Studio---five 3D/HTML scenes, live 16D Stiefel Pad\'e(13) geodesics, closed-outline vector foundry typography + Mode 2 3D extruded glyphs, 5 procedural GLSL 300 es shaders (including daylight SaaS \texttt{05 WEB UI}), \texttt{2D FLATTEN} zero-sort fast path, live \texttt{vux serve} HTML compiler with hot-reload, and analytical pointer hit-testing---into a single zero-import \texttt{wasm32-unknown-unknown} module (\texttt{studio/vux\_wasm\_shim.wasm}, \textbf{3,062,661\,B}, \textbf{0 imports}) driving one full-viewport WebGL2 \texttt{<canvas>} (\textbf{13/13 Playwright Chromium E2E checks ACCEPTED}, SHA-256 \texttt{00cd219c80a3a978}; Table~\ref{tab:studio} and Fig.~\ref{fig:studio_panel}).
+To enforce the strictest browser Vector Law invariant (\texttt{DIR-05}: zero non-vectorized screen elements, full UI wireframe capability, and BSP/painter occlusion with 0-bit hardware Z-buffer), \texttt{vux-render} and \texttt{vux-wasm-shim} compile the entire interactive 3D Studio---five 3D/HTML scenes, live 16D Stiefel Pad\'e(13) geodesics, closed-outline vector foundry typography + Mode 2 3D extruded glyphs, 5 procedural GLSL 300 es shaders (including daylight SaaS \texttt{05 WEB UI}), \texttt{2D FLATTEN} zero-sort fast path, live \texttt{vux serve} HTML compiler with hot-reload, and analytical pointer hit-testing---into a single zero-import \texttt{wasm32-unknown-unknown} module (\texttt{studio/vux\_wasm\_shim.wasm}, \textbf{3,113,085\,B}, \textbf{0 imports}) driving one full-viewport WebGL2 \texttt{<canvas>} (\textbf{13/13 Playwright Chromium E2E checks ACCEPTED}, SHA-256 \texttt{2c30d31d71b55848}; Table~\ref{tab:studio} and Fig.~\ref{fig:studio_panel}).
 
 \begin{table*}[t]
 \centering
-\caption{Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio Verification (\texttt{DIR-05}, \texttt{studio\_wasm32\_webgl2\_e2e.json} \texttt{00cd219c80a3a978})}
+\caption{Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio Verification (\texttt{DIR-05}, \texttt{studio\_wasm32\_webgl2\_e2e.json} \texttt{2c30d31d71b55848})}
 \label{tab:studio}
 \scriptsize
 \setlength{\tabcolsep}{4pt}
@@ -310,8 +310,8 @@ To enforce the strictest browser Vector Law invariant (\texttt{DIR-05}: zero non
 \textbf{Zero Hardware Z-Buffer} & \texttt{DEPTH\_BITS = 0}, \texttt{STENCIL\_BITS = 0}, \texttt{gl.disable(gl.DEPTH\_TEST)} & 0\,B depth buffer; back-to-front painter + Tier 2 BSP (depth 6 on Stiefel 16D) \\
 \textbf{Full UI + 3D Tessellation} & 1,051 scene tris + 16,603 UI tris (\textbf{14,147} \texttt{vux-font} tris); Mode 2 3D glyphs = 1,551 tris & Unified 18-float (72\,B) barycentric vertex stream (\texttt{frame\_sha256: 0ff672eb83f40ce8}) \\
 \textbf{Tessellation Occlusion (Sc.~04)} & \texttt{OCCLUDED WIRE} = 3,676 lit px vs.\ \texttt{X-RAY WIRE} = 16,692 lit px (\textbf{+13,016} hidden px revealed) & Opaque tessellation obscures back geometry; transparent BSP plane does not \\
-\textbf{Zero-Leak WASM32 Arena} & \textbf{0\,B} heap delta over 120 consecutive frames (17.62\,MiB peak, 30.90\,ms med / 33.60\,ms p99) & Safe \texttt{AtomicUsize} frame-checkpoint reset (0 \texttt{unsafe \{\}} blocks) \\
-\textbf{Live HTML, Shaders \& 2D Flat} & Sc.~05 hot-reload \texttt{rev 1 $\to$ 2} (126 DOM / 41 ARIA); 2D Flat = 4,738 vs.\ 3D = 4,940 tris & 5 GLSL 300 es shaders (incl.\ \texttt{05 WEB UI}) $\times$ 4 closed-outline vector fonts (\texttt{gl.getError()==0}) \\
+\textbf{Zero-Leak WASM32 Arena} & \textbf{0\,B} heap delta over 120 consecutive frames (17.59\,MiB peak, 22.10\,ms med / 25.50\,ms p99) & Safe \texttt{AtomicUsize} frame-checkpoint reset (0 \texttt{unsafe \{\}} blocks) \\
+\textbf{Live HTML, Shaders \& 2D Flat} & Sc.~05 hot-reload \texttt{rev 1 $\to$ 2} (126 DOM / 41 ARIA); 2D Flat = 4,748 vs.\ 3D = 4,960 tris & 5 GLSL 300 es shaders (incl.\ \texttt{05 WEB UI}) $\times$ 4 closed-outline vector fonts (\texttt{gl.getError()==0}) \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -340,10 +340,10 @@ Every figure and table cell in this section is programmatically bound directly f
 \toprule
 \textbf{Dataset ($M\times N$)} & \textbf{Raw \texttt{f32}} & \textbf{JSON \texttt{f32}} & \textbf{CBOR 8949} & \textbf{C \texttt{lz4}/\texttt{zlib}/\texttt{br} (B)} & \textbf{VUXB Lossless \texttt{f32} (0-ULP)} & \textbf{VUXB \texttt{f64}} & \textbf{VUXB Lossy (\texttt{adr07})} & \textbf{Range Med / Scan} & \textbf{$T(15)$} \\
 \midrule
-\textbf{A1} (20k$\times$32 manifold) & 2,560,000 & 7,087,764 & 3,240,003 & 2,560,179 / 2,369,932 / 2,364,546 & \textbf{1,864,898} (3.80$\times$J, 1.27$\times$z) & 4,213,113 (1.22$\times$) & \textbf{18,213} (140.6$\times$, 4.49\%) & 168.3\,$\mu$s / 2.40\% & \textbf{0.9997} \\
-\textbf{A2} (10k$\times$16 Hadamard) & 640,000 & 1,753,103 & 810,003 & 640,059 / 585,263 / 584,152 & \textbf{509,538} (3.44$\times$J, 1.15$\times$z) & 1,101,674 (1.16$\times$) & \textbf{147,618} (4.34$\times$, 4.50\%) & 48.9\,$\mu$s / 2.22\% & \textbf{1.0000} \\
-\textbf{A3} (20k$\times$16 sensors) & 1,280,000 & 2,613,934 & 1,620,003 & 842,037 / 667,920 / 631,512 & \textbf{471,028} (5.55$\times$J, 1.42$\times$z) & 928,036 (2.76$\times$) & \textbf{1,799} (711.5$\times$, 3.50\%) & 47.0\,$\mu$s / 1.75\% & \textbf{0.9862} \\
-\textbf{A4} (16k$\times$24 frame) & 1,536,000 & 2,101,694 & 1,952,003 & 765,435 / 593,678 / 429,217 & \textbf{344,548} (6.10$\times$J, 1.72$\times$z) & 720,865 (4.26$\times$) & \textbf{8,209} (187.1$\times$, 4.48\%) & 69.6\,$\mu$s / 2.65\% & \textbf{0.9998} \\
+\textbf{A1} (20k$\times$32 manifold) & 2,560,000 & 7,087,764 & 3,240,003 & 2,560,179 / 2,369,932 / 2,364,546 & \textbf{1,864,898} (3.80$\times$J, 1.27$\times$z) & 4,213,113 (1.22$\times$) & \textbf{18,213} (140.6$\times$, 4.49\%) & 191.2\,$\mu$s / 2.40\% & \textbf{0.9997} \\
+\textbf{A2} (10k$\times$16 Hadamard) & 640,000 & 1,753,103 & 810,003 & 640,059 / 585,263 / 584,152 & \textbf{509,538} (3.44$\times$J, 1.15$\times$z) & 1,101,674 (1.16$\times$) & \textbf{147,618} (4.34$\times$, 4.50\%) & 45.8\,$\mu$s / 2.22\% & \textbf{1.0000} \\
+\textbf{A3} (20k$\times$16 sensors) & 1,280,000 & 2,613,934 & 1,620,003 & 842,037 / 667,920 / 631,512 & \textbf{471,028} (5.55$\times$J, 1.42$\times$z) & 928,036 (2.76$\times$) & \textbf{1,799} (711.5$\times$, 3.50\%) & 47.3\,$\mu$s / 1.75\% & \textbf{0.9862} \\
+\textbf{A4} (16k$\times$24 frame) & 1,536,000 & 2,101,694 & 1,952,003 & 765,435 / 593,678 / 429,217 & \textbf{344,548} (6.10$\times$J, 1.72$\times$z) & 720,865 (4.26$\times$) & \textbf{8,209} (187.1$\times$, 4.48\%) & 52.5\,$\mu$s / 2.65\% & \textbf{0.9998} \\
 \textbf{B1} (10k$\times$16 Unif.) & 640,000 & 1,800,182 & 810,003 & 640,059 / 591,252 / 589,442 & 605,387 (1.057$\times$, 0.98$\times$z) & 1,226,837 (1.04$\times$) & 190,780 (3.35$\times$, 66.03\%) & N/A (noise) & N/A \\
 \textbf{B2} (4k$\times$64 Gauss.) & 1,024,000 & 2,800,781 & 1,288,003 & 1,024,083 / 948,703 / 946,562 & 1,025,105 (0.999$\times$, fallback) & 2,050,129 (1.00$\times$) & 289,561 (3.54$\times$, 85.82\%) & N/A (noise) & N/A \\
 \textbf{B3} (10k$\times$64 const.) & 2,560,000 & 2,880,001 & 3,220,003 & 10,834 / 10,079 / 140 & \textbf{1,618} (1582$\times$raw) & 2,898 (1766.74$\times$) & \textbf{1,490} (1718.1$\times$, 0.0\%) & $O(1)$ ($K{=}1$) & N/A \\
@@ -417,20 +417,20 @@ Every figure and table cell in this section is programmatically bound directly f
 \toprule
 \textbf{Display Class \& Backend} & \textbf{Output Artifact} & \textbf{Viewport} & \textbf{Size} & \textbf{Z-Buf} & \textbf{Depth} & \textbf{Render Time} & \textbf{JS Clean} & \textbf{SHA-256} \\
 \midrule
-Class 0 \texttt{braille\_tty} & \texttt{showcase\_class0\_braille.txt} & 80$\times$24 & 5,784 B & \textbf{0 B} & 15 & 0.761 ms & \texttt{true} & \texttt{7905ec1932ef} \\
-Class 1A \texttt{mono\_1bit} & \texttt{showcase\_class1a\_mono1bit.pbm} & 128$\times$64 & 1,034 B & \textbf{0 B} & 15 & 0.675 ms & \texttt{true} & \texttt{a5f7b080440d} \\
-Class 1B \texttt{rgb\_raster} & \texttt{showcase\_class1b\_rgb\_raster.png} & 640$\times$360 & 922,098 B & \textbf{0 B} & 15 & 10250.033 ms & \texttt{true} & \texttt{be314b81f702} \\
-Class 2 \texttt{svg\_path} & \texttt{showcase\_class2\_svg\_path.svg} & 640$\times$360 & 698,176 B & \textbf{0 B} & 15 & 44.650 ms & \texttt{true} & \texttt{b62fe6f70e06} \\
-Class 2 \texttt{plotter\_hpgl} & \texttt{showcase\_class2\_plotter\_hpgl.hpgl} & 640$\times$360 & 455,506 B & \textbf{0 B} & 15 & 682.390 ms & \texttt{true} & \texttt{40c4edf31142} \\
-Class 2 \texttt{canvas2d\_js} & \texttt{showcase\_class2\_canvas2d.js} & 640$\times$360 & 1,284,817 B & \textbf{0 B} & 15 & 39.989 ms & \texttt{true} & \texttt{490608ed2e39} \\
-Class 3 \texttt{webgl2\_sdf} & \texttt{showcase\_class3\_webgl2\_sdf.json} & 640$\times$360 & 1,515,235 B & \textbf{0 B} & 15 & 43.225 ms & \texttt{true} & \texttt{26fb97d2cfd9} \\
+Class 0 \texttt{braille\_tty} & \texttt{showcase\_class0\_braille.txt} & 80$\times$24 & 5,784 B & \textbf{0 B} & 14 & 0.896 ms & \texttt{true} & \texttt{5e83cf894ff8} \\
+Class 1A \texttt{mono\_1bit} & \texttt{showcase\_class1a\_mono1bit.pbm} & 128$\times$64 & 1,034 B & \textbf{0 B} & 14 & 0.826 ms & \texttt{true} & \texttt{2840db33c6a0} \\
+Class 1B \texttt{rgb\_raster} & \texttt{showcase\_class1b\_rgb\_raster.png} & 640$\times$360 & 922,098 B & \textbf{0 B} & 14 & 9700.116 ms & \texttt{true} & \texttt{959256f46016} \\
+Class 2 \texttt{svg\_path} & \texttt{showcase\_class2\_svg\_path.svg} & 640$\times$360 & 698,988 B & \textbf{0 B} & 14 & 40.724 ms & \texttt{true} & \texttt{045072d302e7} \\
+Class 2 \texttt{plotter\_hpgl} & \texttt{showcase\_class2\_plotter\_hpgl.hpgl} & 640$\times$360 & 1,026,094 B & \textbf{0 B} & 14 & 550.137 ms & \texttt{true} & \texttt{b97cd8384a19} \\
+Class 2 \texttt{canvas2d\_js} & \texttt{showcase\_class2\_canvas2d.js} & 640$\times$360 & 1,286,068 B & \textbf{0 B} & 14 & 40.317 ms & \texttt{true} & \texttt{d3f8d97747a7} \\
+Class 3 \texttt{webgl2\_sdf} & \texttt{showcase\_class3\_webgl2\_sdf.json} & 640$\times$360 & 1,515,803 B & \textbf{0 B} & 14 & 44.955 ms & \texttt{true} & \texttt{d6efd72afb44} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
 \begin{table*}[t]
 \centering
-\caption{Linked ARMv6-M (\texttt{thumbv6m}) ELF32 Profiles \& Cross-ISA WASM32 Parity (\texttt{7fef4c52} \& \texttt{52220582})}
+\caption{Linked ARMv6-M (\texttt{thumbv6m}) ELF32 Profiles \& Cross-ISA WASM32 Parity (\texttt{7fef4c52} \& \texttt{3dc978f8})}
 \label{tab:cross_isa}
 \scriptsize
 \setlength{\tabcolsep}{3.2pt}
@@ -443,7 +443,7 @@ Class 3 \texttt{webgl2\_sdf} & \texttt{showcase\_class3\_webgl2\_sdf.json} & 640
 \texttt{thumbv6m} \texttt{q16\_class1a\_core} & 25,408 B & 483 B & 1,040 B & 0 float / 0 alloc & \textbf{25,891 B $\le$ 32 KiB} (+6,877 B) (\texttt{03e4c8cb}) \\
 \texttt{thumbv6m} \texttt{q16\_class1a\_with\_font} & 32,124 B & 6,568 B (6,088 ROM) & 1,040 B & 0 float / 0 alloc & \textbf{38,692 B} (excl.\ ROM 32,604 B) (\texttt{7d1a30a2}) \\
 \texttt{thumbv6m} \texttt{q16\_engine} (Dual Backend) & 43,900 B & 6,620 B (6,088 ROM) & 1,040 B & 0 float / 0 alloc & \textbf{50,520 B $\le$ 64 KiB} (+15,016 B) (\texttt{0a85a6b1}) \\
-\texttt{wasm32} \texttt{vux\_wasm\_shim.wasm} & 3,062,661 B & Arena 38.81 MB & --- & \textbf{0 imports} & 100.0\% bit-exact \texttt{x86\_64}/-O0/-O3 \& \texttt{wasm32} (\texttt{math:50d0ec}, \texttt{font:19d73b}, \texttt{bsp:be314b}, \texttt{html\_render:4ffbf2}; 393.49 ms) \\
+\texttt{wasm32} \texttt{vux\_wasm\_shim.wasm} & 3,113,085 B & Arena 38.72 MB & --- & \textbf{0 imports} & 100.0\% bit-exact \texttt{x86\_64}/-O0/-O3 \& \texttt{wasm32} (\texttt{math:65c38e}, \texttt{font:19d73b}, \texttt{bsp:be314b}, \texttt{html\_render:65e6d4}; 370.92 ms) \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -460,9 +460,9 @@ Class 3 \texttt{webgl2\_sdf} & \texttt{showcase\_class3\_webgl2\_sdf.json} & 640
 \midrule
 \textbf{Zoom RAM ($0.25\times$--$1000\times$)} & \textbf{23,600\,B} constant ($\Delta\text{RAM} = 0$\,B) & Adaptive Mesh: 540,000\,B $\to$ 519,840,000\,B & \textbf{22,027$\times$} smaller @ $1000\times$ (962.67$\times$ mesh growth; \texttt{adr02}) \\
 \textbf{Zoom/Tilt Hausdorff ($75^\circ$)} & \textbf{$\le 0.229266$\,px} (all zooms \& tilts) & Static $1\times$ Mesh @ $1000\times$: \textbf{460.949\,px} & Sub-pixel fidelity unconditionally preserved (\texttt{adr02}) \\
-\textbf{HPGL Contour Extraction} & \textbf{204 segs} in 61.65\,$\mu$s & Quadtree MS: \textbf{7,972 segs} in 16,323.7\,$\mu$s & \textbf{39.08$\times$} fewer segs, \textbf{264.78$\times$} faster (\texttt{adr02}) \\
+\textbf{HPGL Contour Extraction} & \textbf{204 segs} in 61.65\,$\mu$s & Quadtree MS: \textbf{7,972 segs} in 16,323.7\,$\mu$s & \textbf{39.08$\times$} fewer segs, \textbf{265.23$\times$} faster (\texttt{adr02}) \\
 \textbf{Typography (486 glyphs)} & \textbf{6,088\,B} core / \textbf{20,254\,B} full; 0.006132\,px; 0/236,196 collisions & 48\,ppem Bitmap: 1.12\,MB $\to$ 11.20\,GB, 250\,px err; $64^2$ MSDF: 5.97\,MB, 11.591\,px err & Zero raster atlases, $\Delta\text{RAM}=0$\,B, 0 NaNs (\texttt{adr06}) \\
-\textbf{Canvas Ring ($C_{\max}=65\text{k}$)} & 10k clears 0\,B $\Delta$RAM; watermark 49,152 (1.439\,ms p99) & Unbounded display list / raster pixel mutation & Bounded SRAM \& 60\,FPS compaction (\texttt{adr08}) \\
+\textbf{Canvas Ring ($C_{\max}=65\text{k}$)} & 10k clears 0\,B $\Delta$RAM; watermark 49,152 (1.327\,ms p99) & Unbounded display list / raster pixel mutation & Bounded SRAM \& 60\,FPS compaction (\texttt{adr08}) \\
 \textbf{Vect.: \texttt{smooth\_gradient}} & \textbf{306\,B} (2 polys), 38.09\,dB, SSIM 0.9976, 0\,px rough. & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{214.8$\times$} smaller than PNG (\texttt{adr08}) \\
 \textbf{Vect.: \texttt{tech\_schematic}} & \textbf{3,686\,B} (28 polys), 55.30\,dB, SSIM 1.0000 & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{17.8$\times$} smaller than PNG (\texttt{adr08}) \\
 \textbf{Vect.: \texttt{ui\_card}} & \textbf{15,386\,B} (118 polys), 57.33\,dB, SSIM 0.9995 & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{4.27$\times$} smaller than PNG (\texttt{adr08}) \\
@@ -481,22 +481,22 @@ Class 3 \texttt{webgl2\_sdf} & \texttt{showcase\_class3\_webgl2\_sdf.json} & 640
 \toprule
 \textbf{Gate} & \textbf{Receipt Path} & \textbf{Pass} & \textbf{Raw} & \textbf{Gov. Status} & \textbf{SHA-256 Prefix} & \textbf{Key Empirical Qualification / Finding} \\
 \midrule
-\textbf{ADR-01} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr01\_\allowbreak{}stack\_\allowbreak{}parity.json} & 10/10 & \texttt{CONDITIONAL} & \textbf{ACCEPTED (QUAL.)} & \texttt{adececb8b295d1ae} & Rust Q16 beats Node BigInt 37.14$\times$; ARMv6-M 25,891 B; V8 Float64 parity 0.905$\times$. \\
-\textbf{ADR-02} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr02\_\allowbreak{}dual\_\allowbreak{}ir.json} & 8/8 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{4c05f5ef60d84057} & $\Delta$RAM = 0 B (23,600 B), Hausdorff 0.229 px, HPGL 39.08$\times$ fewer segs \& 264.8$\times$ faster. \\
+\textbf{ADR-01} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr01\_\allowbreak{}stack\_\allowbreak{}parity.json} & 10/10 & \texttt{CONDITIONAL} & \textbf{ACCEPTED (QUAL.)} & \texttt{a19c8af4c07b1bb4} & Rust Q16 beats Node BigInt 38.05$\times$; ARMv6-M 25,891 B; V8 Float64 parity 0.905$\times$. \\
+\textbf{ADR-02} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr02\_\allowbreak{}dual\_\allowbreak{}ir.json} & 8/8 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{4c05f5ef60d84057} & $\Delta$RAM = 0 B (23,600 B), Hausdorff 0.229 px, HPGL 39.08$\times$ fewer segs \& 265.2$\times$ faster. \\
 \textbf{ADR-03} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr03\_\allowbreak{}q16\_\allowbreak{}vs\_\allowbreak{}softfloat.json} & 12/12 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{d2541731b192d9ed} & 3.2543$\times$ smaller Flash vs soft-float, 0 \texttt{\_\_aeabi\_d*}, 227,507 cyc (16.18$\times$), 0/50k BSP flips. \\
 \textbf{ADR-04} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr04\_\allowbreak{}bsp\_\allowbreak{}families.json} & 12/13 & \texttt{FAIL} & \textbf{ACCEPTED (QUAL.)} & \texttt{8bdcdbce1b468000} & A2 Hadamard +16.38\% MSE PASS; A1 +1.50\% (coherence $|r|=0.9971$); 12/13 checks PASS. \\
-\textbf{ADR-05} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr05\_\allowbreak{}two\_\allowbreak{}tier\_\allowbreak{}bsp.json} & 12/12 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{0172590af868bce3} & 0 inversions vs 1,616 direct $N$-D; dyn update 0.010 ms (161.5$\times$); Stiefel $K{=}512$ 2.813 ms p99. \\
+\textbf{ADR-05} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr05\_\allowbreak{}two\_\allowbreak{}tier\_\allowbreak{}bsp.json} & 12/12 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{0172590af868bce3} & 0 inversions vs 1,616 direct $N$-D; dyn update 0.008 ms (96.6$\times$); Stiefel $K{=}512$ 2.570 ms p99. \\
 \textbf{ADR-06} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr06\_\allowbreak{}font\_\allowbreak{}modes.json} & 13/13 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{728ff517ca40a9ca} & 486 glyphs, 6,088 B core / 20,254 B full ROM, 0.0061 px err, 0/236,196 bold collisions. \\
 \textbf{ADR-07} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr07\_\allowbreak{}vuxb\_\allowbreak{}codec.json} & 14/14 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{ac14ec7c7aa9d518} & 0-ULP lossless all 7 datasets, $\le$4.24\% scan, OOM bombs rejected, 100k fuzz mutations 0 panics. \\
-\textbf{ADR-08} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr08\_\allowbreak{}canvas\_\allowbreak{}media.json} & 10/10 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{202b85564a1b85e5} & 0 B $\Delta$RAM 10k clears, 49,152 watermark (1.439 ms p99), 0.0 px roughness @ 100$\times$. \\
+\textbf{ADR-08} & \texttt{proofs/\allowbreak{}adr/\allowbreak{}adr08\_\allowbreak{}canvas\_\allowbreak{}media.json} & 10/10 & \texttt{PASS} & \textbf{ACCEPTED} & \texttt{202b85564a1b85e5} & 0 B $\Delta$RAM 10k clears, 49,152 watermark (1.327 ms p99), 0.0 px roughness @ 100$\times$. \\
 \textbf{7 Backends} & \texttt{proofs/\allowbreak{}renders/\allowbreak{}manifest.json} & 7/7 & \texttt{PASS} & \textbf{ACCEPTED} & \emph{(per-artifact)} & All 7 classes (0, 1A, 1B, 2$\times$3, 3) rendered with 0 B Z-buffer \& clean JS banlist. \\
 \textbf{ARMv6-M} & \texttt{proofs/\allowbreak{}cross\_\allowbreak{}isa/\allowbreak{}thumbv6m\_\allowbreak{}elf\_\allowbreak{}audit.json} & 15/15 & \texttt{ACCEPTED} & \textbf{ACCEPTED} & \texttt{7fef4c5291eb047c} & All 5 linked ELF32 profiles verified (0 unsafe, 0 float/alloc in all 4 Q16 profiles). \\
-\textbf{WASM32} & \texttt{proofs/\allowbreak{}cross\_\allowbreak{}isa/\allowbreak{}wasm32\_\allowbreak{}parity.json} & 9/9 & \texttt{ACCEPTED} & \textbf{ACCEPTED} & \texttt{52220582ed067ff3} & 100.0\% bit-exact SHA-256 across \texttt{x86\_64} -O0/-O3 \& 0-import \texttt{wasm32} (3,062,661 B). \\
-\textbf{Studio E2E} & \texttt{proofs/\allowbreak{}renders/\allowbreak{}studio\_\allowbreak{}wasm32\_\allowbreak{}webgl2\_\allowbreak{}e2e.json} & 13/13 & \texttt{ACCEPTED} & \textbf{ACCEPTED} & \texttt{00cd219c80a3a978} & 0 DOM UI, 0-bit Z-buf, 0 imports, 0 B/120f leak, +13,016 X-Ray px, 14,147 glyph tris. \\
+\textbf{WASM32} & \texttt{proofs/\allowbreak{}cross\_\allowbreak{}isa/\allowbreak{}wasm32\_\allowbreak{}parity.json} & 9/9 & \texttt{ACCEPTED} & \textbf{ACCEPTED} & \texttt{3dc978f8aa932b22} & 100.0\% bit-exact SHA-256 across \texttt{x86\_64} -O0/-O3 \& 0-import \texttt{wasm32} (3,113,085 B). \\
+\textbf{Studio E2E} & \texttt{proofs/\allowbreak{}renders/\allowbreak{}studio\_\allowbreak{}wasm32\_\allowbreak{}webgl2\_\allowbreak{}e2e.json} & 13/13 & \texttt{ACCEPTED} & \textbf{ACCEPTED} & \texttt{2c30d31d71b55848} & 0 DOM UI, 0-bit Z-buf, 0 imports, 0 B/120f leak, +13,016 X-Ray px, 14,147 glyph tris. \\
 \bottomrule
 \end{tabularx}
 \vspace{2pt}
-\par\raggedright\scriptsize\emph{Governance Binding:} Maintained under the hash-chained Number One System of Record (\texttt{.numberone/}, 7 active directives \texttt{DIR-01..06}, 12 active ADRs, 10/10 verified institutional lessons) with dual bit-identical cryptographic ledger verification via \texttt{n1 whitepaper verify} and \texttt{vux whitepaper verify}.
+\par\raggedright\scriptsize\emph{Governance Binding:} Maintained under the hash-chained Number One System of Record (\texttt{.numberone/}, 7 active directives \texttt{DIR-01..06}, 13 active ADRs, 11/11 verified institutional lessons) with dual bit-identical cryptographic ledger verification via \texttt{n1 whitepaper verify} and \texttt{vux whitepaper verify}.
 \end{table*}
 
 % ============================================================================
@@ -510,7 +510,7 @@ Scientific rigor requires equal transparency on falsified hypotheses and physica
   \item \textbf{High-Frequency Natural Photography Limit:} BFOS/OKLab polygonization achieves $38.09$--$57.33$\,dB PSNR on smooth gradients, CAD schematics, and UI cards, but drops to \textbf{18.154\,dB PSNR} and \textbf{0.3152 SSIM} (66,606\,B $> 65{,}536$\,B raw RGBA) on stochastic high-frequency textures.
   \item \textbf{Nyquist Legibility Floor \& Degenerate Viewports:} Printable ASCII requires $\ge 5\times 7$ addressable dots ($3\times 2$ Braille cells); below $3\times 5$\,px, \texttt{NyquistBrailleFallback} triggers. Zero-area viewports return empty frames; $1\times 1$ preserves ARIA state only.
   \item \textbf{Fixed-Point Local Domain Bound ($\mathcal{D}_Q = [-128,+128]$):} Class 0/1A integer \texttt{Q16.16} rejects coordinates outside $[-128,+128]$ (\texttt{OutOfDomainQ16}); global $1000\times$ zooming requires Class 1B--3 \texttt{det\_f64} camera-relative rebasing.
-  \item \textbf{V8 JIT Scalar Float Parity (\texttt{ADR-01}):} On tight scalar \texttt{Float64Array} loops, Node.js \texttt{v24.16.0} TurboFan matches native Rust \texttt{f64} ($7.003$\,ms vs.\ $7.738$\,ms, $0.905\times$). Rust's decisive wins are exact Q32.32/Q46 fixed-point speed (\textbf{37.141$\times$} vs.\ Node \texttt{BigInt}), bare-metal ARMv6-M footprint (25,891\,B Flash, 0 heap), zero-import WASM32, and bit-exact \texttt{det\_f64} parity.
+  \item \textbf{V8 JIT Scalar Float Parity (\texttt{ADR-01}):} On tight scalar \texttt{Float64Array} loops, Node.js \texttt{v24.16.0} TurboFan matches native Rust \texttt{f64} ($7.003$\,ms vs.\ $7.738$\,ms, $0.905\times$). Rust's decisive wins are exact Q32.32/Q46 fixed-point speed (\textbf{38.052$\times$} vs.\ Node \texttt{BigInt}), bare-metal ARMv6-M footprint (25,891\,B Flash, 0 heap), zero-import WASM32, and bit-exact \texttt{det\_f64} parity.
   \item \textbf{Browser Sandboxes, Pixel Filters \& Oracle Latency:} Browser \texttt{<input type="file">} requires a host trigger; cross-origin \texttt{<iframe>} restricts remote DOM inspection; SVG raster convolution filters (\texttt{feGaussianBlur}, \texttt{feConvolveMatrix}, \texttt{feTurbulence}) emit \texttt{UnsupportedPixelFilter}; and CPU \texttt{rgb\_raster} ($10{,}250$\,ms) serves exclusively as a deterministic golden CI oracle.
 \end{enumerate}
 

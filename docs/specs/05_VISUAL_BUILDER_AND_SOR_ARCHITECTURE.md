@@ -10,7 +10,7 @@
 - `VUX-SPEC-04`: `docs/specs/04_EPICS_STORIES_AND_HTML_ELEMENT_MATRIX.md`
 - Normative SoR Module: `crates/vux-render/src/screen_sor.rs`
 - Normative Geometry Modules: `crates/vux-math/src/scene_prim.rs`, `crates/vux-math/src/scene_prim_q16.rs`
-- Proof Ledger: `proofs/ledger_manifest.json` (`42` sealed proof & specification files)
+- Proof Ledger: `proofs/ledger_manifest.json` (`51` sealed proof & specification files)
 
 **Absolute Core Policy & Anti-Hallucination Rule:**  
 VectorUX strictly prohibits OSS code copying (never copying from existing open-source projects for core logic) and forbids pre-built third-party libraries, external frameworks, or external crates (`Cargo.toml` and `Cargo.lock` maintain strictly `6` workspace `[[package]]` entries with zero external dependencies, `#![forbid(unsafe_code)]` across all `6` core crates, and zero `unsafe {}` blocks across all shims). Every quantitative metric in this specification is anchored verbatim to committed machine-readable receipts in `proofs/`.
@@ -40,7 +40,7 @@ VectorUX strictly prohibits OSS code copying (never copying from existing open-s
 | Z-Buffer Allocation Across All 7 Backends & Studio | **`0 B`** (`z_buffer_bytes: 0`, `DEPTH_BITS == 0`, `STENCIL_BITS == 0`) | `proofs/renders/manifest.json`, `proofs/renders/studio_wasm32_webgl2_e2e.json` |
 | Class 0 `braille_tty` PTY Frame Cap & Showcase | **`8,192 B`** cap (`BRAILLE_MAX_FRAME_BYTES`), **`5,784 B`** (`80x24` showcase) | `proofs/renders/manifest.json` |
 | Class 1A `mono_1bit` `128x64` PBM P4 Showcase | **`1,034 B`** (`P4\n128 64\n` + `1,024 B` packed 1-bit VRAM) | `proofs/renders/manifest.json` |
-| Class 3 WASM32 Studio (`DIR-01`, `DIR-02`, `DIR-05`) | **`0`** WASM imports (`2,722,753 B` `.wasm`), **`0`** DOM UI elements, **`0 B`** 120-frame leak, **`13,016`** extra X-RAY px | `proofs/renders/studio_wasm32_webgl2_e2e.json` |
+| Class 3 WASM32 Studio (`DIR-01`, `DIR-02`, `DIR-05`) | **`0`** WASM imports (`3,113,085 B` `.wasm`), **`0`** DOM UI elements, **`0 B`** 120-frame leak, **`13,016`** extra X-RAY px, `22.1 ms` median / `25.5 ms` p99 (120 frames) | `proofs/renders/studio_wasm32_webgl2_e2e.json` |
 
 ---
 
@@ -133,7 +133,7 @@ pub enum BuilderMode {
 
 | Authoring Capability | `Play` (Child / Novice) | `Craft` (Designer / UI Builder) | `Engineer` (Systems / Graphics Pro) |
 |---|---|---|---|
-| **Shape Stamps & Primitives** | 6 friendly stamps (`RoundedBox`, `Sphere`, `Torus`, `Capsule`, `CubicBezier`, `QuadPanel`) | All 14 `PrimitiveGeom` variants + `ScreenTextSpec` + `FontMode` | Full 14 `PrimitiveGeom` + 8 `PrimitiveGeomQ16` quantization bounds |
+| **Shape Stamps & Primitives** | 6 friendly stamps (`stamp_box` `ExtrudedRoundedRect`, `stamp_pill` `Capsule`, `stamp_sphere` `Sphere`, `stamp_torus` `Torus`, `stamp_gauge` `RationalArc`, `stamp_label` `ExtrudedRoundedRect` + `ScreenTextSpec`) | All 14 `PrimitiveGeom` variants + `ScreenTextSpec` + `FontMode` | Full 14 `PrimitiveGeom` + 8 `PrimitiveGeomQ16` quantization bounds |
 | **Canvas Manipulation** | Direct click-to-place (`<= 3` clicks), drag move, corner resize handles | Numeric transform, `LayoutRule` (`Fixed`, `Hug`, `Fill`, `StackRow`, `StackCol`, `Anchor`) | Exact world/local `Transform3D` matrices & camera-relative rebasing |
 | **Behavior Composition** | Snap-block palette (`SnapBlockOp` with color/shape-coded `SnapBlockPortKind` ports) | Parameterized `SpringPreset` (`Snappy`, `Gentle`, `Bouncy`, `Critical`) + `StateMachineSpec` | Raw `SpringParams` ($\omega_0, \zeta$), `VectorFieldSpec` RK4 (`PlummerGravity`, `LambOseenVortex`, `WendlandCursor`), `smin_k` |
 | **Color & Accessibility** | Curated high-contrast OKLCH swatches with auto-legible ink | Full OKLCH `(L, C, H, alpha)` picker + live WCAG AA (`>= 4.5:1`) & `ScreenAriaTree` (`vux-aria/1.0`) badge | Per-node `wcag_contrast`, gamut boundary check, `GradientStop` offsets |
@@ -215,7 +215,7 @@ All SoR shapes are stored as exact continuous `PrimitiveGeom` equations (`crates
 
 | `RuntimeTarget` | `DisplayClass` | Default Viewport & Camera | Projection & Backend Mapping | Key Runtime Guarantees |
 |---|---|---|---|---|
-| **`AppUi`** | `Class2Vector` | `design_viewport` (min `1280x720`), `orthographic = true` | `2D FLATTEN` (`z = 0` plane flattening), emits `ScreenAriaTree` (`vux-aria/1.0`), `focus_order`, and WCAG AA diagnostics; renders via `svg_path`, `canvas2d_js`, `webgl2_sdf`. | `0` `<text>` elements in SVG; `0` banned JS tokens in Canvas2D; WCAG `>= 4.5:1` audit. |
+| **`AppUi`** | `Class2Vector` | `design_viewport` (`>= 320x240`, fallback `1280x720`), `orthographic = true` | `2D FLATTEN` (`z = 0` plane flattening), emits `ScreenAriaTree` (`vux-aria/1.0`), `focus_order`, and WCAG AA diagnostics; renders via `svg_path`, `canvas2d_js`, `webgl2_sdf`. | `0` `<text>` elements in SVG; `0` banned JS tokens in Canvas2D; WCAG `>= 4.5:1` audit. |
 | **`GamingHud`** | `Class3GpuSdf` | `1280x720`, `orthographic = false` (perspective) | Builds `RenderBsp3D` (`depth <= 64`), evaluates `SpringBinding` analytical ODEs and RK4 `VectorFieldSpec` streamlines, preserves focus graph; renders via `webgl2_sdf`, `rgb_raster`. | `0 B` Z-buffer (`z_buffer_bytes == 0`); `0` occlusion inversions. |
 | **`Cinematic`** | `Class1BRgbRaster` | `640x360`, `orthographic = false` | Evaluates `KeyframeTrack` (`CubicBezier2D` solver), OT centroid morphing (`morph_target_center`), `smin_cubic_f64` blending, and variable `FontWeight`; renders via `rgb_raster` (PNG), `svg_path`, `webgl2_sdf`. | Bit-identical deterministic frames for fixed `time_s`; `0 B` Z-buffer. |
 | **`PhysicalOled`** | `Class1AMono1Bit` | `128x64` (`1-bit`), `orthographic = true` | Enforces `D_Q = [-128, +128]`, `FontMode::Mode1MinkowskiStroke`, `5x7` Nyquist legibility check, and `ScreenProjectionQ16<'a>`; renders via `mono_1bit` (`PbmP4` / `Ssd1306Pages`). | `0` `__aeabi_d*`, `0` alloc, `0` 64-bit inner ops, `<= 2e6` ARMv6-M cycles (`227,507` measured), `1,034 B` PBM P4. |

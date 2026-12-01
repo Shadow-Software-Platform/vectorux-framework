@@ -4,14 +4,14 @@
   "compiler": "Tectonic 0.17.0",
   "artifacts": {
     "tex_path": "docs/whitepaper/vectorux_whitepaper.tex",
-    "tex_bytes": 64991,
-    "tex_sha256": "ddfa3869e4ca234fca4dfff34142b5f6c33c872b0b1012f32fdd34efa3aa06be",
+    "tex_bytes": 64990,
+    "tex_sha256": "6f6fb94f28929887fb8d1f310da32aa1a576f5785a152f4160df4a584cceb882",
     "bib_path": "docs/whitepaper/references.bib",
     "bib_bytes": 6590,
     "bib_sha256": "9ffd0be91f28dc5d8669765e93d7ca7f5f4e0a1c9bd0b5d7b4551a1aed401618",
     "pdf_path": "docs/whitepaper/vectorux_whitepaper.pdf",
-    "pdf_bytes": 1589927,
-    "pdf_sha256": "78b23603d034ff9bfc6f1b6dfe929af0af735caf44b60ba23da0498bc8e100a4",
+    "pdf_bytes": 1589430,
+    "pdf_sha256": "b45da5e39b6525a790f78469e0d7224259e998d22883dda9030707470f6f167a",
     "pdf_pages": 12,
     "vector_figures": [
       {
@@ -37,7 +37,7 @@
     ]
   },
   "bound_receipts": {
-    "adr01": "adececb8b295d1ae32fd110aa231f7a9636fc9ddcc3904d3afbbee4af26cdf90",
+    "adr01": "a19c8af4c07b1bb49fc0b3fd070e1fb3aa267704386f6b2e8906bef6e69f5d51",
     "adr02": "4c05f5ef60d8405777365a30aee1ef3f0525081694b6c726c2c6c9de15462225",
     "adr03": "d2541731b192d9ed83a59ce4c930c7deb8b27282ab4f6a4dfb7ad480c3010276",
     "adr04": "8bdcdbce1b4680004bd1ddd8b780dff7c0f54ab8720fa43431a8a21064a537ea",
@@ -46,8 +46,8 @@
     "adr07": "ac14ec7c7aa9d518941c64c68f2ed98c3d3e43f4652b306e3059d999c7d3097f",
     "adr08": "202b85564a1b85e545a8527ec085aec783f84498a175b2f510674fe257c33c14",
     "thumbv6m": "7fef4c5291eb047c8ad1286bb1e77efbcafb145d523ff2c1721524c122a0fb64",
-    "wasm32": "52220582ed067ff3ab21b81cf172bd31d203fc1d0b97435b806e2ba64cadfca7",
-    "studio_e2e": "00cd219c80a3a9784e38f4669b8b149088383b168d9de62fca1d4be6c7f85ed6"
+    "wasm32": "3dc978f8aa932b22b99d3ce150356166f0c8a082dd2c0f792c4940bcc9e177c9",
+    "studio_e2e": "2c30d31d71b55848ef6059822c43187eb64449ebaa7c06897fae757f1c40f45c"
   },
   "diagnostics": {
     "warning_count": 940,
@@ -132,8 +132,8 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "8dd3db3e36c53b8406808c372806b60b2b77e3fe814a1349ff191f36d294feda",
+  "deterministic_payload_sha256": "da8cea0af4cc691161f397d8e7431f883f1216e56668dae3288317226e4ae17c",
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T18:27:13Z"
+    "timestamp_utc": "2026-11-30T20:56:36Z"
   }
 }

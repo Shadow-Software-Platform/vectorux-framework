@@ -240,7 +240,7 @@ pub fn compile_html_to_scene_for_class(
         }
     }
 
-    let bsp_static = RenderBsp3D::build_static(&ctx.primitives, 2.5)?;
+    let bsp_static = RenderBsp3D::build_layered(&ctx.primitives, 2.5)?;
     let mut aria_tree = aria::build_aria_tree_with_options(
         &dom,
         &styles,

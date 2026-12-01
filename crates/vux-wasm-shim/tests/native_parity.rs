@@ -59,3 +59,123 @@ fn native_canonical_4_workloads_deterministic_and_emit_json() {
         html_prims
     );
 }
+
+#[test]
+fn top_layer_title_and_dialog_render_in_studio_and_bsp_without_body_overwrite() {
+    use vux_bsp::{BspTraverseOrder, DynamicSlab};
+    use vux_html::compile_html_to_scene;
+    use vux_math::{Camera3D, PI, RenderPrimitive, Vec3, Viewport};
+    use vux_render::backend::{RenderInput, collect_bsp_order};
+    use vux_render::studio_app::{StudioState, studio_render_frame_with_html};
+    use vux_render::tessellator::LiveHtmlSceneInput;
+
+    const DIALOG_HTML: &str = r#"<!DOCTYPE html>
+<html><head><title>Dlg</title>
+<style>body { background: #141824; color: #eef2ff; } dialog { background: #dc2626; color: #ffffff; }</style>
+</head><body><main><p>Body</p></main><dialog open><h2>Modal</h2></dialog></body></html>"#;
+
+    let scene = compile_html_to_scene(DIALOG_HTML, Viewport::new(720, 440, 1.0, 8), 0.0)
+        .expect("compile dialog html");
+    assert!(
+        scene.top_layer_primitives.len() >= 2,
+        "expected <title> + <dialog open> top_layer_primitives, got {}",
+        scene.top_layer_primitives.len()
+    );
+
+    // 1. Verify resolved BSP BackToFront order places body (prim 0) FIRST, never last!
+    let base_len = scene.primitives.len();
+    let mut resolved_prims: Vec<RenderPrimitive> = Vec::with_capacity(base_len + scene.top_layer_primitives.len());
+    resolved_prims.extend_from_slice(&scene.primitives);
+    resolved_prims.extend_from_slice(&scene.top_layer_primitives);
+    let resolved_slabs: Vec<DynamicSlab> = scene
+        .dynamic_slabs
+        .iter()
+        .map(|s| {
+            let mut adj = *s;
+            if adj.is_top_layer {
+                adj.prim_index = (base_len as u32).saturating_add(adj.prim_index);
+            }
+            adj
+        })
+        .collect();
+    let vp = Viewport::new(720, 440, 1.0, 8);
+    let cam = Camera3D {
+        eye: Vec3::new(360.0, 220.0, 500.0),
+        target: Vec3::new(360.0, 220.0, 0.0),
+        up: Vec3::new(0.0, -1.0, 0.0),
+        fov_y_rad: PI / 3.0,
+        z_near: 0.5,
+        z_far: 1500.0,
+        zoom: 1.0,
+        orthographic: false,
+    };
+    let mut bsp_inp = RenderInput::new(
+        &resolved_prims,
+        &scene.positioned_glyphs,
+        &scene.glyph_runs,
+        cam,
+        vp,
+    );
+    bsp_inp.dynamic_slabs = &resolved_slabs;
+    bsp_inp.bsp = Some(&scene.bsp_static);
+    let (order, _) = collect_bsp_order(&bsp_inp, BspTraverseOrder::BackToFront);
+    assert_eq!(order.first().copied(), Some(0), "body prim 0 must paint FIRST in BackToFront, got {order:?}");
+    assert!(
+        order.iter().any(|&idx| idx as usize >= base_len),
+        "resolved top_layer indices >= {base_len} must appear in BSP traversal: {order:?}"
+    );
+
+    // 2. Verify Studio Scene 05 LiveHtmlSceneInput emits top-layer triangles in BOTH 2D Flatten & 3D BSP!
+    let without_top = LiveHtmlSceneInput {
+        primitives: &scene.primitives,
+        top_layer_primitives: &[],
+        dynamic_slabs: &[],
+        positioned_glyphs: &scene.positioned_glyphs,
+        glyph_runs: &scene.glyph_runs,
+        gradient_stops: &scene.gradient_stops,
+        contour_segs: &scene.contour_segs,
+        background: scene.background,
+        layout_width: 720.0,
+        layout_height: 440.0,
+        bsp_max_depth: scene.bsp_static.max_depth as u32,
+        dom_node_count: scene.dom.nodes.len() as u32,
+        aria_node_count: scene.aria_tree.nodes.len() as u32,
+        rev: 1,
+    };
+    let with_top = LiveHtmlSceneInput {
+        top_layer_primitives: &scene.top_layer_primitives,
+        dynamic_slabs: &scene.dynamic_slabs,
+        ..without_top
+    };
+
+    for flatten_2d in [true, false] {
+        let mut st_no = StudioState {
+            scene_index: 4,
+            flatten_2d,
+            auto_orbit: false,
+            ..StudioState::default()
+        };
+        let mut st_yes = st_no;
+        let out_no = studio_render_frame_with_html(&mut st_no, 1280.0, 720.0, 0.0, Some(&without_top));
+        let out_yes = studio_render_frame_with_html(&mut st_yes, 1280.0, 720.0, 0.0, Some(&with_top));
+        assert!(
+            out_yes.scene.tri_count > out_no.scene.tri_count,
+            "flatten_2d={flatten_2d}: expected top-layer tris > base tris ({} <= {})",
+            out_yes.scene.tri_count,
+            out_no.scene.tri_count
+        );
+    }
+
+    // 3. Verify title-only HTML emits top_layer_primitives > 0 (so primitives.len() + top_layer_primitives.len() > 0)
+    // and wasm_studio_render_frame renders Scene 05 cleanly.
+    let title_only = compile_html_to_scene("<title>OnlyTitle</title>", Viewport::new(720, 440, 1.0, 8), 0.0)
+        .expect("compile title-only html");
+    assert!(
+        title_only.primitives.len().saturating_add(title_only.top_layer_primitives.len()) > 0,
+        "title-only HTML must report non-zero primitive count"
+    );
+    vux_wasm_shim::wasm_studio_init(0, 0);
+    vux_wasm_shim::wasm_studio_set_param(1, 4); // scene_index = 4
+    let total_tris = vux_wasm_shim::wasm_studio_render_frame(1280.0, 720.0, 0.0);
+    assert!(total_tris > 100, "wasm_studio_render_frame scene 4 returned {total_tris}");
+}

@@ -17,8 +17,8 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 3062661,
-    "sha256": "5261cf6f8ea4e8fc41d97203e91941bcb63496257b68e6da5e39bc5051cc4592",
+    "size_bytes": 3113085,
+    "sha256": "af4bc16e9038662017e514b25c0429a9006d196add3165cb93d76bf2ca621545",
     "import_count": 0,
     "exports": [
       "memory:memory",
@@ -53,7 +53,7 @@
       "wasm_studio_vs_ptr:function",
       "wasm_studio_wheel:function"
     ],
-    "arena_peak_bytes": 38806879
+    "arena_peak_bytes": 38717087
   },
   "telemetry": {
     "tier1_glyph_count": 486,
@@ -72,9 +72,9 @@
   "workloads": [
     {
       "workload": "math",
-      "x86_64_debug_O0_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
-      "x86_64_release_O3_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
-      "wasm32_release_O3_sha256": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "x86_64_debug_O0_sha256": "65c38e1aefa0aab3b89f62076003c915648d00c4f4856e6df43ea9e32a4fdcfe",
+      "x86_64_release_O3_sha256": "65c38e1aefa0aab3b89f62076003c915648d00c4f4856e6df43ea9e32a4fdcfe",
+      "wasm32_release_O3_sha256": "65c38e1aefa0aab3b89f62076003c915648d00c4f4856e6df43ea9e32a4fdcfe",
       "bit_exact_match": true
     },
     {
@@ -93,9 +93,9 @@
     },
     {
       "workload": "html_render",
-      "x86_64_debug_O0_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
-      "x86_64_release_O3_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
-      "wasm32_release_O3_sha256": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc",
+      "x86_64_debug_O0_sha256": "65e6d45dd6859abb766191b610f4475d3bab9d0c62eb4c4a4c503449a181297a",
+      "x86_64_release_O3_sha256": "65e6d45dd6859abb766191b610f4475d3bab9d0c62eb4c4a4c503449a181297a",
+      "wasm32_release_O3_sha256": "65e6d45dd6859abb766191b610f4475d3bab9d0c62eb4c4a4c503449a181297a",
       "bit_exact_match": true
     }
   ],
@@ -174,10 +174,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "52220582ed067ff3ab21b81cf172bd31d203fc1d0b97435b806e2ba64cadfca7",
+  "deterministic_payload_sha256": "3dc978f8aa932b22b99d3ce150356166f0c8a082dd2c0f792c4940bcc9e177c9",
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T18:02:39Z",
-    "wasm_run1_ms": 393.49,
-    "wall_clock_ms": 52814.26
+    "timestamp_utc": "2026-11-30T20:55:44Z",
+    "wasm_run1_ms": 370.92,
+    "wall_clock_ms": 51789.52
   }
 }

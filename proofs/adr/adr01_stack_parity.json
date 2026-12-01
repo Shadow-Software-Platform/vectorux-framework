@@ -51,7 +51,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.0347,
+      "measured": 0.0341,
       "name": "webgl2_2000_prim_flat_f32_pack_median_ms",
       "passed": true,
       "threshold": "<= 2.0",
@@ -59,7 +59,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.1442,
+      "measured": 0.1371,
       "name": "webgl2_2000_prim_full_rebased_payload_ms",
       "passed": true,
       "threshold": "<= 2.0",
@@ -75,7 +75,7 @@
     },
     {
       "deterministic": false,
-      "measured": 37.141498,
+      "measured": 28.033947,
       "name": "rust_q16_vs_node_bigint_exact_speedup",
       "passed": true,
       "threshold": ">= 3.0",
@@ -83,9 +83,9 @@
     }
   ],
   "conditional_reasons": [
-    "Tight scalar Float64Array V8 JIT loop matches Rust (0.91x), while exact Q32.32/Q46 fixed-point Rust vs Node BigInt achieves 37.14x"
+    "Tight scalar Float64Array V8 JIT loop matches Rust (0.91x), while exact Q32.32/Q46 fixed-point Rust vs Node BigInt achieves 28.03x"
   ],
-  "deterministic_payload_sha256": "adececb8b295d1ae32fd110aa231f7a9636fc9ddcc3904d3afbbee4af26cdf90",
+  "deterministic_payload_sha256": "4684bfc6d15a6628b127295b84d0deadb627fa236820c82332a9b87e168d32df",
   "failed_count": 0,
   "gate_id": "ADR-01",
   "metrics": {
@@ -95,7 +95,7 @@
       "stage1_math_det_f64": "da70be076a4d8f1cde707ac91739bfdb7f7e6180d3b6e19203f799240d390f1a",
       "stage2_q16_kernel": "47eb040d6ee49585477eeabbbe8b7690b133f1f381e0f8eba85b96c35332cdcd",
       "stage3_bsp_vuxb_stiefel": "401003d0b2ecba6a058592e756832283b26506afa158d0da9ac4458e1fce4915",
-      "stage4_html_render_pipeline": "0e1f247b3781b22347c01d0ab709eb5da66e0bde159fc9e328275a2b5d056d55"
+      "stage4_html_render_pipeline": "3d61e46f51e160cd1d63cb3c8c53430ae68113cfec0b4a52bff9f7df589c72d8"
     },
     "node_version": "v24.16.0",
     "rust_q16_checksum": -41261017813,
@@ -116,39 +116,39 @@
     },
     "thumbv6m_elf_present": true,
     "wasm32_4workload_sha256": {
-      "workload0_math": "50d0ec4e905caa2d7e6d1e505ef900635884746beba3a269717895e6f5feff41",
+      "workload0_math": "65c38e1aefa0aab3b89f62076003c915648d00c4f4856e6df43ea9e32a4fdcfe",
       "workload1_font": "19d73bff8113368d6924f3086a22453a4c80b09ac4b15a2b74b98603a6baf911",
-      "workload2_bsp": "80b5f142c7432ce26b32a3cdc589e4e93a150c50a591380d7cd0e214e1f532d0",
-      "workload3_html_render": "4ffbf2859695d624fc88c489921b6cc677d3d1d7459142b9004673dbccd608cc"
+      "workload2_bsp": "be314bdff4ad9bf075b5d185afaf4ab80916df51e6ec4b8e7bdd0fab5ca95705",
+      "workload3_html_render": "65e6d45dd6859abb766191b610f4475d3bab9d0c62eb4c4a4c503449a181297a"
     },
-    "wasm_shim_bytes": 2385245,
+    "wasm_shim_bytes": 3113085,
     "wasm_shim_path": "crates/vux-wasm-shim/target/wasm32-unknown-unknown/release/vux_wasm_shim.wasm",
     "wasm_shim_present": true,
-    "wasm_shim_sha256": "47d0ffaf3406c0fe8b67545af90ce5348a296501841c41d5b403bf917ad44140",
+    "wasm_shim_sha256": "af4bc16e9038662017e514b25c0429a9006d196add3165cb93d76bf2ca621545",
     "webgl2_rebased_prim_count": 2000
   },
   "passed_count": 10,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:21:41Z",
-    "wall_clock_ms": 3119.652
+    "timestamp_utc": "2026-11-30T21:10:55Z",
+    "wall_clock_ms": 3208.256
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "node_f64_iqr_ms": 0.046,
-    "node_f64_median_ms": 7.003,
-    "node_q16_bigint_iqr_ms": 31.889,
-    "node_q16_bigint_median_ms": 1553.536,
-    "rust_f64_iqr_ms": 0.059,
-    "rust_f64_median_ms": 7.738,
-    "rust_q16_iqr_ms": 0.196,
-    "rust_q16_median_ms": 41.828,
-    "speedup_f64_rust_vs_node": 0.905,
-    "speedup_q16_rust_vs_node_bigint": 37.141,
-    "wasm32_4workload_run_ms": 367.101,
-    "webgl2_2000_flat_pack_median_ms": 0.035,
-    "webgl2_2000_pack_median_ms": 0.144,
-    "webgl2_2000_pack_p99_ms": 0.158
+    "node_f64_iqr_ms": 0.04,
+    "node_f64_median_ms": 7.017,
+    "node_q16_bigint_iqr_ms": 9.627,
+    "node_q16_bigint_median_ms": 1538.803,
+    "rust_f64_iqr_ms": 0.025,
+    "rust_f64_median_ms": 7.685,
+    "rust_q16_iqr_ms": 0.226,
+    "rust_q16_median_ms": 54.891,
+    "speedup_f64_rust_vs_node": 0.913,
+    "speedup_q16_rust_vs_node_bigint": 28.034,
+    "wasm32_4workload_run_ms": 367.385,
+    "webgl2_2000_flat_pack_median_ms": 0.034,
+    "webgl2_2000_pack_median_ms": 0.137,
+    "webgl2_2000_pack_p99_ms": 0.139
   },
   "toolchain": {
     "host_arch": "x86_64",

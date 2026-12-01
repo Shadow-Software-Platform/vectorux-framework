@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use vux_bsp::RenderBsp3D;
+use vux_bsp::{DynamicSlab, RenderBsp3D};
 use vux_html::{SceneIr, compile_html_to_scene};
 use vux_math::{
     Aabb3D, Camera3D, CubicBezier3, Line3, PI, PrimitiveGeom, QuadBezier3, RationalConicArc3,
@@ -193,8 +193,155 @@ impl BackendTarget {
     }
 }
 
+/// Returns `true` if `pt` falls inside the XY footprint of an opaque `top_layer_primitive`
+/// or a strictly nearer opaque static slab (excluding `self_idx`), which would paint over `pt`.
+fn is_focal_point_occluded(pt: Vec3, self_idx: usize, scene: &SceneIr) -> bool {
+    for tp in &scene.top_layer_primitives {
+        if tp.material.opaque
+            && pt.x >= tp.aabb.min.x
+            && pt.x <= tp.aabb.max.x
+            && pt.y >= tp.aabb.min.y
+            && pt.y <= tp.aabb.max.y
+        {
+            return true;
+        }
+    }
+    for (idx, other) in scene.primitives.iter().enumerate() {
+        if idx == self_idx || !other.material.opaque {
+            continue;
+        }
+        if other.aabb.min.z > pt.z + 1.0e-3
+            && pt.x > other.aabb.min.x + 1.0
+            && pt.x < other.aabb.max.x - 1.0
+            && pt.y > other.aabb.min.y + 1.0
+            && pt.y < other.aabb.max.y - 1.0
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Selects a genuine unoccluded foreground geometric boundary/feature anchor when zooming deeply
+/// (`zoom > 2.0`) so arbitrary scenes frame real analytical geometry rather than empty whitespace.
+fn select_zoom_focal_target(
+    scene: &SceneIr,
+    fallback: Vec3,
+    scene_w: f64,
+    scene_h: f64,
+) -> Vec3 {
+    let mut best_curved: Option<(f64, Vec3)> = None;
+    let mut best_edge: Option<(f64, Vec3)> = None;
+
+    for (idx, prim) in scene.primitives.iter().enumerate() {
+        let z_front = prim.aabb.max.z;
+        let pw = (prim.aabb.max.x - prim.aabb.min.x).max(0.0);
+        let ph = (prim.aabb.max.y - prim.aabb.min.y).max(0.0);
+        let is_backdrop = pw > scene_w * 0.80 && ph > scene_h * 0.80;
+
+        let curved_pt = match prim.geom {
+            PrimitiveGeom::Sphere { center, radius } if radius > 0.0 => {
+                let d = radius * core::f64::consts::FRAC_1_SQRT_2;
+                Some(prim.transform.transform_point(center + Vec3::new(d, d, 0.0)))
+            }
+            PrimitiveGeom::Torus {
+                center,
+                normal,
+                major_r,
+                minor_r,
+            } => {
+                let ortho = if normal.x.abs() < 0.9 {
+                    normal.cross(Vec3::X)
+                } else {
+                    normal.cross(Vec3::Y)
+                };
+                let dir = ortho.normalized_or(Vec3::X);
+                Some(prim.transform.transform_point(center + dir * (major_r + minor_r)))
+            }
+            PrimitiveGeom::QuadBezier(q) => q.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::CubicBezier(c) => c.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::RationalArc(a) => a.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::Superellipse(s) => s.eval_bounded(0.25).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::Line(l) => Some(prim.transform.transform_point((l.p0 + l.p1) * 0.5)),
+            PrimitiveGeom::Capsule { a, b, .. } => Some(prim.transform.transform_point((a + b) * 0.5)),
+            PrimitiveGeom::Superquadric {
+                center,
+                semi_axes,
+                ..
+            } => Some(prim.transform.transform_point(center + Vec3::new(semi_axes.x, 0.0, 0.0))),
+            PrimitiveGeom::ClosedContour2D {
+                z_center,
+                half_depth_z,
+                ..
+            } if !is_backdrop => Some(Vec3::new(
+                prim.aabb.min.x,
+                prim.aabb.center().y,
+                z_center + half_depth_z,
+            )),
+            _ => None,
+        };
+
+        if let Some(pt) = curved_pt
+            && pt.is_finite()
+            && !is_focal_point_occluded(pt, idx, scene)
+            && best_curved.is_none_or(|(bz, _)| z_front > bz)
+        {
+            best_curved = Some((z_front, pt));
+        }
+
+        if !is_backdrop {
+            let edge_pt = match prim.geom {
+                PrimitiveGeom::ExtrudedRoundedRect {
+                    center,
+                    half_extents_xy,
+                    half_depth_z,
+                    ..
+                } => Some(prim.transform.transform_point(
+                    center + Vec3::new(half_extents_xy[0], 0.0, half_depth_z),
+                )),
+                PrimitiveGeom::RoundedBox {
+                    center,
+                    half_extents,
+                    ..
+                } => Some(prim.transform.transform_point(
+                    center + Vec3::new(half_extents.x, 0.0, half_extents.z),
+                )),
+                _ => None,
+            };
+            if let Some(pt) = edge_pt
+                && pt.is_finite()
+                && !is_focal_point_occluded(pt, idx, scene)
+                && best_edge.is_none_or(|(bz, _)| z_front > bz)
+            {
+                best_edge = Some((z_front, pt));
+            }
+        }
+    }
+
+    if let Some((_, pt)) = best_curved {
+        return pt;
+    }
+    if let Some((_, pt)) = best_edge {
+        return pt;
+    }
+    if let Some(run) = scene.glyph_runs.first() {
+        let idx = run.start as usize;
+        if let Some(g) = scene.positioned_glyphs.get(idx) {
+            let gp = run.transform.transform_point(Vec3::new(
+                g.pen_x + 0.35 * g.scale,
+                g.pen_y + 0.35 * g.scale,
+                g.pen_z,
+            ));
+            if gp.is_finite() {
+                return gp;
+            }
+        }
+    }
+    fallback
+}
+
 /// Computes a framed 3D orthographic/perspective camera aimed at the scene's bounding center
-/// with configurable zoom and tilt angle (degrees).
+/// (or foreground analytical geometry boundary when zoomed in) with configurable zoom and tilt.
 pub fn camera_for_scene(scene: &SceneIr, zoom: f64, tilt_deg: f64) -> Camera3D {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
@@ -212,62 +359,108 @@ pub fn camera_for_scene(scene: &SceneIr, zoom: f64, tilt_deg: f64) -> Camera3D {
         max_z = max_z.max(p.aabb.max.z);
     }
 
-    let (cx, cy, cz, span) = if min_x.is_finite() && max_x.is_finite() {
+    let (cx, cy, cz, span_x, span_y, span) = if min_x.is_finite() && max_x.is_finite() {
         let sx = (max_x - min_x).max(1.0);
         let sy = (max_y - min_y).max(1.0);
         (
             0.5 * (min_x + max_x),
             0.5 * (min_y + max_y),
             0.5 * (min_z + max_z),
+            sx,
+            sy,
             sx.max(sy),
         )
     } else {
-        (320.0, 180.0, 0.0, 640.0)
+        (320.0, 180.0, 0.0, 640.0, 360.0, 640.0)
+    };
+
+    let eff_zoom = zoom.max(1.0e-3);
+    let target = if eff_zoom > 2.0 {
+        select_zoom_focal_target(scene, Vec3::new(cx, cy, cz), span_x, span_y)
+    } else {
+        Vec3::new(cx, cy, cz)
     };
 
     let dist = (span * 1.15).max(24.0);
     let tilt = tilt_deg * PI / 180.0;
     let eye = Vec3::new(
-        cx + dist * sin_f64(tilt) * 0.4,
-        cy - dist * sin_f64(tilt) * 0.6,
-        cz + dist * cos_f64(tilt).max(0.15),
+        target.x + dist * sin_f64(tilt) * 0.4,
+        target.y - dist * sin_f64(tilt) * 0.6,
+        target.z + dist * cos_f64(tilt).max(0.15),
     );
+    let z_near = if eff_zoom > 2.0 {
+        (dist / eff_zoom).clamp(0.05, 0.5)
+    } else {
+        0.5
+    };
 
     Camera3D {
         eye,
-        target: Vec3::new(cx, cy, cz),
+        target,
         up: Vec3::Y,
         fov_y_rad: PI / 3.0,
-        z_near: 0.5,
+        z_near,
         z_far: dist * 8.0 + 1000.0,
-        zoom: zoom.max(1.0e-3),
+        zoom: eff_zoom,
         orthographic: false,
     }
 }
 
-/// Builds a borrowed `RenderInput` view over a compiled `SceneIr`.
-pub fn scene_render_input<'a>(
-    scene: &'a SceneIr,
-    camera: Camera3D,
-    viewport: Viewport,
-) -> RenderInput<'a> {
-    let mut inp = RenderInput::new(
-        &scene.primitives,
-        &scene.positioned_glyphs,
-        &scene.glyph_runs,
-        camera,
-        viewport,
-    );
-    inp.gradient_stops = &scene.gradient_stops;
-    inp.contour_segs = &scene.contour_segs;
-    inp.pattern_prims = &scene.pattern_prims;
-    inp.clip_contours = &scene.clip_contours;
-    inp.dynamic_slabs = &scene.dynamic_slabs;
-    inp.portals = &scene.portals;
-    inp.background = scene.background;
-    inp.bsp = Some(&scene.bsp_static);
-    inp.time_sec = scene.time_sec;
-    inp
+/// Owned buffer resolving `SceneIr::primitives` + `SceneIr::top_layer_primitives` into a
+/// single `RenderInput::primitives` index space so `DynamicSlab::prim_index` for `is_top_layer`
+/// overlays never aliases `primitives[0..]` (`<html>` / `<body>`).
+struct ResolvedRenderBuffers {
+    primitives: Vec<RenderPrimitive>,
+    dynamic_slabs: Vec<DynamicSlab>,
+}
+
+impl ResolvedRenderBuffers {
+    fn from_scene(scene: &SceneIr) -> Self {
+        let base_len = scene.primitives.len();
+        let mut primitives = Vec::with_capacity(base_len + scene.top_layer_primitives.len());
+        primitives.extend_from_slice(&scene.primitives);
+        primitives.extend_from_slice(&scene.top_layer_primitives);
+
+        let mut dynamic_slabs = Vec::with_capacity(scene.dynamic_slabs.len());
+        for slab in &scene.dynamic_slabs {
+            if slab.is_top_layer {
+                let mut adjusted = *slab;
+                adjusted.prim_index = (base_len as u32).saturating_add(slab.prim_index);
+                dynamic_slabs.push(adjusted);
+            } else {
+                dynamic_slabs.push(*slab);
+            }
+        }
+        Self {
+            primitives,
+            dynamic_slabs,
+        }
+    }
+
+    fn render_input<'a>(
+        &'a self,
+        scene: &'a SceneIr,
+        camera: Camera3D,
+        viewport: Viewport,
+    ) -> RenderInput<'a> {
+        let mut inp = RenderInput::new(
+            &self.primitives,
+            &scene.positioned_glyphs,
+            &scene.glyph_runs,
+            camera,
+            viewport,
+        );
+        inp.gradient_stops = &scene.gradient_stops;
+        inp.contour_segs = &scene.contour_segs;
+        inp.pattern_prims = &scene.pattern_prims;
+        inp.clip_contours = &scene.clip_contours;
+        inp.dynamic_slabs = &self.dynamic_slabs;
+        inp.portals = &scene.portals;
+        inp.background = scene.background;
+        inp.bsp = Some(&scene.bsp_static);
+        inp.time_sec = scene.time_sec;
+        inp
+    }
 }
 
 /// Isotropically centers and scales a host `SceneIr` into `[-48, +48]^3` inside Theorem 2.4's
@@ -304,152 +497,157 @@ fn normalize_scene_for_q16(scene: &SceneIr) -> Result<SceneIr, VuxError> {
         Transform3D { m }
     };
 
+    let map_prim = |p: &RenderPrimitive| -> RenderPrimitive {
+        let geom = match p.geom {
+            PrimitiveGeom::Line(l) => PrimitiveGeom::Line(Line3 {
+                p0: map_pt(l.p0),
+                p1: map_pt(l.p1),
+            }),
+            PrimitiveGeom::QuadBezier(q) => PrimitiveGeom::QuadBezier(QuadBezier3 {
+                p0: map_pt(q.p0),
+                p1: map_pt(q.p1),
+                p2: map_pt(q.p2),
+            }),
+            PrimitiveGeom::CubicBezier(c) => PrimitiveGeom::CubicBezier(CubicBezier3 {
+                p0: map_pt(c.p0),
+                p1: map_pt(c.p1),
+                p2: map_pt(c.p2),
+                p3: map_pt(c.p3),
+            }),
+            PrimitiveGeom::RationalArc(a) => PrimitiveGeom::RationalArc(RationalConicArc3 {
+                p0: map_pt(a.p0),
+                p1: map_pt(a.p1),
+                p2: map_pt(a.p2),
+                w0: a.w0,
+                w1: a.w1,
+                w2: a.w2,
+            }),
+            PrimitiveGeom::Superellipse(se) => PrimitiveGeom::Superellipse(Superellipse3 {
+                center: map_pt(se.center),
+                e1: se.e1,
+                e2: se.e2,
+                a: se.a * scale,
+                b: se.b * scale,
+                eps: se.eps,
+            }),
+            PrimitiveGeom::Sphere { center: c, radius } => PrimitiveGeom::Sphere {
+                center: map_pt(c),
+                radius: radius * scale,
+            },
+            PrimitiveGeom::RoundedBox {
+                center: c,
+                half_extents,
+                radius,
+            } => PrimitiveGeom::RoundedBox {
+                center: map_pt(c),
+                half_extents: half_extents * scale,
+                radius: radius * scale,
+            },
+            PrimitiveGeom::ExtrudedRoundedRect {
+                center: c,
+                half_extents_xy,
+                corner_radius,
+                half_depth_z,
+                bevel_radius,
+            } => PrimitiveGeom::ExtrudedRoundedRect {
+                center: map_pt(c),
+                half_extents_xy: [half_extents_xy[0] * scale, half_extents_xy[1] * scale],
+                corner_radius: corner_radius * scale,
+                half_depth_z: half_depth_z * scale,
+                bevel_radius: bevel_radius * scale,
+            },
+            PrimitiveGeom::ClosedContour2D {
+                seg_offset,
+                seg_len,
+                z_center,
+                half_depth_z,
+                fill_rule_evenodd,
+            } => PrimitiveGeom::ClosedContour2D {
+                seg_offset,
+                seg_len,
+                z_center: (z_center - center.z) * scale,
+                half_depth_z: half_depth_z * scale,
+                fill_rule_evenodd,
+            },
+            PrimitiveGeom::Capsule { a, b, radius } => PrimitiveGeom::Capsule {
+                a: map_pt(a),
+                b: map_pt(b),
+                radius: radius * scale,
+            },
+            PrimitiveGeom::Torus {
+                center: c,
+                normal,
+                major_r,
+                minor_r,
+            } => PrimitiveGeom::Torus {
+                center: map_pt(c),
+                normal,
+                major_r: major_r * scale,
+                minor_r: minor_r * scale,
+            },
+            PrimitiveGeom::Superquadric {
+                center: c,
+                semi_axes,
+                eps1,
+                eps2,
+                leaf_id,
+            } => PrimitiveGeom::Superquadric {
+                center: map_pt(c),
+                semi_axes: semi_axes * scale,
+                eps1,
+                eps2,
+                leaf_id,
+            },
+            PrimitiveGeom::QuadPanel {
+                corners,
+                corner_radius,
+                thickness,
+            } => PrimitiveGeom::QuadPanel {
+                corners: [
+                    map_pt(corners[0]),
+                    map_pt(corners[1]),
+                    map_pt(corners[2]),
+                    map_pt(corners[3]),
+                ],
+                corner_radius: corner_radius * scale,
+                thickness: thickness * scale,
+            },
+            PrimitiveGeom::ColorSlice2D {
+                center: c,
+                half_extents,
+                hue_rad,
+            } => PrimitiveGeom::ColorSlice2D {
+                center: map_pt(c),
+                half_extents: Vec2::new(half_extents.x * scale, half_extents.y * scale),
+                hue_rad,
+            },
+        };
+        let mut mat = p.material;
+        mat.stroke_width *= scale;
+        mat.bevel_radius *= scale;
+        RenderPrimitive {
+            id: p.id,
+            dom_node_id: p.dom_node_id,
+            geom,
+            transform: map_xf(p.transform),
+            aabb: Aabb3D {
+                min: map_pt(p.aabb.min),
+                max: map_pt(p.aabb.max),
+            },
+            material: mat,
+            portal_id: p.portal_id,
+        }
+    };
+
     let mut norm = scene.clone();
-    norm.primitives = scene
-        .primitives
-        .iter()
-        .map(|p| {
-            let geom = match p.geom {
-                PrimitiveGeom::Line(l) => PrimitiveGeom::Line(Line3 {
-                    p0: map_pt(l.p0),
-                    p1: map_pt(l.p1),
-                }),
-                PrimitiveGeom::QuadBezier(q) => PrimitiveGeom::QuadBezier(QuadBezier3 {
-                    p0: map_pt(q.p0),
-                    p1: map_pt(q.p1),
-                    p2: map_pt(q.p2),
-                }),
-                PrimitiveGeom::CubicBezier(c) => PrimitiveGeom::CubicBezier(CubicBezier3 {
-                    p0: map_pt(c.p0),
-                    p1: map_pt(c.p1),
-                    p2: map_pt(c.p2),
-                    p3: map_pt(c.p3),
-                }),
-                PrimitiveGeom::RationalArc(a) => PrimitiveGeom::RationalArc(RationalConicArc3 {
-                    p0: map_pt(a.p0),
-                    p1: map_pt(a.p1),
-                    p2: map_pt(a.p2),
-                    w0: a.w0,
-                    w1: a.w1,
-                    w2: a.w2,
-                }),
-                PrimitiveGeom::Superellipse(se) => PrimitiveGeom::Superellipse(Superellipse3 {
-                    center: map_pt(se.center),
-                    e1: se.e1,
-                    e2: se.e2,
-                    a: se.a * scale,
-                    b: se.b * scale,
-                    eps: se.eps,
-                }),
-                PrimitiveGeom::Sphere { center: c, radius } => PrimitiveGeom::Sphere {
-                    center: map_pt(c),
-                    radius: radius * scale,
-                },
-                PrimitiveGeom::RoundedBox {
-                    center: c,
-                    half_extents,
-                    radius,
-                } => PrimitiveGeom::RoundedBox {
-                    center: map_pt(c),
-                    half_extents: half_extents * scale,
-                    radius: radius * scale,
-                },
-                PrimitiveGeom::ExtrudedRoundedRect {
-                    center: c,
-                    half_extents_xy,
-                    corner_radius,
-                    half_depth_z,
-                    bevel_radius,
-                } => PrimitiveGeom::ExtrudedRoundedRect {
-                    center: map_pt(c),
-                    half_extents_xy: [half_extents_xy[0] * scale, half_extents_xy[1] * scale],
-                    corner_radius: corner_radius * scale,
-                    half_depth_z: half_depth_z * scale,
-                    bevel_radius: bevel_radius * scale,
-                },
-                PrimitiveGeom::ClosedContour2D {
-                    seg_offset,
-                    seg_len,
-                    z_center,
-                    half_depth_z,
-                    fill_rule_evenodd,
-                } => PrimitiveGeom::ClosedContour2D {
-                    seg_offset,
-                    seg_len,
-                    z_center: (z_center - center.z) * scale,
-                    half_depth_z: half_depth_z * scale,
-                    fill_rule_evenodd,
-                },
-                PrimitiveGeom::Capsule { a, b, radius } => PrimitiveGeom::Capsule {
-                    a: map_pt(a),
-                    b: map_pt(b),
-                    radius: radius * scale,
-                },
-                PrimitiveGeom::Torus {
-                    center: c,
-                    normal,
-                    major_r,
-                    minor_r,
-                } => PrimitiveGeom::Torus {
-                    center: map_pt(c),
-                    normal,
-                    major_r: major_r * scale,
-                    minor_r: minor_r * scale,
-                },
-                PrimitiveGeom::Superquadric {
-                    center: c,
-                    semi_axes,
-                    eps1,
-                    eps2,
-                    leaf_id,
-                } => PrimitiveGeom::Superquadric {
-                    center: map_pt(c),
-                    semi_axes: semi_axes * scale,
-                    eps1,
-                    eps2,
-                    leaf_id,
-                },
-                PrimitiveGeom::QuadPanel {
-                    corners,
-                    corner_radius,
-                    thickness,
-                } => PrimitiveGeom::QuadPanel {
-                    corners: [
-                        map_pt(corners[0]),
-                        map_pt(corners[1]),
-                        map_pt(corners[2]),
-                        map_pt(corners[3]),
-                    ],
-                    corner_radius: corner_radius * scale,
-                    thickness: thickness * scale,
-                },
-                PrimitiveGeom::ColorSlice2D {
-                    center: c,
-                    half_extents,
-                    hue_rad,
-                } => PrimitiveGeom::ColorSlice2D {
-                    center: map_pt(c),
-                    half_extents: Vec2::new(half_extents.x * scale, half_extents.y * scale),
-                    hue_rad,
-                },
-            };
-            let mut mat = p.material;
-            mat.stroke_width *= scale;
-            mat.bevel_radius *= scale;
-            RenderPrimitive {
-                id: p.id,
-                dom_node_id: p.dom_node_id,
-                geom,
-                transform: map_xf(p.transform),
-                aabb: Aabb3D {
-                    min: map_pt(p.aabb.min),
-                    max: map_pt(p.aabb.max),
-                },
-                material: mat,
-                portal_id: p.portal_id,
-            }
-        })
-        .collect();
+    norm.primitives = scene.primitives.iter().map(map_prim).collect();
+    norm.top_layer_primitives = scene.top_layer_primitives.iter().map(map_prim).collect();
+    for d in &mut norm.dynamic_slabs {
+        d.aabb = Aabb3D {
+            min: map_pt(d.aabb.min),
+            max: map_pt(d.aabb.max),
+        };
+    }
 
     for g in &mut norm.positioned_glyphs {
         let p = map_pt(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
@@ -463,7 +661,7 @@ fn normalize_scene_for_q16(scene: &SceneIr) -> Result<SceneIr, VuxError> {
         run.style.extrude_depth *= scale;
         run.transform = map_xf(run.transform);
     }
-    norm.bsp_static = RenderBsp3D::build_static(&norm.primitives, 2.5)?;
+    norm.bsp_static = RenderBsp3D::build_layered(&norm.primitives, 2.5)?;
     Ok(norm)
 }
 
@@ -489,7 +687,8 @@ pub fn render_single_backend(
         BackendTarget::Braille | BackendTarget::Mono1Bit => {
             let qscene = normalize_scene_for_q16(scene)?;
             let cam = camera_for_scene(&qscene, zoom, tilt_deg);
-            let inp = scene_render_input(&qscene, cam, vp);
+            let bufs = ResolvedRenderBuffers::from_scene(&qscene);
+            let inp = bufs.render_input(&qscene, cam, vp);
             if target == BackendTarget::Braille {
                 BrailleTtyBackend::mono().render(&inp)
             } else {
@@ -498,23 +697,28 @@ pub fn render_single_backend(
         }
         BackendTarget::Png => {
             let cam = camera_for_scene(scene, zoom, tilt_deg);
-            RgbRasterBackend::png().render(&scene_render_input(scene, cam, vp))
+            let bufs = ResolvedRenderBuffers::from_scene(scene);
+            RgbRasterBackend::png().render(&bufs.render_input(scene, cam, vp))
         }
         BackendTarget::Svg => {
             let cam = camera_for_scene(scene, zoom, tilt_deg);
-            SvgPathBackend::default().render(&scene_render_input(scene, cam, vp))
+            let bufs = ResolvedRenderBuffers::from_scene(scene);
+            SvgPathBackend::default().render(&bufs.render_input(scene, cam, vp))
         }
         BackendTarget::Hpgl => {
             let cam = camera_for_scene(scene, zoom, tilt_deg);
-            PlotterHpglBackend::hpgl2().render(&scene_render_input(scene, cam, vp))
+            let bufs = ResolvedRenderBuffers::from_scene(scene);
+            PlotterHpglBackend::hpgl2().render(&bufs.render_input(scene, cam, vp))
         }
         BackendTarget::Canvas2d => {
             let cam = camera_for_scene(scene, zoom, tilt_deg);
-            Canvas2dJsBackend::default().render(&scene_render_input(scene, cam, vp))
+            let bufs = ResolvedRenderBuffers::from_scene(scene);
+            Canvas2dJsBackend::default().render(&bufs.render_input(scene, cam, vp))
         }
         BackendTarget::Webgl2 => {
             let cam = camera_for_scene(scene, zoom, tilt_deg);
-            Webgl2SdfBackend::json().render(&scene_render_input(scene, cam, vp))
+            let bufs = ResolvedRenderBuffers::from_scene(scene);
+            Webgl2SdfBackend::json().render(&bufs.render_input(scene, cam, vp))
         }
     }
 }

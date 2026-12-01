@@ -2222,7 +2222,7 @@ fn compile_svg_root(svg_node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<(), 
 
     let w = if lbox.width > 0.0 { lbox.width } else { 300.0 };
     let h = if lbox.height > 0.0 { lbox.height } else { 150.0 };
-    let z_base = lbox.z + 0.5 * lbox.depth + 0.015;
+    let z_base = lbox.front_z() + 0.015;
 
     let (root_xf, vb) = parse_svg_viewbox_transform(
         svg_node.attr("viewbox"),
@@ -4577,7 +4577,7 @@ fn compile_math_root(math_node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<()
     }
 
     let root_m = metrics.get(&math_node.id).copied().unwrap_or(MathMetrics::ZERO);
-    let z_base = lbox.z + 0.5 * lbox.depth + 0.015;
+    let z_base = lbox.front_z() + 0.015;
     let origin_x = if display_block && lbox.width > root_m.width {
         lbox.x + 0.5 * (lbox.width - root_m.width)
     } else {

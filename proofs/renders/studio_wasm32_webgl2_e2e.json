@@ -11,9 +11,9 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 3062661,
+    "size_bytes": 3113085,
     "import_count": 0,
-    "arena_peak_bytes": 18475520,
+    "arena_peak_bytes": 18440304,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
@@ -35,8 +35,8 @@
   "scene5_live_html_metrics": {
     "hot_reload_rev_before": 1,
     "hot_reload_rev_after": 2,
-    "flatten_2d_scene_tris": 4738,
-    "bsp_3d_scene_tris": 4940,
+    "flatten_2d_scene_tris": 4748,
+    "bsp_3d_scene_tris": 4960,
     "flatten_2d_sort_bypassed": true,
     "dom_nodes_compiled": 126,
     "aria_nodes_compiled": 41,
@@ -134,7 +134,7 @@
     },
     {
       "name": "flatten_2d_zero_sort_fast_path_and_tri_sum_identity",
-      "measured": 202,
+      "measured": 212,
       "threshold": "> 0 fewer scene triangles with sortBypassed == true and OPQ+TRN == sceneTris",
       "unit": "triangles_saved",
       "passed": true
@@ -151,7 +151,7 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "00cd219c80a3a9784e38f4669b8b149088383b168d9de62fca1d4be6c7f85ed6",
+  "deterministic_payload_sha256": "2c30d31d71b55848ef6059822c43187eb64449ebaa7c06897fae757f1c40f45c",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -164,9 +164,9 @@
     "proofs/renders/studio_09_cyber_crt_eurostile.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T17:49:10Z",
-    "wasm_120_frame_median_ms": 30.9,
-    "wasm_120_frame_p99_ms": 33.6,
-    "wall_clock_ms": 16274.86
+    "timestamp_utc": "2026-11-30T20:55:58Z",
+    "wasm_120_frame_median_ms": 22.1,
+    "wasm_120_frame_p99_ms": 25.5,
+    "wall_clock_ms": 13778.83
   }
 }

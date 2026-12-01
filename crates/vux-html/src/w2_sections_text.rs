@@ -1385,7 +1385,7 @@ fn compile_landmark_slab(
         let center = Vec3::new(
             lbox.x + 0.5 * lbox.width,
             lbox.y + 0.5 * lbox.height,
-            lbox.z + 0.5 * lbox.depth + z_bias,
+            lbox.z + hz + z_bias,
         );
         emit_slab(
             ctx,
@@ -1401,7 +1401,7 @@ fn compile_landmark_slab(
             mat,
         )?;
 
-        let z_dec = lbox.front_z() + z_bias + 0.02;
+        let z_dec = lbox.z + 2.0 * hz + z_bias + 0.02;
         match cfg.decoration {
             LandmarkDecoration::None => {}
             LandmarkDecoration::TopRuleLine => {
@@ -1613,6 +1613,7 @@ fn compile_address(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<ChildCont
             COL_SURFACE_SECTION
         };
         let mat = CompileCtx::solid_material(fill, COL_BORDER_SUBTLE, 0.5, 0.25);
+        let hz = (0.5 * lbox.depth).max(0.75);
         emit_slab(
             ctx,
             node.id,
@@ -1620,11 +1621,11 @@ fn compile_address(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<ChildCont
                 center: Vec3::new(
                     lbox.x + 0.5 * lbox.width,
                     lbox.y + 0.5 * lbox.height,
-                    lbox.z + 0.5 * lbox.depth + z_bias,
+                    lbox.z + hz + z_bias,
                 ),
                 half_xy: [0.5 * lbox.width, 0.5 * lbox.height],
                 corner_radius: style.border_radius.max(4.0),
-                half_depth_z: (0.5 * lbox.depth).max(0.75),
+                half_depth_z: hz,
                 bevel_radius: 0.25,
                 transform: style.transform,
             },

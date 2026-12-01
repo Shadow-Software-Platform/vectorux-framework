@@ -7,15 +7,18 @@
 
 use vux_bsp::MAX_RENDER_BSP_DEPTH;
 use vux_font::{FontMode, FontStyle, NyquistStatus};
-use vux_math::{OklchColor, PaintStyle, PrimitiveGeom, Transform3D, Vec2, Vec3, VuxError};
+use vux_math::{
+    OklchColor, PaintStyle, PrimitiveGeom, Transform3D, Vec2, Vec3, Viewport, ViewportQ16,
+    VuxError,
+};
 use vux_render::{
     BRAILLE_MAX_FRAME_BYTES, BrailleTtyBackend, BuilderMode, Canvas2dJsBackend, DisplayBackend,
-    LayoutRule, Mono1BitBackend, NodeStateOverride, PlotterHpglBackend, RgbRasterBackend,
-    RuntimeTarget, ScreenAriaTree, ScreenDiagnosticsQ16, ScreenNode, ScreenProjectionQ16,
-    ScreenTextSpec, SnapBlockBinding, SnapBlockOp, SnapBlockPortKind, SpringPreset,
-    StateTransition, SvgPathBackend, VuxScreenGraph, Webgl2SdfBackend, audit_js_banlist,
-    preset_app_inspector, preset_cinematic_pulse, preset_gaming_mech_hud, preset_physical_gauge,
-    project_screen,
+    KeyframeChannel, KeyframeEasing, KeyframeSample, KeyframeTrack, LayoutRule, Mono1BitBackend,
+    NoStdBackend, NodeStateOverride, PlotterHpglBackend, RgbRasterBackend, RuntimeTarget,
+    ScreenAriaTree, ScreenDiagnosticsQ16, ScreenNode, ScreenProjectionQ16, ScreenTextSpec,
+    SnapBlockBinding, SnapBlockOp, SnapBlockPortKind, SpringPreset, StateTransition,
+    SvgPathBackend, VuxScreenGraph, Webgl2SdfBackend, audit_js_banlist, preset_app_inspector,
+    preset_cinematic_pulse, preset_gaming_mech_hud, preset_physical_gauge, project_screen,
 };
 
 fn all_presets() -> [VuxScreenGraph; 4] {
@@ -862,3 +865,156 @@ fn hidden_parent_propagates_to_descendants_across_visible_in_states_and_override
     let root_idx = ov_s1.aria_tree.root_indices[0] as usize;
     assert_eq!(ov_s1.aria_tree.nodes[root_idx].dom_node_id, 10);
 }
+
+#[test]
+fn screen_sor_degenerate_viewports_are_safe_noop() {
+    let degenerate_viewports: [(u32, u32); 6] = [
+        (0, 0),
+        (0, 64),
+        (64, 0),
+        (1, 1),
+        (10_000, 1),
+        (1, 10_000),
+    ];
+
+    let app_base = preset_app_inspector();
+    let app_proj_base = project_screen(&app_base, RuntimeTarget::AppUi, 0.0, 0).unwrap();
+    let phys_base = preset_physical_gauge();
+    let oled_proj_base = project_screen(&phys_base, RuntimeTarget::PhysicalOled, 0.0, 0).unwrap();
+
+    for &(w, h) in &degenerate_viewports {
+        // 1. SoR validation & project_screen strictly reject degenerate design_viewport (<2x2).
+        let mut bad_g = app_base.clone();
+        bad_g.design_viewport = Viewport::new(w, h, 1.0, 8);
+        assert_eq!(bad_g.validate(), Err(VuxError::InvalidDimension));
+        assert_eq!(
+            project_screen(&bad_g, RuntimeTarget::AppUi, 0.0, 0).err(),
+            Some(VuxError::InvalidDimension)
+        );
+
+        // 2. ProjectionResult projected onto a degenerate Viewport renders as a safe no-op
+        //    across ALL 7 float backends (`semantic_only == true`, empty bytes, 0 Z-buffer).
+        let mut proj = app_proj_base.clone();
+        proj.viewport = Viewport::new(w, h, 1.0, 8);
+        let input = proj.as_render_input();
+
+        let backends: [&dyn DisplayBackend; 7] = [
+            &BrailleTtyBackend::mono(),
+            &Mono1BitBackend::packed_vram(),
+            &RgbRasterBackend::raw_rgba8(),
+            &SvgPathBackend::new(3),
+            &PlotterHpglBackend::hpgl2(),
+            &Canvas2dJsBackend::default(),
+            &Webgl2SdfBackend::json(),
+        ];
+        for b in backends {
+            let out = b.render(&input).expect("degenerate float backend safe no-op");
+            assert!(out.semantic_only, "expected semantic_only on {} ({w}x{h})", b.backend_id().as_str());
+            assert!(out.bytes.is_empty(), "expected empty bytes on {} ({w}x{h})", b.backend_id().as_str());
+            assert_eq!(out.z_buffer_bytes, 0);
+        }
+
+        // 3. Pure-integer Q16 backends (Mono1Bit + BrailleTty) also return safe semantic_only no-op.
+        let mut owned_q16 = oled_proj_base.q16_input.clone().unwrap();
+        owned_q16.viewport = ViewportQ16::new(w as u16, h as u16, 1);
+        let q16_ref = owned_q16.as_ref();
+        let mut buf = [0u8; 64];
+        let rep_mono = Mono1BitBackend::ssd1306()
+            .render_q16(&q16_ref, None, &mut buf)
+            .expect("degenerate Q16 mono1bit safe no-op");
+        assert!(rep_mono.semantic_only);
+        assert_eq!(rep_mono.bytes_written, 0);
+        assert_eq!(rep_mono.z_buffer_bytes, 0);
+
+        let rep_braille = BrailleTtyBackend::mono()
+            .render_q16(&q16_ref, None, &mut buf)
+            .expect("degenerate Q16 braille safe no-op");
+        assert!(rep_braille.semantic_only);
+        assert_eq!(rep_braille.bytes_written, 0);
+        assert_eq!(rep_braille.z_buffer_bytes, 0);
+    }
+}
+
+#[test]
+fn cinematic_out_of_range_time_and_singular_scale() {
+    let base = preset_cinematic_pulse();
+    let svg_be = SvgPathBackend::new(3);
+    let rgb_be = RgbRasterBackend::raw_rgba8();
+    let wgl_be = Webgl2SdfBackend::json();
+
+    // 1. Out-of-range times t < 0 and t >> duration clamp cleanly with finite outputs across backends.
+    let p_t0 = project_screen(&base, RuntimeTarget::Cinematic, 0.0, 0).unwrap();
+    let p_tneg_small = project_screen(&base, RuntimeTarget::Cinematic, -0.001, 0).unwrap();
+    let p_tneg_large = project_screen(&base, RuntimeTarget::Cinematic, -5.0, 0).unwrap();
+    assert_eq!(p_tneg_small.primitives.len(), p_t0.primitives.len());
+    assert_eq!(p_tneg_large.primitives.len(), p_t0.primitives.len());
+    assert!((p_tneg_large.primitives[0].aabb.min.x - p_t0.primitives[0].aabb.min.x).abs() <= 1e-9);
+
+    let p_t100 = project_screen(&base, RuntimeTarget::Cinematic, 100.0, 0).unwrap();
+    let p_t10k = project_screen(&base, RuntimeTarget::Cinematic, 10_000.0, 0).unwrap();
+    assert!((p_t100.primitives[0].aabb.min.x - p_t10k.primitives[0].aabb.min.x).abs() <= 1e-9);
+
+    for t in [-5.0, -0.001, 0.0, 100.0, 10_000.0] {
+        let proj = project_screen(&base, RuntimeTarget::Cinematic, t, 0).unwrap();
+        for prim in &proj.primitives {
+            assert!(prim.aabb.min.is_finite() && prim.aabb.max.is_finite());
+            assert!(prim.transform.is_finite());
+        }
+        let mut small_proj = proj.clone();
+        small_proj.viewport = Viewport::new(64, 36, 1.0, 8);
+        let inp = small_proj.as_render_input();
+        assert!(!svg_be.render(&inp).unwrap().bytes.is_empty());
+        assert!(!rgb_be.render(&inp).unwrap().bytes.is_empty());
+        assert!(!wgl_be.render(&inp).unwrap().bytes.is_empty());
+    }
+
+    // 2. NodeStateOverride { scale: Some(0.0) } and KeyframeChannel::ScaleUniform(0.0 / -2.0)
+    //    clamp total_scale >= 0.05 cleanly with invertible transforms & clean renders.
+    let mut g_scale = base.clone();
+    g_scale.state_machine.states[0].overrides.push(NodeStateOverride {
+        node_id: 1,
+        visible: None,
+        offset: None,
+        fill_color: None,
+        text_color: None,
+        scale: Some(0.0),
+    });
+    g_scale.keyframes.push(KeyframeTrack {
+        node_id: 2,
+        channel: KeyframeChannel::ScaleUniform,
+        samples: vec![
+            KeyframeSample {
+                time_s: 0.0,
+                value: -2.0,
+                easing: KeyframeEasing::Linear,
+            },
+            KeyframeSample {
+                time_s: 2.0,
+                value: 0.0,
+                easing: KeyframeEasing::Linear,
+            },
+        ],
+    });
+    for t in [-1.0, 0.0, 1.0, 5.0] {
+        let mut proj = project_screen(&g_scale, RuntimeTarget::Cinematic, t, 0).unwrap();
+        for prim in &proj.primitives {
+            assert!(prim.transform.try_inverse().is_ok(), "clamped scale must stay invertible");
+            assert!(prim.aabb.min.is_finite() && prim.aabb.max.is_finite());
+        }
+        proj.viewport = Viewport::new(64, 36, 1.0, 8);
+        let inp = proj.as_render_input();
+        assert!(!rgb_be.render(&inp).unwrap().bytes.is_empty());
+        assert!(!wgl_be.render(&inp).unwrap().bytes.is_empty());
+    }
+
+    // 3. Direct singular node transform (Transform3D::scaling(Vec3::ZERO)) is cleanly rejected
+    //    with Err(VuxError::SingularTransform) in RgbRasterBackend & Webgl2SdfBackend (no panic/NaN).
+    let mut g_sing = base;
+    g_sing.nodes[0].transform = Transform3D::scaling(Vec3::ZERO).unwrap();
+    let mut proj_sing = project_screen(&g_sing, RuntimeTarget::Cinematic, 0.5, 0).unwrap();
+    proj_sing.viewport = Viewport::new(64, 36, 1.0, 8);
+    let inp_sing = proj_sing.as_render_input();
+    assert_eq!(rgb_be.render(&inp_sing).err(), Some(VuxError::SingularTransform));
+    assert_eq!(wgl_be.render(&inp_sing).err(), Some(VuxError::SingularTransform));
+}
+

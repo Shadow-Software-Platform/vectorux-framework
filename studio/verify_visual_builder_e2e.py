@@ -76,6 +76,8 @@ APPROVED_WORKSPACE_MDS = {
     "AGENTS.md",
     "CLAUDE.md",
     "README.md",
+    "SECURITY.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/copilot-instructions.md",
     "docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md",
     "docs/specs/02_PRD.md",

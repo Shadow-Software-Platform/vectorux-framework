@@ -35,7 +35,7 @@
     },
     {
       "deterministic": false,
-      "measured": 2.4544,
+      "measured": 1.8164,
       "name": "static_2000_prim_build_ms",
       "passed": true,
       "threshold": "<= 50.0",
@@ -43,7 +43,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.0102,
+      "measured": 0.0081,
       "name": "dynamic_32_slab_update_ms",
       "passed": true,
       "threshold": "<= 2.0",
@@ -51,7 +51,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.0152,
+      "measured": 0.0124,
       "name": "dynamic_64_slab_update_ms",
       "passed": true,
       "threshold": "<= 2.0",
@@ -59,7 +59,7 @@
     },
     {
       "deterministic": false,
-      "measured": 161.473684,
+      "measured": 146.483871,
       "name": "dynamic_speedup_vs_full_rebuild",
       "passed": true,
       "threshold": ">= 5.0",
@@ -67,7 +67,7 @@
     },
     {
       "deterministic": false,
-      "measured": 2.8127,
+      "measured": 2.3905,
       "name": "live_stiefel_k512_rebuild_p99_ms",
       "passed": true,
       "threshold": "<= 4.0",
@@ -75,7 +75,7 @@
     },
     {
       "deterministic": false,
-      "measured": 0.0025,
+      "measured": 0.0021,
       "name": "desktop_btf_traversal_ms",
       "passed": true,
       "threshold": "<= 0.5",
@@ -112,18 +112,18 @@
   },
   "passed_count": 12,
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:22:27Z",
-    "wall_clock_ms": 353.491
+    "timestamp_utc": "2026-11-30T21:10:56Z",
+    "wall_clock_ms": 311.918
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "btf_traversal_ms": 0.003,
-    "dyn_32_update_ms": 0.01,
-    "dyn_64_update_ms": 0.015,
-    "static_2000_build_ms": 2.454,
-    "stiefel_k512_p50_ms": 2.502,
-    "stiefel_k512_p99_ms": 2.813
+    "btf_traversal_ms": 0.002,
+    "dyn_32_update_ms": 0.008,
+    "dyn_64_update_ms": 0.012,
+    "static_2000_build_ms": 1.816,
+    "stiefel_k512_p50_ms": 2.208,
+    "stiefel_k512_p99_ms": 2.391
   },
   "toolchain": {
     "host_arch": "x86_64",

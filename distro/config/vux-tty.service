@@ -1,0 +1,12 @@
+[Unit]
+Description=VectorUX OS Class-0 Braille TTY Console (ttyS0)
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/vux-desktop --tty --cols 80 --rows 24
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

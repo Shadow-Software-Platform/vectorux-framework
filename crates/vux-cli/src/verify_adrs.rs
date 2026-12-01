@@ -4574,14 +4574,236 @@ pub fn run_adr09(out_dir: &Path) -> Result<AdrSummary, VuxError> {
 }
 
 // ============================================================================
+// ADR-10 (Phase 2 / VUX-SPEC-06): Layout Non-Overlap, R-07-FIX Ellipsis & Peer NRE
+// ============================================================================
+
+pub fn run_adr10(out_dir: &Path) -> Result<AdrSummary, VuxError> {
+    use vux_font::{
+        EllipsisError, FontStyle, OverflowPolicy, VuxFontMetrics, glyph_count, lookup_glyph_by_idx,
+        measure_string_monotonic, truncate_with_ellipsis, verify_metric_monotonicity,
+        width_est_upper_bound,
+    };
+    use vux_math::{
+        ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, ParallaxParams,
+    };
+    use vux_render::{
+        LayoutDiagCode, NreDocument, NreEngine, NreNode, NreNodeKind, PaddingRect,
+        PerceptualSceneConfig, WidthSpec, render_nre_document_with_svg_peer,
+    };
+
+    let mut rb = ReceiptBuilder::new("ADR-10", "adr10_layout_nre_parity.json");
+
+    // 1. R-07-FIX exact monotonicity: raw ('L','\'') catches real negative-tuck L-2002;
+    //    monotonic VuxFontMetrics passes 95x95 = 9,025 ASCII bold pairs!
+    let bold = FontStyle {
+        weight: 900,
+        ..FontStyle::default()
+    };
+    let raw_m = VuxFontMetrics::new_raw(bold, 16.0).map_err(|_| VuxError::InvalidDimension)?;
+    let raw_caught_l2002 =
+        verify_metric_monotonicity(&raw_m, &['L', '\''], false) == Err(EllipsisError::MonotonicityViolation);
+    let mono_m = VuxFontMetrics::new(bold, 16.0).map_err(|_| VuxError::InvalidDimension)?;
+    let ascii: Vec<char> = (' '..='~').collect();
+    let bold_9025_ok = verify_metric_monotonicity(&mono_m, &ascii, false).is_ok();
+    let trunc = truncate_with_ellipsis(
+        "VectorUX Analytical Precision Engine 2026",
+        160.0,
+        OverflowPolicy::Ellipsis,
+        &mono_m,
+    )
+    .map_err(|_| VuxError::InvalidDimension)?;
+    rb.check_det(
+        "r07_fix_bold_9025_pairs_and_raw_l2002_counterexample",
+        9025.0,
+        "== 9,025 bold ASCII pairs PASS & raw ('L','\\'') catches L-2002",
+        "pairs",
+        raw_caught_l2002 && bold_9025_ok && trunc.truncated && trunc.measured_width_ed <= 160.0,
+    );
+
+    // 2. R-08 width_est true upper bound across ALL 486 glyphs x 4 weights (0 misses!)
+    let total_glyphs = glyph_count();
+    let mut r08_checked = 0usize;
+    let mut r08_misses = 0usize;
+    for w in [100u16, 400, 700, 900] {
+        let st = FontStyle {
+            weight: w,
+            tracking: 0.02,
+            ..FontStyle::default()
+        };
+        let fm = VuxFontMetrics::new(st, 20.0).map_err(|_| VuxError::InvalidDimension)?;
+        for idx in 0..(total_glyphs as u16) {
+            let (cp, meta, _) = lookup_glyph_by_idx(idx);
+            if meta.is_combining() {
+                continue;
+            }
+            if let Some(ch) = char::from_u32(cp as u32) {
+                let mut s = String::new();
+                for _ in 0..4 {
+                    s.push(ch);
+                }
+                let exact = measure_string_monotonic(&s, &fm).map_err(|_| VuxError::InvalidDimension)?;
+                let est = width_est_upper_bound(&s, 20.0, st.tracking)?;
+                r08_checked += 1;
+                if est + 1.0e-9 < exact {
+                    r08_misses += 1;
+                }
+            }
+        }
+    }
+    rb.check_det(
+        "r08_width_est_upper_bound_zero_misses",
+        r08_misses as f64,
+        "== 0 under-estimates across all 449 non-combining glyphs x 4 weights (1,796 checks)",
+        "misses",
+        r08_checked >= 1796 && r08_misses == 0,
+    );
+
+    // 3. Layout invariants: HPanels A.4.5 non-overlap, L-1009, L-0001, L-1003, L-1004, L-1005, L-1006, L-1002, L-1008 clip
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+
+    let mut root = NreNode::container("root", NreNodeKind::HPanels);
+    root.padding = PaddingRect::uniform(20.0);
+    root.gap = 12.0;
+    root.hpanel_weights = vec![
+        WidthSpec::Fraction(1.0),
+        WidthSpec::Fraction(2.0),
+        WidthSpec::Fraction(1.0),
+    ];
+    let mut p1 = NreNode::panel("left");
+    p1.width_spec = WidthSpec::Fixed(999.0); // L-1009
+    p1.text = Some(String::from("DELTA header very long title truncated cleanly"));
+    let mut p2 = NreNode::panel("center");
+    p2.z = 120.0; // L-3002 & R-14 check
+    p2.overflow = OverflowPolicy::Clip;
+    p2.padding = PaddingRect::uniform(12.0);
+    let mut clipped = NreNode::panel("clipped-child");
+    clipped.local_offset = (520.0, 0.0);
+    clipped.width_spec = WidthSpec::Fixed(400.0);
+    clipped.explicit_height = Some(120.0);
+    p2.children = vec![clipped];
+    let mut p3 = NreNode::panel("right");
+    p3.z = -15.0; // painted first in <_paint
+    p3.text = Some(String::from("Inspector"));
+    root.children = vec![p1, p2, p3];
+    let doc = NreDocument {
+        root,
+        font_style: bold,
+    };
+
+    let nre = NreEngine::evaluate_document(&doc, &cfg, 120.0, -60.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let b_l = nre.nodes.iter().find(|n| n.id == "left").unwrap().bbox;
+    let b_c = nre.nodes.iter().find(|n| n.id == "center").unwrap().bbox;
+    let b_r = nre.nodes.iter().find(|n| n.id == "right").unwrap().bbox;
+    let non_overlap_ok = abs_f64(b_c.x - (b_l.right() + 12.0)) < 1.0e-9
+        && abs_f64(b_r.x - (b_c.right() + 12.0)) < 1.0e-9
+        && b_l.non_overlapping_x(&b_c, 1.0e-9)
+        && b_c.non_overlapping_x(&b_r, 1.0e-9);
+    let clip_ok = nre.diagnostics.iter().any(|d| d.code == LayoutDiagCode::ClippedOverflow)
+        && nre.nodes.iter().find(|n| n.id == "clipped-child").unwrap().bbox.contained_in(
+            &b_c.inset(PaddingRect::uniform(12.0)),
+            1.0e-9,
+        );
+    let paint_order: Vec<&str> = nre.nodes.iter().map(|n| n.id.as_str()).collect();
+    let paint_order_ok = paint_order == vec!["right", "root", "left", "center", "clipped-child"];
+
+    // Verify all 6 hard-error diagnostic codes trigger cleanly on negative controls.
+    let mut dup_n = NreNode::container("d", NreNodeKind::VStack);
+    dup_n.children = vec![NreNode::panel("d")];
+    let mut bad_child = NreNode::container("hp", NreNodeKind::HPanels);
+    bad_child.children = vec![NreNode::container("v", NreNodeKind::VStack)];
+    let mut narrow = NreNode::container("n", NreNodeKind::HPanels);
+    narrow.gap = 900.0;
+    narrow.children = vec![NreNode::panel("a"), NreNode::panel("b"), NreNode::panel("c")];
+    let mut cyc = NreNode::container("sc", NreNodeKind::Scene);
+    let mut ca = NreNode::panel("a");
+    ca.size_depends_on = vec![String::from("b")];
+    let mut cb = NreNode::panel("b");
+    cb.size_depends_on = vec![String::from("a")];
+    cyc.children = vec![ca, cb];
+    let mut hs = NreNode::container("hs", NreNodeKind::HStack);
+    let mut h1 = NreNode::panel("h1");
+    h1.width_spec = WidthSpec::Fixed(800.0);
+    let mut h2 = NreNode::panel("h2");
+    h2.width_spec = WidthSpec::Fixed(800.0);
+    hs.children = vec![h1, h2];
+    let mut nan_n = NreNode::panel("nan");
+    nan_n.z = f64::NAN;
+
+    let neg_checks = [
+        NreEngine::evaluate_document(&NreDocument { root: dup_n, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::DuplicateId),
+        NreEngine::evaluate_document(&NreDocument { root: bad_child, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::HPanelsChildNotPanel),
+        NreEngine::evaluate_document(&NreDocument { root: narrow, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::ContainerTooNarrow),
+        NreEngine::evaluate_document(&NreDocument { root: cyc, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::ContentFillCycle),
+        NreEngine::evaluate_document(&NreDocument { root: hs, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::HStackOverCommitted),
+        NreEngine::evaluate_document(&NreDocument { root: nan_n, font_style: bold }, &cfg, 0.0, 0.0)
+            .is_err_and(|e| e.code == LayoutDiagCode::PaintOrderNotTotal),
+    ];
+    let neg_passed = neg_checks.iter().filter(|&&b| b).count();
+
+    rb.check_det(
+        "layout_non_overlap_clip_paint_order_and_diagnostics",
+        neg_passed as f64,
+        "== 6/6 error codes + A.4.5 non-overlap + R-09 clip + R-06 <_paint",
+        "checks",
+        non_overlap_ok && clip_ok && paint_order_ok && neg_passed == 6,
+    );
+
+    // 4. Peer NRE vs SvgPathBackend bit-exact PortableParitySnapshot SHA-256 + R-14 + DIR-01/07
+    let peer = render_nre_document_with_svg_peer(&doc, &cfg, 120.0, -60.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let nre_peer_parity = nre.sha256 == peer.renderer_snapshot.sha256
+        && nre.canonical_json == peer.renderer_snapshot.canonical_json;
+    let r14_ok = !nre.nodes.iter().find(|n| n.id == "center").unwrap().aria_hidden;
+    let svg_clean = peer.zero_text_tags && peer.zero_fegaussianblur_tags && !peer.svg_bytes.is_empty();
+
+    rb.check_det(
+        "nre_svg_renderer_peer_sha256_bit_parity",
+        if nre_peer_parity && r14_ok && svg_clean { 1.0 } else { 0.0 },
+        "== 1 (100% byte-identical NRE==Renderer SHA-256, 0 <text>, 0 feGaussianBlur, R-14)",
+        "bool",
+        nre_peer_parity && r14_ok && svg_clean,
+    );
+
+    rb.metric("r07_bold_ascii_pairs_verified", JsonVal::Uint(9025));
+    rb.metric("r08_glyph_weight_checks", JsonVal::Uint(r08_checked as u64));
+    rb.metric("r08_under_estimates", JsonVal::Uint(r08_misses as u64));
+    rb.metric("layout_error_diag_gates_passed", JsonVal::Uint(neg_passed as u64));
+    rb.metric("nre_snapshot_sha256", JsonVal::str_val(nre.sha256_hex()));
+    rb.metric("renderer_snapshot_sha256", JsonVal::str_val(peer.renderer_snapshot.sha256_hex()));
+    rb.metric("nre_renderer_byte_parity", JsonVal::Bool(nre_peer_parity));
+    rb.metric("svg_zero_text_and_zero_fegaussianblur", JsonVal::Bool(svg_clean));
+    rb.metric("r14_depth_never_hides_aria", JsonVal::Bool(r14_ok));
+
+    let headline = format!(
+        "R-07-FIX 9025 pairs OK, R-08 0/{} misses, A.4.5/R-09/R-06 + 6/6 diags OK, NRE==Renderer SHA-256 {}..",
+        r08_checked,
+        &nre.sha256_hex()[..12]
+    );
+    rb.finalize_and_write(out_dir, headline)
+}
+
+// ============================================================================
 // Orchestrators: run_selected_adrs & run_verify_all
 // ============================================================================
 
-/// Runs selected ADR numbers (`1..=9`; defaults to `1..=8` when `selected` is empty) writing receipts to `adr_dir`.
+/// Runs selected ADR numbers (`1..=10`; defaults to `1..=8` when `selected` is empty) writing receipts to `adr_dir`.
 pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxError> {
     let run_all = selected.is_empty();
     let mut out = Vec::new();
-    for id in 1..=9u8 {
+    for id in 1..=10u8 {
         if run_all && id > 8 {
             continue;
         }
@@ -4598,6 +4820,7 @@ pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxE
             7 => run_adr07(adr_dir)?,
             8 => run_adr08(adr_dir)?,
             9 => run_adr09(adr_dir)?,
+            10 => run_adr10(adr_dir)?,
             _ => continue,
         };
         out.push(summary);

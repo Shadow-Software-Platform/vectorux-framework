@@ -331,15 +331,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#142`, `3bf41360c5d6`)
+### Number One System of Record (SoR) Governance Ledger (seq `#171`, `8ddf286a6dea`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #142` (`3bf41360c5d6`) |
+| **Governance Stream Watermark** | `seq #171` (`8ddf286a6dea`) |
 | **Active Authoritative Directives (L2)** | `8` |
-| **Active Architectural Decisions (ADRs)** | `15` |
-| **Institutional Lessons Learned** | `13` (`13` verified) |
-| **Unresolved Execution Crashes** | `13` |
+| **Active Architectural Decisions (ADRs)** | `16` |
+| **Institutional Lessons Learned** | `17` (`17` verified) |
+| **Unresolved Execution Crashes** | `15` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
 | Seq | Severity | Active Directive |
@@ -355,7 +355,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|
-| `#10` | **ADR-04: Hybrid Axis/Sparse-k/Oblique-PCA BFOS N-D BSP Compression (ACCEPTED QUALIFIED)** | 12/13 checks PASS in proofs/adr/adr04_bsp_families.json: 0-ULP lossless across all 7 corpora, A2 Sylvester-Hadamard +16.38% matched-rate MSE gain & 2.1x lower Hausdorff vs KD-tree, A3 0.00% overhead & 1.745% range scan (<= 5%), min T(15)=0.986, <=0.168 ms queries, B1/B2 noise 1.… |
 | `#11` | **ADR-05: Two-Tier Decoupled Data BSP (T_N) + Two-Level 3D Render BSP (T_3D) (ACCEPTED)** | 12/12 checks PASS in proofs/adr/adr05_two_tier_bsp.json: 0 occlusion inversions across 36 orbital poses vs 1,616 inversions in Direct N-D projection negative control; rho=1.00, static 2k build 2.45 ms, dynamic 32-slab 0.010 ms, Stiefel K=512 p99 2.813 ms, BTF 0.0025 ms, depth-9… |
 | `#12` | **ADR-06: Dual-Mode Analytical Vector Font Engine (vux-font) (ACCEPTED)** | 13/13 checks PASS in proofs/adr/adr06_font_modes.json: core 144 glyphs = 6,088 B (<= 10 KiB), full 486 glyphs = 20,254 B (<= 32 KiB), DeltaRAM = 0 B across 0.25x..1000x zoom, max Hausdorff 0.0061 px, 0 collisions across all 236,196 bold pairs in f64 & Q16. |
 | `#13` | **ADR-07: Canonical VUXB v1.0 Binary Wire Codec with Per-Column Adaptive 0-ULP Leaves (ACCEPTED)** | 14/14 checks PASS in proofs/adr/adr07_vuxb_codec.json: 0-ULP round-trip incl. -0.0 & row_ids, Class A f32/JSON >= 3.44x (A4 6.110x, A3 5.554x), f64/JSON >= 2.85x (A3 4.003x, 23% smaller than C zlib/brotli), lossy/CBOR8746 >= 4.34x, streaming scan 4.24% (<=5%), 100,000 fuzz mutat… |
@@ -367,13 +366,10 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#104` | **ADR-13: Shadow-Software-Platform/vectorux-framework GitHub Automation, Cross-OS LF Ledger Parity & BMAD Project v2 Sync (ACCEPTED)** | Enforces org-security-orchestrator supply-chain rules (40-char SHA pinning, persist-credentials: false, least-privilege permissions), guarantees 100% bit-exact cross-OS proof ledger verification on both Linux and Windows CI runners, publishes the live Zero-HTML/CSS WebGL2 Studio… |
 | `#116` | **ADR-14: VectorUX OS (Debian Bookworm) & Zero-Dep Pure-Vector Desktop Compositor (vux-desktop)** | 4/4 vux-desktop integration tests PASS, 0 clippy warnings, 1024x768 solid (sha256 f3901747...) and wireframe (sha256 932c74d5...) headless PNGs verified visually with 49 analytical primitives, 760 vux-font glyphs, and 0 B hardware Z-buffer. |
 | `#121` | **ADR-15: OpenSpec v1.0 Option A Unification, Dual-Tier Certified/Compat Conformance & Still-Parallax 0.0 Ruling** | ADR-15 ACCEPTED: Operator ratified Option A (unify OpenSpec v1.0 into Rust VectorUXFramework), clean-room authoring (legacy repo inaccessible), Dual-Tier Conformance (100% Full Vector for VectorUX Certified + explicit opt-in Compat Mode strictly for host runtime capabilities Vec… |
+| `#145` | **Phase 1 (VUX-SPEC-06 Epic E10) complete & empirically verified: baseline committed (a0b6c74), vux-math::perceptual + vux-render::perceptual + vux-wasm-shim perceptual digest + ADR-09 receipt (7/7 PASS) implemented with 100% x86_64/wasm32 bit-parity (dc7c321b..., 0 imports), ARMv…** | Phase 1 (VUX-SPEC-06 Epic E10) complete & empirically verified: baseline committed (a0b6c74), vux-math::perceptual + vux-render::perceptual + vux-wasm-shim perceptual digest + ADR-09 receipt (7/7 PASS) implemented with 100% x86_64/wasm32 bit-parity (dc7c321b..., 0 imports), ARMv… |
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#18` | `YES` | **Overflow-Free 30-Step u64 Restoring Division to Q2.30 for Capsule SDF** | Always assert explicit hardware < 2^64 register bounds in prototype scripts and test near-axis/extreme-corner fixed-point cases. |
-| `#20` | `YES` | **Pack WebGL2 Analytical SDF & Slug Buffers into RGBA32F Data Textures + Live Chromium Link Gate** | Always compile, link, draw, and gl.readPixels-verify emitted WebGL2 shaders in real Playwright Chromium. |
-| `#22` | `YES` | **Cross-ISA Determinism Requires Fixed-Width u64 Modulo Before usize Cast** | Never cast PRNG u64 outputs to platform-width usize prior to modulo; always run live wasm32 Node parity checks. |
-| `#23` | `YES` | **Per-Column Small-Dictionary 0-ULP Codec Defeats IEEE-754 Discrete Exponent Jump** | Profile per-column cardinality and trailing-zero mantissa alignment when designing lossless floating-point wire codecs. |
 | `#24` | `YES` | **UAX #9 W1-W7 Number Resolution & ExtrudedRoundedRect Thin-Slab Physics** | Test multi-number LTR strings (3.14, 2026-11-27, .50) and thin-slab SDF interiors in every typography/HTML regression suite. |
 | `#57` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render -p vux-cli --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p vux-render -…** | When encountering "test elf_audit::tests::malformed_and_truncated_elf_rejected_without_panic ... ok" on `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render -p vux-cli --r… |
 | `#59` | `YES` | **Pure-Vector Telemetry Counters Must Never Display Self-Referential UI Triangle Totals** | Display strictly current-frame 3D scene counts (3D TRIS and 3D OPQ / TRN) inside pure-vector UI readouts, and enforce a consecutive-frame same-StudioState SHA-256 equality regression test. |
@@ -382,6 +378,10 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#105` | `YES` | **Enforce .gitattributes * text=auto eol=lf and explicit newline='\n' for Cross-OS SHA-256 Proof Ledgers** | Always commit .gitattributes enforcing * text=auto eol=lf (with explicit binary rules for PNG/PBM/PDF/WASM/ELF) and pass newline='\n' in every Python receipt generator. |
 | `#125` | `YES` | **OpenSpec R-07 Positive-Kern Rejection Is Insufficient; Exact Ellipsis Monotonicity Is adv(b)+kern(a,b)>=0 Without Boundary Kerning** | Always verify prefix-monotonicity predicates algebraically with negative-kern and combining-mark counterexamples before implementing binary-search text truncation. |
 | `#132` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --no-default-feat…** | When encountering "error[E0277]: the `?` operator can only be applied to values that implement `core::ops::Try`" on `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --re… |
+| `#155` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p vux…** | When encountering "error: test failed, to rerun pass `-p vux-font --test ellipsis_tests`" on `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --rel… |
+| `#160` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_parity_verification --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo…** | When encountering "error[E0560]: struct `vux_math::GlyphRunSpan` has no field named `glyph_offset`" on `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_pa… |
+| `#167` | `YES` | **Real vux-font Pair ('L', ''') Empirically Disproves Legacy OpenSpec R-07 Positive-Kern-Only Check** | Always run exhaustive pair-wise adv(b)+kern(a,b)>=0 sweeps on real production fonts before enabling binary-search ellipsis. |
+| `#169` | `YES` | **Resolved failure in `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`: error[E0425]: cannot find function `sha256` in this scope** | When encountering "error[E0425]: cannot find function `sha256` in this scope" on `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`, inspect recent changes and avoid previously failed approaches. |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

@@ -24,6 +24,8 @@ pub mod rom_rtl;
 #[cfg(feature = "font-cjk")]
 pub mod rom_cjk;
 
+#[cfg(all(feature = "alloc", feature = "f64"))]
+pub mod ellipsis;
 pub mod kerning;
 pub mod metrics;
 #[cfg(feature = "font-mode2")]
@@ -80,7 +82,14 @@ pub use metrics::{
 #[cfg(feature = "f64")]
 pub use rom_mode1::{StrokeSegmentF64, for_each_stroke_f64};
 
-// Host `alloc + f64` flat SoA text shaper.
+// Host `alloc + f64` flat SoA text shaper & `R-07-FIX` ellipsis truncation.
+#[cfg(all(feature = "alloc", feature = "f64"))]
+pub use ellipsis::{
+    DEFAULT_ELLIPSIS, EllipsisError, EllipsisOutcome, FontMetricSource, OverflowPolicy,
+    VuxFontMetrics, measure_string_monotonic, rom_observed_max_advance_em,
+    script_max_advance_ratio, truncate_with_ellipsis, verify_metric_monotonicity,
+    width_est_upper_bound,
+};
 #[cfg(all(feature = "alloc", feature = "f64"))]
 pub use shaper::{measure_text_advance_f64, shape_text_run};
 

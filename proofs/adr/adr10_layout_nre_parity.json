@@ -1,0 +1,66 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 9025,
+      "name": "r07_fix_bold_9025_pairs_and_raw_l2002_counterexample",
+      "passed": true,
+      "threshold": "== 9,025 bold ASCII pairs PASS & raw ('L','\\'') catches L-2002",
+      "unit": "pairs"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "r08_width_est_upper_bound_zero_misses",
+      "passed": true,
+      "threshold": "== 0 under-estimates across all 449 non-combining glyphs x 4 weights (1,796 checks)",
+      "unit": "misses"
+    },
+    {
+      "deterministic": true,
+      "measured": 6,
+      "name": "layout_non_overlap_clip_paint_order_and_diagnostics",
+      "passed": true,
+      "threshold": "== 6/6 error codes + A.4.5 non-overlap + R-09 clip + R-06 <_paint",
+      "unit": "checks"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "nre_svg_renderer_peer_sha256_bit_parity",
+      "passed": true,
+      "threshold": "== 1 (100% byte-identical NRE==Renderer SHA-256, 0 <text>, 0 feGaussianBlur, R-14)",
+      "unit": "bool"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "4f86e7b0389200f38f748d8720e7c8347131043babac40d3965534dc6bc4a7f9",
+  "failed_count": 0,
+  "gate_id": "ADR-10",
+  "metrics": {
+    "layout_error_diag_gates_passed": 6,
+    "nre_renderer_byte_parity": true,
+    "nre_snapshot_sha256": "79bc267acec4d7ba21e51b9f2c35107e62baacaa4ea471e79cd520395669de48",
+    "r07_bold_ascii_pairs_verified": 9025,
+    "r08_glyph_weight_checks": 1796,
+    "r08_under_estimates": 0,
+    "r14_depth_never_hides_aria": true,
+    "renderer_snapshot_sha256": "79bc267acec4d7ba21e51b9f2c35107e62baacaa4ea471e79cd520395669de48",
+    "svg_zero_text_and_zero_fegaussianblur": true
+  },
+  "passed_count": 4,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-01T20:18:24Z",
+    "wall_clock_ms": 56.408
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

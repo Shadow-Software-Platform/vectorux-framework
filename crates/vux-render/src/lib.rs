@@ -32,6 +32,8 @@ pub mod png_encoder;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod canvas2d_js;
 #[cfg(all(feature = "f64", feature = "alloc"))]
+pub mod nre;
+#[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod plotter_hpgl;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod rgb_raster;
@@ -71,6 +73,12 @@ pub use backend::{
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use canvas2d_js::{BANNED_JS_TOKENS, Canvas2dJsBackend, audit_js_banlist};
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub use nre::{
+    BBox2D, DiagSeverity, LayoutDiagCode, LayoutDiagnostic, NreDocument, NreEngine, NreNode,
+    NreNodeKind, PORTABLE_SNAPSHOT_SCHEMA, PaddingRect, PeerRenderResult, PortableParitySnapshot,
+    SnapshotNode, WidthSpec, render_nre_document_with_svg_peer,
+};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use perceptual::{
     PerceptualNodeEffect, PerceptualSceneConfig, PerceptualSceneProjection,

@@ -683,8 +683,8 @@ fn parse_adr_filter(args: &[String]) -> Result<Vec<u8>, String> {
             .trim_start_matches("adr")
             .parse()
             .map_err(|_| format!("invalid ADR selector '{}'", tok))?;
-        if !(1..=9).contains(&n) {
-            return Err(format!("ADR id out of range 1..=9: {}", n));
+        if !(1..=10).contains(&n) {
+            return Err(format!("ADR id out of range 1..=10: {}", n));
         }
         ids.push(n);
     }

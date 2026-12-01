@@ -1,7 +1,7 @@
 {
   "schema_version": "vux-ledger-v1",
-  "total_files_sealed": 52,
-  "deterministic_ledger_root_sha256": "ab4cf57620fc2486934eaf1f4e0fb79b4e0a7cc18540366094e0d3e6b7927d43",
+  "total_files_sealed": 53,
+  "deterministic_ledger_root_sha256": "5398f3d4e2511ef9fd2d24f9fc1bf135ad504fc7f38ec2073fa0ba651e53a739",
   "files": [
     {
       "path": "README.md",
@@ -35,8 +35,8 @@
     },
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "bytes": 81713,
-      "sha256": "dbc502d3e85bc7a7164eea3d129dce2124e62910de967c205866e7619e33fdc2"
+      "bytes": 82939,
+      "sha256": "379e7aa390db8275e3f75425d4b738a8bb11bb54e1812753ba5fd9d5945856c4"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",
@@ -142,6 +142,11 @@
       "path": "proofs/adr/adr09_perceptual_depth.json",
       "bytes": 2793,
       "sha256": "afba1ca4a1f4fec40621ad1b322fa7107f82c405b7ed01d3b97653044c553a5a"
+    },
+    {
+      "path": "proofs/adr/adr10_layout_nre_parity.json",
+      "bytes": 2093,
+      "sha256": "876cb48941d2d8c5966f09c8c50a580b603eaca44b4a94c531a26fd5a18a5160"
     },
     {
       "path": "proofs/cross_isa/thumbv6m_elf_audit.json",

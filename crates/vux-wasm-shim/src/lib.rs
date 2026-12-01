@@ -2176,3 +2176,137 @@ pub extern "C" fn wasm_perceptual_digest_byte(idx: u32) -> u8 {
         0
     }
 }
+
+// ============================================================================
+// Phase 2 Layout, R-07-FIX Ellipsis & Peer NRE Cross-ISA Digest (`VUX-SPEC-06`)
+// ============================================================================
+
+static NRE_PARITY_DIGEST_BUF: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+
+/// Runs the canonical Phase 2 `R-07-FIX` ellipsis, `hpanels`/`clip`/`<_paint` layout,
+/// peer NRE, and `SvgPathBackend` parity workload (`VUX-SPEC-06` Epic E11) and returns
+/// its deterministic FIPS 180-4 SHA-256 digest.
+pub fn run_nre_parity_digest() -> Result<[u8; 32], VuxError> {
+    use alloc::string::String;
+    use vux_font::{OverflowPolicy, VuxFontMetrics, truncate_with_ellipsis, width_est_upper_bound};
+    use vux_math::{
+        ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, ParallaxParams,
+    };
+    use vux_render::{
+        NreDocument, NreEngine, NreNode, NreNodeKind, PaddingRect, PerceptualSceneConfig,
+        WidthSpec, render_nre_document_with_svg_peer,
+    };
+
+    let mut h = Sha256Hasher::new();
+
+    // 1. R-07-FIX ellipsis across bold weight 900 + scripts + R-08 width_est
+    let bold = FontStyle {
+        weight: 900,
+        ..FontStyle::default()
+    };
+    let metrics = VuxFontMetrics::new(bold, 16.0).map_err(|_| VuxError::InvalidDimension)?;
+    for s in [
+        "VectorUX Analytical Precision Engine",
+        "AVAVAVAVAVAV L'apostrophe bold kern",
+        "Hello שלום العربية 日本語 2026",
+    ] {
+        let out = truncate_with_ellipsis(s, 140.0, OverflowPolicy::Ellipsis, &metrics)
+            .map_err(|_| VuxError::InvalidDimension)?;
+        h.update(out.text.as_bytes());
+        h.update(&(out.retained_graphemes as u32).to_le_bytes());
+        h.update(&out.measured_width_ed.to_le_bytes());
+        let est = width_est_upper_bound(s, 16.0, bold.tracking)?;
+        h.update(&est.to_le_bytes());
+    }
+
+    // 2. HPanels + Clip + <_paint + Beer-Lambert + Parallax + R-14 peer parity
+    let mut root = NreNode::container("root-hp", NreNodeKind::HPanels);
+    root.padding = PaddingRect::uniform(16.0);
+    root.gap = 12.0;
+    root.hpanel_weights = vec![
+        WidthSpec::Fraction(1.0),
+        WidthSpec::Fraction(2.0),
+        WidthSpec::Fraction(1.0),
+    ];
+
+    let mut left = NreNode::panel("left");
+    left.z = 20.0;
+    left.text = Some(String::from("DELTA header very long title truncated deterministically"));
+    left.role = String::from("region");
+    left.name = String::from("Left");
+
+    let mut center = NreNode::panel("center");
+    center.z = 110.0; // out-of-scene depth L-3002, alpha_air ~= 0.15, R-14 ariaHidden stays false
+    center.overflow = OverflowPolicy::Clip;
+    center.padding = PaddingRect::uniform(10.0);
+    center.role = String::from("main");
+    center.name = String::from("Center");
+    let mut clipped_child = NreNode::panel("clipped-child");
+    clipped_child.local_offset = (500.0, 0.0);
+    clipped_child.width_spec = WidthSpec::Fixed(400.0);
+    clipped_child.explicit_height = Some(100.0);
+    center.children = vec![clipped_child];
+
+    let mut right = NreNode::panel("right");
+    right.z = -15.0; // painted first in <_paint!
+    right.text = Some(String::from("Inspector"));
+    right.role = String::from("complementary");
+
+    root.children = vec![left, center, right];
+    let doc = NreDocument {
+        root,
+        font_style: bold,
+    };
+
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+
+    let nre = NreEngine::evaluate_document(&doc, &cfg, 150.0, -75.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let peer = render_nre_document_with_svg_peer(&doc, &cfg, 150.0, -75.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    if nre.sha256 != peer.renderer_snapshot.sha256 || !peer.zero_text_tags || !peer.zero_fegaussianblur_tags {
+        return Err(VuxError::ChecksumMismatch);
+    }
+
+    h.update(&nre.sha256);
+    h.update(&peer.renderer_snapshot.sha256);
+    h.update(&vux_math::sha256(&peer.svg_bytes));
+    Ok(h.finalize())
+}
+
+/// Exported WASM entrypoint executing the Phase 2 NRE cross-ISA digest (`1` = success).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_run_nre_parity_digest() -> u32 {
+    let mark = arena_mark();
+    let ok = match run_nre_parity_digest() {
+        Ok(digest) => {
+            for (i, &b) in digest.iter().enumerate() {
+                NRE_PARITY_DIGEST_BUF[i].store(b, Ordering::Relaxed);
+            }
+            1
+        }
+        Err(_) => 0,
+    };
+    arena_reset(mark);
+    ok
+}
+
+/// Exported byte accessor (`0..32`) for the Phase 2 NRE cross-ISA SHA-256 digest.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_nre_parity_digest_byte(idx: u32) -> u8 {
+    let i = idx as usize;
+    if i < NRE_PARITY_DIGEST_BUF.len() {
+        NRE_PARITY_DIGEST_BUF[i].load(Ordering::Relaxed)
+    } else {
+        0
+    }
+}

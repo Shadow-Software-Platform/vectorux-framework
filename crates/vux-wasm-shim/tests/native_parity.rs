@@ -194,3 +194,18 @@ fn native_perceptual_phase1_digest_deterministic() {
     assert_eq!(d1, from_abi, "Perceptual ABI byte accessor diverged");
     println!("VUX_NATIVE_PERCEPTUAL_SHA256:{}", to_hex(&d1));
 }
+
+#[test]
+fn native_nre_phase2_digest_deterministic() {
+    let d1 = vux_wasm_shim::run_nre_parity_digest().expect("nre digest 1");
+    let d2 = vux_wasm_shim::run_nre_parity_digest().expect("nre digest 2");
+    assert_eq!(d1, d2, "Phase 2 NRE parity digest not deterministic across runs");
+
+    assert_eq!(vux_wasm_shim::wasm_run_nre_parity_digest(), 1);
+    let mut from_abi = [0u8; 32];
+    for (i, b) in from_abi.iter_mut().enumerate() {
+        *b = vux_wasm_shim::wasm_nre_parity_digest_byte(i as u32);
+    }
+    assert_eq!(d1, from_abi, "NRE ABI byte accessor diverged");
+    println!("VUX_NATIVE_NRE_SHA256:{}", to_hex(&d1));
+}

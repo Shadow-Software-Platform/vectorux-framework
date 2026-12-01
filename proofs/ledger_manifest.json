@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "e034d6f0f2244484cd3c18f584ba04fc2f83784f2dd5c76ad1cb6a7a115bf5a3",
+  "deterministic_ledger_root_sha256": "3786e1654ba4ec46bc038ef2eff657167caaf500d78ce3c5eaf9efbc04804333",
   "files": [
     {
       "bytes": 8586,
@@ -50,9 +50,9 @@
       "sha256": "e3d09b28cbd7f92731b02aaae34b9c90b364370ad745dd64d9c8ecb680fd562c"
     },
     {
-      "bytes": 84951,
+      "bytes": 84833,
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "sha256": "a73e71bb4d238b31a43f6bf4982d2d3ed7e4ab842aa74b219cd3ec4e74ab9148"
+      "sha256": "bd69187ef55ddffa8c54d325c20275f0d49340029d62f9ebe6eced34243f227d"
     },
     {
       "bytes": 101505,
@@ -120,49 +120,49 @@
       "sha256": "9eeb14719f101cec951a0ef6755d8f6c6d78dffcdddbd0b655d605a36352b1f7"
     },
     {
-      "bytes": 3105,
+      "bytes": 3128,
       "path": "formal/lean/SVGUIFormal/Diffumination.lean",
-      "sha256": "3d609344f74f0808a1033db0c47b49d5e04688e98e771e2cf19f35fca1436d66"
+      "sha256": "5fc2322e8c61111e393c0080a30e15e81189f820b556da9a3196d5ce47733fe2"
     },
     {
-      "bytes": 1826,
+      "bytes": 1871,
       "path": "formal/lean/SVGUIFormal/ED.lean",
-      "sha256": "514f57b63493ea3172b175ac920a2e7f11a8078daa2a2c4aabbeef95ef8d8af8"
+      "sha256": "d8bd597f1625c4c6f90b8466540b6c66219212474017b859ea2a116405096fc8"
     },
     {
-      "bytes": 3247,
+      "bytes": 3204,
       "path": "formal/lean/SVGUIFormal/Ellipsis.lean",
-      "sha256": "470e65eb49f9661641a3c718ed639390138d106ca22ae16823bf9ebbbd054130"
+      "sha256": "31e8025c6f7972f5e51fc591c24dd30edbfdc64399661354ebf197f4a75fa091"
     },
     {
-      "bytes": 2278,
+      "bytes": 2323,
       "path": "formal/lean/SVGUIFormal/Geometry.lean",
-      "sha256": "de6852795fcd1767085a448fa08283ffdc209a62a9d9e784d51d48068f804e71"
+      "sha256": "43482b12f88a59b31c28a5c9c3ab8aeb7844152fb19ac250da081d47e7d99247"
     },
     {
-      "bytes": 5170,
+      "bytes": 5193,
       "path": "formal/lean/SVGUIFormal/HPanels.lean",
-      "sha256": "9ceb2ea13a8afb6cdff41f6c5de024210c31d960b3e45cd101c9a049b5f7e9fa"
+      "sha256": "228544b37b77af18690944253435487636b255bf7ed7fec893ef4b4a546a1a85"
     },
     {
-      "bytes": 3255,
+      "bytes": 3219,
       "path": "formal/lean/SVGUIFormal/Painter.lean",
-      "sha256": "3d87ede3fe8484f8d92d99bb0d3dea7207fe46b90bf186a8c1c7057bbba95b4a"
+      "sha256": "b0b5cd17b932f69f629b43ce8707036c3242e4339365a74a1baba838d8a42c3f"
     },
     {
-      "bytes": 3203,
+      "bytes": 3226,
       "path": "formal/lean/SVGUIFormal/Parallax.lean",
-      "sha256": "c13fb7db50c8a3050fc7e586beaafa4b9fb485ae83941a145a39eb062ee1adff"
+      "sha256": "aa470c1996e59c7f7dacfbbc52348a22649fe628b2c70e790bf2fe70c0b2b567"
     },
     {
-      "bytes": 2519,
+      "bytes": 2542,
       "path": "formal/lean/SVGUIFormal/Presentron.lean",
-      "sha256": "d7862825d6fe1913cddd3e652a19f983ef98b964735a620625f4073242303fd0"
+      "sha256": "b520bbeae7f202741d43f9ead7009f53dc8a4a6b8563260f5af352f8fd0351c6"
     },
     {
-      "bytes": 192,
+      "bytes": 208,
       "path": "formal/lean/lakefile.toml",
-      "sha256": "9a14c31004177dc1256485643b0e08f2dbf828f801d758d05692cba67d1e8dee"
+      "sha256": "c88de7282d3e36c98307e6d18ee7b4d436604686defffe8fb0315688f41175cc"
     },
     {
       "bytes": 25,
@@ -212,22 +212,22 @@
     {
       "bytes": 2793,
       "path": "proofs/adr/adr09_perceptual_depth.json",
-      "sha256": "afba1ca4a1f4fec40621ad1b322fa7107f82c405b7ed01d3b97653044c553a5a"
+      "sha256": "83642b6db36102d178547a0dc4dff0ff4153695bac4db97c66be2744de4fa87b"
     },
     {
       "bytes": 2093,
       "path": "proofs/adr/adr10_layout_nre_parity.json",
-      "sha256": "876cb48941d2d8c5966f09c8c50a580b603eaca44b4a94c531a26fd5a18a5160"
+      "sha256": "02e2ffcf59a98bd7a1cd98810333992312e5b018592aa8e5d06d12156bec05f7"
     },
     {
       "bytes": 2151,
       "path": "proofs/adr/adr11_hci_presentron_ptc.json",
-      "sha256": "ba148182c2ad511dc684d4d7a206f67e93c7da9e6ed2f313f9af9b31ccd630f1"
+      "sha256": "a2c26a5f27ce0dc72cce2eae5284dd0478efdaffd5617fe41dd8b661839202af"
     },
     {
-      "bytes": 2949,
+      "bytes": 2948,
       "path": "proofs/adr/adr12_formal_p6_and_release_gates.json",
-      "sha256": "5125137035a5fac6ddc8588efaea04de4561efbc7da4b96115e7fb5d496ee8cd"
+      "sha256": "1d4cb0b2d6dd15546b1ff213e5fe6b23fa66eacc209b59e5f0776ec7eaf903b2"
     },
     {
       "bytes": 16622,

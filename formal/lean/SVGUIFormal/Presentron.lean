@@ -2,6 +2,8 @@ import SVGUIFormal.Diffumination
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 import Mathlib.Tactic
 
+noncomputable section
+
 namespace SVGUIFormal
 
 /-- Canonical cosine easing `E(t) = (1 - cos(π t)) / 2` (OpenSpec E.2.3, VUX-SPEC-06 §3.5). -/

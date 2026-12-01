@@ -240,7 +240,7 @@ fn read_json_file(path: &Path) -> Result<JsonVal, String> {
     parse_json_str(&text).map_err(|e| format!("failed parsing '{}': {}", path.display(), e))
 }
 
-fn j_get<'a>(v: &'a JsonVal, path: &[&str]) -> Option<&'a JsonVal> {
+pub(crate) fn j_get<'a>(v: &'a JsonVal, path: &[&str]) -> Option<&'a JsonVal> {
     let mut cur = v;
     for &k in path {
         match cur {
@@ -251,7 +251,7 @@ fn j_get<'a>(v: &'a JsonVal, path: &[&str]) -> Option<&'a JsonVal> {
     Some(cur)
 }
 
-fn j_u64(v: &JsonVal, path: &[&str]) -> u64 {
+pub(crate) fn j_u64(v: &JsonVal, path: &[&str]) -> u64 {
     match j_get(v, path) {
         Some(JsonVal::Uint(n)) => *n,
         Some(JsonVal::Int(n)) if *n >= 0 => *n as u64,

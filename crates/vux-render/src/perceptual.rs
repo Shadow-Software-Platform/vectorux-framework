@@ -307,12 +307,13 @@ pub fn apply_perceptual_scene_to_primitives(
             _ => None,
         };
         if let Some((off, len)) = grad_span
-            && off + len <= gradient_stops.len()
+            && let Some(end) = off.checked_add(len)
+            && end <= gradient_stops.len()
             && eff.delta > 0.0
         {
             let diff = sample_diffumination(&resolved_ed, &config.diffumination, eff.z_eff)?;
             let new_off = out_stops.len() as u32;
-            let atten = apply_diffumination_to_gradient_stops(&gradient_stops[off..off + len], &diff);
+            let atten = apply_diffumination_to_gradient_stops(&gradient_stops[off..end], &diff);
             out_stops.extend_from_slice(&atten);
             match &mut tp.material.fill {
                 PaintStyle::LinearGradient { stops_offset, .. }

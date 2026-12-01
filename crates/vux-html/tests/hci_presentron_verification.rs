@@ -322,3 +322,240 @@ fn e12_3_presentron_ptc_reach1_reach2_kp4_and_disjoint_pres_codes() {
         PresentronDiagCode::SlideDuplicateLayerZ
     );
 }
+
+#[test]
+fn adversarial_regression_bug_adv_01_02_presentron_i32_bounds_nan_and_dup_ids() {
+    // BUG-ADV-01: Extreme i32::MAX / i32::MIN coordinates must never panic or wrap around!
+    let extreme_graph = PresentronSlideGraph {
+        slides: vec![
+            PresentronSlide {
+                id: "s-max".into(),
+                title: "max".into(),
+                layers: vec![PresentronLayer::new(Some("L1"), 0.0, 1).unwrap()],
+                focus_z: 0.0,
+                motion_override: None,
+                anchor: (0.5, 0.5),
+                coord: [i32::MAX, 0, 0],
+            },
+            PresentronSlide {
+                id: "s-min".into(),
+                title: "min".into(),
+                layers: vec![PresentronLayer::new(Some("L1"), 0.0, 1).unwrap()],
+                focus_z: 0.0,
+                motion_override: None,
+                anchor: (0.5, 0.5),
+                coord: [i32::MIN, 0, 0],
+            },
+        ],
+        dimensions: 1,
+        cursor_start: [i32::MAX, 0, 0],
+        motion_profile: MotionProfile::Full,
+        tolerate_reach1_empty_neighbours: false,
+    };
+    // Without checked_add this panicked in debug or wrapped i32::MAX+1 == i32::MIN into a phantom edge!
+    assert_eq!(
+        extreme_graph.verify_reachability().unwrap_err().code,
+        PresentronDiagCode::Reach1Failure
+    );
+
+    // BUG-ADV-02a: Direct pub construction of PresentronLayer with NaN z rejected by Slide::validate.
+    let nan_slide = PresentronSlide {
+        id: "nan".into(),
+        title: "nan".into(),
+        layers: vec![PresentronLayer {
+            id: Some("bad".into()),
+            z: f64::NAN,
+            card_count: 1,
+        }],
+        focus_z: 0.0,
+        motion_override: None,
+        anchor: (0.5, 0.5),
+        coord: [0, 0, 0],
+    };
+    assert_eq!(
+        nan_slide.validate().unwrap_err().code,
+        PresentronDiagCode::UnknownKey
+    );
+
+    // BUG-ADV-02b: Non-positive / NaN Deck optical parameters rejected.
+    let bad_deck = PresentronDeck {
+        slides: vec![fixture_single_node().slides[0].clone()],
+        motion_profile: MotionProfile::Full,
+        beta_base: -1.0,
+        depth_extent: 100.0,
+        z_convergence: 250.0,
+    };
+    assert_eq!(
+        bad_deck.validate().unwrap_err().code,
+        PresentronDiagCode::UnknownKey
+    );
+
+    // BUG-ADV-02c: Duplicate slide IDs inside SlideGraph rejected with PRES-1001.
+    let mut dup_id_graph = fixture_dense_3x3x2();
+    dup_id_graph.slides[1].id = dup_id_graph.slides[0].id.clone();
+    assert_eq!(
+        dup_id_graph.verify_reachability().unwrap_err().code,
+        PresentronDiagCode::DeckEmptyOrDuplicateSlide
+    );
+}
+
+#[test]
+fn adversarial_regression_bug_adv_03_04_hci_orthogonal_atomic_undo_cap_and_guarded_nondet() {
+    use std::collections::BTreeMap;
+    use vux_html::{HciAttributeBinding, HciEffect, MAX_UNDO_DEPTH};
+
+    // BUG-ADV-03a & 03b: Two orthogonal regions both fire on one event; failing effect rolls back atomically.
+    let mut ctx_init = BTreeMap::new();
+    ctx_init.insert("n".into(), HciValue::Number(1.0));
+    let ortho = HciStateMachine {
+        artifact_version: "2.0.0",
+        pattern: "ortho-test".into(),
+        family: HciFamily::F3,
+        kind: HciPatternKind::Interactive,
+        authority: HciAuthority::Apg("button"),
+        host_role: Some("button".into()),
+        part_of: Vec::new(),
+        attributes: Vec::new(),
+        context_init: ctx_init,
+        regions: vec![
+            HciRegion {
+                id: "r1".into(),
+                initial: "off".into(),
+                states: vec!["off".into(), "on".into()],
+            },
+            HciRegion {
+                id: "r2".into(),
+                initial: "clean".into(),
+                states: vec!["clean".into(), "dirty".into()],
+            },
+        ],
+        events: vec!["sync".into(), "fail_mid".into()],
+        inputs: Vec::new(),
+        transitions: vec![
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r1".into()),
+                from: vec!["off".into()],
+                to: Some("on".into()),
+                guard: None,
+                effects: vec![],
+            },
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r1".into()),
+                from: vec!["on".into()],
+                to: Some("off".into()),
+                guard: None,
+                effects: vec![],
+            },
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r2".into()),
+                from: vec!["clean".into()],
+                to: Some("dirty".into()),
+                guard: None,
+                effects: vec![],
+            },
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r2".into()),
+                from: vec!["dirty".into()],
+                to: Some("clean".into()),
+                guard: None,
+                effects: vec![],
+            },
+            HciTransition {
+                on_event: "fail_mid".into(),
+                region: Some("r1".into()),
+                from: vec!["on".into()],
+                to: Some("off".into()),
+                guard: None,
+                effects: vec![
+                    HciEffect::Assign {
+                        var: "n".into(),
+                        value: HciExpr::Lit(HciValue::Number(99.0)),
+                    },
+                    HciEffect::Assign {
+                        var: "boom".into(),
+                        value: HciExpr::Op {
+                            op: HciBinOp::Div,
+                            args: vec![
+                                HciExpr::Lit(HciValue::Number(1.0)),
+                                HciExpr::Lit(HciValue::Number(0.0)),
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+        host_projection: BTreeMap::new(),
+        traits: vec![HciTrait::Focusable],
+        spec_ref: "test".into(),
+        shipping: ShippingStatus::Shipped,
+    };
+    validate_state_machine(&ortho).expect("valid orthogonal machine");
+
+    let mut rt = HciRuntime::new(&ortho);
+    assert_eq!(rt.dispatch_event("sync", 0).unwrap(), 2);
+    assert_eq!(rt.region_state("r1"), Some("on"));
+    assert_eq!(rt.region_state("r2"), Some("dirty"));
+
+    // Mid-transition Div/0 error MUST leave r1="on" and n=1.0 untouched!
+    let snap_before_err = rt.snapshot();
+    assert_eq!(rt.dispatch_event("fail_mid", 0), Err(VuxError::InvalidDimension));
+    assert_eq!(rt.snapshot(), snap_before_err, "Atomic rollback failed!");
+
+    // BUG-ADV-03c: Undo history is strictly bounded by MAX_UNDO_DEPTH.
+    for _ in 0..(MAX_UNDO_DEPTH + 40) {
+        rt.dispatch_event("sync", 0).unwrap();
+    }
+    let mut undo_count = 0usize;
+    while rt.undo() {
+        undo_count += 1;
+    }
+    assert_eq!(undo_count, MAX_UNDO_DEPTH);
+
+    // BUG-ADV-04a: Duplicate identical Some(guard) violates HCI-P-1001.
+    let same_guard = Some(HciExpr::Attr("ready".into()));
+    let dup_guarded = HciStateMachine {
+        transitions: vec![
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r1".into()),
+                from: vec!["off".into()],
+                to: Some("on".into()),
+                guard: same_guard.clone(),
+                effects: vec![],
+            },
+            HciTransition {
+                on_event: "sync".into(),
+                region: Some("r1".into()),
+                from: vec!["off".into()],
+                to: Some("off".into()),
+                guard: same_guard,
+                effects: vec![],
+            },
+        ],
+        ..ortho.clone()
+    };
+    assert_eq!(
+        validate_state_machine(&dup_guarded).unwrap_err().code,
+        HciDiagCode::NonDeterministicTransition
+    );
+
+    // BUG-ADV-04b: Attribute referencing undeclared region rejected cleanly.
+    let bad_attr = HciStateMachine {
+        attributes: vec![HciAttributeBinding {
+            name: "disabled".into(),
+            region: "nonexistent".into(),
+            present_state: "a".into(),
+            absent_state: "b".into(),
+            reflect: true,
+        }],
+        ..ortho
+    };
+    assert_eq!(
+        validate_state_machine(&bad_attr).unwrap_err().code,
+        HciDiagCode::StructuralSchemaError
+    );
+}

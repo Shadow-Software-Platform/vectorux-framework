@@ -45,7 +45,7 @@ pub use hci::{
     HciBijectionSummary, HciBinOp, HciCatalogEntry, HciDiagCode, HciDiagnostic, HciEffect,
     HciExpr, HciFamily, HciInputBinding, HciLedgerRow, HciPatternKind, HciRegion, HciRuntime,
     HciRuntimeSnapshot, HciStateMachine, HciTrait, HciTransition, HciValue, HciWave,
-    MAX_EXPR_DEPTH, ShippingBlockedReason, ShippingStatus, VerificationPolicy,
+    MAX_EXPR_DEPTH, MAX_UNDO_DEPTH, ShippingBlockedReason, ShippingStatus, VerificationPolicy,
     build_state_machine_for_entry, canonical_hci_release_ledger, canonical_hci_state_machines,
     evaluate_expr, validate_state_machine, verify_three_way_bijection,
 };

@@ -1,19 +1,17 @@
 import SVGUIFormal.ED
 import Mathlib.Tactic
 
+noncomputable section
+
 namespace SVGUIFormal
 
 /-- Last character of a list, falling back to `prev` if the list is empty. -/
 def lastCharOr (prev : Option Char) : List Char → Option Char
   | [] => prev
-  | [c] => some c
-  | _ :: rest => lastCharOr prev rest
+  | c :: rest => lastCharOr (some c) rest
 
 theorem lastCharOr_cons (prev : Option Char) (c : Char) (cs : List Char) :
-    lastCharOr prev (c :: cs) = lastCharOr (some c) cs := by
-  cases cs with
-  | nil => rfl
-  | cons c2 tl => rfl
+    lastCharOr prev (c :: cs) = lastCharOr (some c) cs := rfl
 
 /-- Exact additive decomposition of `widthEDAux` across list concatenation. -/
 theorem widthEDAux_append (μ : FontMetrics) (prev : Option Char) (xs ys : List Char) :

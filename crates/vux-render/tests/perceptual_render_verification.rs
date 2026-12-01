@@ -156,3 +156,57 @@ fn perceptual_still_zero_parallax_kp4_ua_override_and_dir07_compat_tag() {
     assert!(q_sample.diffumination.beta_eff.0 <= 39_322); // <= 0.6 in Q16
     assert_eq!(q_sample.conformance_tier, ConformanceTier::Certified);
 }
+
+#[test]
+fn adversarial_regression_bug_adv_13_gradient_stops_u32_max_overflow_guard() {
+    use vux_math::{
+        Aabb3D, MaterialStyle, OklchColor, PaintStyle, PrimitiveGeom, RenderPrimitive,
+        Transform3D, Vec3,
+    };
+    use vux_render::apply_perceptual_scene_to_primitives;
+
+    let mut prim = RenderPrimitive {
+        id: 1,
+        dom_node_id: 1,
+        geom: PrimitiveGeom::Sphere {
+            center: Vec3::new(0.0, 0.0, 50.0),
+            radius: 10.0,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3D {
+            min: Vec3::new(-10.0, -10.0, 40.0),
+            max: Vec3::new(10.0, 10.0, 60.0),
+        },
+        material: MaterialStyle {
+            fill: PaintStyle::LinearGradient {
+                p0: vux_math::Vec2::new(0.0, 0.0),
+                p1: vux_math::Vec2::new(1.0, 0.0),
+                stops_offset: u32::MAX,
+                stops_len: 16,
+            },
+            stroke: PaintStyle::Solid(OklchColor::new(0.8, 0.02, 0.0, 1.0)),
+            stroke_width: 1.0,
+            bevel_radius: 0.0,
+            sdf_feather: 0.0,
+            clip_id: None,
+            mask_id: None,
+            opaque: true,
+            zero_thickness_cull: false,
+        },
+        portal_id: 0,
+    };
+    let cfg = PerceptualSceneConfig::default();
+    // On 32-bit wasm32, `u32::MAX as usize + 16` overflows usize without checked_add!
+    let proj = apply_perceptual_scene_to_primitives(&[prim], &[], &cfg, 0.0, 0.0).unwrap();
+    assert_eq!(proj.primitives.len(), 1);
+    prim.material.fill = PaintStyle::RadialGradient {
+        c0: vux_math::Vec2::new(0.0, 0.0),
+        r0: 0.0,
+        c1: vux_math::Vec2::new(0.0, 0.0),
+        r1: 1.0,
+        stops_offset: u32::MAX,
+        stops_len: 8,
+    };
+    let proj2 = apply_perceptual_scene_to_primitives(&[prim], &[], &cfg, 0.0, 0.0).unwrap();
+    assert_eq!(proj2.primitives.len(), 1);
+}

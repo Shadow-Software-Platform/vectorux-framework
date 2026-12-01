@@ -336,15 +336,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#220`, `4f19f71814af`)
+### Number One System of Record (SoR) Governance Ledger (seq `#235`, `c1d4b0a0264c`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #220` (`4f19f71814af`) |
+| **Governance Stream Watermark** | `seq #235` (`c1d4b0a0264c`) |
 | **Active Authoritative Directives (L2)** | `8` |
 | **Active Architectural Decisions (ADRs)** | `18` |
-| **Institutional Lessons Learned** | `19` (`19` verified) |
-| **Unresolved Execution Crashes** | `18` |
+| **Institutional Lessons Learned** | `20` (`20` verified) |
+| **Unresolved Execution Crashes** | `20` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
 | Seq | Severity | Active Directive |
@@ -375,7 +375,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#59` | `YES` | **Pure-Vector Telemetry Counters Must Never Display Self-Referential UI Triangle Totals** | Display strictly current-frame 3D scene counts (3D TRIS and 3D OPQ / TRN) inside pure-vector UI readouts, and enforce a consecutive-frame same-StudioState SHA-256 equality regression test. |
 | `#76` | `YES` | **WASM32 static VBO clamping requires clamped triangle counts and gl.getError() == 0 assertion** | Always derive draw vertex counts from post-clamp uploaded slice length and assert gl.getError() == 0 in every WebGL2 E2E test. |
 | `#77` | `YES` | **vux-html uses +Y UP layout coordinates and requires center-Z painter sorting for Sphere/circle SVG primitives** | Always verify coordinate handedness and sort planar/volumetric hybrids by AABB center-Z rather than min-Z. |
 | `#105` | `YES` | **Enforce .gitattributes * text=auto eol=lf and explicit newline='\n' for Cross-OS SHA-256 Proof Ledgers** | Always commit .gitattributes enforcing * text=auto eol=lf (with explicit binary rules for PNG/PBM/PDF/WASM/ELF) and pass newline='\n' in every Python receipt generator. |
@@ -387,6 +386,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#169` | `YES` | **Resolved failure in `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`: error[E0425]: cannot find function `sha256` in this scope** | When encountering "error[E0425]: cannot find function `sha256` in this scope" on `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`, inspect recent changes and avoid previously failed approaches. |
 | `#180` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-html --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html --test hci_presentron_verification --release`: error: this `if` statement can be collapsed** | When encountering "error: this `if` statement can be collapsed" on `powershell -NoProfile -Command cargo clippy -p vux-html --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html --test hci_presentron_verification --release`, inspec… |
 | `#202` | `YES` | **Resolved failure in `cargo clippy --manifest-path crates/vux-wasm-shim/Cargo.toml --features host_parity --all-targets -- -D warnings`: error: casting to the same type is unnecessary (`usize` -> `usize`)** | When encountering "error: casting to the same type is unnecessary (`usize` -> `usize`)" on `cargo clippy --manifest-path crates/vux-wasm-shim/Cargo.toml --features host_parity --all-targets -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
+| `#235` | `YES` | **Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13)** | Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13) |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

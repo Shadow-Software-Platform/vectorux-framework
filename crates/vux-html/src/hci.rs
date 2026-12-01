@@ -22,6 +22,9 @@ use vux_math::{ConformanceTier, VuxError, abs_f64, require_finite};
 /// Hard recursion bound for pure-data AST expression evaluation (`VUX-SPEC-06` §5.1).
 pub const MAX_EXPR_DEPTH: usize = 64;
 
+/// Bounded undo history ring capacity preventing unbounded `#![no_std]` arena growth.
+pub const MAX_UNDO_DEPTH: usize = 256;
+
 /// Canonical pattern catalog cardinality (`OpenSpec` §12.1).
 pub const HCI_PATTERN_COUNT: usize = 87;
 
@@ -639,44 +642,55 @@ impl<'a> HciRuntime<'a> {
         false
     }
 
-    /// Dispatches a semantic event deterministically, pushing pre-state to undo stack if
-    /// any transition fires. Returns number of transitions executed.
+    /// Dispatches a semantic event deterministically across all matching orthogonal regions.
+    ///
+    /// Atomic semantics: evaluates all guards and effects on a staged copy of `env`; if any
+    /// effect returns `Err(_)`, `self` remains completely unchanged (zero partial mutation).
+    /// Caps undo history at [`MAX_UNDO_DEPTH`]. Returns number of transitions executed.
     pub fn dispatch_event(&mut self, event: &str, arg_index: i64) -> Result<usize, VuxError> {
-        self.env.arg_index = arg_index;
         let pre_snap = self.snapshot();
+        let mut staged_env = self.env.clone();
+        staged_env.arg_index = arg_index;
+        let mut staged_emitted: Vec<String> = Vec::new();
+        let mut fired_regions: BTreeSet<Option<&str>> = BTreeSet::new();
         let mut fired = 0usize;
 
         for tr in &self.machine.transitions {
             if tr.on_event != event {
                 continue;
             }
+            let reg_key = tr.region.as_deref();
+            if fired_regions.contains(&reg_key) {
+                continue;
+            }
+            // Match `from` and `guard` against pre-dispatch orthogonal state snapshot.
+            let mut guard_env = self.env.clone();
+            guard_env.arg_index = arg_index;
             if let Some(ref reg) = tr.region {
-                let cur = self.env.regions.get(reg).map(String::as_str).unwrap_or("");
+                let cur = guard_env.regions.get(reg).map(String::as_str).unwrap_or("");
                 if !tr.from.is_empty() && !tr.from.iter().any(|f| f == cur) {
                     continue;
                 }
             }
             if let Some(ref guard) = tr.guard
-                && !evaluate_expr(guard, &self.env)?.as_bool()
+                && !evaluate_expr(guard, &guard_env)?.as_bool()
             {
                 continue;
             }
-            if fired == 0 {
-                self.undo_stack.push(pre_snap.clone());
-            }
             if let (Some(reg), Some(to_state)) = (&tr.region, &tr.to) {
-                self.env.regions.insert(reg.clone(), to_state.clone());
+                staged_env.regions.insert(reg.clone(), to_state.clone());
             }
             for eff in &tr.effects {
                 match eff {
                     HciEffect::Assign { var, value } => {
-                        let v = evaluate_expr(value, &self.env)?;
-                        self.env.context.insert(var.clone(), v);
+                        let v = evaluate_expr(value, &staged_env)?;
+                        staged_env.context.insert(var.clone(), v);
                     }
                     HciEffect::ToggleIn { var, value } => {
-                        let idx = evaluate_expr(value, &self.env)?.as_f64()? as i64;
-                        let entry = self
-                            .env
+                        let raw_num = evaluate_expr(value, &staged_env)?.as_f64()?;
+                        require_finite(raw_num)?;
+                        let idx = raw_num as i64;
+                        let entry = staged_env
                             .context
                             .entry(var.clone())
                             .or_insert_with(|| HciValue::IndexSet(BTreeSet::new()));
@@ -687,13 +701,24 @@ impl<'a> HciRuntime<'a> {
                         }
                     }
                     HciEffect::Emit { event_name } => {
-                        self.emitted.push(event_name.clone());
+                        staged_emitted.push(event_name.clone());
                     }
                     HciEffect::FocusHost => {}
                 }
             }
+            fired_regions.insert(reg_key);
             fired += 1;
-            break; // Deterministic single transition per region/event firing.
+        }
+
+        if fired > 0 {
+            if self.undo_stack.len() >= MAX_UNDO_DEPTH {
+                self.undo_stack.remove(0);
+            }
+            self.undo_stack.push(pre_snap);
+            self.env = staged_env;
+            self.emitted.extend(staged_emitted);
+        } else {
+            self.env.arg_index = arg_index;
         }
         Ok(fired)
     }
@@ -792,6 +817,24 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
         reg_states.insert(r.id.as_str(), set);
     }
 
+    // Validate consumer attributes reference declared regions & declared states.
+    for a in &m.attributes {
+        let Some(states) = reg_states.get(a.region.as_str()) else {
+            return Err(HciDiagnostic::new(
+                HciDiagCode::StructuralSchemaError,
+                &m.pattern,
+                "attribute binding references undeclared region",
+            ));
+        };
+        if !states.contains(a.present_state.as_str()) || !states.contains(a.absent_state.as_str()) {
+            return Err(HciDiagnostic::new(
+                HciDiagCode::StructuralSchemaError,
+                &m.pattern,
+                "attribute binding references undeclared present/absent state",
+            ));
+        }
+    }
+
     let event_set: BTreeSet<&str> = m.events.iter().map(String::as_str).collect();
     for inp in &m.inputs {
         if !event_set.contains(inp.event.as_str()) {
@@ -804,9 +847,9 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
     }
 
     // Check transitions reference declared events/regions/states + HCI-P-1001 determinism.
-    // Two transitions sharing identical (region, from_state, on_event) without distinguishing guards
-    // violate I-HCI-1 determinism.
-    let mut det_keys: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
+    // Two transitions sharing identical (region, from_state, on_event) violate I-HCI-1 if
+    // either is unguarded (overlapping whenever the other fires) OR both carry identical guards.
+    let mut det_guards: BTreeMap<(&str, &str, &str), Vec<&Option<HciExpr>>> = BTreeMap::new();
     for tr in &m.transitions {
         if !event_set.contains(tr.on_event.as_str()) {
             return Err(HciDiagnostic::new(
@@ -846,16 +889,21 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
                 }
                 tr.from.iter().map(String::as_str).collect()
             };
-            if tr.guard.is_none() {
-                for src in sources {
-                    if !det_keys.insert((reg.as_str(), src, tr.on_event.as_str())) {
-                        return Err(HciDiagnostic::new(
-                            HciDiagCode::NonDeterministicTransition,
-                            &m.pattern,
-                            "Unguarded duplicate (region, from, on) transition violates HCI-P-1001",
-                        ));
-                    }
+            for src in sources {
+                let entry = det_guards
+                    .entry((reg.as_str(), src, tr.on_event.as_str()))
+                    .or_default();
+                let conflict = entry.iter().any(|prev_guard| {
+                    prev_guard.is_none() || tr.guard.is_none() || *prev_guard == &tr.guard
+                });
+                if conflict {
+                    return Err(HciDiagnostic::new(
+                        HciDiagCode::NonDeterministicTransition,
+                        &m.pattern,
+                        "Overlapping or duplicate-guard (region, from, on) transition violates HCI-P-1001",
+                    ));
                 }
+                entry.push(&tr.guard);
             }
         }
     }

@@ -75,9 +75,9 @@ pub use backend::{
 pub use canvas2d_js::{BANNED_JS_TOKENS, Canvas2dJsBackend, audit_js_banlist};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use nre::{
-    BBox2D, DiagSeverity, LayoutDiagCode, LayoutDiagnostic, NreDocument, NreEngine, NreNode,
-    NreNodeKind, PORTABLE_SNAPSHOT_SCHEMA, PaddingRect, PeerRenderResult, PortableParitySnapshot,
-    SnapshotNode, WidthSpec, render_nre_document_with_svg_peer,
+    BBox2D, DiagSeverity, LayoutDiagCode, LayoutDiagnostic, MAX_NRE_DEPTH, NreDocument, NreEngine,
+    NreNode, NreNodeKind, PORTABLE_SNAPSHOT_SCHEMA, PaddingRect, PeerRenderResult,
+    PortableParitySnapshot, SnapshotNode, WidthSpec, render_nre_document_with_svg_peer,
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use perceptual::{

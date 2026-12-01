@@ -1,6 +1,8 @@
 import SVGUIFormal.Geometry
 import Mathlib.Tactic
 
+noncomputable section
+
 namespace SVGUIFormal
 
 /-- Compute available width after subtracting `(n - 1)` inter-panel gaps (OpenSpec A.4.3). -/

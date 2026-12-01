@@ -2,6 +2,8 @@ import SVGUIFormal.ED
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Tactic
 
+noncomputable section
+
 namespace SVGUIFormal
 
 /-- Reduced/still motion optical density cap (OpenSpec §7.4, VUX-SPEC-06 §3.3). -/

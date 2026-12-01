@@ -5125,6 +5125,73 @@ pub fn run_adr11(out_dir: &Path) -> Result<AdrSummary, VuxError> {
 // ADR-12 (Phase 4 / VUX-SPEC-06): OpenSpec §18 Release Gates P1–P7 & Lean 4 P6
 // ============================================================================
 
+/// Strips Lean 4 line (`-- ...`) and arbitrarily nested block (`/- ... -/`) comments,
+/// returning `(theorem_count, forbidden_sorry_admit_axiom_count)`.
+fn audit_lean_source(src: &str) -> (usize, usize) {
+    let bytes = src.as_bytes();
+    let mut stripped = String::with_capacity(src.len());
+    let mut i = 0usize;
+    let mut block_depth = 0usize;
+    let mut in_line_comment = false;
+
+    while i < bytes.len() {
+        if in_line_comment {
+            if bytes[i] == b'\n' {
+                in_line_comment = false;
+                stripped.push('\n');
+            }
+            i += 1;
+            continue;
+        }
+        if block_depth > 0 {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'-' {
+                block_depth += 1;
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'/' {
+                block_depth -= 1;
+                i += 2;
+            } else {
+                if bytes[i] == b'\n' {
+                    stripped.push('\n');
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'-' {
+            block_depth = 1;
+            i += 2;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            in_line_comment = true;
+            i += 2;
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap();
+        stripped.push(ch);
+        i += ch.len_utf8();
+    }
+
+    let mut theorem_count = 0usize;
+    let mut forbidden_hits = 0usize;
+    for line in stripped.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("theorem ") {
+            theorem_count += 1;
+        }
+        if trimmed.starts_with("axiom ") {
+            forbidden_hits += 1;
+        }
+        for tok in trimmed.split(|c: char| !c.is_alphanumeric() && c != '_') {
+            if tok == "sorry" || tok == "admit" {
+                forbidden_hits += 1;
+            }
+        }
+    }
+    (theorem_count, forbidden_hits)
+}
+
 /// Scans `formal/lean/` deterministically for `.lean` module count, theorem count, and forbidden tokens.
 fn audit_formal_lean_corpus(lean_root: &Path) -> (usize, usize, usize, usize) {
     let mut files = Vec::new();
@@ -5151,24 +5218,9 @@ fn audit_formal_lean_corpus(lean_root: &Path) -> (usize, usize, usize, usize) {
                 crlf_hits += 1;
             }
             if let Ok(src) = std::str::from_utf8(&raw) {
-                for line in src.lines() {
-                    let trimmed = line.trim_start();
-                    if trimmed.starts_with("--") || trimmed.starts_with("/--") {
-                        continue;
-                    }
-                    let code = trimmed.split("--").next().unwrap_or("");
-                    if code.starts_with("theorem ") {
-                        theorem_count += 1;
-                    }
-                    if code.starts_with("axiom ") {
-                        forbidden_hits += 1;
-                    }
-                    for tok in code.split(|c: char| !c.is_alphanumeric() && c != '_') {
-                        if tok == "sorry" || tok == "admit" {
-                            forbidden_hits += 1;
-                        }
-                    }
-                }
+                let (thms, bad) = audit_lean_source(src);
+                theorem_count += thms;
+                forbidden_hits += bad;
             }
         }
     }
@@ -5280,11 +5332,15 @@ pub fn run_adr12(out_dir: &Path) -> Result<AdrSummary, VuxError> {
     let mut adr_zero_regression = 0usize;
     for &(fname, is_qualified_adr04) in &expected_adrs {
         let p = out_dir.join(fname);
-        if let Ok(txt) = std::fs::read_to_string(&p) {
-            let zero_fail = txt.contains("\"failed_count\": 0") || txt.contains("\"failed_count\":0");
-            let adr04_baseline = is_qualified_adr04
-                && (txt.contains("\"passed_count\": 12") || txt.contains("\"passed_count\":12"))
-                && (txt.contains("\"failed_count\": 1") || txt.contains("\"failed_count\":1"));
+        if let Ok(txt) = std::fs::read_to_string(&p)
+            && let Ok(parsed) = crate::whitepaper::parse_json_str(&txt)
+            && crate::whitepaper::j_get(&parsed, &["passed_count"]).is_some()
+            && crate::whitepaper::j_get(&parsed, &["failed_count"]).is_some()
+        {
+            let passed = crate::whitepaper::j_u64(&parsed, &["passed_count"]);
+            let failed = crate::whitepaper::j_u64(&parsed, &["failed_count"]);
+            let zero_fail = failed == 0 && passed > 0;
+            let adr04_baseline = is_qualified_adr04 && passed >= 12 && failed <= 1;
             if zero_fail || adr04_baseline {
                 adr_zero_regression += 1;
             }
@@ -5371,13 +5427,18 @@ pub fn run_adr12(out_dir: &Path) -> Result<AdrSummary, VuxError> {
         p6_ok,
     );
 
-    // P7: Reproducibility & Studio Appendix F Playwright receipt integrity
+    // P7: Reproducibility & Studio Appendix F Playwright receipt integrity (parsed RFC 8259 JSON)
     let appf_path = workspace_root
         .join("proofs")
         .join("renders")
         .join("studio_appendix_f_audit.json");
-    let appf_present_ok = std::fs::read_to_string(&appf_path)
-        .is_ok_and(|s| s.contains("\"failed_count\": 0") || s.contains("\"failed_count\":0"));
+    let appf_present_ok = std::fs::read_to_string(&appf_path).is_ok_and(|s| {
+        crate::whitepaper::parse_json_str(&s).is_ok_and(|j| {
+            crate::whitepaper::j_get(&j, &["failed_count"]).is_some()
+                && crate::whitepaper::j_u64(&j, &["failed_count"]) == 0
+                && crate::whitepaper::j_u64(&j, &["passed_count"]) >= 7
+        })
+    });
     let p7_ok = p1_ok && p2_ok && appf_present_ok;
     rb.check_det(
         "p7_reproducibility_and_appf_receipt_integrity",
@@ -5507,4 +5568,25 @@ pub fn run_verify_all(proof_dir: &Path) -> Result<(Vec<AdrSummary>, Vec<crate::s
     std::fs::write(proof_dir.join("junit.xml"), junit_xml).map_err(|_| VuxError::ParseFailure)?;
 
     Ok((summaries, renders))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audit_lean_source;
+
+    #[test]
+    fn audit_lean_source_handles_nested_block_comments_and_catches_real_sorry() {
+        let clean = "
+/-- outer doc comment mentioning sorry and axiom /- nested sorry -/ -/
+-- line comment mentioning admit
+theorem ok_thm : True := trivial
+";
+        assert_eq!(audit_lean_source(clean), (1, 0));
+
+        let sneaky = "
+theorem bad_thm : True := by /- harmless -/ sorry
+axiom sneaky_ax : False
+";
+        assert_eq!(audit_lean_source(sneaky), (1, 2));
+    }
 }

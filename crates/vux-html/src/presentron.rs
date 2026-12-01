@@ -145,6 +145,12 @@ impl PresentronSlide {
         }
         let mut seen_z: BTreeSet<u64> = BTreeSet::new();
         for layer in &self.layers {
+            if require_finite(layer.z).is_err() {
+                return Err(PresentronError::new(
+                    PresentronDiagCode::UnknownKey,
+                    "Non-finite layer z in Slide",
+                ));
+            }
             let norm_z = if layer.z == 0.0 { 0.0 } else { layer.z };
             if !seen_z.insert(norm_z.to_bits()) {
                 return Err(PresentronError::new(
@@ -168,12 +174,25 @@ pub struct PresentronDeck {
 }
 
 impl PresentronDeck {
-    /// Validates non-empty unique slide IDs (`PRES-1001`) and every contained slide.
+    /// Validates non-empty unique slide IDs (`PRES-1001`), finite positive optical parameters,
+    /// and every contained slide.
     pub fn validate(&self) -> Result<(), PresentronError> {
         if self.slides.is_empty() {
             return Err(PresentronError::new(
                 PresentronDiagCode::DeckEmptyOrDuplicateSlide,
                 "Deck must contain >= 1 slide (PRES-1001)",
+            ));
+        }
+        if require_finite(self.beta_base).is_err()
+            || self.beta_base <= 0.0
+            || require_finite(self.depth_extent).is_err()
+            || self.depth_extent <= 0.0
+            || require_finite(self.z_convergence).is_err()
+            || self.z_convergence <= 0.0
+        {
+            return Err(PresentronError::new(
+                PresentronDiagCode::UnknownKey,
+                "Deck beta_base, depth_extent, and z_convergence must be finite and > 0",
             ));
         }
         let mut ids: BTreeSet<&str> = BTreeSet::new();
@@ -257,8 +276,15 @@ impl PresentronSlideGraph {
         }
 
         let mut coord_map: BTreeMap<[i32; 3], usize> = BTreeMap::new();
+        let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
         for (idx, s) in self.slides.iter().enumerate() {
             s.validate()?;
+            if !seen_ids.insert(s.id.as_str()) {
+                return Err(PresentronError::new(
+                    PresentronDiagCode::DeckEmptyOrDuplicateSlide,
+                    "SlideGraph contains duplicate slide id (PRES-1001)",
+                ));
+            }
             if coord_map.insert(s.coord, idx).is_some() {
                 return Err(PresentronError::new(
                     PresentronDiagCode::GraphCoordCollision,
@@ -303,7 +329,14 @@ impl PresentronSlideGraph {
         ];
         for &c in coord_map.keys() {
             for (di, d) in deltas.iter().enumerate() {
-                let nb = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                let (Some(nx), Some(ny), Some(nz)) = (
+                    c[0].checked_add(d[0]),
+                    c[1].checked_add(d[1]),
+                    c[2].checked_add(d[2]),
+                ) else {
+                    continue;
+                };
+                let nb = [nx, ny, nz];
                 if coord_map.contains_key(&nb) {
                     let axis = (di / 2) as u8;
                     active_axes_mask |= 1u8 << axis;
@@ -336,7 +369,14 @@ impl PresentronSlideGraph {
 
         while let Some(c) = queue.pop_front() {
             for d in &deltas {
-                let nb = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                let (Some(nx), Some(ny), Some(nz)) = (
+                    c[0].checked_add(d[0]),
+                    c[1].checked_add(d[1]),
+                    c[2].checked_add(d[2]),
+                ) else {
+                    continue;
+                };
+                let nb = [nx, ny, nz];
                 if coord_map.contains_key(&nb) && visited.insert(nb) {
                     queue.push_back(nb);
                 }

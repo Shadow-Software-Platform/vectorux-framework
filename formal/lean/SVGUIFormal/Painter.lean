@@ -1,6 +1,7 @@
 import Mathlib.Data.Real.Basic
-import Mathlib.Data.List.Perm.Basic
 import Mathlib.Tactic
+
+noncomputable section
 
 namespace SVGUIFormal
 
@@ -8,7 +9,6 @@ namespace SVGUIFormal
 structure PaintItem where
   zEff : ℝ
   preOrder : ℕ
-  deriving DecidableEq
 
 /-- Canonical painter strict order `<_paint`: ascending `zEff`, tie-broken by `preOrder` (OpenSpec §6). -/
 def paintPrec (a b : PaintItem) : Prop :=

@@ -1,4 +1,7 @@
 import Mathlib.Data.Real.Basic
+import Mathlib.Tactic
+
+noncomputable section
 
 namespace SVGUIFormal
 

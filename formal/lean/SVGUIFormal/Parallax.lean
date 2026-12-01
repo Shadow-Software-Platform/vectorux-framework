@@ -2,6 +2,8 @@ import SVGUIFormal.ED
 import SVGUIFormal.Geometry
 import Mathlib.Tactic
 
+noncomputable section
+
 namespace SVGUIFormal
 
 /-- Canonical parallax scale factor (ADR-15 / CONTRA-01 ratified: `still = 0.0`, `reduce = 0.3`, `full = 1.0`). -/

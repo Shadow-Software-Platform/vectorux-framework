@@ -35,6 +35,9 @@ use crate::svg_path::SvgPathBackend;
 /// Canonical Portable Parity Snapshot schema identifier (`VUX-SPEC-06` §4.3).
 pub const PORTABLE_SNAPSHOT_SCHEMA: &str = "vux-parity-snapshot/1.0";
 
+/// Hard tree nesting depth cap preventing stack overflow on adversarial deep graphs.
+pub const MAX_NRE_DEPTH: usize = 128;
+
 // ============================================================================
 // 1. Disjoint Diagnostic Registry (`VUX-SPEC-06` §4.1, `CONTRA-03`)
 // ============================================================================
@@ -490,10 +493,10 @@ impl NreEngine {
             ));
         }
 
-        // 1. Validate unique IDs (L-0001) and content-fill acyclicity (L-1005).
+        // 1. Validate unique IDs (L-0001), bounded nesting depth, and content-fill acyclicity (L-1005).
         let mut id_set = BTreeSet::new();
         let mut dep_graph: BTreeMap<&str, &[String]> = BTreeMap::new();
-        collect_ids_and_deps(&doc.root, &mut id_set, &mut dep_graph)?;
+        collect_ids_and_deps(&doc.root, 0, &mut id_set, &mut dep_graph)?;
         detect_dependency_cycles(&dep_graph)?;
 
         // 2. Compute deterministic non-overlapping layout & overflow handling.
@@ -503,6 +506,7 @@ impl NreEngine {
 
         layout_subtree(
             &doc.root,
+            0,
             root_rect,
             None,
             0.0,
@@ -703,7 +707,11 @@ pub fn render_nre_document_with_svg_peer(
 
         let (r_alpha, r_sat) = match p.material.fill {
             PaintStyle::Solid(c) => {
-                let eff_a = if src.fill.a > 0.0 { c.a / src.fill.a } else { 1.0 };
+                let eff_a = if src.fill.a > 0.0 && src.fill.a <= 1.0 {
+                    c.a / src.fill.a
+                } else {
+                    src.effective_opacity
+                };
                 let eff_s = if src.fill.c > 0.0 { c.c / src.fill.c } else { src.saturation };
                 (eff_a, eff_s)
             }
@@ -756,9 +764,17 @@ pub fn render_nre_document_with_svg_peer(
 
 fn collect_ids_and_deps<'a>(
     node: &'a NreNode,
+    depth: usize,
     ids: &mut BTreeSet<&'a str>,
     deps: &mut BTreeMap<&'a str, &'a [String]>,
 ) -> Result<(), LayoutDiagnostic> {
+    if depth >= MAX_NRE_DEPTH {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Document tree nesting exceeds MAX_NRE_DEPTH",
+        ));
+    }
     if !ids.insert(node.id.as_str()) {
         return Err(LayoutDiagnostic::new(
             LayoutDiagCode::DuplicateId,
@@ -768,7 +784,7 @@ fn collect_ids_and_deps<'a>(
     }
     deps.insert(node.id.as_str(), &node.size_depends_on);
     for child in &node.children {
-        collect_ids_and_deps(child, ids, deps)?;
+        collect_ids_and_deps(child, depth + 1, ids, deps)?;
     }
     Ok(())
 }
@@ -889,9 +905,54 @@ fn wrap_text_lines<M: FontMetricSource>(
     Ok(out)
 }
 
+fn validate_node_geometry_fields(node: &NreNode) -> Result<(), LayoutDiagnostic> {
+    if node.padding.validate().is_err() || !node.gap.is_finite() || node.gap < 0.0 {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Invalid padding or negative gap",
+        ));
+    }
+    if !node.local_offset.0.is_finite() || !node.local_offset.1.is_finite() {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Non-finite local_offset (L-4006)",
+        ));
+    }
+    if let Some(eh) = node.explicit_height
+        && (!eh.is_finite() || eh < 0.0)
+    {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Invalid explicit_height (must be finite and >= 0)",
+        ));
+    }
+    match node.width_spec {
+        WidthSpec::Fixed(w) if !w.is_finite() || w < 0.0 => {
+            return Err(LayoutDiagnostic::new(
+                LayoutDiagCode::QuantizationFailure,
+                &node.id,
+                "Invalid WidthSpec::Fixed (must be finite and >= 0)",
+            ));
+        }
+        WidthSpec::Fraction(f) if !f.is_finite() || f <= 0.0 => {
+            return Err(LayoutDiagnostic::new(
+                LayoutDiagCode::QuantizationFailure,
+                &node.id,
+                "Invalid WidthSpec::Fraction (must be finite and > 0)",
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_subtree(
     node: &NreNode,
+    depth: usize,
     assigned_rect: BBox2D,
     clip_rect: Option<BBox2D>,
     parent_z: f64,
@@ -903,13 +964,14 @@ fn layout_subtree(
     out_nodes: &mut Vec<SnapshotNode>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> Result<(), LayoutDiagnostic> {
-    if node.padding.validate().is_err() || !node.gap.is_finite() || node.gap < 0.0 {
+    if depth >= MAX_NRE_DEPTH {
         return Err(LayoutDiagnostic::new(
             LayoutDiagCode::QuantizationFailure,
             &node.id,
-            "Invalid padding or negative gap",
+            "Layout recursion exceeds MAX_NRE_DEPTH",
         ));
     }
+    validate_node_geometry_fields(node)?;
     if !node.z.is_finite() {
         return Err(LayoutDiagnostic::new(
             LayoutDiagCode::PaintOrderNotTotal,
@@ -918,7 +980,16 @@ fn layout_subtree(
         ));
     }
 
-    let z_eff = parent_z + node.z;
+    let raw_z_eff = parent_z + node.z;
+    if !raw_z_eff.is_finite() {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::PaintOrderNotTotal,
+            &node.id,
+            "Accumulated z_eff overflowed to non-finite (L-4001)",
+        ));
+    }
+    // Canonical IEEE-754 `-0.0 -> +0.0` normalization guarantees `<_paint` totality (`L-4001`).
+    let z_eff = if raw_z_eff == 0.0 { 0.0 } else { raw_z_eff };
     let my_order = *doc_order;
     *doc_order += 1;
 
@@ -1189,6 +1260,7 @@ fn layout_subtree(
             // Theorem A.4.5 placement: x_{i+1} = x_i + w_i + g (disjoint open X-intervals).
             let mut cur_x = content_rect.x;
             for (i, c) in node.children.iter().enumerate() {
+                validate_node_geometry_fields(c)?;
                 let ch = c
                     .explicit_height
                     .unwrap_or(content_rect.h)
@@ -1197,6 +1269,7 @@ fn layout_subtree(
                 let rect = BBox2D::new(cur_x, content_rect.y, widths[i], ch);
                 layout_subtree(
                     c,
+                    depth + 1,
                     rect,
                     child_clip,
                     z_eff,
@@ -1220,10 +1293,17 @@ fn layout_subtree(
             };
             let mut min_ws = Vec::with_capacity(n);
             let mut sum_min = 0.0_f64;
+            let mut sum_flex_weight = 0.0_f64;
             for c in &node.children {
+                validate_node_geometry_fields(c)?;
                 let mw = intrinsic_node_min_width(c, font_style)?;
                 min_ws.push(mw);
                 sum_min += mw;
+                sum_flex_weight += match c.width_spec {
+                    WidthSpec::Auto => 1.0,
+                    WidthSpec::Fraction(f) => f,
+                    _ => 0.0,
+                };
             }
             if sum_min + total_gaps > content_rect.w + 1.0e-9 {
                 return Err(LayoutDiagnostic::new(
@@ -1233,25 +1313,15 @@ fn layout_subtree(
                 ));
             }
             let extra = (content_rect.w - sum_min - total_gaps).max(0.0);
-            let flex_count = node
-                .children
-                .iter()
-                .filter(|c| matches!(c.width_spec, WidthSpec::Auto | WidthSpec::Fraction(_)))
-                .count();
-            let extra_each = if flex_count > 0 {
-                extra / (flex_count as f64)
-            } else {
-                0.0
-            };
 
             let mut cur_x = content_rect.x;
             for (i, c) in node.children.iter().enumerate() {
-                let cw = min_ws[i]
-                    + if matches!(c.width_spec, WidthSpec::Auto | WidthSpec::Fraction(_)) {
-                        extra_each
-                    } else {
-                        0.0
-                    };
+                let share = match c.width_spec {
+                    WidthSpec::Auto if sum_flex_weight > 0.0 => extra * (1.0 / sum_flex_weight),
+                    WidthSpec::Fraction(f) if sum_flex_weight > 0.0 => extra * (f / sum_flex_weight),
+                    _ => 0.0,
+                };
+                let cw = min_ws[i] + share;
                 let ch = c
                     .explicit_height
                     .unwrap_or(content_rect.h)
@@ -1260,6 +1330,7 @@ fn layout_subtree(
                 let rect = BBox2D::new(cur_x, content_rect.y, cw, ch);
                 layout_subtree(
                     c,
+                    depth + 1,
                     rect,
                     child_clip,
                     z_eff,
@@ -1285,6 +1356,7 @@ fn layout_subtree(
             let default_h = if n > 0 { h_avail / (n as f64) } else { 0.0 };
             let mut cur_y = content_rect.y;
             for c in &node.children {
+                validate_node_geometry_fields(c)?;
                 let cw = match c.width_spec {
                     WidthSpec::Fixed(w) => w.max(0.0),
                     _ => content_rect.w,
@@ -1302,6 +1374,7 @@ fn layout_subtree(
                 }
                 layout_subtree(
                     c,
+                    depth + 1,
                     rect,
                     child_clip,
                     z_eff,
@@ -1331,6 +1404,7 @@ fn layout_subtree(
             let cell_w = (content_rect.w - gap_x) / (cols as f64);
             let cell_h = (content_rect.h - gap_y) / (rows as f64);
             for (i, c) in node.children.iter().enumerate() {
+                validate_node_geometry_fields(c)?;
                 let col = i % cols;
                 let row = i / cols;
                 let rect = BBox2D::new(
@@ -1341,6 +1415,7 @@ fn layout_subtree(
                 );
                 layout_subtree(
                     c,
+                    depth + 1,
                     rect,
                     child_clip,
                     z_eff,
@@ -1356,6 +1431,7 @@ fn layout_subtree(
         }
         NreNodeKind::Panel | NreNodeKind::Region | NreNodeKind::Scene => {
             for c in &node.children {
+                validate_node_geometry_fields(c)?;
                 let cw = match c.width_spec {
                     WidthSpec::Fixed(w) => w.max(0.0),
                     _ => content_rect.w,
@@ -1378,6 +1454,7 @@ fn layout_subtree(
                 }
                 layout_subtree(
                     c,
+                    depth + 1,
                     rect,
                     child_clip,
                     z_eff,

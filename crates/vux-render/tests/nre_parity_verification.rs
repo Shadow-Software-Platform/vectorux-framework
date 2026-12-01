@@ -212,3 +212,110 @@ fn e11_3_nre_and_svg_renderer_peer_produce_byte_identical_sha256_and_preserve_r1
     assert!(compat_snap.canonical_json.contains("\"conformanceTier\":\"compat\""));
     assert_ne!(compat_snap.sha256, nre1.sha256);
 }
+
+#[test]
+fn adversarial_regression_bug_adv_05_06_07_neg_zero_z_nan_fields_depth_bomb_and_alpha0_parity() {
+    use vux_math::OklchColor;
+    use vux_render::MAX_NRE_DEPTH;
+
+    let cfg = PerceptualSceneConfig::default();
+
+    // BUG-ADV-05: `-0.0` vs `+0.0` z_eff must normalize cleanly without L-4001 crash!
+    let mut neg_zero_root = NreNode::container("rz", NreNodeKind::Scene);
+    neg_zero_root.z = -0.0;
+    let mut c1 = NreNode::panel("c1");
+    c1.z = -0.0;
+    let mut c2 = NreNode::panel("c2");
+    c2.z = 0.0;
+    neg_zero_root.children = vec![c1, c2];
+    let nz_snap = NreEngine::evaluate_document(
+        &NreDocument {
+            root: neg_zero_root,
+            font_style: FontStyle::default(),
+        },
+        &cfg,
+        0.0,
+        0.0,
+    )
+    .expect("-0.0 vs +0.0 z_eff must never trigger false L-4001");
+    let order: Vec<&str> = nz_snap.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(order, vec!["rz", "c1", "c2"]);
+
+    // BUG-ADV-06a: NaN explicit_height / WidthSpec::Fixed / local_offset rejected with L-4006 (never silently 0.0).
+    let mut bad_vs = NreNode::container("vs", NreNodeKind::VStack);
+    let mut bad_c = NreNode::panel("nan-h");
+    bad_c.explicit_height = Some(f64::NAN);
+    bad_vs.children = vec![bad_c];
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_vs,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    let mut bad_hs = NreNode::container("hs", NreNodeKind::HStack);
+    let mut neg_frac = NreNode::panel("neg-frac");
+    neg_frac.width_spec = WidthSpec::Fraction(-1.0);
+    bad_hs.children = vec![neg_frac];
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_hs,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // BUG-ADV-06b: Deep tree bomb (> MAX_NRE_DEPTH) rejected cleanly without stack overflow.
+    let mut cur = NreNode::panel("leaf");
+    for i in 0..(MAX_NRE_DEPTH + 5) {
+        let mut parent = NreNode::panel(&format!("n{i}"));
+        parent.children = vec![cur];
+        cur = parent;
+    }
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: cur,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // BUG-ADV-07: Transparent panel (`fill.a == 0.0`) at `z != focus_z` maintains 100% NRE==Renderer SHA-256 parity!
+    let mut alpha0_root = NreNode::container("a0-root", NreNodeKind::Scene);
+    let mut alpha0_panel = NreNode::panel("a0-far");
+    alpha0_panel.z = 80.0;
+    alpha0_panel.fill = OklchColor::new(0.5, 0.0, 0.0, 0.0);
+    alpha0_root.children = vec![alpha0_panel];
+    let a0_doc = NreDocument {
+        root: alpha0_root,
+        font_style: FontStyle::default(),
+    };
+    let a0_nre = NreEngine::evaluate_document(&a0_doc, &cfg, 50.0, -25.0).unwrap();
+    let a0_peer = render_nre_document_with_svg_peer(&a0_doc, &cfg, 50.0, -25.0).unwrap();
+    assert_eq!(
+        a0_nre.sha256, a0_peer.renderer_snapshot.sha256,
+        "Transparent fill.a == 0.0 panel broke NRE==Renderer parity!"
+    );
+}

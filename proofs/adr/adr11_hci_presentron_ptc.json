@@ -1,0 +1,74 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "ast_expr_engine_zero_eval_and_depth_bomb",
+      "passed": true,
+      "threshold": "== 1 (AST eval==49, div/mod 0 rejected, depth>64 rejected cleanly)",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 87,
+      "name": "p5_87_pattern_bijection_r16_and_hci_invariants",
+      "passed": true,
+      "threshold": "== 87 (56/31, 67/1/19, A:34/B:30/C:23, R-16 4/4, HCI-P-1001/1002/1003)",
+      "unit": "patterns"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "live_apg_runtime_aria_and_undo_roundtrip",
+      "passed": true,
+      "threshold": "== 1 (switch disabled guard, checkbox-tri cycle+undo, depth-slider clamp)",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "appendix_f_policy_and_dir07_dual_tier",
+      "passed": true,
+      "threshold": "== 1 (24x24, centre, 5000ms, pixel frac, L1 MAD, DIR-07 Certified/Compat)",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 18,
+      "name": "presentron_ptc_reach1_reach2_and_pres_codes",
+      "passed": true,
+      "threshold": "== 18/18 dense-3x3x2, rc7-orphan PRES-1105, single-node PASS, K-P-4",
+      "unit": "slides"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "48364d93ceba0e34c3a5a6f5198d801140c1d2f98017cd57cab117aa61c80f02",
+  "failed_count": 0,
+  "gate_id": "ADR-11",
+  "metrics": {
+    "hci_blocked_count": 19,
+    "hci_interactive_count": 56,
+    "hci_shipped_count": 67,
+    "hci_ships_inside_count": 1,
+    "hci_structural_count": 31,
+    "hci_total_patterns": 87,
+    "hci_undo_inverse_verified": 51,
+    "presentron_dense_reachable": 18,
+    "presentron_orphan_code": "PRES-1105"
+  },
+  "passed_count": 5,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-01T21:42:02Z",
+    "wall_clock_ms": 0.658
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

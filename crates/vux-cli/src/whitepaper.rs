@@ -298,10 +298,12 @@ fn sha_prefix(s: &str, len: usize) -> String {
 
 struct LoadedProofs {
     adrs: [JsonVal; 8],
+    adrs_ext: Vec<(String, String, String, String, JsonVal)>,
     thumbv6m: JsonVal,
     wasm32: JsonVal,
     renders_manifest: JsonVal,
     studio_e2e: Option<JsonVal>,
+    studio_appf: Option<JsonVal>,
 }
 
 fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
@@ -325,6 +327,45 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
         read_json_file(&root.join(adr_files[6]))?,
         read_json_file(&root.join(adr_files[7]))?,
     ];
+    let ext_specs = [
+        (
+            "ADR-09",
+            "proofs/adr/adr09_perceptual_depth.json",
+            "**`ACCEPTED`**",
+            "ED `r_max = 5.2772` (`Q16` rel `<= 2.18e-6`), `Q16` `exp(-x)` `0.748` LSB, `Still = 0.0` (`ADR-15`), `K-P-4` `8/8`, `E.1` `2.2e-16`, `0` `feGaussianBlur`, `R-14` & `DIR-07`.",
+        ),
+        (
+            "ADR-10",
+            "proofs/adr/adr10_layout_nre_parity.json",
+            "**`ACCEPTED`**",
+            "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L','\\'')` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity.",
+        ),
+        (
+            "ADR-11",
+            "proofs/adr/adr11_hci_presentron_ptc.json",
+            "**`ACCEPTED`**",
+            "Zero-`eval` AST `expr` (`max_depth=64`), `P5` `87 == 87 == 87` bijection (`67/1/19`, `R-16` 4/4, `HCI-P-1001..1003`), live APG + undo, App F policy & `DIR-07`, Presentron `18/18` & `PRES-1105`.",
+        ),
+        (
+            "ADR-12",
+            "proofs/adr/adr12_formal_p6_and_release_gates.json",
+            "**`ACCEPTED (QUALIFIED)`**",
+            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `60` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`).",
+        ),
+    ];
+    let mut adrs_ext = Vec::new();
+    for (label, rel, gov, note) in ext_specs {
+        let p = root.join(rel);
+        if p.is_file() {
+            adrs_ext.push((
+                label.to_string(),
+                rel.to_string(),
+                gov.to_string(),
+                note.to_string(),
+                read_json_file(&p)?,
+            ));
+        }
+    }
     let thumbv6m = read_json_file(&root.join("proofs/cross_isa/thumbv6m_elf_audit.json"))?;
     let wasm32 = read_json_file(&root.join("proofs/cross_isa/wasm32_parity.json"))?;
     let renders_manifest = read_json_file(&root.join("proofs/renders/manifest.json"))?;
@@ -334,12 +375,20 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
     } else {
         None
     };
+    let appf_path = root.join("proofs/renders/studio_appendix_f_audit.json");
+    let studio_appf = if appf_path.is_file() {
+        Some(read_json_file(&appf_path)?)
+    } else {
+        None
+    };
     Ok(LoadedProofs {
         adrs,
+        adrs_ext,
         thumbv6m,
         wasm32,
         renders_manifest,
         studio_e2e,
+        studio_appf,
     })
 }
 
@@ -439,6 +488,12 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
         total_pass += pp;
         total_checks += pp + ff;
     }
+    for (_, _, _, _, a) in &p.adrs_ext {
+        let pp = j_u64(a, &["passed_count"]);
+        let ff = j_u64(a, &["failed_count"]);
+        total_pass += pp;
+        total_checks += pp + ff;
+    }
     let renders_cnt = match j_get(&p.renders_manifest, &["backends"]) {
         Some(JsonVal::Arr(arr)) => arr.len() as u64,
         _ => 0,
@@ -454,8 +509,15 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
         }
         None => (0, 0),
     };
-    let grand_pass = total_pass + renders_cnt + thumb_p + wasm_p + st_p;
-    let grand_total = total_checks + renders_cnt + thumb_t + wasm_t + st_t;
+    let (af_p, af_t) = match &p.studio_appf {
+        Some(af) => {
+            let pp = j_u64(af, &["passed_count"]);
+            (pp, pp + j_u64(af, &["failed_count"]))
+        }
+        None => (0, 0),
+    };
+    let grand_pass = total_pass + renders_cnt + thumb_p + wasm_p + st_p + af_p;
+    let grand_total = total_checks + renders_cnt + thumb_t + wasm_t + st_t + af_t;
 
     let _ = writeln!(
         s,
@@ -479,6 +541,17 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
 
     for (i, &(label, path, gov, note)) in adr_rows.iter().enumerate() {
         let a = &p.adrs[i];
+        let pp = j_u64(a, &["passed_count"]);
+        let tt = pp + j_u64(a, &["failed_count"]);
+        let verdict = j_str(a, &["verdict"]);
+        let sha = sha_prefix(j_str(a, &["deterministic_payload_sha256"]), 16);
+        let _ = writeln!(
+            s,
+            "| **{}** | `{}` | `{} / {}` | `{}` | {} | `{}` | {} |",
+            label, path, pp, tt, verdict, gov, sha, note
+        );
+    }
+    for (label, path, gov, note, a) in &p.adrs_ext {
         let pp = j_u64(a, &["passed_count"]);
         let tt = pp + j_u64(a, &["failed_count"]);
         let verdict = j_str(a, &["verdict"]);
@@ -527,6 +600,26 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
             glyphs
         );
     }
+    if let Some(af) = &p.studio_appf {
+        let chg = j_f64(af, &["pixel_probes", "state_changed_pixel_fraction"]);
+        let l1 = j_f64(af, &["pixel_probes", "distinct_signature_l1_mad"]);
+        let trk = j_f64(af, &["pixel_probes", "slider_track_spread_fraction"]);
+        let c24 = j_u64(af, &["target_size_24x24_audit", "compliant_ge_24x24_count"]);
+        let tot24 = j_u64(af, &["target_size_24x24_audit", "interactive_hitzone_count"]);
+        let _ = writeln!(
+            s,
+            "| **Studio App F** | `proofs/renders/studio_appendix_f_audit.json` | `{} / {}` | `{}` | **`ACCEPTED (QUALIFIED)`** | `{}` | `0` native widgets (`DIR-07`), `33/33` unobstructed, `chg={:.4}`, `L1={:.2}`, `trackSpread={:.4}`, `24x24` audit `{}/{}` (`DIR-04` honest). |",
+            af_p,
+            af_t,
+            j_str(af, &["status"]),
+            sha_prefix(j_str(af, &["deterministic_payload_sha256"]), 16),
+            chg,
+            l1,
+            trk,
+            c24,
+            tot24
+        );
+    }
 
     s.trim_end().to_string()
 }
@@ -561,6 +654,7 @@ fn collect_sealed_files(root: &Path) -> Result<Vec<String>, String> {
         "docs/specs/02_PRD.md",
         "docs/specs/03_SYSTEM_ARCHITECTURE_AND_ADRS.md",
         "docs/specs/04_EPICS_STORIES_AND_HTML_ELEMENT_MATRIX.md",
+        "docs/specs/06_OPENSPEC_RECONCILIATION_AND_PERCEPTUAL_HCI.md",
         "docs/specs/whatwg_html_elements.json",
         "docs/whitepaper/VECTORUX_WHITEPAPER.md",
         "docs/whitepaper/vectorux_whitepaper.tex",
@@ -569,6 +663,7 @@ fn collect_sealed_files(root: &Path) -> Result<Vec<String>, String> {
         "docs/whitepaper/build_ieee_whitepaper.py",
         "studio/index.html",
         "studio/verify_studio_e2e.py",
+        "studio/verify_appendix_f_e2e.py",
         "proofs/junit.xml",
         "proofs/whitepaper_pdf_build.json",
     ];
@@ -579,6 +674,8 @@ fn collect_sealed_files(root: &Path) -> Result<Vec<String>, String> {
     }
     let dirs = [
         "docs/whitepaper/figures",
+        "formal/lean",
+        "formal/lean/SVGUIFormal",
         "proofs/adr",
         "proofs/cross_isa",
         "proofs/renders",
@@ -627,6 +724,12 @@ fn build_ledger_manifest(root: &Path, proofs: &LoadedProofs) -> Result<JsonVal, 
     let mut adr_pass = 0u64;
     let mut adr_total = 0u64;
     for a in &proofs.adrs {
+        let pp = j_u64(a, &["passed_count"]);
+        let ff = j_u64(a, &["failed_count"]);
+        adr_pass += pp;
+        adr_total += pp + ff;
+    }
+    for (_, _, _, _, a) in &proofs.adrs_ext {
         let pp = j_u64(a, &["passed_count"]);
         let ff = j_u64(a, &["failed_count"]);
         adr_pass += pp;

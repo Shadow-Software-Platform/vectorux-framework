@@ -1,0 +1,11 @@
+name = "SVGUIFormal"
+version = "1.0.0"
+defaultTargets = ["SVGUIFormal"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+
+[[lean_lib]]
+name = "SVGUIFormal"
+roots = ["SVGUIFormal"]

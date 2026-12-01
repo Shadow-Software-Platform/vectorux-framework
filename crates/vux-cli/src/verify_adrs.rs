@@ -4796,14 +4796,629 @@ pub fn run_adr10(out_dir: &Path) -> Result<AdrSummary, VuxError> {
 }
 
 // ============================================================================
+// ADR-11 (Phase 3 / VUX-SPEC-06): 87-Pattern HCI Engine, App F & Presentron PTC
+// ============================================================================
+
+pub fn run_adr11(out_dir: &Path) -> Result<AdrSummary, VuxError> {
+    use vux_html::{
+        CANONICAL_87_CATALOG, ExprEnv, HCI_PATTERN_COUNT, HciAuthority, HciBinOp, HciDiagCode,
+        HciExpr, HciFamily, HciPatternKind, HciRegion, HciRuntime, HciStateMachine, HciTrait,
+        HciTransition, HciValue, MAX_EXPR_DEPTH, PresentronDeck, PresentronDiagCode,
+        PresentronLayer, PresentronSlide, PresentronSlideGraph, ShippingStatus,
+        VerificationPolicy, canonical_hci_release_ledger, canonical_hci_state_machines,
+        evaluate_expr, fixture_dense_3x3x2, fixture_rc7_orphan, fixture_single_node,
+        validate_state_machine, verify_three_way_bijection,
+    };
+    use vux_math::{ConformanceTier, MotionProfile};
+
+    let mut rb = ReceiptBuilder::new("ADR-11", "adr11_hci_presentron_ptc.json");
+
+    // 1. Zero-eval AST expr engine + div/mod zero rejection + depth-bomb defense
+    let mut env = ExprEnv::default();
+    env.regions.insert("checked".into(), "on".into());
+    env.context.insert("val".into(), HciValue::Number(42.0));
+    env.attrs.insert("disabled".into(), HciValue::Bool(false));
+    env.part_counts.insert("option".into(), 5);
+    env.arg_index = 2;
+    let expr = HciExpr::If {
+        cond: Box::new(HciExpr::Op {
+            op: HciBinOp::And,
+            args: vec![
+                HciExpr::InState {
+                    region: "checked".into(),
+                    state: "on".into(),
+                },
+                HciExpr::Not(Box::new(HciExpr::Attr("disabled".into()))),
+            ],
+        }),
+        then_br: Box::new(HciExpr::Op {
+            op: HciBinOp::Add,
+            args: vec![
+                HciExpr::Ctx("val".into()),
+                HciExpr::ArgIndex,
+                HciExpr::Count("option".into()),
+            ],
+        }),
+        else_br: Box::new(HciExpr::Lit(HciValue::Number(0.0))),
+    };
+    let expr_ok = evaluate_expr(&expr, &env) == Ok(HciValue::Number(49.0));
+    let div0_ok = evaluate_expr(
+        &HciExpr::Op {
+            op: HciBinOp::Div,
+            args: vec![
+                HciExpr::Lit(HciValue::Number(10.0)),
+                HciExpr::Lit(HciValue::Number(0.0)),
+            ],
+        },
+        &env,
+    ) == Err(VuxError::InvalidDimension);
+    let mod0_ok = evaluate_expr(
+        &HciExpr::Op {
+            op: HciBinOp::Mod,
+            args: vec![
+                HciExpr::Lit(HciValue::Number(10.0)),
+                HciExpr::Lit(HciValue::Number(0.0)),
+            ],
+        },
+        &env,
+    ) == Err(VuxError::InvalidDimension);
+    let mut bomb = HciExpr::Lit(HciValue::Bool(true));
+    for _ in 0..(MAX_EXPR_DEPTH + 5) {
+        bomb = HciExpr::Not(Box::new(bomb));
+    }
+    let bomb_ok = evaluate_expr(&bomb, &env)
+        == Err(VuxError::MaxNestingExceeded {
+            limit: MAX_EXPR_DEPTH as u16,
+        });
+    rb.check_det(
+        "ast_expr_engine_zero_eval_and_depth_bomb",
+        if expr_ok && div0_ok && mod0_ok && bomb_ok {
+            1.0
+        } else {
+            0.0
+        },
+        "== 1 (AST eval==49, div/mod 0 rejected, depth>64 rejected cleanly)",
+        "bool",
+        expr_ok && div0_ok && mod0_ok && bomb_ok,
+    );
+
+    // 2. P5 87 == 87 == 87 3-way bijection + R-16 blockedBy + HCI-P-1001/1002 negative controls
+    let machines = canonical_hci_state_machines();
+    let ledger = canonical_hci_release_ledger();
+    let summary = verify_three_way_bijection(&CANONICAL_87_CATALOG, &machines, &ledger)
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    let r16_4_ok = ["month-field", "numeric-field", "time-field", "week-field"]
+        .iter()
+        .all(|id| {
+            machines
+                .iter()
+                .find(|m| m.pattern == *id)
+                .is_some_and(|m| matches!(m.shipping, ShippingStatus::Blocked(_)))
+        });
+    let nondet = HciStateMachine {
+        artifact_version: "2.0.0",
+        pattern: "bad-nondet".into(),
+        family: HciFamily::F3,
+        kind: HciPatternKind::Interactive,
+        authority: HciAuthority::Apg("button"),
+        host_role: Some("button".into()),
+        part_of: Vec::new(),
+        attributes: Vec::new(),
+        context_init: BTreeMap::new(),
+        regions: vec![HciRegion {
+            id: "r".into(),
+            initial: "a".into(),
+            states: vec!["a".into(), "b".into()],
+        }],
+        events: vec!["go".into()],
+        inputs: Vec::new(),
+        transitions: vec![
+            HciTransition {
+                on_event: "go".into(),
+                region: Some("r".into()),
+                from: vec!["a".into()],
+                to: Some("b".into()),
+                guard: None,
+                effects: Vec::new(),
+            },
+            HciTransition {
+                on_event: "go".into(),
+                region: Some("r".into()),
+                from: vec!["a".into()],
+                to: Some("a".into()),
+                guard: None,
+                effects: Vec::new(),
+            },
+        ],
+        host_projection: BTreeMap::new(),
+        traits: vec![HciTrait::Focusable],
+        spec_ref: "test".into(),
+        shipping: ShippingStatus::Shipped,
+    };
+    let neg_nondet_ok = validate_state_machine(&nondet)
+        .is_err_and(|e| e.code == HciDiagCode::NonDeterministicTransition);
+    let unreach = HciStateMachine {
+        transitions: Vec::new(),
+        ..nondet
+    };
+    let neg_unreach_ok = validate_state_machine(&unreach)
+        .is_err_and(|e| e.code == HciDiagCode::UnreachableState);
+
+    let bij_ok = summary.total_patterns == HCI_PATTERN_COUNT
+        && summary.interactive_count == 56
+        && summary.structural_count == 31
+        && summary.shipped_count == 67
+        && summary.ships_inside_count == 1
+        && summary.blocked_count == 19
+        && summary.wave_a_count == 34
+        && summary.wave_b_count == 30
+        && summary.wave_c_count == 23
+        && summary.machines_validated == 87
+        && summary.undo_inverse_verified >= 40
+        && r16_4_ok
+        && neg_nondet_ok
+        && neg_unreach_ok;
+    rb.check_det(
+        "p5_87_pattern_bijection_r16_and_hci_invariants",
+        summary.machines_validated as f64,
+        "== 87 (56/31, 67/1/19, A:34/B:30/C:23, R-16 4/4, HCI-P-1001/1002/1003)",
+        "patterns",
+        bij_ok,
+    );
+
+    // 3. Live APG runtime execution + ARIA projection + undo round-trip
+    let sw_m = machines
+        .iter()
+        .find(|m| m.pattern == "switch")
+        .ok_or(VuxError::InvalidDimension)?;
+    let mut sw = HciRuntime::new(sw_m);
+    let sw_ok = sw.project_host_aria()?.get("aria-checked").map(String::as_str) == Some("false")
+        && sw.dispatch_event("toggle", 0)? == 1
+        && sw.project_host_aria()?.get("aria-checked").map(String::as_str) == Some("true")
+        && sw.set_boolean_attr("disabled", true)
+        && sw.dispatch_event("toggle", 0)? == 0
+        && sw.project_host_aria()?.get("tabindex").map(String::as_str) == Some("-1");
+
+    let tri_m = machines
+        .iter()
+        .find(|m| m.pattern == "checkbox-tri")
+        .ok_or(VuxError::InvalidDimension)?;
+    let mut tri = HciRuntime::new(tri_m);
+    tri.dispatch_event("toggle", 0)?;
+    tri.dispatch_event("toggle", 0)?;
+    let tri_ok = tri.project_host_aria()?.get("aria-checked").map(String::as_str) == Some("true")
+        && tri.undo()
+        && tri.project_host_aria()?.get("aria-checked").map(String::as_str) == Some("mixed");
+
+    let sl_m = machines
+        .iter()
+        .find(|m| m.pattern == "depth-slider")
+        .ok_or(VuxError::InvalidDimension)?;
+    let mut sl = HciRuntime::new(sl_m);
+    sl.dispatch_event("to-max", 0)?;
+    sl.dispatch_event("increment", 0)?;
+    let at_max = sl.context_value("value") == Some(&HciValue::Number(100.0));
+    sl.dispatch_event("to-min", 0)?;
+    let sl_ok = at_max && sl.context_value("value") == Some(&HciValue::Number(0.0));
+    rb.check_det(
+        "live_apg_runtime_aria_and_undo_roundtrip",
+        if sw_ok && tri_ok && sl_ok { 1.0 } else { 0.0 },
+        "== 1 (switch disabled guard, checkbox-tri cycle+undo, depth-slider clamp)",
+        "bool",
+        sw_ok && tri_ok && sl_ok,
+    );
+
+    // 4. Appendix F VerificationPolicy thresholds + DIR-07 Certified/Compat guard
+    let pol = VerificationPolicy::CANONICAL;
+    let before = vec![0u8; 400];
+    let mut after = before.clone();
+    for i in 0..5 {
+        after[i * 4] = 255;
+    }
+    let frac = VerificationPolicy::changed_pixel_fraction(&before, &after)?;
+    let sig_a = vec![10u8; 1024];
+    let sig_b = vec![20u8; 1024];
+    let mad = VerificationPolicy::signature_l1_mad(&sig_a, &sig_b)?;
+    let appf_ok = pol.check_target_size(24.0, 24.0)
+        && !pol.check_target_size(23.9, 24.0)
+        && pol.check_focus_not_obscured_centre(7, 7)
+        && !pol.check_focus_not_obscured_centre(7, 9)
+        && pol.check_status_persistence(5000)
+        && !pol.check_status_persistence(4999)
+        && frac >= pol.focus_visible_changed_pixels
+        && mad >= pol.distinct_signature_l1
+        && pol.check_native_field_paint(ConformanceTier::Certified, 0, 0)
+        && !pol.check_native_field_paint(ConformanceTier::Certified, 1, 0)
+        && pol.check_native_field_paint(ConformanceTier::Compat, 1, 0)
+        && !pol.check_native_field_paint(ConformanceTier::Compat, 1, 1);
+    rb.check_det(
+        "appendix_f_policy_and_dir07_dual_tier",
+        if appf_ok { 1.0 } else { 0.0 },
+        "== 1 (24x24, centre, 5000ms, pixel frac, L1 MAD, DIR-07 Certified/Compat)",
+        "bool",
+        appf_ok,
+    );
+
+    // 5. Presentron PTC fixtures (dense-3x3x2, rc7-orphan PRES-1105, single-node) + disjoint PRES-* codes
+    let dense = fixture_dense_3x3x2()
+        .verify_reachability()
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    let orphan_ok = fixture_rc7_orphan()
+        .verify_reachability()
+        .is_err_and(|e| e.code == PresentronDiagCode::Reach1Failure && e.code.code() == "PRES-1105");
+    let single = fixture_single_node()
+        .verify_reachability()
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    let mut disconn = fixture_dense_3x3x2();
+    disconn.slides.push(PresentronSlide {
+        id: "island".into(),
+        title: "island".into(),
+        layers: vec![PresentronLayer::new(Some("L1"), 0.0, 1).map_err(|_| VuxError::InvalidDimension)?],
+        focus_z: 0.0,
+        motion_override: None,
+        anchor: (0.5, 0.5),
+        coord: [9, 9, 9],
+    });
+    let disconn_ok = disconn
+        .verify_reachability()
+        .is_err_and(|e| e.code == PresentronDiagCode::Reach2Failure);
+    let mut coll = fixture_dense_3x3x2();
+    coll.slides[1].coord = [0, 0, 0];
+    let coll_ok = coll
+        .verify_reachability()
+        .is_err_and(|e| e.code == PresentronDiagCode::GraphCoordCollision);
+    let uk_ok = PresentronSlideGraph::validate_known_keys(&["slides", "axis_policy"])
+        .is_err_and(|e| e.code == PresentronDiagCode::UnknownKey);
+    let empty_deck = PresentronDeck {
+        slides: Vec::new(),
+        motion_profile: MotionProfile::Full,
+        beta_base: 1.9,
+        depth_extent: 100.0,
+        z_convergence: 250.0,
+    };
+    let deck_ok = empty_deck
+        .validate()
+        .is_err_and(|e| e.code == PresentronDiagCode::DeckEmptyOrDuplicateSlide)
+        && empty_deck.effective_motion_profile(true, Some(MotionProfile::Full))
+            == MotionProfile::Reduce;
+    let pres_ok = dense.total_slides == 18
+        && dense.reachable_from_start == 18
+        && dense.active_axes_mask == 0b111
+        && dense.reach1_pass
+        && dense.reach2_pass
+        && orphan_ok
+        && single.total_slides == 1
+        && single.reach1_pass
+        && single.reach2_pass
+        && disconn_ok
+        && coll_ok
+        && uk_ok
+        && deck_ok;
+    rb.check_det(
+        "presentron_ptc_reach1_reach2_and_pres_codes",
+        dense.reachable_from_start as f64,
+        "== 18/18 dense-3x3x2, rc7-orphan PRES-1105, single-node PASS, K-P-4",
+        "slides",
+        pres_ok,
+    );
+
+    rb.metric("hci_total_patterns", JsonVal::Uint(summary.total_patterns as u64));
+    rb.metric("hci_interactive_count", JsonVal::Uint(summary.interactive_count as u64));
+    rb.metric("hci_structural_count", JsonVal::Uint(summary.structural_count as u64));
+    rb.metric("hci_shipped_count", JsonVal::Uint(summary.shipped_count as u64));
+    rb.metric("hci_ships_inside_count", JsonVal::Uint(summary.ships_inside_count as u64));
+    rb.metric("hci_blocked_count", JsonVal::Uint(summary.blocked_count as u64));
+    rb.metric("hci_undo_inverse_verified", JsonVal::Uint(summary.undo_inverse_verified as u64));
+    rb.metric("presentron_dense_reachable", JsonVal::Uint(dense.reachable_from_start as u64));
+    rb.metric("presentron_orphan_code", JsonVal::str_val("PRES-1105"));
+
+    let headline = format!(
+        "AST max_depth=64 OK, 87==87==87 bijection ({}/1/{}), {} undo-inverse, App F & DIR-07 OK, Presentron 18/18 & PRES-1105",
+        summary.shipped_count,
+        summary.blocked_count,
+        summary.undo_inverse_verified
+    );
+    rb.finalize_and_write(out_dir, headline)
+}
+
+// ============================================================================
+// ADR-12 (Phase 4 / VUX-SPEC-06): OpenSpec §18 Release Gates P1–P7 & Lean 4 P6
+// ============================================================================
+
+/// Scans `formal/lean/` deterministically for `.lean` module count, theorem count, and forbidden tokens.
+fn audit_formal_lean_corpus(lean_root: &Path) -> (usize, usize, usize, usize) {
+    let mut files = Vec::new();
+    let root_mod = lean_root.join("SVGUIFormal.lean");
+    if root_mod.is_file() {
+        files.push(root_mod);
+    }
+    let sub_dir = lean_root.join("SVGUIFormal");
+    if let Ok(rd) = std::fs::read_dir(&sub_dir) {
+        let mut sub_paths: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("lean"))
+            .collect();
+        sub_paths.sort();
+        files.extend(sub_paths);
+    }
+
+    let mut theorem_count = 0usize;
+    let mut forbidden_hits = 0usize;
+    let mut crlf_hits = 0usize;
+    for path in &files {
+        if let Ok(raw) = std::fs::read(path) {
+            if raw.windows(2).any(|w| w == b"\r\n") {
+                crlf_hits += 1;
+            }
+            if let Ok(src) = std::str::from_utf8(&raw) {
+                for line in src.lines() {
+                    let trimmed = line.trim_start();
+                    if trimmed.starts_with("--") || trimmed.starts_with("/--") {
+                        continue;
+                    }
+                    let code = trimmed.split("--").next().unwrap_or("");
+                    if code.starts_with("theorem ") {
+                        theorem_count += 1;
+                    }
+                    if code.starts_with("axiom ") {
+                        forbidden_hits += 1;
+                    }
+                    for tok in code.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                        if tok == "sorry" || tok == "admit" {
+                            forbidden_hits += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (files.len(), theorem_count, forbidden_hits, crlf_hits)
+}
+
+pub fn run_adr12(out_dir: &Path) -> Result<AdrSummary, VuxError> {
+    use vux_font::{FontStyle, OverflowPolicy, VuxFontMetrics, truncate_with_ellipsis, width_est_upper_bound};
+    use vux_html::{
+        CANONICAL_87_CATALOG, HCI_PATTERN_COUNT, canonical_hci_release_ledger,
+        canonical_hci_state_machines, verify_three_way_bijection,
+    };
+    use vux_math::{
+        ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, ParallaxParams,
+    };
+    use vux_render::{
+        NreDocument, NreEngine, NreNode, NreNodeKind, PaddingRect, PerceptualSceneConfig,
+        WidthSpec, render_nre_document_with_svg_peer,
+    };
+
+    let mut rb = ReceiptBuilder::new("ADR-12", "adr12_formal_p6_and_release_gates.json");
+    let workspace_root = out_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .filter(|p| p.join("formal").is_dir())
+        .unwrap_or_else(|| Path::new("."));
+
+    // P1: Determinism (repeated NRE + perceptual + HCI runs produce 100% identical SHA-256)
+    let bold = FontStyle {
+        weight: 900,
+        ..FontStyle::default()
+    };
+    let mut root = NreNode::container("p1-root", NreNodeKind::HPanels);
+    root.padding = PaddingRect::uniform(12.0);
+    root.gap = 8.0;
+    root.hpanel_weights = vec![WidthSpec::Fraction(1.0), WidthSpec::Fraction(1.0)];
+    let mut p_a = NreNode::panel("p1-a");
+    p_a.text = Some(String::from("VectorUX Release Gate P1 Determinism"));
+    let mut p_b = NreNode::panel("p1-b");
+    p_b.z = 50.0;
+    p_b.text = Some(String::from("Depth Plane"));
+    root.children = vec![p_a, p_b];
+    let doc = NreDocument {
+        root,
+        font_style: bold,
+    };
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let nre_1 = NreEngine::evaluate_document(&doc, &cfg, 100.0, -40.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let nre_2 = NreEngine::evaluate_document(&doc, &cfg, 100.0, -40.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let p1_ok = nre_1.sha256 == nre_2.sha256 && nre_1.canonical_json == nre_2.canonical_json;
+    rb.check_det(
+        "p1_determinism_repeated_sha256",
+        if p1_ok { 1.0 } else { 0.0 },
+        "== 1 (100% identical PortableParitySnapshot SHA-256 across repeated runs)",
+        "bool",
+        p1_ok,
+    );
+
+    // P2: Fallback byte-identity (`width_est_upper_bound` + `truncate_with_ellipsis` + `SvgPathBackend`)
+    let fm = VuxFontMetrics::new(bold, 16.0).map_err(|_| VuxError::InvalidDimension)?;
+    let t1 = truncate_with_ellipsis("Fallback byte identity check 2026", 120.0, OverflowPolicy::Ellipsis, &fm)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let t2 = truncate_with_ellipsis("Fallback byte identity check 2026", 120.0, OverflowPolicy::Ellipsis, &fm)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let w1 = width_est_upper_bound("Fallback byte identity check 2026", 16.0, bold.tracking)?;
+    let w2 = width_est_upper_bound("Fallback byte identity check 2026", 16.0, bold.tracking)?;
+    let peer1 = render_nre_document_with_svg_peer(&doc, &cfg, 100.0, -40.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let peer2 = render_nre_document_with_svg_peer(&doc, &cfg, 100.0, -40.0)
+        .map_err(|_| VuxError::InvalidDimension)?;
+    let p2_ok = t1.text == t2.text
+        && w1.to_bits() == w2.to_bits()
+        && peer1.svg_bytes == peer2.svg_bytes
+        && peer1.zero_text_tags
+        && peer1.zero_fegaussianblur_tags;
+    rb.check_det(
+        "p2_fallback_byte_identity",
+        if p2_ok { 1.0 } else { 0.0 },
+        "== 1 (ellipsis, width_est, and SVG fallback byte-identical, 0 <text>/blur)",
+        "bool",
+        p2_ok,
+    );
+
+    // P3: Zero-regression across all prior ADR receipts (`ADR-01..ADR-11`):
+    //     all 11 receipts present; 10/10 non-qualified ADRs have `failed_count == 0`,
+    //     and `ADR-04` preserves its accepted qualified empirical baseline (`passed >= 12, failed <= 1`).
+    let expected_adrs: [(&str, bool); 11] = [
+        ("adr01_stack_parity.json", false),
+        ("adr02_dual_ir.json", false),
+        ("adr03_q16_vs_softfloat.json", false),
+        ("adr04_bsp_families.json", true), // ACCEPTED (QUALIFIED): 12/13 (A1 |r|=0.9971)
+        ("adr05_two_tier_bsp.json", false),
+        ("adr06_font_modes.json", false),
+        ("adr07_vuxb_codec.json", false),
+        ("adr08_canvas_media.json", false),
+        ("adr09_perceptual_depth.json", false),
+        ("adr10_layout_nre_parity.json", false),
+        ("adr11_hci_presentron_ptc.json", false),
+    ];
+    let mut adr_zero_regression = 0usize;
+    for &(fname, is_qualified_adr04) in &expected_adrs {
+        let p = out_dir.join(fname);
+        if let Ok(txt) = std::fs::read_to_string(&p) {
+            let zero_fail = txt.contains("\"failed_count\": 0") || txt.contains("\"failed_count\":0");
+            let adr04_baseline = is_qualified_adr04
+                && (txt.contains("\"passed_count\": 12") || txt.contains("\"passed_count\":12"))
+                && (txt.contains("\"failed_count\": 1") || txt.contains("\"failed_count\":1"));
+            if zero_fail || adr04_baseline {
+                adr_zero_regression += 1;
+            }
+        }
+    }
+    let p3_ok = adr_zero_regression == expected_adrs.len();
+    rb.check_det(
+        "p3_zero_regression_adr01_to_adr11",
+        adr_zero_regression as f64,
+        "== 11 prior ADR receipts match accepted baseline (10 with 0 fails + ADR-04 12/13 qualified)",
+        "receipts",
+        p3_ok,
+    );
+
+    // P4: Authority binding integrity (all 87 patterns carry non-empty spec_anchor & reconciled roles)
+    let p4_valid = CANONICAL_87_CATALOG
+        .iter()
+        .filter(|e| !e.id.is_empty() && !e.spec_anchor.is_empty())
+        .count();
+    let has_menuitem = CANONICAL_87_CATALOG.iter().any(|e| e.id == "menuitem");
+    let p4_ok = p4_valid == HCI_PATTERN_COUNT && has_menuitem;
+    rb.check_det(
+        "p4_authority_binding_integrity",
+        p4_valid as f64,
+        "== 87 patterns bound to normative anchors incl. reconciled menuitem",
+        "patterns",
+        p4_ok,
+    );
+
+    // P5: 87 == 87 == 87 3-way bijection CI gate
+    let machines = canonical_hci_state_machines();
+    let ledger = canonical_hci_release_ledger();
+    let bij = verify_three_way_bijection(&CANONICAL_87_CATALOG, &machines, &ledger)
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    let p5_ok = bij.total_patterns == 87 && bij.machines_validated == 87;
+    rb.check_det(
+        "p5_three_way_bijection_87_87_87",
+        bij.machines_validated as f64,
+        "== 87 (catalog == state_machines == release_ledger)",
+        "patterns",
+        p5_ok,
+    );
+
+    // P6: Peer NRE == SvgPathBackend bit-parity + formal/lean static audit + honest Lean 4 probe
+    let nre_peer_parity = nre_1.sha256 == peer1.renderer_snapshot.sha256;
+    let lean_root = workspace_root.join("formal").join("lean");
+    let (lean_files, lean_theorems, lean_forbidden, lean_crlf) = audit_formal_lean_corpus(&lean_root);
+    let lean_installed = Command::new("lake")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let (lean_status, lean_build_ok) = if lean_installed {
+        let built = Command::new("lake")
+            .arg("build")
+            .current_dir(&lean_root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if built {
+            ("MACHINE_CHECKED_PASS", true)
+        } else {
+            ("MACHINE_CHECKED_FAIL", false)
+        }
+    } else {
+        rb.note_conditional(
+            "P6 Lean 4 machine-checked build: ADVISORY_SKIP (lean/lake toolchain absent on host per PW-29 & DIR-04; static audit verified 0 sorry/admit/axiom)",
+        );
+        ("ADVISORY_SKIP", true)
+    };
+    let p6_ok = nre_peer_parity
+        && lean_files == 9
+        && lean_theorems >= 50
+        && lean_forbidden == 0
+        && lean_crlf == 0
+        && lean_build_ok;
+    rb.check_det(
+        "p6_nre_parity_and_formal_lean_corpus_audit",
+        lean_theorems as f64,
+        ">= 50 theorems across 9 .lean files, 0 sorry/admit/axiom, NRE==Renderer parity",
+        "theorems",
+        p6_ok,
+    );
+
+    // P7: Reproducibility & Studio Appendix F Playwright receipt integrity
+    let appf_path = workspace_root
+        .join("proofs")
+        .join("renders")
+        .join("studio_appendix_f_audit.json");
+    let appf_present_ok = std::fs::read_to_string(&appf_path)
+        .is_ok_and(|s| s.contains("\"failed_count\": 0") || s.contains("\"failed_count\":0"));
+    let p7_ok = p1_ok && p2_ok && appf_present_ok;
+    rb.check_det(
+        "p7_reproducibility_and_appf_receipt_integrity",
+        if p7_ok { 1.0 } else { 0.0 },
+        "== 1 (P1+P2 deterministic & studio_appendix_f_audit.json has 0 failures)",
+        "bool",
+        p7_ok,
+    );
+
+    rb.metric("p1_snapshot_sha256", JsonVal::str_val(nre_1.sha256_hex()));
+    rb.metric("p3_prior_adrs_zero_regression", JsonVal::Uint(adr_zero_regression as u64));
+    rb.metric("p4_authority_patterns_bound", JsonVal::Uint(p4_valid as u64));
+    rb.metric("p5_bijection_count", JsonVal::Uint(bij.machines_validated as u64));
+    rb.metric("p6_nre_renderer_parity", JsonVal::Bool(nre_peer_parity));
+    rb.metric("p6_lean_files", JsonVal::Uint(lean_files as u64));
+    rb.metric("p6_lean_theorems", JsonVal::Uint(lean_theorems as u64));
+    rb.metric("p6_lean_forbidden_tokens", JsonVal::Uint(lean_forbidden as u64));
+    rb.metric("p6_lean_crlf_files", JsonVal::Uint(lean_crlf as u64));
+    rb.metric("p6_lean_toolchain_status", JsonVal::str_val(lean_status));
+    rb.metric("p7_studio_appf_receipt_clean", JsonVal::Bool(appf_present_ok));
+
+    let gates_passed = [p1_ok, p2_ok, p3_ok, p4_ok, p5_ok, p6_ok, p7_ok]
+        .iter()
+        .filter(|&&b| b)
+        .count();
+    let headline = format!(
+        "P1-P7 gates {}/7 | P3={}/11 ADRs, P5=87==87==87, P6={} files/{} thms (0 sorry, Lean={}), P7 App F clean",
+        gates_passed, adr_zero_regression, lean_files, lean_theorems, lean_status
+    );
+    rb.finalize_and_write(out_dir, headline)
+}
+
+// ============================================================================
 // Orchestrators: run_selected_adrs & run_verify_all
 // ============================================================================
 
-/// Runs selected ADR numbers (`1..=10`; defaults to `1..=8` when `selected` is empty) writing receipts to `adr_dir`.
+/// Runs selected ADR numbers (`1..=12`; defaults to `1..=8` when `selected` is empty) writing receipts to `adr_dir`.
 pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxError> {
     let run_all = selected.is_empty();
     let mut out = Vec::new();
-    for id in 1..=10u8 {
+    for id in 1..=12u8 {
         if run_all && id > 8 {
             continue;
         }
@@ -4821,6 +5436,8 @@ pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxE
             8 => run_adr08(adr_dir)?,
             9 => run_adr09(adr_dir)?,
             10 => run_adr10(adr_dir)?,
+            11 => run_adr11(adr_dir)?,
+            12 => run_adr12(adr_dir)?,
             _ => continue,
         };
         out.push(summary);

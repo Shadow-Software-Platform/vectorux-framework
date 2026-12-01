@@ -17,8 +17,10 @@ extern crate alloc;
 
 pub mod aria;
 pub mod canvas_ring;
+pub mod hci;
 pub mod layout3d;
 pub mod parser;
+pub mod presentron;
 pub mod scene_ir;
 pub mod tags;
 pub mod vectorizer;
@@ -37,6 +39,20 @@ pub use aria::{
 pub use canvas_ring::{
     CANVAS_RING_DEFAULT_CAP, CANVAS_RING_WATERMARK_DEN, CANVAS_RING_WATERMARK_NUM,
     VuxEquationCanvas,
+};
+pub use hci::{
+    CANONICAL_87_CATALOG, ExprEnv, HCI_PATTERN_COUNT, HciAttributeBinding, HciAuthority,
+    HciBijectionSummary, HciBinOp, HciCatalogEntry, HciDiagCode, HciDiagnostic, HciEffect,
+    HciExpr, HciFamily, HciInputBinding, HciLedgerRow, HciPatternKind, HciRegion, HciRuntime,
+    HciRuntimeSnapshot, HciStateMachine, HciTrait, HciTransition, HciValue, HciWave,
+    MAX_EXPR_DEPTH, ShippingBlockedReason, ShippingStatus, VerificationPolicy,
+    build_state_machine_for_entry, canonical_hci_release_ledger, canonical_hci_state_machines,
+    evaluate_expr, validate_state_machine, verify_three_way_bijection,
+};
+pub use presentron::{
+    PresentronDeck, PresentronDiagCode, PresentronError, PresentronLayer, PresentronSlide,
+    PresentronSlideGraph, ReachabilityReport, fixture_dense_3x3x2, fixture_rc7_orphan,
+    fixture_single_node,
 };
 pub use layout3d::{
     BASE_Z, CONTROL_Z_BIAS, FenwickTree, IsoDate, IsoWeekDate, LAYER_STEP_Z, LayoutBox3D,

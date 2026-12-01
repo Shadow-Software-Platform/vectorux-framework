@@ -121,7 +121,7 @@ fn top_layer_title_and_dialog_render_in_studio_and_bsp_without_body_overwrite() 
     let (order, _) = collect_bsp_order(&bsp_inp, BspTraverseOrder::BackToFront);
     assert_eq!(order.first().copied(), Some(0), "body prim 0 must paint FIRST in BackToFront, got {order:?}");
     assert!(
-        order.iter().any(|&idx| idx as usize >= base_len),
+        order.iter().any(|&idx| idx >= base_len),
         "resolved top_layer indices >= {base_len} must appear in BSP traversal: {order:?}"
     );
 
@@ -208,4 +208,19 @@ fn native_nre_phase2_digest_deterministic() {
     }
     assert_eq!(d1, from_abi, "NRE ABI byte accessor diverged");
     println!("VUX_NATIVE_NRE_SHA256:{}", to_hex(&d1));
+}
+
+#[test]
+fn native_hci_ptc_phase3_digest_deterministic() {
+    let d1 = vux_wasm_shim::run_hci_ptc_digest().expect("hci/ptc digest 1");
+    let d2 = vux_wasm_shim::run_hci_ptc_digest().expect("hci/ptc digest 2");
+    assert_eq!(d1, d2, "Phase 3 HCI+Presentron digest not deterministic across runs");
+
+    assert_eq!(vux_wasm_shim::wasm_run_hci_ptc_digest(), 1);
+    let mut from_abi = [0u8; 32];
+    for (i, b) in from_abi.iter_mut().enumerate() {
+        *b = vux_wasm_shim::wasm_hci_ptc_digest_byte(i as u32);
+    }
+    assert_eq!(d1, from_abi, "HCI+PTC ABI byte accessor diverged");
+    println!("VUX_NATIVE_HCI_PTC_SHA256:{}", to_hex(&d1));
 }

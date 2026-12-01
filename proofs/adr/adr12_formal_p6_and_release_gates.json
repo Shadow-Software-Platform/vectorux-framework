@@ -1,0 +1,94 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "p1_determinism_repeated_sha256",
+      "passed": true,
+      "threshold": "== 1 (100% identical PortableParitySnapshot SHA-256 across repeated runs)",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "p2_fallback_byte_identity",
+      "passed": true,
+      "threshold": "== 1 (ellipsis, width_est, and SVG fallback byte-identical, 0 <text>/blur)",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 11,
+      "name": "p3_zero_regression_adr01_to_adr11",
+      "passed": true,
+      "threshold": "== 11 prior ADR receipts match accepted baseline (10 with 0 fails + ADR-04 12/13 qualified)",
+      "unit": "receipts"
+    },
+    {
+      "deterministic": true,
+      "measured": 87,
+      "name": "p4_authority_binding_integrity",
+      "passed": true,
+      "threshold": "== 87 patterns bound to normative anchors incl. reconciled menuitem",
+      "unit": "patterns"
+    },
+    {
+      "deterministic": true,
+      "measured": 87,
+      "name": "p5_three_way_bijection_87_87_87",
+      "passed": true,
+      "threshold": "== 87 (catalog == state_machines == release_ledger)",
+      "unit": "patterns"
+    },
+    {
+      "deterministic": true,
+      "measured": 60,
+      "name": "p6_nre_parity_and_formal_lean_corpus_audit",
+      "passed": true,
+      "threshold": ">= 50 theorems across 9 .lean files, 0 sorry/admit/axiom, NRE==Renderer parity",
+      "unit": "theorems"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "p7_reproducibility_and_appf_receipt_integrity",
+      "passed": true,
+      "threshold": "== 1 (P1+P2 deterministic & studio_appendix_f_audit.json has 0 failures)",
+      "unit": "bool"
+    }
+  ],
+  "conditional_reasons": [
+    "P6 Lean 4 machine-checked build: ADVISORY_SKIP (lean/lake toolchain absent on host per PW-29 & DIR-04; static audit verified 0 sorry/admit/axiom)"
+  ],
+  "deterministic_payload_sha256": "a36a6f3e58830e16aed274e5e65376d830b68ac0ba01533d95025e1bb992e50a",
+  "failed_count": 0,
+  "gate_id": "ADR-12",
+  "metrics": {
+    "p1_snapshot_sha256": "1ff6b9fed6b42954788584c7de445c1f97cfc30cd83a518e0dc482de36dea433",
+    "p3_prior_adrs_zero_regression": 11,
+    "p4_authority_patterns_bound": 87,
+    "p5_bijection_count": 87,
+    "p6_lean_crlf_files": 0,
+    "p6_lean_files": 9,
+    "p6_lean_forbidden_tokens": 0,
+    "p6_lean_theorems": 60,
+    "p6_lean_toolchain_status": "ADVISORY_SKIP",
+    "p6_nre_renderer_parity": true,
+    "p7_studio_appf_receipt_clean": true
+  },
+  "passed_count": 7,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-01T21:42:02Z",
+    "wall_clock_ms": 4.192
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "CONDITIONAL"
+}

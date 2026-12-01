@@ -2310,3 +2310,197 @@ pub extern "C" fn wasm_nre_parity_digest_byte(idx: u32) -> u8 {
         0
     }
 }
+
+// ============================================================================
+// Phase 3 87-Pattern HCI Engine, App F Policy & Presentron PTC Cross-ISA Digest
+// ============================================================================
+
+static HCI_PTC_DIGEST_BUF: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+
+/// Runs the canonical Phase 3 AST `expr`, 87-pattern 3-way bijection (`P5`), live APG
+/// runtime + undo, Appendix F `VerificationPolicy`, and Presentron PTC workload
+/// (`VUX-SPEC-06` Epic E12) and returns its deterministic FIPS 180-4 SHA-256 digest.
+pub fn run_hci_ptc_digest() -> Result<[u8; 32], VuxError> {
+    use alloc::boxed::Box;
+    use alloc::string::String;
+    use vux_html::{
+        CANONICAL_87_CATALOG, ExprEnv, HciBinOp, HciExpr, HciRuntime, HciValue, MAX_EXPR_DEPTH,
+        PresentronDeck, VerificationPolicy, canonical_hci_release_ledger,
+        canonical_hci_state_machines, evaluate_expr, fixture_dense_3x3x2, fixture_rc7_orphan,
+        fixture_single_node, verify_three_way_bijection,
+    };
+    use vux_math::{ConformanceTier, MotionProfile};
+
+    let mut h = Sha256Hasher::new();
+
+    // 1. Zero-eval AST expr engine + depth-bomb defense
+    let mut env = ExprEnv::default();
+    env.regions.insert(String::from("checked"), String::from("on"));
+    env.context.insert(String::from("val"), HciValue::Number(42.0));
+    env.attrs.insert(String::from("disabled"), HciValue::Bool(false));
+    env.part_counts.insert(String::from("option"), 5);
+    env.arg_index = 2;
+    let expr = HciExpr::If {
+        cond: Box::new(HciExpr::Op {
+            op: HciBinOp::And,
+            args: vec![
+                HciExpr::InState {
+                    region: String::from("checked"),
+                    state: String::from("on"),
+                },
+                HciExpr::Not(Box::new(HciExpr::Attr(String::from("disabled")))),
+            ],
+        }),
+        then_br: Box::new(HciExpr::Op {
+            op: HciBinOp::Add,
+            args: vec![
+                HciExpr::Ctx(String::from("val")),
+                HciExpr::ArgIndex,
+                HciExpr::Count(String::from("option")),
+            ],
+        }),
+        else_br: Box::new(HciExpr::Lit(HciValue::Number(0.0))),
+    };
+    match evaluate_expr(&expr, &env)? {
+        HciValue::Number(v) => h.update(&v.to_le_bytes()),
+        _ => return Err(VuxError::ChecksumMismatch),
+    }
+    let mut bomb = HciExpr::Lit(HciValue::Bool(true));
+    for _ in 0..(MAX_EXPR_DEPTH + 4) {
+        bomb = HciExpr::Not(Box::new(bomb));
+    }
+    if evaluate_expr(&bomb, &env).is_ok() {
+        return Err(VuxError::ChecksumMismatch);
+    }
+    h.update(b"bomb_rejected");
+
+    // 2. Full 87 == 87 == 87 three-way bijection (P5) + live APG runtime + undo
+    let machines = canonical_hci_state_machines();
+    let ledger = canonical_hci_release_ledger();
+    let summary = verify_three_way_bijection(&CANONICAL_87_CATALOG, &machines, &ledger)
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    for &n in &[
+        summary.total_patterns,
+        summary.interactive_count,
+        summary.structural_count,
+        summary.shipped_count,
+        summary.ships_inside_count,
+        summary.blocked_count,
+        summary.wave_a_count,
+        summary.wave_b_count,
+        summary.wave_c_count,
+        summary.machines_validated,
+        summary.undo_inverse_verified,
+    ] {
+        h.update(&(n as u32).to_le_bytes());
+    }
+    for entry in CANONICAL_87_CATALOG {
+        h.update(entry.id.as_bytes());
+        h.update(entry.role.unwrap_or("none").as_bytes());
+        h.update(entry.spec_anchor.as_bytes());
+    }
+
+    // Live switch + checkbox-tri + depth-slider execution & undo
+    let sw_m = machines.iter().find(|m| m.pattern == "switch").ok_or(VuxError::InvalidDimension)?;
+    let mut sw = HciRuntime::new(sw_m);
+    let fired = sw.dispatch_event("toggle", 0)?;
+    h.update(&(fired as u32).to_le_bytes());
+    for (k, v) in sw.project_host_aria()? {
+        h.update(k.as_bytes());
+        h.update(v.as_bytes());
+    }
+    let tri_m = machines
+        .iter()
+        .find(|m| m.pattern == "checkbox-tri")
+        .ok_or(VuxError::InvalidDimension)?;
+    let mut tri = HciRuntime::new(tri_m);
+    tri.dispatch_event("toggle", 0)?;
+    tri.dispatch_event("toggle", 0)?;
+    let undone = tri.undo();
+    h.update(&[u8::from(undone)]);
+    for (k, v) in tri.project_host_aria()? {
+        h.update(k.as_bytes());
+        h.update(v.as_bytes());
+    }
+    let sl_m = machines
+        .iter()
+        .find(|m| m.pattern == "depth-slider")
+        .ok_or(VuxError::InvalidDimension)?;
+    let mut sl = HciRuntime::new(sl_m);
+    sl.dispatch_event("to-max", 0)?;
+    sl.dispatch_event("decrement", 0)?;
+    if let Some(HciValue::Number(v)) = sl.context_value("value") {
+        h.update(&v.to_le_bytes());
+    }
+
+    // 3. Appendix F VerificationPolicy + DIR-07 Certified/Compat
+    let pol = VerificationPolicy::CANONICAL;
+    h.update(&pol.focus_visible_changed_pixels.to_le_bytes());
+    h.update(&pol.state_change_pixels.to_le_bytes());
+    h.update(&pol.distinct_signature_l1.to_le_bytes());
+    h.update(&pol.target_size_min_px.to_le_bytes());
+    h.update(&pol.status_persist_ms.to_le_bytes());
+    h.update(&[
+        u8::from(pol.check_native_field_paint(ConformanceTier::Certified, 0, 0)),
+        u8::from(pol.check_native_field_paint(ConformanceTier::Certified, 1, 0)),
+        u8::from(pol.check_native_field_paint(ConformanceTier::Compat, 1, 0)),
+    ]);
+
+    // 4. Presentron PTC fixtures (dense-3x3x2, rc7-orphan PRES-1105, single-node) + K-P-4
+    let dense = fixture_dense_3x3x2()
+        .verify_reachability()
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    h.update(&(dense.total_slides as u32).to_le_bytes());
+    h.update(&(dense.reachable_from_start as u32).to_le_bytes());
+    h.update(&[dense.active_axes_mask, u8::from(dense.reach1_pass), u8::from(dense.reach2_pass)]);
+    let orphan_err = fixture_rc7_orphan()
+        .verify_reachability()
+        .err()
+        .ok_or(VuxError::ChecksumMismatch)?;
+    h.update(orphan_err.code.code().as_bytes());
+    let single = fixture_single_node()
+        .verify_reachability()
+        .map_err(|_| VuxError::ChecksumMismatch)?;
+    h.update(&(single.total_slides as u32).to_le_bytes());
+    let deck = PresentronDeck {
+        slides: fixture_single_node().slides,
+        motion_profile: MotionProfile::Full,
+        beta_base: 1.9,
+        depth_extent: 100.0,
+        z_convergence: 250.0,
+    };
+    let eff_m = deck.effective_motion_profile(true, Some(MotionProfile::Full));
+    h.update(eff_m.as_str().as_bytes());
+
+    Ok(h.finalize())
+}
+
+/// Exported WASM entrypoint executing the Phase 3 HCI + Presentron cross-ISA digest (`1` = success).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_run_hci_ptc_digest() -> u32 {
+    let mark = arena_mark();
+    let ok = match run_hci_ptc_digest() {
+        Ok(digest) => {
+            for (i, &b) in digest.iter().enumerate() {
+                HCI_PTC_DIGEST_BUF[i].store(b, Ordering::Relaxed);
+            }
+            1
+        }
+        Err(_) => 0,
+    };
+    arena_reset(mark);
+    ok
+}
+
+/// Exported byte accessor (`0..32`) for the Phase 3 HCI + Presentron SHA-256 digest.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_hci_ptc_digest_byte(idx: u32) -> u8 {
+    let i = idx as usize;
+    if i < HCI_PTC_DIGEST_BUF.len() {
+        HCI_PTC_DIGEST_BUF[i].load(Ordering::Relaxed)
+    } else {
+        0
+    }
+}

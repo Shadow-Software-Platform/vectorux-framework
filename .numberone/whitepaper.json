@@ -11,10 +11,15 @@
     "adr06": "proofs/adr/adr06_font_modes.json",
     "adr07": "proofs/adr/adr07_vuxb_codec.json",
     "adr08": "proofs/adr/adr08_canvas_media.json",
+    "adr09": "proofs/adr/adr09_perceptual_depth.json",
+    "adr10": "proofs/adr/adr10_layout_nre_parity.json",
+    "adr11": "proofs/adr/adr11_hci_presentron_ptc.json",
+    "adr12": "proofs/adr/adr12_formal_p6_and_release_gates.json",
     "renders": "proofs/renders/manifest.json",
     "thumbv6m": "proofs/cross_isa/thumbv6m_elf_audit.json",
     "wasm32": "proofs/cross_isa/wasm32_parity.json",
     "studio_e2e": "proofs/renders/studio_wasm32_webgl2_e2e.json",
+    "studio_appf": "proofs/renders/studio_appendix_f_audit.json",
     "whitepaper_pdf": "proofs/whitepaper_pdf_build.json"
   },
   "computed": {
@@ -28,7 +33,11 @@
         "adr05.passed_count",
         "adr06.passed_count",
         "adr07.passed_count",
-        "adr08.passed_count"
+        "adr08.passed_count",
+        "adr09.passed_count",
+        "adr10.passed_count",
+        "adr11.passed_count",
+        "adr12.passed_count"
       ]
     },
     "adr_total": {
@@ -49,7 +58,15 @@
         "adr07.passed_count",
         "adr07.failed_count",
         "adr08.passed_count",
-        "adr08.failed_count"
+        "adr08.failed_count",
+        "adr09.passed_count",
+        "adr09.failed_count",
+        "adr10.passed_count",
+        "adr10.failed_count",
+        "adr11.passed_count",
+        "adr11.failed_count",
+        "adr12.passed_count",
+        "adr12.failed_count"
       ]
     },
     "cross_isa_pass": {
@@ -69,13 +86,18 @@
       "op": "sum",
       "sources": ["studio_e2e.passed_count", "studio_e2e.failed_count"]
     },
+    "studio_appf_total": {
+      "op": "sum",
+      "sources": ["studio_appf.passed_count", "studio_appf.failed_count"]
+    },
     "grand_pass": {
       "op": "sum",
       "sources": [
         "computed.adr_pass",
         "renders.backends.length",
         "computed.cross_isa_pass",
-        "studio_e2e.passed_count"
+        "studio_e2e.passed_count",
+        "studio_appf.passed_count"
       ]
     },
     "grand_total": {
@@ -84,7 +106,8 @@
         "computed.adr_total",
         "renders.backends.length",
         "computed.cross_isa_total",
-        "computed.studio_total"
+        "computed.studio_total",
+        "computed.studio_appf_total"
       ]
     }
   },
@@ -205,6 +228,42 @@
           }
         },
         {
+          "receipt": "adr09",
+          "label": "ADR-09",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "ED `r_max = 5.2772` (`Q16` rel `<= 2.18e-6`), `Q16` `exp(-x)` `0.748` LSB, `Still = 0.0` (`ADR-15`), `K-P-4` `8/8`, `E.1` `2.2e-16`, `0` `feGaussianBlur`, `R-14` & `DIR-07`."
+          }
+        },
+        {
+          "receipt": "adr10",
+          "label": "ADR-10",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L','\\'')` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity."
+          }
+        },
+        {
+          "receipt": "adr11",
+          "label": "ADR-11",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "Zero-`eval` AST `expr` (`max_depth=64`), `P5` `87 == 87 == 87` bijection (`67/1/19`, `R-16` 4/4, `HCI-P-1001..1003`), live APG + undo, App F policy & `DIR-07`, Presentron `18/18` & `PRES-1105`."
+          }
+        },
+        {
+          "receipt": "adr12",
+          "label": "ADR-12",
+          "staticFields": {
+            "gov": "**`ACCEPTED (QUALIFIED)`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `60` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`)."
+          }
+        },
+        {
           "receipt": "renders",
           "label": "7 Backends",
           "staticFields": {
@@ -240,6 +299,15 @@
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
             "note": "`0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+{{rcpt.scene4_occlusion_roi.extra_hidden_wire_px_revealed | commas}}` X-Ray hidden px, `{{rcpt.scene1_solid_metrics.vux_font_glyph_tris | commas}}` `vux-font` tris."
           }
+        },
+        {
+          "receipt": "studio_appf",
+          "label": "Studio App F",
+          "staticFields": {
+            "gov": "**`ACCEPTED (QUALIFIED)`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`0` native widgets (`DIR-07`), `33/33` unobstructed, `chg={{rcpt.pixel_probes.state_changed_pixel_fraction | fixed:4}}`, `L1={{rcpt.pixel_probes.distinct_signature_l1_mad | fixed:2}}`, `trackSpread={{rcpt.pixel_probes.slider_track_spread_fraction | fixed:4}}`, `24x24` audit `{{rcpt.target_size_24x24_audit.compliant_ge_24x24_count}}/{{rcpt.target_size_24x24_audit.interactive_hitzone_count}}` (`DIR-04` honest)."
+          }
         }
       ]
     },
@@ -263,6 +331,7 @@
       "docs/specs/02_PRD.md",
       "docs/specs/03_SYSTEM_ARCHITECTURE_AND_ADRS.md",
       "docs/specs/04_EPICS_STORIES_AND_HTML_ELEMENT_MATRIX.md",
+      "docs/specs/06_OPENSPEC_RECONCILIATION_AND_PERCEPTUAL_HCI.md",
       "docs/specs/whatwg_html_elements.json",
       "docs/whitepaper/VECTORUX_WHITEPAPER.md",
       "docs/whitepaper/vectorux_whitepaper.tex",
@@ -271,11 +340,14 @@
       "docs/whitepaper/build_ieee_whitepaper.py",
       "studio/index.html",
       "studio/verify_studio_e2e.py",
+      "studio/verify_appendix_f_e2e.py",
       "proofs/junit.xml",
       "proofs/whitepaper_pdf_build.json"
     ],
     "sealedDirs": [
       "docs/whitepaper/figures",
+      "formal/lean",
+      "formal/lean/SVGUIFormal",
       "proofs/adr",
       "proofs/cross_isa",
       "proofs/renders"
@@ -379,6 +451,27 @@
       "id": "adr12-pdf-zero-overfull-hboxes",
       "description": "ADR-12: Compiled IEEEtran PDF has zero overfull hbox warnings",
       "source": "whitepaper_pdf.diagnostics.overfull_hbox_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "dir07-certified-zero-native-widgets",
+      "description": "DIR-07: Certified Studio Appendix F probe verifies zero native HTML widgets",
+      "source": "studio_appf.dom_audit.native_widget_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "p5-87-pattern-bijection",
+      "description": "OpenSpec P5: 87-pattern catalog == state machines == release ledger",
+      "source": "adr11.metrics.hci_total_patterns",
+      "op": "eq",
+      "expected": 87
+    },
+    {
+      "id": "p6-lean-zero-forbidden",
+      "description": "OpenSpec P6: Formal Lean 4 corpus contains zero sorry, admit, or axiom",
+      "source": "adr12.metrics.p6_lean_forbidden_tokens",
       "op": "eq",
       "expected": 0
     }

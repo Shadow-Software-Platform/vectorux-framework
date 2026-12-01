@@ -179,3 +179,18 @@ fn top_layer_title_and_dialog_render_in_studio_and_bsp_without_body_overwrite() 
     let total_tris = vux_wasm_shim::wasm_studio_render_frame(1280.0, 720.0, 0.0);
     assert!(total_tris > 100, "wasm_studio_render_frame scene 4 returned {total_tris}");
 }
+
+#[test]
+fn native_perceptual_phase1_digest_deterministic() {
+    let d1 = vux_wasm_shim::run_perceptual_digest().expect("perceptual digest 1");
+    let d2 = vux_wasm_shim::run_perceptual_digest().expect("perceptual digest 2");
+    assert_eq!(d1, d2, "Perceptual Phase 1 digest not deterministic across runs");
+
+    assert_eq!(vux_wasm_shim::wasm_run_perceptual_digest(), 1);
+    let mut from_abi = [0u8; 32];
+    for (i, b) in from_abi.iter_mut().enumerate() {
+        *b = vux_wasm_shim::wasm_perceptual_digest_byte(i as u32);
+    }
+    assert_eq!(d1, from_abi, "Perceptual ABI byte accessor diverged");
+    println!("VUX_NATIVE_PERCEPTUAL_SHA256:{}", to_hex(&d1));
+}

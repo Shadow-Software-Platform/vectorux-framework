@@ -331,15 +331,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#113`, `051096c23be6`)
+### Number One System of Record (SoR) Governance Ledger (seq `#142`, `3bf41360c5d6`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #113` (`051096c23be6`) |
-| **Active Authoritative Directives (L2)** | `7` |
-| **Active Architectural Decisions (ADRs)** | `13` |
-| **Institutional Lessons Learned** | `11` (`11` verified) |
-| **Unresolved Execution Crashes** | `9` |
+| **Governance Stream Watermark** | `seq #142` (`3bf41360c5d6`) |
+| **Active Authoritative Directives (L2)** | `8` |
+| **Active Architectural Decisions (ADRs)** | `15` |
+| **Institutional Lessons Learned** | `13` (`13` verified) |
+| **Unresolved Execution Crashes** | `13` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
 | Seq | Severity | Active Directive |
@@ -351,11 +351,10 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#37` | `BLOCKING` | **Crew Remediation Gate: VectorUXFramework v1.0 Empirical Release & Knowledge Base Readiness** — HOLD (Avg KPI 26.9/100, 1 blocker(s)): Release blocked on "VectorUXFramework v1.0 Empirical Release & Knowledge Base Readiness" until resolved: [security] Dynamic code execution via eval() or new Function() (crates/vux-math/src/curve.rs) (high); Dynamic code execution via eval()… |
 | `#41` | `BLOCKING` | **DIR-05: Pure-Vector Zero-HTML/CSS Screen Invariant, Full UI Wireframe & Tessellation Occlusion** — Nothing shown on screen may be non-vectorized. Rendering visible UI chrome, text, buttons, panels, or controls with HTML/CSS violates this invariant. The entire VectorUX UI and 3D scene MUST support full wireframe visualization, and analytical tessellation (BSP-ordered with 0-by… |
 | `#42` | `MANDATORY` | **DIR-06: Continuous Living Whitepaper Synchronization** — Keep docs/whitepaper/VECTORUX_WHITEPAPER.md continuously synchronized with every new empirical receipt, ADR, milestone, and proof ledger update via automated deterministic binding and drift verification against proofs/. |
+| `#124` | `MANDATORY` | **DIR-07: Dual-Tier Conformance (VectorUX Certified 100% Full Vector vs Opt-In Runtime Compat Mode)** — VectorUX Certified builds MUST remain 100% Full Vector (zero native widgets, zero HTML/CSS UI chrome, zero SVG <text>, zero raster assets per DIR-01/DIR-05). Compat Mode is an explicit opt-in, non-certified host-adapter layer strictly restricted to native runtime capabilities Ve… |
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|
-| `#8` | **ADR-02: Dual-Representation Parametric + Exact 3D SDF Equation IR (ACCEPTED)** | 8/8 checks PASS in proofs/adr/adr02_dual_ir.json: Dual-IR (23,600 B) holds DeltaRAM = 0 B and max Hausdorff 0.2293 px across 0.25x..1000x zoom & 75 deg tilt while Adaptive Mesh grows 962.7x (540 KB -> 519.8 MB); HPGL extraction uses 39.08x fewer segments and runs 264.8x faster t… |
-| `#9` | **ADR-03: Widened Q16.16/Q2.30+i64 Integer Arithmetic for Class 0/1A (ACCEPTED)** | 12/12 checks PASS in proofs/adr/adr03_q16_vs_softfloat.json & thumbv6m_elf_audit.json: 10k SDF max err 1.62e-5 (<= 3*Delta_Q), depth-16 chain drift 7.84e-5 vs legacy Q16 0.003 failure, 0/50,000 BSP sign flips, 227,507 weighted ARMv6-M cycles/frame (16.18x faster), real linked EL… |
 | `#10` | **ADR-04: Hybrid Axis/Sparse-k/Oblique-PCA BFOS N-D BSP Compression (ACCEPTED QUALIFIED)** | 12/13 checks PASS in proofs/adr/adr04_bsp_families.json: 0-ULP lossless across all 7 corpora, A2 Sylvester-Hadamard +16.38% matched-rate MSE gain & 2.1x lower Hausdorff vs KD-tree, A3 0.00% overhead & 1.745% range scan (<= 5%), min T(15)=0.986, <=0.168 ms queries, B1/B2 noise 1.… |
 | `#11` | **ADR-05: Two-Tier Decoupled Data BSP (T_N) + Two-Level 3D Render BSP (T_3D) (ACCEPTED)** | 12/12 checks PASS in proofs/adr/adr05_two_tier_bsp.json: 0 occlusion inversions across 36 orbital poses vs 1,616 inversions in Direct N-D projection negative control; rho=1.00, static 2k build 2.45 ms, dynamic 32-slab 0.010 ms, Stiefel K=512 p99 2.813 ms, BTF 0.0025 ms, depth-9… |
 | `#12` | **ADR-06: Dual-Mode Analytical Vector Font Engine (vux-font) (ACCEPTED)** | 13/13 checks PASS in proofs/adr/adr06_font_modes.json: core 144 glyphs = 6,088 B (<= 10 KiB), full 486 glyphs = 20,254 B (<= 32 KiB), DeltaRAM = 0 B across 0.25x..1000x zoom, max Hausdorff 0.0061 px, 0 collisions across all 236,196 bold pairs in f64 & Q16. |
@@ -366,10 +365,11 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#75` | **ADR-11: Live HTML Compiler (vux serve), 5 GLSL Shaders (05 WEB UI), 4 Closed-Outline Vector Fonts, 2D FLATTEN UI** | Verified 13/13 Playwright Chromium E2E checks against real vux serve (0 DOM UI, 0 depth bits, 0 WASM imports, 0 B 120-frame leak, gl.getError==0, live hot-reload rev 1->2), 9/9 WASM32 cross-ISA parity, 0 clippy warnings, ARMv6-M clean. |
 | `#85` | **ADR-12: Receipt-Bound IEEEtran LaTeX/PDF Publication Pipeline & Cryptographic Ledger Seal (ACCEPTED)** | Eliminates manual transcription drift between Markdown whitepaper, PDF publication manuscript, and proofs/ JSON receipts; verified 8/8 checks PASS (0 undefined citations/references, 0 overfull hboxes, 100% bit-exact PDF repeatability, visual page-by-page inspection passed across… |
 | `#104` | **ADR-13: Shadow-Software-Platform/vectorux-framework GitHub Automation, Cross-OS LF Ledger Parity & BMAD Project v2 Sync (ACCEPTED)** | Enforces org-security-orchestrator supply-chain rules (40-char SHA pinning, persist-credentials: false, least-privilege permissions), guarantees 100% bit-exact cross-OS proof ledger verification on both Linux and Windows CI runners, publishes the live Zero-HTML/CSS WebGL2 Studio… |
+| `#116` | **ADR-14: VectorUX OS (Debian Bookworm) & Zero-Dep Pure-Vector Desktop Compositor (vux-desktop)** | 4/4 vux-desktop integration tests PASS, 0 clippy warnings, 1024x768 solid (sha256 f3901747...) and wireframe (sha256 932c74d5...) headless PNGs verified visually with 49 analytical primitives, 760 vux-font glyphs, and 0 B hardware Z-buffer. |
+| `#121` | **ADR-15: OpenSpec v1.0 Option A Unification, Dual-Tier Certified/Compat Conformance & Still-Parallax 0.0 Ruling** | ADR-15 ACCEPTED: Operator ratified Option A (unify OpenSpec v1.0 into Rust VectorUXFramework), clean-room authoring (legacy repo inaccessible), Dual-Tier Conformance (100% Full Vector for VectorUX Certified + explicit opt-in Compat Mode strictly for host runtime capabilities Vec… |
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#16` | `YES` | **OKLCH Gamut Cylinder Strictly Inscribed at C0 = 0.08 + Exact Blue-Pinch Bisection** | Always verify color-manifold envelopes with dense (L,C,H) sRGB unit-cube boundary sweeps including H=264.055 deg. |
 | `#18` | `YES` | **Overflow-Free 30-Step u64 Restoring Division to Q2.30 for Capsule SDF** | Always assert explicit hardware < 2^64 register bounds in prototype scripts and test near-axis/extreme-corner fixed-point cases. |
 | `#20` | `YES` | **Pack WebGL2 Analytical SDF & Slug Buffers into RGBA32F Data Textures + Live Chromium Link Gate** | Always compile, link, draw, and gl.readPixels-verify emitted WebGL2 shaders in real Playwright Chromium. |
 | `#22` | `YES` | **Cross-ISA Determinism Requires Fixed-Width u64 Modulo Before usize Cast** | Never cast PRNG u64 outputs to platform-width usize prior to modulo; always run live wasm32 Node parity checks. |
@@ -380,6 +380,8 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#76` | `YES` | **WASM32 static VBO clamping requires clamped triangle counts and gl.getError() == 0 assertion** | Always derive draw vertex counts from post-clamp uploaded slice length and assert gl.getError() == 0 in every WebGL2 E2E test. |
 | `#77` | `YES` | **vux-html uses +Y UP layout coordinates and requires center-Z painter sorting for Sphere/circle SVG primitives** | Always verify coordinate handedness and sort planar/volumetric hybrids by AABB center-Z rather than min-Z. |
 | `#105` | `YES` | **Enforce .gitattributes * text=auto eol=lf and explicit newline='\n' for Cross-OS SHA-256 Proof Ledgers** | Always commit .gitattributes enforcing * text=auto eol=lf (with explicit binary rules for PNG/PBM/PDF/WASM/ELF) and pass newline='\n' in every Python receipt generator. |
+| `#125` | `YES` | **OpenSpec R-07 Positive-Kern Rejection Is Insufficient; Exact Ellipsis Monotonicity Is adv(b)+kern(a,b)>=0 Without Boundary Kerning** | Always verify prefix-monotonicity predicates algebraically with negative-kern and combining-mark counterexamples before implementing binary-search text truncation. |
+| `#132` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --no-default-feat…** | When encountering "error[E0277]: the `?` operator can only be applied to values that implement `core::ops::Try`" on `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --re… |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

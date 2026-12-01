@@ -23,6 +23,7 @@ extern crate alloc;
 pub mod backend;
 pub mod braille_tty;
 pub mod mono_1bit;
+pub mod perceptual;
 pub mod screen_sor;
 
 #[cfg(feature = "alloc")]
@@ -51,6 +52,7 @@ pub use backend::{
 };
 pub use braille_tty::{BRAILLE_MAX_FRAME_BYTES, BrailleAnsiMode, BrailleTtyBackend};
 pub use mono_1bit::{Mono1BitBackend, MonoOutputFormat};
+pub use perceptual::{PerceptualConfigQ16, PerceptualNodeSampleQ16, sample_node_perceptual_q16};
 pub use screen_sor::{
     BuilderMode, RuntimeTarget, ScreenDiagnosticsQ16, ScreenProjectionQ16, SpringPreset,
 };
@@ -69,6 +71,13 @@ pub use backend::{
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use canvas2d_js::{BANNED_JS_TOKENS, Canvas2dJsBackend, audit_js_banlist};
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub use perceptual::{
+    PerceptualNodeEffect, PerceptualSceneConfig, PerceptualSceneProjection,
+    apply_diffumination_to_gradient_stops, apply_diffumination_to_oklch,
+    apply_diffumination_to_paint, apply_perceptual_depth_to_primitive,
+    apply_perceptual_scene_to_primitives, project_screen_with_perceptual,
+};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use plotter_hpgl::{
     HpglClipStats, PlotterHpglBackend, PlotterOutputMode, ScreenSegment2D, VisibleSegmentsOutput,

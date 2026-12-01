@@ -1977,3 +1977,202 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
     STUDIO_META_WORDS[53].store(arena_mark() as u32, Ordering::Relaxed);
     total_tris
 }
+
+// ============================================================================
+// Phase 1 Perceptual Depth Cross-ISA Bit-Exact Determinism Digest (`VUX-SPEC-06`)
+// ============================================================================
+
+static PERCEPTUAL_DIGEST_BUF: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+
+/// Runs the canonical Phase 1 perceptual depth, easing, spline, `r3`, and render bridge
+/// workload (`VUX-SPEC-06` Epic E10) and returns its deterministic FIPS 180-4 SHA-256 digest.
+pub fn run_perceptual_digest() -> Result<[u8; 32], VuxError> {
+    use vux_math::{
+        BACK_OUT_DEFAULT_OVERSHOOT, ConformanceTier, DiffuminationParams, DiffuminationParamsQ16,
+        EasingCurve, EffectiveDisplay, EffectiveDisplayQ16, EnvelopeCurve, MotionProfile,
+        ParallaxParams, ParallaxParamsQ16, SpringEasing, compute_parallax, compute_parallax_q16,
+        exp_neg_q16, format_r3_buf, resolve_motion_profile, sample_diffumination,
+        sample_diffumination_q16, sample_easing, sample_envelope, sample_spring_easing,
+        sample_uniform_cardinal_spline_vec3,
+    };
+    use vux_render::{
+        PerceptualSceneConfig, RuntimeTarget, preset_app_inspector, project_screen_with_perceptual,
+    };
+
+    let mut h = Sha256Hasher::new();
+
+    // 1. All 8 K-P-4 lattice rows
+    let kp4 = [
+        (false, MotionProfile::Full, None),
+        (false, MotionProfile::Reduce, None),
+        (false, MotionProfile::Still, None),
+        (true, MotionProfile::Full, None),
+        (false, MotionProfile::Full, Some(MotionProfile::Still)),
+        (false, MotionProfile::Reduce, Some(MotionProfile::Full)),
+        (true, MotionProfile::Full, Some(MotionProfile::Full)),
+        (true, MotionProfile::Still, None),
+    ];
+    for (ua, app, ov) in kp4 {
+        h.update(&[resolve_motion_profile(ua, app, ov) as u8]);
+    }
+
+    // 2. EffectiveDisplay f64 + Q16 across 5 display classes
+    let eds = [
+        EffectiveDisplay::new(128.0, 64.0, 128.0, 250.0, 2.2, MotionProfile::Full)?,
+        EffectiveDisplay::phone(MotionProfile::Full),
+        EffectiveDisplay::desktop(MotionProfile::Full),
+        EffectiveDisplay::tv(MotionProfile::Reduce),
+        EffectiveDisplay::xr(MotionProfile::Still),
+    ];
+    for ed in eds {
+        h.update(&ed.theta_1_rad()?.to_le_bytes());
+        h.update(&ed.r_max_ed()?.to_le_bytes());
+    }
+    let q_ed = EffectiveDisplayQ16::default();
+    h.update(&q_ed.r_max_q16()?.0.to_le_bytes());
+
+    // 3. Beer-Lambert diffumination & parallax (f64 + Q16) across Full/Reduce/Still
+    let dp = DiffuminationParams::default();
+    let pp = ParallaxParams::default();
+    for profile in [MotionProfile::Full, MotionProfile::Reduce, MotionProfile::Still] {
+        let ed = EffectiveDisplay::desktop(profile);
+        for &z in &[-60.0_f64, 0.0, 50.0, 100.0, 150.0] {
+            let ds = sample_diffumination(&ed, &dp, z)?;
+            h.update(&ds.alpha_air.to_le_bytes());
+            h.update(&ds.r_blur.to_le_bytes());
+            h.update(&ds.sigma_air.to_le_bytes());
+            h.update(&[u8::from(ds.out_of_scene_depth)]);
+
+            let ps = compute_parallax(&ed, &pp, z, 300.0, -150.0)?;
+            h.update(&ps.dx.to_le_bytes());
+            h.update(&ps.dy.to_le_bytes());
+            h.update(&[u8::from(ps.excessive_parallax)]);
+
+            let mut buf = [0u8; 32];
+            h.update(format_r3_buf(ds.alpha_air, &mut buf)?.as_bytes());
+            h.update(format_r3_buf(ps.dx, &mut buf)?.as_bytes());
+        }
+    }
+    let sq = sample_diffumination_q16(&q_ed, &DiffuminationParamsQ16::default(), Q16::from_int(50))?;
+    h.update(&sq.alpha_air.0.to_le_bytes());
+    h.update(&sq.r_blur.0.to_le_bytes());
+    h.update(&sq.sigma_air.0.to_le_bytes());
+    h.update(&exp_neg_q16(Q16::from_int(2))?.0.to_le_bytes());
+    let pq = compute_parallax_q16(
+        &q_ed,
+        &ParallaxParamsQ16 {
+            focus_z: Q16_ZERO,
+            camera_to_focus_zc: Q16::from_int(600),
+            gain: Q16_ONE,
+        },
+        Q16::from_int(-60),
+        Q16::from_int(300),
+        Q16::from_int(-150),
+    )?;
+    h.update(&pq.dx.0.to_le_bytes());
+    h.update(&pq.dy.0.to_le_bytes());
+
+    // 4. All canonical easings, springs, envelopes & uniform cardinal spline
+    let curves = [
+        EasingCurve::Linear,
+        EasingCurve::CubicInOut,
+        EasingCurve::Cosine,
+        EasingCurve::SmootherStep,
+        EasingCurve::QuinticHermite { m0: 0.5, m1: 1.5 },
+        EasingCurve::BackOut {
+            overshoot: BACK_OUT_DEFAULT_OVERSHOOT,
+        },
+        EasingCurve::ElasticOut,
+    ];
+    for c in curves {
+        for &t in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
+            h.update(&sample_easing(c, t)?.to_le_bytes());
+        }
+    }
+    for sp in [
+        SpringEasing::Critical {
+            omega0: 14.0,
+            duration_s: 0.5,
+        },
+        SpringEasing::Damped {
+            omega0: 18.0,
+            zeta: 0.5,
+            duration_s: 0.6,
+        },
+    ] {
+        for &t in &[0.0_f64, 0.35, 0.7, 1.0] {
+            h.update(&sample_spring_easing(sp, t)?.to_le_bytes());
+        }
+    }
+    for env in [EnvelopeCurve::Triangle, EnvelopeCurve::HalfSine] {
+        for &t in &[0.0_f64, 0.25, 0.5, 1.0] {
+            h.update(&sample_envelope(env, t)?.to_le_bytes());
+        }
+    }
+    let sp_pt = sample_uniform_cardinal_spline_vec3(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(3.0, 4.0, 5.0),
+        Vec3::new(4.0, 6.0, 7.0),
+        0.375,
+    )?;
+    h.update(&sp_pt.x.to_le_bytes());
+    h.update(&sp_pt.y.to_le_bytes());
+    h.update(&sp_pt.z.to_le_bytes());
+
+    // 5. vux-render perceptual bridge + R-14 ARIA preservation
+    let graph = preset_app_inspector();
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams {
+            focus_z: 100.0,
+            depth_extent: 100.0,
+            slider_t: 0.56,
+        },
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let (proj, perc) =
+        project_screen_with_perceptual(&graph, RuntimeTarget::AppUi, 0.0, 0, &cfg, 100.0, -50.0)?;
+    h.update(perc.conformance_tier.as_str().as_bytes());
+    h.update(&(proj.aria_tree.nodes.len() as u32).to_le_bytes());
+    for eff in &perc.effects {
+        h.update(&eff.alpha_air.to_le_bytes());
+        h.update(&eff.r_blur.to_le_bytes());
+        h.update(&eff.parallax_dx.to_le_bytes());
+    }
+
+    Ok(h.finalize())
+}
+
+/// Exported WASM entrypoint executing the Phase 1 perceptual cross-ISA digest (`1` = success).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_run_perceptual_digest() -> u32 {
+    let mark = arena_mark();
+    let ok = match run_perceptual_digest() {
+        Ok(digest) => {
+            for (i, &b) in digest.iter().enumerate() {
+                PERCEPTUAL_DIGEST_BUF[i].store(b, Ordering::Relaxed);
+            }
+            1
+        }
+        Err(_) => 0,
+    };
+    arena_reset(mark);
+    ok
+}
+
+/// Exported byte accessor (`0..32`) for the Phase 1 perceptual SHA-256 digest.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_perceptual_digest_byte(idx: u32) -> u8 {
+    let i = idx as usize;
+    if i < PERCEPTUAL_DIGEST_BUF.len() {
+        PERCEPTUAL_DIGEST_BUF[i].load(Ordering::Relaxed)
+    } else {
+        0
+    }
+}

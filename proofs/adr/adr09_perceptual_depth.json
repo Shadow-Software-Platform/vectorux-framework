@@ -1,0 +1,94 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 5.277216,
+      "name": "ed_desktop_rmax_and_responsive_invariance",
+      "passed": true,
+      "threshold": "~5.277216 ED-units & 0-ULP scale invariance",
+      "unit": "ED-units"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.000002,
+      "name": "ed_q16_5_form_factors_rel_err",
+      "passed": true,
+      "threshold": "<= 3.0e-6 & DEF-S6-02 overflow guarded",
+      "unit": "rel_err"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.149569,
+      "name": "diffumination_far_plane_and_still_clamp",
+      "passed": true,
+      "threshold": "exp(-1.9)~=0.149569, sigma~=0.659827, beta_still<=0.6, L-3002",
+      "unit": "alpha"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.74821,
+      "name": "diffumination_q16_exp_3001_pts_max_lsb",
+      "passed": true,
+      "threshold": "<= 1.0 Q16 LSB (0 floats, 0 u128)",
+      "unit": "LSB"
+    },
+    {
+      "deterministic": true,
+      "measured": 8,
+      "name": "parallax_adr15_still_zero_and_kp4_8_rows",
+      "passed": true,
+      "threshold": "== 8/8 K-P-4 rows, Still==0.0, L-3003 & L-3004 enforced",
+      "unit": "rows"
+    },
+    {
+      "deterministic": true,
+      "measured": 0,
+      "name": "easings_axiom_e1_spline_and_r3_quantization",
+      "passed": true,
+      "threshold": "<= 2^-45 (2.84e-14) & R-19/r3/L-4006 exact",
+      "unit": "abs_err"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "render_svg_zero_fegaussianblur_r14_aria_dir07",
+      "passed": true,
+      "threshold": "== 1 (0 <text>, 0 feGaussianBlur, R-14 intact, DIR-07 Certified/Compat)",
+      "unit": "bool"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "227604aa55bb262d02e4fc67cb2410eb304fb1c128eaa7080801f5b1599c29cd",
+  "failed_count": 0,
+  "gate_id": "ADR-09",
+  "metrics": {
+    "axiom_e1_max_err": 0.0000000000000002220446049250313,
+    "desktop_r_max_ed": 5.277216091545845,
+    "desktop_theta1_rad": 0.0004409722150763961,
+    "dir07_dual_tier_enforced": true,
+    "far_plane_alpha_air": 0.14956861922263504,
+    "far_plane_r_blur_ed": 4.487910167393863,
+    "far_plane_sigma_air": 0.659827447689054,
+    "kp4_lattice_rows_passed": 8,
+    "q16_exp_max_lsb": 0.7482098360014788,
+    "q16_rmax_max_rel_err": 0.0000021791985398618125,
+    "r14_aria_preserved": true,
+    "still_parallax_scale": 0,
+    "svg_zero_fegaussianblur": true
+  },
+  "passed_count": 7,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-01T19:57:48Z",
+    "wall_clock_ms": 4.073
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

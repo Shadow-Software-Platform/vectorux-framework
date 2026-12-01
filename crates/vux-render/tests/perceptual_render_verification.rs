@@ -1,0 +1,158 @@
+//! Integration & adversarial verification for `vux_render::perceptual`
+//! (`VUX-SPEC-06` `CONTRA-01`, `CONTRA-04`, `R-14`, `DIR-07`, `K-P-4`).
+
+use vux_math::{
+    ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, OklchColor,
+    PaintStyle, ParallaxParams, PerceptualDiagCode, Q16,
+};
+use vux_render::{
+    DisplayBackend, PerceptualConfigQ16, PerceptualSceneConfig, RenderInput, RuntimeTarget,
+    SvgPathBackend, preset_app_inspector, preset_gaming_mech_hud, project_screen,
+    project_screen_with_perceptual, sample_node_perceptual_q16,
+};
+
+#[test]
+fn perceptual_svg_zero_fegaussianblur_and_r14_aria_preservation() {
+    let graph = preset_app_inspector();
+    let sor_before = graph.sha256();
+    let base_proj = project_screen(&graph, RuntimeTarget::AppUi, 0.0, 0).unwrap();
+
+    // Place focal plane far away (focus_z = 200.0) so all nodes suffer heavy Beer-Lambert
+    // opacity attenuation (alpha_air ~= 0.15) and L-3002 out-of-scene diagnostics.
+    let config = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams {
+            focus_z: 200.0,
+            depth_extent: 100.0,
+            slider_t: 0.56,
+        },
+        parallax: ParallaxParams {
+            focus_z: 200.0,
+            camera_to_focus_zc: 600.0,
+            gain: 1.0,
+            z_min: None,
+        },
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+
+    let (proj, perc) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::AppUi,
+        0.0,
+        0,
+        &config,
+        120.0,
+        -60.0,
+    )
+    .unwrap();
+
+    // Single-SoR immutability preserved.
+    assert_eq!(graph.sha256(), sor_before);
+
+    // Every primitive attenuated in alpha & chroma and assigned analytical sdf_feather > 0.
+    assert!(!perc.effects.is_empty());
+    for (p, eff) in proj.primitives.iter().zip(perc.effects.iter()) {
+        assert!(eff.alpha_air < 0.20, "expected strong far-plane attenuation, got {}", eff.alpha_air);
+        assert!(eff.r_blur > 4.0, "expected r_blur near desktop far plane, got {}", eff.r_blur);
+        assert!(p.material.sdf_feather >= eff.r_blur);
+        assert!(!p.material.opaque);
+        if let PaintStyle::Solid(OklchColor { a, .. }) = p.material.fill {
+            assert!(a <= eff.alpha_air + 1.0e-12);
+        }
+    }
+    assert!(perc.diagnostics.contains(&PerceptualDiagCode::OutOfSceneDepth));
+    assert!(!perc.diagnostics.contains(&PerceptualDiagCode::CompatAdapterActive));
+
+    // R-14 Accessibility Invariant: heavy diffumination opacity (~0.15 < 0.5) MUST NEVER remove
+    // nodes from ScreenAriaTree or alter focus_order!
+    assert_eq!(proj.aria_tree.nodes.len(), base_proj.aria_tree.nodes.len());
+    assert_eq!(proj.aria_tree.focus_order, base_proj.aria_tree.focus_order);
+    assert_eq!(proj.aria_tree.to_json(), base_proj.aria_tree.to_json());
+
+    // CONTRA-04 / HH-3003 / DIR-01: SVG Class 2 output has 0 <text> and 0 feGaussianBlur tags.
+    let mut input = RenderInput::new(
+        &proj.primitives,
+        &proj.positioned_glyphs,
+        &proj.glyph_runs,
+        proj.camera,
+        proj.viewport,
+    );
+    input.gradient_stops = &proj.gradient_stops;
+    input.contour_segs = &proj.contour_segs;
+    let svg_out = SvgPathBackend::default().render(&input).unwrap();
+    let svg_text = core::str::from_utf8(&svg_out.bytes).unwrap();
+    assert!(svg_text.contains("<svg"), "expected valid SVG output");
+    assert!(!svg_text.contains("<text"), "DIR-01 violation: <text> emitted");
+    assert!(
+        !svg_text.contains("feGaussianBlur"),
+        "CONTRA-04 / HH-3003 violation: feGaussianBlur emitted at L-V2"
+    );
+}
+
+#[test]
+fn perceptual_still_zero_parallax_kp4_ua_override_and_dir07_compat_tag() {
+    let graph = preset_gaming_mech_hud();
+
+    // 1. ADR-15: MotionProfile::Still produces strictly 0.0 parallax even under huge viewer offset.
+    let still_cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Still),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let (_, still_perc) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::GamingHud,
+        0.0,
+        0,
+        &still_cfg,
+        500.0,
+        -400.0,
+    )
+    .unwrap();
+    for eff in &still_perc.effects {
+        assert_eq!(eff.parallax_dx.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(eff.parallax_dy.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(eff.effective_motion_profile, MotionProfile::Still);
+    }
+
+    // 2. K-P-4: UA reduced-motion beats app Full + override Full, AND Compat emits CERT-0001.
+    let compat_cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Compat,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: true,
+        motion_override: Some(MotionProfile::Full),
+    };
+    let (_, compat_perc) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::GamingHud,
+        0.0,
+        0,
+        &compat_cfg,
+        100.0,
+        50.0,
+    )
+    .unwrap();
+    assert_eq!(compat_perc.resolved_ed.motion_profile, MotionProfile::Reduce);
+    assert_eq!(compat_perc.conformance_tier, ConformanceTier::Compat);
+    assert!(compat_perc.diagnostics.contains(&PerceptualDiagCode::CompatAdapterActive));
+
+    // 3. Pure-integer Q16 perceptual bridge works identically with zero floats.
+    let q_cfg = PerceptualConfigQ16 {
+        ua_prefers_reduced: true,
+        motion_override: Some(MotionProfile::Full),
+        ..PerceptualConfigQ16::default()
+    };
+    let q_sample =
+        sample_node_perceptual_q16(&q_cfg, Q16::from_int(50), Q16::from_int(100), Q16::from_int(0))
+            .unwrap();
+    assert_eq!(q_sample.effective_motion_profile, MotionProfile::Reduce);
+    assert!(q_sample.diffumination.beta_eff.0 <= 39_322); // <= 0.6 in Q16
+    assert_eq!(q_sample.conformance_tier, ConformanceTier::Certified);
+}

@@ -16,6 +16,7 @@ extern crate alloc;
 pub mod error;
 pub mod fixed;
 pub mod hash;
+pub mod perceptual;
 pub mod scene_prim_q16;
 
 /// Module alias matching `VUX-SPEC-03` §2.1 (`vux_math::q16`).
@@ -58,6 +59,13 @@ pub use fixed::{
     sdf_torus_q16, smin_quad_q16,
 };
 pub use hash::{Crc32Hasher, Sha256Hasher, crc32, crc32_ieee, sha256};
+pub use perceptual::{
+    BETA_DEFAULT_SLIDER_Q16, BETA_MAX_Q16, BETA_MIN_Q16, BETA_RANGE_Q16, BETA_STILL_CAP_Q16,
+    ConformanceTier, DiffuminationParamsQ16, DiffuminationSampleQ16, EffectiveDisplayQ16,
+    K40_RMAX_SCALE, MotionProfile, PARALLAX_REDUCE_SCALE_Q16, ParallaxParamsQ16, ParallaxSampleQ16,
+    PerceptualDiagCode, SATURATION_KAPPA_Q16, compute_parallax_q16, effective_beta_q16,
+    exp_neg_q16, resolve_motion_profile, sample_diffumination_q16,
+};
 pub use scene_prim_q16::{
     CameraQ30, GlyphRunSpanQ16, MaterialStyleQ16, Plane3DQ30, PositionedGlyphQ16,
     PrimitiveGeomQ16, RenderInputQ16, RenderPrimitiveQ16,
@@ -102,6 +110,22 @@ pub use kinematics::{
     LambOseenVortexField, PeriodicOscillator, PlummerGravityField, SpringParams, SpringState,
     VectorField3D, WendlandCursorField, fd_curl_f64, fd_divergence_f64, optimal_fd_step_f64,
     rk4_step_guarded, spring_eval, spring_eval_f64, spring_settle_time,
+};
+#[cfg(all(feature = "alloc", feature = "f64"))]
+pub use perceptual::format_r3;
+#[cfg(feature = "f64")]
+pub use perceptual::{
+    ARCMIN_TO_RAD, AXIOM_E1_TOL, BACK_OUT_DEFAULT_OVERSHOOT, DIFFUMINATION_BETA_MAX,
+    DIFFUMINATION_BETA_MIN, DIFFUMINATION_BETA_STILL_CAP, DIFFUMINATION_DEFAULT_DEPTH_EXTENT,
+    DIFFUMINATION_DEFAULT_SLIDER_T, DIFFUMINATION_SATURATION_KAPPA, DiffuminationParams,
+    DiffuminationSample, ED_DEFAULT_GAMMA, ED_DEFAULT_HEIGHT, ED_DEFAULT_RHO_DPI,
+    ED_DEFAULT_VIEWING_DISTANCE_MM, ED_DEFAULT_WIDTH, EasingCurve, EffectiveDisplay, EnvelopeCurve,
+    FAR_PLANE_BLUR_ARCMIN, MM_PER_INCH, PARALLAX_DEFAULT_GAIN, PARALLAX_DEFAULT_ZC,
+    PARALLAX_EXCESSIVE_ED_LIMIT, PARALLAX_REDUCE_SCALE, PARALLAX_STILL_SCALE, ParallaxParams,
+    ParallaxSample, R3_MAX_ABS, SpringEasing, beta_from_slider, compute_parallax, effective_beta,
+    format_r3_buf, motion_parallax_scale, normalize_neg_zero, quantize_r3, sample_diffumination,
+    sample_easing, sample_envelope, sample_spring_easing, sample_uniform_cardinal_spline_f64,
+    sample_uniform_cardinal_spline_vec3, theta_arcmin_rad,
 };
 #[cfg(feature = "f64")]
 pub use scene_prim::{

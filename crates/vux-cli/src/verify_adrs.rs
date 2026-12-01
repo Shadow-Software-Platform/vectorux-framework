@@ -4282,14 +4282,309 @@ pub fn run_adr08(out_dir: &Path) -> Result<AdrSummary, VuxError> {
 }
 
 // ============================================================================
+// ADR-09 (Phase 1 / VUX-SPEC-06): Perceptual Depth, Parallax, K-P-4 & Easings
+// ============================================================================
+
+pub fn run_adr09(out_dir: &Path) -> Result<AdrSummary, VuxError> {
+    use vux_math::{
+        AXIOM_E1_TOL, BACK_OUT_DEFAULT_OVERSHOOT, ConformanceTier, DiffuminationParams,
+        EasingCurve, EffectiveDisplay, EffectiveDisplayQ16, EnvelopeCurve, MotionProfile,
+        ParallaxParams, PerceptualDiagCode, R3_MAX_ABS, SpringEasing, Vec3, compute_parallax,
+        effective_beta, exp_neg_q16, format_r3, motion_parallax_scale, quantize_r3,
+        resolve_motion_profile, sample_diffumination, sample_easing, sample_envelope,
+        sample_spring_easing, sample_uniform_cardinal_spline_vec3,
+    };
+    use vux_render::{
+        DisplayBackend, PerceptualSceneConfig, RenderInput, RuntimeTarget, SvgPathBackend,
+        preset_app_inspector, project_screen, project_screen_with_perceptual,
+    };
+
+    let mut rb = ReceiptBuilder::new("ADR-09", "adr09_perceptual_depth.json");
+
+    // 1. EffectiveDisplay angular unit + responsive invariance + 5-form-factor Q16 parity
+    let desktop = EffectiveDisplay::desktop(MotionProfile::Full);
+    let t1_rad = desktop.theta_1_rad()?;
+    let r_max = desktop.r_max_ed()?;
+    let scale_invariant = [0.25_f64, 0.5, 2.0, 4.0, 10.0].iter().all(|&lam| {
+        desktop
+            .scale_surface(lam)
+            .and_then(|s| Ok((s.theta_1_rad()?.to_bits() == t1_rad.to_bits()) && (s.r_max_ed()?.to_bits() == r_max.to_bits())))
+            .unwrap_or(false)
+    });
+    rb.check_det(
+        "ed_desktop_rmax_and_responsive_invariance",
+        r_max,
+        "~5.277216 ED-units & 0-ULP scale invariance",
+        "ED-units",
+        abs_f64(r_max - 5.277_216) < 1.0e-5 && abs_f64(t1_rad - 4.409_722e-4) < 1.0e-9 && scale_invariant,
+    );
+
+    let ff_cases = [
+        (EffectiveDisplay::new(128.0, 64.0, 128.0, 250.0, 2.2, MotionProfile::Full)?, 128u16, 64u16, 128u16, 250u16),
+        (EffectiveDisplay::phone(MotionProfile::Full), 390, 844, 460, 300),
+        (desktop, 1280, 800, 96, 600),
+        (EffectiveDisplay::tv(MotionProfile::Full), 1920, 1080, 40, 3000),
+        (EffectiveDisplay::xr(MotionProfile::Full), 2048, 2048, 1000, 500),
+    ];
+    let mut max_rmax_q16_rel = 0.0_f64;
+    for (ed_f, w, h, rho, dv) in ff_cases {
+        let ed_q = EffectiveDisplayQ16 {
+            width: w,
+            height: h,
+            rho_dpi: rho,
+            viewing_distance_mm: dv,
+            motion_profile: MotionProfile::Full,
+        };
+        let exact = ed_f.r_max_ed()?;
+        let approx = q16_to_f64(ed_q.r_max_q16()?);
+        let rel = abs_f64(approx - exact) / exact;
+        if rel > max_rmax_q16_rel {
+            max_rmax_q16_rel = rel;
+        }
+    }
+    let q16_overflow_guarded = EffectiveDisplayQ16 {
+        width: 100,
+        height: 100,
+        rho_dpi: u16::MAX,
+        viewing_distance_mm: u16::MAX,
+        motion_profile: MotionProfile::Full,
+    }
+    .r_max_q16()
+        == Err(VuxError::OutOfDomainQ16);
+    rb.check_det(
+        "ed_q16_5_form_factors_rel_err",
+        max_rmax_q16_rel,
+        "<= 3.0e-6 & DEF-S6-02 overflow guarded",
+        "rel_err",
+        max_rmax_q16_rel <= 3.0e-6 && q16_overflow_guarded,
+    );
+
+    // 2. Beer-Lambert diffumination f64 & 3,001-point Q16 exp(-x) sweep
+    let dp = DiffuminationParams::default();
+    let at_far = sample_diffumination(&desktop, &dp, 100.0)?;
+    let out_of_scene = sample_diffumination(&desktop, &dp, 180.0)?;
+    let still_beta_ok = abs_f64(effective_beta(0.56, MotionProfile::Still)? - 0.6) < 1.0e-15
+        && abs_f64(effective_beta(0.0, MotionProfile::Still)? - 0.5) < 1.0e-15;
+    rb.check_det(
+        "diffumination_far_plane_and_still_clamp",
+        at_far.alpha_air,
+        "exp(-1.9)~=0.149569, sigma~=0.659827, beta_still<=0.6, L-3002",
+        "alpha",
+        abs_f64(at_far.alpha_air - 0.149_568_619_222_635) < 1.0e-12
+            && abs_f64(at_far.sigma_air - 0.659_827_447_689_054) < 1.0e-12
+            && out_of_scene.out_of_scene_depth
+            && still_beta_ok,
+    );
+
+    let mut max_exp_q16_lsb = 0.0_f64;
+    for i in 0..=3000 {
+        let x = (i as f64) / 1000.0;
+        let x_q16 = Q16((x * 65_536.0 + 0.5) as i32);
+        let got = q16_to_f64(exp_neg_q16(x_q16)?);
+        let exact = exp_f64(-q16_to_f64(x_q16));
+        let lsb = abs_f64(got - exact) * 65_536.0;
+        if lsb > max_exp_q16_lsb {
+            max_exp_q16_lsb = lsb;
+        }
+    }
+    rb.check_det(
+        "diffumination_q16_exp_3001_pts_max_lsb",
+        max_exp_q16_lsb,
+        "<= 1.0 Q16 LSB (0 floats, 0 u128)",
+        "LSB",
+        max_exp_q16_lsb <= 1.0,
+    );
+
+    // 3. Parallax (ADR-15 Still=0.0, Reduce=0.3, L-3003, L-3004) + 8-row K-P-4 lattice
+    let kp4_rows = [
+        (false, MotionProfile::Full, None, MotionProfile::Full),
+        (false, MotionProfile::Reduce, None, MotionProfile::Reduce),
+        (false, MotionProfile::Still, None, MotionProfile::Still),
+        (true, MotionProfile::Full, None, MotionProfile::Reduce),
+        (false, MotionProfile::Full, Some(MotionProfile::Still), MotionProfile::Still),
+        (false, MotionProfile::Reduce, Some(MotionProfile::Full), MotionProfile::Full),
+        (true, MotionProfile::Full, Some(MotionProfile::Full), MotionProfile::Reduce),
+        (true, MotionProfile::Still, None, MotionProfile::Still),
+    ];
+    let kp4_passed = kp4_rows
+        .iter()
+        .filter(|&&(ua, app, ov, exp)| resolve_motion_profile(ua, app, ov) == exp)
+        .count();
+    let pp = ParallaxParams::default();
+    let p_still = compute_parallax(&EffectiveDisplay::desktop(MotionProfile::Still), &pp, -60.0, 300.0, -200.0)?;
+    let p_excess = compute_parallax(&desktop, &pp, -120.0, 1280.0, 0.0)?;
+    let p_l3004 = compute_parallax(
+        &desktop,
+        &ParallaxParams {
+            focus_z: -600.0,
+            camera_to_focus_zc: 600.0,
+            ..pp
+        },
+        0.0,
+        10.0,
+        10.0,
+    ) == Err(VuxError::InvalidDimension);
+    rb.check_det(
+        "parallax_adr15_still_zero_and_kp4_8_rows",
+        kp4_passed as f64,
+        "== 8/8 K-P-4 rows, Still==0.0, L-3003 & L-3004 enforced",
+        "rows",
+        kp4_passed == 8
+            && motion_parallax_scale(MotionProfile::Still) == 0.0
+            && p_still.dx.to_bits() == 0.0_f64.to_bits()
+            && p_still.dy.to_bits() == 0.0_f64.to_bits()
+            && p_excess.excessive_parallax
+            && p_l3004,
+    );
+
+    // 4. Canonical easings (Axiom E.1 <= 2^-45), springs, envelopes, cardinal spline, r3
+    let curves = [
+        EasingCurve::Linear,
+        EasingCurve::CubicInOut,
+        EasingCurve::Cosine,
+        EasingCurve::SmootherStep,
+        EasingCurve::QuinticHermite { m0: 0.5, m1: 1.5 },
+        EasingCurve::BackOut {
+            overshoot: BACK_OUT_DEFAULT_OVERSHOOT,
+        },
+        EasingCurve::ElasticOut,
+    ];
+    let mut max_e1_err = 0.0_f64;
+    for c in curves {
+        let e0 = abs_f64(sample_easing(c, 0.0)?);
+        let e1 = abs_f64(sample_easing(c, 1.0)? - 1.0);
+        if e0 > max_e1_err {
+            max_e1_err = e0;
+        }
+        if e1 > max_e1_err {
+            max_e1_err = e1;
+        }
+    }
+    let sp_ok = sample_spring_easing(
+        SpringEasing::Critical {
+            omega0: 14.0,
+            duration_s: 0.5,
+        },
+        1.0,
+    )? == 1.0
+        && sample_envelope(EnvelopeCurve::HalfSine, 1.0)? == 0.0
+        && abs_f64(
+            sample_uniform_cardinal_spline_vec3(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(3.0, 4.0, 5.0),
+                Vec3::new(4.0, 6.0, 7.0),
+                0.5,
+            )?
+            .x - 2.0,
+        ) < 1.0e-12;
+    let r3_ok = format_r3(-0.0001)? == "0.000"
+        && format_r3(0.0025)? == "0.002"
+        && format_r3(0.0035)? == "0.004"
+        && quantize_r3(R3_MAX_ABS + 1.0) == Err(VuxError::DomainOverflow);
+    rb.check_det(
+        "easings_axiom_e1_spline_and_r3_quantization",
+        max_e1_err,
+        "<= 2^-45 (2.84e-14) & R-19/r3/L-4006 exact",
+        "abs_err",
+        max_e1_err <= AXIOM_E1_TOL && sp_ok && r3_ok,
+    );
+
+    // 5. vux-render perceptual bridge: 0 <text>, 0 feGaussianBlur (CONTRA-04), R-14 ARIA & DIR-07
+    let graph = preset_app_inspector();
+    let base_proj = project_screen(&graph, RuntimeTarget::AppUi, 0.0, 0)?;
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: desktop,
+        diffumination: DiffuminationParams {
+            focus_z: 200.0,
+            depth_extent: 100.0,
+            slider_t: 0.56,
+        },
+        parallax: ParallaxParams {
+            focus_z: 200.0,
+            camera_to_focus_zc: 600.0,
+            gain: 1.0,
+            z_min: None,
+        },
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let (proj, perc) =
+        project_screen_with_perceptual(&graph, RuntimeTarget::AppUi, 0.0, 0, &cfg, 120.0, -60.0)?;
+    let mut ri = RenderInput::new(
+        &proj.primitives,
+        &proj.positioned_glyphs,
+        &proj.glyph_runs,
+        proj.camera,
+        proj.viewport,
+    );
+    ri.gradient_stops = &proj.gradient_stops;
+    ri.contour_segs = &proj.contour_segs;
+    let svg_out = SvgPathBackend::default().render(&ri)?;
+    let svg_text = core::str::from_utf8(&svg_out.bytes).map_err(|_| VuxError::ParseFailure)?;
+    let svg_clean = !svg_text.contains("<text") && !svg_text.contains("feGaussianBlur");
+    let r14_preserved = proj.aria_tree.to_json() == base_proj.aria_tree.to_json();
+
+    let compat_cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Compat,
+        ..cfg
+    };
+    let (_, compat_perc) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::AppUi,
+        0.0,
+        0,
+        &compat_cfg,
+        0.0,
+        0.0,
+    )?;
+    let dir07_ok = perc.conformance_tier.is_certified()
+        && !perc.diagnostics.contains(&PerceptualDiagCode::CompatAdapterActive)
+        && !compat_perc.conformance_tier.is_certified()
+        && compat_perc.diagnostics.contains(&PerceptualDiagCode::CompatAdapterActive);
+
+    rb.check_det(
+        "render_svg_zero_fegaussianblur_r14_aria_dir07",
+        if svg_clean && r14_preserved && dir07_ok { 1.0 } else { 0.0 },
+        "== 1 (0 <text>, 0 feGaussianBlur, R-14 intact, DIR-07 Certified/Compat)",
+        "bool",
+        svg_clean && r14_preserved && dir07_ok,
+    );
+
+    rb.metric("desktop_theta1_rad", JsonVal::Float(t1_rad));
+    rb.metric("desktop_r_max_ed", JsonVal::Float(r_max));
+    rb.metric("q16_rmax_max_rel_err", JsonVal::Float(max_rmax_q16_rel));
+    rb.metric("q16_exp_max_lsb", JsonVal::Float(max_exp_q16_lsb));
+    rb.metric("far_plane_alpha_air", JsonVal::Float(at_far.alpha_air));
+    rb.metric("far_plane_sigma_air", JsonVal::Float(at_far.sigma_air));
+    rb.metric("far_plane_r_blur_ed", JsonVal::Float(at_far.r_blur));
+    rb.metric("still_parallax_scale", JsonVal::Float(motion_parallax_scale(MotionProfile::Still)));
+    rb.metric("kp4_lattice_rows_passed", JsonVal::Uint(kp4_passed as u64));
+    rb.metric("axiom_e1_max_err", JsonVal::Float(max_e1_err));
+    rb.metric("svg_zero_fegaussianblur", JsonVal::Bool(svg_clean));
+    rb.metric("r14_aria_preserved", JsonVal::Bool(r14_preserved));
+    rb.metric("dir07_dual_tier_enforced", JsonVal::Bool(dir07_ok));
+
+    let headline = format!(
+        "ED r_max={:.4} (Q16 rel {:.2e}), Q16 exp {:.3} LSB, Still=0.0, KP4=8/8, E.1={:.1e}, 0 feGaussianBlur, R-14 & DIR-07 OK",
+        r_max, max_rmax_q16_rel, max_exp_q16_lsb, max_e1_err
+    );
+    rb.finalize_and_write(out_dir, headline)
+}
+
+// ============================================================================
 // Orchestrators: run_selected_adrs & run_verify_all
 // ============================================================================
 
-/// Runs selected ADR numbers (`1..=8`, or all 8 if `selected` is empty) writing receipts to `adr_dir`.
+/// Runs selected ADR numbers (`1..=9`; defaults to `1..=8` when `selected` is empty) writing receipts to `adr_dir`.
 pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxError> {
     let run_all = selected.is_empty();
     let mut out = Vec::new();
-    for id in 1..=8u8 {
+    for id in 1..=9u8 {
+        if run_all && id > 8 {
+            continue;
+        }
         if !run_all && !selected.contains(&id) {
             continue;
         }
@@ -4302,6 +4597,7 @@ pub fn run_adrs(adr_dir: &Path, selected: &[u8]) -> Result<Vec<AdrSummary>, VuxE
             6 => run_adr06(adr_dir)?,
             7 => run_adr07(adr_dir)?,
             8 => run_adr08(adr_dir)?,
+            9 => run_adr09(adr_dir)?,
             _ => continue,
         };
         out.push(summary);

@@ -327,7 +327,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | **ADR-09** | `proofs/adr/adr09_perceptual_depth.json` | `7 / 7` | `PASS` | **`ACCEPTED`** | `227604aa55bb262d` | ED `r_max = 5.2772` (`Q16` rel `<= 2.18e-6`), `Q16` `exp(-x)` `0.748` LSB, `Still = 0.0` (`ADR-15`), `K-P-4` `8/8`, `E.1` `2.2e-16`, `0` `feGaussianBlur`, `R-14` & `DIR-07`. |
 | **ADR-10** | `proofs/adr/adr10_layout_nre_parity.json` | `4 / 4` | `PASS` | **`ACCEPTED`** | `4f86e7b0389200f3` | `R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L','\'')` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity. |
 | **ADR-11** | `proofs/adr/adr11_hci_presentron_ptc.json` | `5 / 5` | `PASS` | **`ACCEPTED`** | `48364d93ceba0e34` | Zero-`eval` AST `expr` (`max_depth=64`), `P5` `87 == 87 == 87` bijection (`67/1/19`, `R-16` 4/4, `HCI-P-1001..1003`), live APG + undo, App F policy & `DIR-07`, Presentron `18/18` & `PRES-1105`. |
-| **ADR-12** | `proofs/adr/adr12_formal_p6_and_release_gates.json` | `7 / 7` | `CONDITIONAL` | **`ACCEPTED (QUALIFIED)`** | `a36a6f3e58830e16` | OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `60` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`). |
+| **ADR-12** | `proofs/adr/adr12_formal_p6_and_release_gates.json` | `7 / 7` | `CONDITIONAL` | **`ACCEPTED (QUALIFIED)`** | `28b412ec0c115c47` | OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `61` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`). |
 | **7 Backends** | `proofs/renders/manifest.json` | `7 / 7` | `PASS` | **`ACCEPTED`** | *(per-artifact SHA)* | All 7 classes (`0`, `1A`, `1B`, `2×3`, `3`) rendered with `0 B` Z-buffer and `js_banlist_clean: true`. |
 | **ARMv6-M** | `proofs/cross_isa/thumbv6m_elf_audit.json` | `15 / 15` | `ACCEPTED` | **`ACCEPTED`** | `7fef4c5291eb047c` | All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles). |
 | **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `3dc978f8aa932b22` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`3,113,085 B`) on all 4 workloads. |
@@ -336,15 +336,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#235`, `c1d4b0a0264c`)
+### Number One System of Record (SoR) Governance Ledger (seq `#261`, `231b804968d2`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #235` (`c1d4b0a0264c`) |
+| **Governance Stream Watermark** | `seq #261` (`231b804968d2`) |
 | **Active Authoritative Directives (L2)** | `8` |
 | **Active Architectural Decisions (ADRs)** | `18` |
-| **Institutional Lessons Learned** | `20` (`20` verified) |
-| **Unresolved Execution Crashes** | `20` |
+| **Institutional Lessons Learned** | `22` (`21` verified) |
+| **Unresolved Execution Crashes** | `23` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
 | Seq | Severity | Active Directive |
@@ -375,8 +375,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#76` | `YES` | **WASM32 static VBO clamping requires clamped triangle counts and gl.getError() == 0 assertion** | Always derive draw vertex counts from post-clamp uploaded slice length and assert gl.getError() == 0 in every WebGL2 E2E test. |
-| `#77` | `YES` | **vux-html uses +Y UP layout coordinates and requires center-Z painter sorting for Sphere/circle SVG primitives** | Always verify coordinate handedness and sort planar/volumetric hybrids by AABB center-Z rather than min-Z. |
 | `#105` | `YES` | **Enforce .gitattributes * text=auto eol=lf and explicit newline='\n' for Cross-OS SHA-256 Proof Ledgers** | Always commit .gitattributes enforcing * text=auto eol=lf (with explicit binary rules for PNG/PBM/PDF/WASM/ELF) and pass newline='\n' in every Python receipt generator. |
 | `#125` | `YES` | **OpenSpec R-07 Positive-Kern Rejection Is Insufficient; Exact Ellipsis Monotonicity Is adv(b)+kern(a,b)>=0 Without Boundary Kerning** | Always verify prefix-monotonicity predicates algebraically with negative-kern and combining-mark counterexamples before implementing binary-search text truncation. |
 | `#132` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --no-default-feat…** | When encountering "error[E0277]: the `?` operator can only be applied to values that implement `core::ops::Try`" on `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --re… |
@@ -387,6 +385,8 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#180` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-html --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html --test hci_presentron_verification --release`: error: this `if` statement can be collapsed** | When encountering "error: this `if` statement can be collapsed" on `powershell -NoProfile -Command cargo clippy -p vux-html --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html --test hci_presentron_verification --release`, inspec… |
 | `#202` | `YES` | **Resolved failure in `cargo clippy --manifest-path crates/vux-wasm-shim/Cargo.toml --features host_parity --all-targets -- -D warnings`: error: casting to the same type is unnecessary (`usize` -> `usize`)** | When encountering "error: casting to the same type is unnecessary (`usize` -> `usize`)" on `cargo clippy --manifest-path crates/vux-wasm-shim/Cargo.toml --features host_parity --all-targets -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 | `#235` | `YES` | **Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13)** | Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13) |
+| `#246` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html -p vux-render -p vux-cli --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p…** | When encountering "error: very complex type used. Consider factoring parts into `type` definitions" on `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html -p vux-render -p… |
+| `#261` | `NO` | **Strict Adversarial Pass 2 Caught and Remediated 7 Defects (BUG-ADV2-01..07)** | 1) Every undo-inverse test must assert fired > 0 and post_state != pre_state before undo. 2) Every binary AST op and context/attr numeric read must enforce exact arity (==2), finiteness, and exact 2^53 integer index bounds. 3) Context-only (region: None) FSM transitions must und… |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

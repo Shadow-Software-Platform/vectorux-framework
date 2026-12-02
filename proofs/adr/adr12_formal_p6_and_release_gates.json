@@ -43,7 +43,7 @@
     },
     {
       "deterministic": true,
-      "measured": 60,
+      "measured": 61,
       "name": "p6_nre_parity_and_formal_lean_corpus_audit",
       "passed": true,
       "threshold": ">= 50 theorems across 9 .lean files, 0 sorry/admit/axiom, NRE==Renderer parity",
@@ -61,7 +61,7 @@
   "conditional_reasons": [
     "P6 Lean 4 machine-checked build: ADVISORY_SKIP (lean/lake toolchain absent on host per PW-29 & DIR-04; static audit verified 0 sorry/admit/axiom)"
   ],
-  "deterministic_payload_sha256": "a36a6f3e58830e16aed274e5e65376d830b68ac0ba01533d95025e1bb992e50a",
+  "deterministic_payload_sha256": "28b412ec0c115c47aeee93e5f14e459d9a0bcd261dc1649cac9a1395613c6be6",
   "failed_count": 0,
   "gate_id": "ADR-12",
   "metrics": {
@@ -72,15 +72,15 @@
     "p6_lean_crlf_files": 0,
     "p6_lean_files": 9,
     "p6_lean_forbidden_tokens": 0,
-    "p6_lean_theorems": 60,
+    "p6_lean_theorems": 61,
     "p6_lean_toolchain_status": "ADVISORY_SKIP",
     "p6_nre_renderer_parity": true,
     "p7_studio_appf_receipt_clean": true
   },
   "passed_count": 7,
   "run_metadata": {
-    "timestamp_utc": "2026-12-01T22:02:49Z",
-    "wall_clock_ms": 5.07
+    "timestamp_utc": "2026-12-02T01:45:54Z",
+    "wall_clock_ms": 5.509
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,

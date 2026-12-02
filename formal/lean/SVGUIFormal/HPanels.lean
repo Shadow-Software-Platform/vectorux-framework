@@ -75,7 +75,7 @@ theorem layoutHPanelsAux_right_le_span (x y h g : ℝ) (hh : 0 ≤ h) (hg : 0 �
     cases rest with
     | nil =>
       intro b hb
-      simp only [layoutHPanelsAux, List.mem_cons, List.not_mem_nil, or_false] at hb
+      simp [layoutHPanelsAux] at hb
       subst hb
       simp [right, hpanelsTotalSpan]
     | cons w2 rest2 =>
@@ -98,6 +98,21 @@ theorem layoutHPanelsAux_right_le_span (x y h g : ℝ) (hh : 0 ≤ h) (hg : 0 �
         simp only [hpanelsTotalSpan]
         linarith
 
+/-- Every panel emitted by `layoutHPanelsAux` shares the parent's vertical span `[y, y + h]`. -/
+theorem layoutHPanelsAux_top_bottom (x y h g : ℝ) (hh : 0 ≤ h)
+    (ws : List ℝ) (hws : ∀ w ∈ ws, 0 ≤ w) :
+    ∀ b ∈ layoutHPanelsAux x y h g hh ws hws, top b = y ∧ bottom b = y + h := by
+  induction ws generalizing x with
+  | nil =>
+    intro b hb
+    simp [layoutHPanelsAux] at hb
+  | cons w rest ih =>
+    intro b hb
+    simp only [layoutHPanelsAux, List.mem_cons] at hb
+    rcases hb with rfl | hb'
+    · simp [top, bottom]
+    · exact ih (x + w + g) (fun u hu => hws u (by simp [hu])) b hb'
+
 /-- Every panel in `hpanels` is contained in the parent container when `hpanelsTotalSpan g ws ≤ wContent`. -/
 theorem hpanels_contained_in_parent (x y wContent h g : ℝ)
     (hwC : 0 ≤ wContent) (hh : 0 ≤ h) (hg : 0 ≤ g)
@@ -108,17 +123,11 @@ theorem hpanels_contained_in_parent (x y wContent h g : ℝ)
   intro b hb
   have hL := layoutHPanelsAux_left_ge x y h g hh hg ws hws b hb
   have hR := layoutHPanelsAux_right_le_span x y h g hh hg ws hws b hb
-  have hY : top b = y ∧ bottom b = y + h := by
-    induction ws generalizing x with
-    | nil => simp [layoutHPanelsAux] at hb
-    | cons w rest ih =>
-      simp only [layoutHPanelsAux, List.mem_cons] at hb
-      rcases hb with rfl | hb'
-      · simp [top, bottom]
-      · exact ih (x + w + g) (fun u hu => hws u (by simp [hu])) hb'
-  refine ⟨by simpa [left] using hL, ?_, ?_, ?_⟩
-  · simp only [right]; linarith
-  · simp [top, hY.1]
-  · simp [bottom, hY.2]
+  have hY := layoutHPanelsAux_top_bottom x y h g hh ws hws b hb
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · change x ≤ left b; exact hL
+  · simp only [right] at hR ⊢; linarith
+  · change y ≤ top b; linarith [hY.1]
+  · change bottom b ≤ y + h; linarith [hY.2]
 
 end SVGUIFormal

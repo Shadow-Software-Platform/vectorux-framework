@@ -319,3 +319,53 @@ fn adversarial_regression_bug_adv_05_06_07_neg_zero_z_nan_fields_depth_bomb_and_
         "Transparent fill.a == 0.0 panel broke NRE==Renderer parity!"
     );
 }
+
+#[test]
+fn adversarial_regression_pass2_bug_adv2_04_05_hpanels_l1009_mincontent_and_nan_viewer() {
+    let cfg = PerceptualSceneConfig::default();
+
+    // BUG-ADV2-04: Inside HPanels, child Fixed(999.0) MUST be ignored (L-1009) even when
+    // hpanel_weights[i] == WidthSpec::MinContent!
+    let mut hp = NreNode::container("hp-mc", NreNodeKind::HPanels);
+    hp.hpanel_weights = vec![WidthSpec::MinContent, WidthSpec::Fraction(1.0)];
+    let mut p_left = NreNode::panel("p-left");
+    p_left.width_spec = WidthSpec::Fixed(999.0); // MUST be ignored per L-1009
+    p_left.text = Some("OK".into());
+    let p_right = NreNode::panel("p-right");
+    hp.children = vec![p_left, p_right];
+    let snap = NreEngine::evaluate_document(
+        &NreDocument {
+            root: hp,
+            font_style: FontStyle::default(),
+        },
+        &cfg,
+        0.0,
+        0.0,
+    )
+    .expect("HPanels MinContent should ignore child Fixed(999) per L-1009");
+    assert!(snap.diagnostics.iter().any(|d| d.code == LayoutDiagCode::PanelWidthOverridden));
+    let left_box = snap.nodes.iter().find(|n| n.id == "p-left").unwrap().bbox;
+    assert!(
+        left_box.w < 100.0,
+        "Expected true text min-content width (<100 ED), got {} (Fixed(999) leaked!)",
+        left_box.w
+    );
+
+    // BUG-ADV2-05: Non-finite viewer_u / viewer_v returns L-4006 (never mislabeled L-3004).
+    let simple = NreDocument {
+        root: NreNode::panel("solo"),
+        font_style: FontStyle::default(),
+    };
+    assert_eq!(
+        NreEngine::evaluate_document(&simple, &cfg, f64::NAN, 0.0)
+            .unwrap_err()
+            .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+    assert_eq!(
+        NreEngine::evaluate_document(&simple, &cfg, 0.0, f64::INFINITY)
+            .unwrap_err()
+            .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+}

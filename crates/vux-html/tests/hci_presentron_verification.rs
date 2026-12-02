@@ -559,3 +559,102 @@ fn adversarial_regression_bug_adv_03_04_hci_orthogonal_atomic_undo_cap_and_guard
         HciDiagCode::StructuralSchemaError
     );
 }
+
+#[test]
+fn adversarial_regression_pass2_bug_adv2_01_02_03_arity_nan_ctx_none_nondet_and_nonvacuous_undo() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    // BUG-ADV2-01a: Ctx/Attr containing NaN must fail cleanly instead of propagating NaN.
+    let mut env = ExprEnv::default();
+    env.context.insert("bad".into(), HciValue::Number(f64::NAN));
+    env.attrs.insert("bad_a".into(), HciValue::Number(f64::INFINITY));
+    assert_eq!(
+        evaluate_expr(&HciExpr::Ctx("bad".into()), &env),
+        Err(VuxError::NonFiniteInput)
+    );
+    assert_eq!(
+        evaluate_expr(&HciExpr::Attr("bad_a".into()), &env),
+        Err(VuxError::NonFiniteInput)
+    );
+
+    // BUG-ADV2-01b: Binary-only operators reject >2 args (no silent ignoring).
+    let tri_div = HciExpr::Op {
+        op: HciBinOp::Div,
+        args: vec![
+            HciExpr::Lit(HciValue::Number(10.0)),
+            HciExpr::Lit(HciValue::Number(2.0)),
+            HciExpr::Lit(HciValue::Number(5.0)),
+        ],
+    };
+    assert_eq!(evaluate_expr(&tri_div, &env), Err(VuxError::InvalidFormat));
+
+    // BUG-ADV2-01c: Includes on IndexSet rejects fractional / huge out-of-2^53 floats.
+    let mut set = BTreeSet::new();
+    set.insert(1);
+    env.context.insert("s".into(), HciValue::IndexSet(set));
+    let frac_inc = HciExpr::Op {
+        op: HciBinOp::Includes,
+        args: vec![HciExpr::Ctx("s".into()), HciExpr::Lit(HciValue::Number(1.5))],
+    };
+    assert_eq!(evaluate_expr(&frac_inc, &env), Err(VuxError::DomainOverflow));
+    let huge_inc = HciExpr::Op {
+        op: HciBinOp::Includes,
+        args: vec![HciExpr::Ctx("s".into()), HciExpr::Lit(HciValue::Number(1.0e25))],
+    };
+    assert_eq!(evaluate_expr(&huge_inc, &env), Err(VuxError::DomainOverflow));
+
+    // BUG-ADV2-02: Duplicate context-only (region: None) transition violates HCI-P-1001.
+    let ctx_nondet = HciStateMachine {
+        artifact_version: "2.0.0",
+        pattern: "ctx-nondet".into(),
+        family: HciFamily::F6,
+        kind: HciPatternKind::Interactive,
+        authority: HciAuthority::Apg("slider"),
+        host_role: Some("slider".into()),
+        part_of: Vec::new(),
+        attributes: Vec::new(),
+        context_init: BTreeMap::new(),
+        regions: Vec::new(),
+        events: vec!["inc".into()],
+        inputs: Vec::new(),
+        transitions: vec![
+            HciTransition {
+                on_event: "inc".into(),
+                region: None,
+                from: Vec::new(),
+                to: None,
+                guard: None,
+                effects: Vec::new(),
+            },
+            HciTransition {
+                on_event: "inc".into(),
+                region: None,
+                from: Vec::new(),
+                to: None,
+                guard: None,
+                effects: Vec::new(),
+            },
+        ],
+        host_projection: BTreeMap::new(),
+        traits: vec![HciTrait::Focusable],
+        spec_ref: "test".into(),
+        shipping: ShippingStatus::Shipped,
+    };
+    assert_eq!(
+        validate_state_machine(&ctx_nondet).unwrap_err().code,
+        HciDiagCode::NonDeterministicTransition
+    );
+
+    // BUG-ADV2-03: All 51 undoable machines (incl. text-field & media-player) mutate state non-trivially
+    // and restore exact initial snapshot on undo().
+    let machines = canonical_hci_state_machines();
+    for id in ["text-field", "password-field", "date-field", "media-player"] {
+        let m = machines.iter().find(|x| x.pattern == id).unwrap();
+        let mut rt = HciRuntime::new(m);
+        let init = rt.snapshot();
+        assert_eq!(rt.dispatch_event(&m.events[0], 0).unwrap(), 1);
+        assert_ne!(rt.snapshot(), init, "{id} primary event must mutate state non-vacuously");
+        assert!(rt.undo());
+        assert_eq!(rt.snapshot(), init, "{id} undo must restore initial snapshot");
+    }
+}

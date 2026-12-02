@@ -350,19 +350,26 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
             "ADR-12",
             "proofs/adr/adr12_formal_p6_and_release_gates.json",
             "**`ACCEPTED (QUALIFIED)`**",
-            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `60` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`).",
+            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{THMS}` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`).",
         ),
     ];
     let mut adrs_ext = Vec::new();
     for (label, rel, gov, note) in ext_specs {
         let p = root.join(rel);
         if p.is_file() {
+            let val = read_json_file(&p)?;
+            let rendered_note = if note.contains("{THMS}") {
+                let thms = j_u64(&val, &["metrics", "p6_lean_theorems"]);
+                note.replace("{THMS}", &thms.to_string())
+            } else {
+                note.to_string()
+            };
             adrs_ext.push((
                 label.to_string(),
                 rel.to_string(),
                 gov.to_string(),
-                note.to_string(),
-                read_json_file(&p)?,
+                rendered_note,
+                val,
             ));
         }
     }

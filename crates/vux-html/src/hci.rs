@@ -338,9 +338,21 @@ fn evaluate_expr_bounded(
                 .is_some_and(|cur| cur == state);
             Ok(HciValue::Bool(matches))
         }
-        HciExpr::Ctx(name) => Ok(env.context.get(name).cloned().unwrap_or(HciValue::Null)),
+        HciExpr::Ctx(name) => {
+            let v = env.context.get(name).cloned().unwrap_or(HciValue::Null);
+            if let HciValue::Number(n) = v {
+                require_finite(n)?;
+            }
+            Ok(v)
+        }
         HciExpr::ArgIndex => Ok(HciValue::Number(env.arg_index as f64)),
-        HciExpr::Attr(name) => Ok(env.attrs.get(name).cloned().unwrap_or(HciValue::Null)),
+        HciExpr::Attr(name) => {
+            let v = env.attrs.get(name).cloned().unwrap_or(HciValue::Null);
+            if let HciValue::Number(n) = v {
+                require_finite(n)?;
+            }
+            Ok(v)
+        }
         HciExpr::Count(part) => Ok(HciValue::Number(
             *env.part_counts.get(part).unwrap_or(&0) as f64,
         )),
@@ -388,7 +400,32 @@ fn evaluate_expr_bounded(
     }
 }
 
+fn checked_exact_index_i64(n: f64) -> Result<i64, VuxError> {
+    require_finite(n)?;
+    const MAX_EXACT_F64_INT: f64 = 9_007_199_254_740_992.0; // 2^53
+    if abs_f64(n) > MAX_EXACT_F64_INT || vux_math::trunc_f64(n) != n {
+        return Err(VuxError::DomainOverflow);
+    }
+    Ok(n as i64)
+}
+
 fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
+    // Strictly enforce exact binary arity on non-variadic operators (BUG-ADV2-01).
+    let binary_only = matches!(
+        op,
+        HciBinOp::Neq
+            | HciBinOp::Lt
+            | HciBinOp::Le
+            | HciBinOp::Gt
+            | HciBinOp::Ge
+            | HciBinOp::Div
+            | HciBinOp::Mod
+            | HciBinOp::Includes
+            | HciBinOp::StartsWith
+    );
+    if binary_only && vals.len() != 2 {
+        return Err(VuxError::InvalidFormat);
+    }
     match op {
         HciBinOp::Eq => Ok(HciValue::Bool(vals.windows(2).all(|w| w[0] == w[1]))),
         HciBinOp::Neq => Ok(HciValue::Bool(vals[0] != vals[1])),
@@ -464,8 +501,8 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
         }
         HciBinOp::Includes => match (&vals[0], &vals[1]) {
             (HciValue::IndexSet(set), HciValue::Number(n)) => {
-                require_finite(*n)?;
-                Ok(HciValue::Bool(set.contains(&(*n as i64))))
+                let idx = checked_exact_index_i64(*n)?;
+                Ok(HciValue::Bool(set.contains(&idx)))
             }
             (HciValue::Str(hay), HciValue::Str(needle)) => {
                 Ok(HciValue::Bool(hay.contains(needle.as_str())))
@@ -688,8 +725,7 @@ impl<'a> HciRuntime<'a> {
                     }
                     HciEffect::ToggleIn { var, value } => {
                         let raw_num = evaluate_expr(value, &staged_env)?.as_f64()?;
-                        require_finite(raw_num)?;
-                        let idx = raw_num as i64;
+                        let idx = checked_exact_index_i64(raw_num)?;
                         let entry = staged_env
                             .context
                             .entry(var.clone())
@@ -846,10 +882,10 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
         }
     }
 
-    // Check transitions reference declared events/regions/states + HCI-P-1001 determinism.
-    // Two transitions sharing identical (region, from_state, on_event) violate I-HCI-1 if
-    // either is unguarded (overlapping whenever the other fires) OR both carry identical guards.
-    let mut det_guards: BTreeMap<(&str, &str, &str), Vec<&Option<HciExpr>>> = BTreeMap::new();
+    // Check transitions reference declared events/regions/states + HCI-P-1001 determinism
+    // across BOTH region-scoped AND context-only (`region: None`) transitions (BUG-ADV2-02).
+    type DetKey<'a> = (Option<&'a str>, &'a str, &'a str);
+    let mut det_guards: BTreeMap<DetKey<'_>, Vec<&Option<HciExpr>>> = BTreeMap::new();
     for tr in &m.transitions {
         if !event_set.contains(tr.on_event.as_str()) {
             return Err(HciDiagnostic::new(
@@ -891,7 +927,7 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
             };
             for src in sources {
                 let entry = det_guards
-                    .entry((reg.as_str(), src, tr.on_event.as_str()))
+                    .entry((Some(reg.as_str()), src, tr.on_event.as_str()))
                     .or_default();
                 let conflict = entry.iter().any(|prev_guard| {
                     prev_guard.is_none() || tr.guard.is_none() || *prev_guard == &tr.guard
@@ -905,6 +941,21 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
                 }
                 entry.push(&tr.guard);
             }
+        } else {
+            let entry = det_guards
+                .entry((None, "", tr.on_event.as_str()))
+                .or_default();
+            let conflict = entry.iter().any(|prev_guard| {
+                prev_guard.is_none() || tr.guard.is_none() || *prev_guard == &tr.guard
+            });
+            if conflict {
+                return Err(HciDiagnostic::new(
+                    HciDiagCode::NonDeterministicTransition,
+                    &m.pattern,
+                    "Overlapping or duplicate-guard context-only transition violates HCI-P-1001",
+                ));
+            }
+            entry.push(&tr.guard);
         }
     }
 
@@ -1560,7 +1611,115 @@ fn build_interactive_machine(entry: &HciCatalogEntry, traits: Vec<HciTrait>) -> 
                 HciExpr::Ctx(String::from("selectedIndex")),
             );
         }
-        // Push buttons, links, text/date/color/media inputs (all deterministic APG activation/input)
+        "text-field" | "text-area" | "email-field" | "password-field" | "mask-field"
+        | "otp-field" | "rich-text" | "color-field" | "date-field" | "datetime-local-field"
+        | "month-field" | "time-field" | "week-field" | "chip-input" => {
+            // Value-entry patterns mutate real `value` context + `dirty` region so I-HCI-3
+            // undo-inverse verification is strictly non-vacuous (BUG-ADV2-03).
+            regions.push(HciRegion {
+                id: String::from("dirty"),
+                initial: String::from("pristine"),
+                states: vec![String::from("pristine"), String::from("modified")],
+            });
+            context_init.insert(String::from("revision"), HciValue::Number(0.0));
+            events.push(String::from("input"));
+            events.push(String::from("clear"));
+            inputs.push(HciInputBinding {
+                on_target: String::from("host"),
+                dom_event: String::from("input"),
+                key: None,
+                event: String::from("input"),
+                prevent_default: false,
+                apg_ref: Some(String::from("textbox.input")),
+            });
+            inputs.push(HciInputBinding {
+                on_target: String::from("host"),
+                dom_event: String::from("keydown"),
+                key: Some(String::from("Escape")),
+                event: String::from("clear"),
+                prevent_default: true,
+                apg_ref: Some(String::from("textbox.clear")),
+            });
+            transitions.push(HciTransition {
+                on_event: String::from("input"),
+                region: Some(String::from("dirty")),
+                from: vec![String::from("pristine"), String::from("modified")],
+                to: Some(String::from("modified")),
+                guard: Some(enabled_guard.clone()),
+                effects: vec![
+                    HciEffect::Assign {
+                        var: String::from("revision"),
+                        value: HciExpr::Op {
+                            op: HciBinOp::Add,
+                            args: vec![
+                                HciExpr::Ctx(String::from("revision")),
+                                HciExpr::Lit(HciValue::Number(1.0)),
+                            ],
+                        },
+                    },
+                    HciEffect::Emit {
+                        event_name: String::from("input"),
+                    },
+                ],
+            });
+            transitions.push(HciTransition {
+                on_event: String::from("clear"),
+                region: Some(String::from("dirty")),
+                from: vec![String::from("modified")],
+                to: Some(String::from("pristine")),
+                guard: Some(enabled_guard),
+                effects: vec![
+                    HciEffect::Assign {
+                        var: String::from("revision"),
+                        value: HciExpr::Lit(HciValue::Number(0.0)),
+                    },
+                    HciEffect::Emit {
+                        event_name: String::from("change"),
+                    },
+                ],
+            });
+            host_projection.insert(
+                String::from("data-revision"),
+                HciExpr::Ctx(String::from("revision")),
+            );
+        }
+        "media-player" => {
+            regions.push(HciRegion {
+                id: String::from("playback"),
+                initial: String::from("paused"),
+                states: vec![String::from("paused"), String::from("playing")],
+            });
+            events.push(String::from("toggle-play"));
+            inputs.push(HciInputBinding {
+                on_target: String::from("host"),
+                dom_event: String::from("keydown"),
+                key: Some(String::from(" ")),
+                event: String::from("toggle-play"),
+                prevent_default: true,
+                apg_ref: Some(String::from("media.space")),
+            });
+            transitions.push(HciTransition {
+                on_event: String::from("toggle-play"),
+                region: Some(String::from("playback")),
+                from: vec![String::from("paused")],
+                to: Some(String::from("playing")),
+                guard: Some(enabled_guard.clone()),
+                effects: vec![HciEffect::Emit {
+                    event_name: String::from("play"),
+                }],
+            });
+            transitions.push(HciTransition {
+                on_event: String::from("toggle-play"),
+                region: Some(String::from("playback")),
+                from: vec![String::from("playing")],
+                to: Some(String::from("paused")),
+                guard: Some(enabled_guard),
+                effects: vec![HciEffect::Emit {
+                    event_name: String::from("pause"),
+                }],
+            });
+        }
+        // Non-undoable activation controls: button-push, link, link-button, breadcrumbs
         _ => {
             events.push(String::from("activate"));
             inputs.push(HciInputBinding {
@@ -1742,23 +1901,41 @@ pub fn verify_three_way_bijection(
             }
         }
 
-        // Verify I-HCI-3 undo-inverse round-trip for every undoable machine with transitions.
-        if c.undoable && !m.events.is_empty() {
+        // Verify non-vacuous I-HCI-3 undo-inverse round-trip for EVERY undoable machine:
+        // first event MUST mutate state (`after != before`) AND `undo()` MUST restore `before` (BUG-ADV2-03).
+        if c.undoable {
+            if m.events.is_empty() {
+                return Err(HciDiagnostic::new(
+                    HciDiagCode::UndoInverseViolation,
+                    c.id,
+                    "Undoable pattern declares zero events",
+                ));
+            }
             let mut rt = HciRuntime::new(m);
             let before = rt.snapshot();
             let first_ev = &m.events[0];
-            if let Ok(fired) = rt.dispatch_event(first_ev, 1)
-                && fired > 0
-            {
-                if !rt.undo() || rt.snapshot() != before {
-                    return Err(HciDiagnostic::new(
-                        HciDiagCode::UndoInverseViolation,
-                        c.id,
-                        "I-HCI-3 undo-inverse failed to restore exact pre-transition state",
-                    ));
-                }
-                undo_inverse_verified += 1;
+            let fired = rt.dispatch_event(first_ev, 1).map_err(|_| {
+                HciDiagnostic::new(
+                    HciDiagCode::UndoInverseViolation,
+                    c.id,
+                    "Undoable pattern failed to execute primary event",
+                )
+            })?;
+            if fired == 0 || rt.snapshot() == before {
+                return Err(HciDiagnostic::new(
+                    HciDiagCode::UndoInverseViolation,
+                    c.id,
+                    "I-HCI-3 non-vacuous check failed: primary event did not mutate state",
+                ));
             }
+            if !rt.undo() || rt.snapshot() != before {
+                return Err(HciDiagnostic::new(
+                    HciDiagCode::UndoInverseViolation,
+                    c.id,
+                    "I-HCI-3 undo-inverse failed to restore exact pre-transition state",
+                ));
+            }
+            undo_inverse_verified += 1;
         }
     }
 

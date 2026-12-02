@@ -260,7 +260,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED (QUALIFIED)`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `60` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`)."
+            "note": "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{{rcpt.metrics.p6_lean_theorems}}` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`)."
           }
         },
         {

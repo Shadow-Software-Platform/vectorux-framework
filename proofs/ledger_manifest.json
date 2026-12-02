@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "3786e1654ba4ec46bc038ef2eff657167caaf500d78ce3c5eaf9efbc04804333",
+  "deterministic_ledger_root_sha256": "2afb0de0834648ccc52207e3338997b29acb590b0dd4f923eee408935a0e4b0d",
   "files": [
     {
       "bytes": 8586,
@@ -50,9 +50,9 @@
       "sha256": "e3d09b28cbd7f92731b02aaae34b9c90b364370ad745dd64d9c8ecb680fd562c"
     },
     {
-      "bytes": 84833,
+      "bytes": 85320,
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "sha256": "bd69187ef55ddffa8c54d325c20275f0d49340029d62f9ebe6eced34243f227d"
+      "sha256": "126983856da8d70c1839fe1e41dfcef8e7eb657a605ac3e4bf9984c0973743a7"
     },
     {
       "bytes": 101505,
@@ -140,9 +140,9 @@
       "sha256": "43482b12f88a59b31c28a5c9c3ab8aeb7844152fb19ac250da081d47e7d99247"
     },
     {
-      "bytes": 5193,
+      "bytes": 5551,
       "path": "formal/lean/SVGUIFormal/HPanels.lean",
-      "sha256": "228544b37b77af18690944253435487636b255bf7ed7fec893ef4b4a546a1a85"
+      "sha256": "ab3d046628a9092948714608cb9fd71775cef7ad96335410eeaeef47a22cf132"
     },
     {
       "bytes": 3219,
@@ -212,22 +212,22 @@
     {
       "bytes": 2793,
       "path": "proofs/adr/adr09_perceptual_depth.json",
-      "sha256": "83642b6db36102d178547a0dc4dff0ff4153695bac4db97c66be2744de4fa87b"
+      "sha256": "eb80f560e7653a0307e2231b2e6a5bd9a7eb75f8c3fc2ec02a7d7a8e45657e6b"
     },
     {
-      "bytes": 2093,
+      "bytes": 2092,
       "path": "proofs/adr/adr10_layout_nre_parity.json",
-      "sha256": "02e2ffcf59a98bd7a1cd98810333992312e5b018592aa8e5d06d12156bec05f7"
+      "sha256": "a4d326d84e9ef1b6d80c37f9dfcf7a45dff43910748eeeb5bdffe54444b78f72"
     },
     {
       "bytes": 2151,
       "path": "proofs/adr/adr11_hci_presentron_ptc.json",
-      "sha256": "a2c26a5f27ce0dc72cce2eae5284dd0478efdaffd5617fe41dd8b661839202af"
+      "sha256": "12d9b44d3534ba87bfa7da4a53fafcb1faf3763ba05d03e582f0b1a32358394c"
     },
     {
-      "bytes": 2948,
+      "bytes": 2949,
       "path": "proofs/adr/adr12_formal_p6_and_release_gates.json",
-      "sha256": "1d4cb0b2d6dd15546b1ff213e5fe6b23fa66eacc209b59e5f0776ec7eaf903b2"
+      "sha256": "701d364477ef4bfff7fa07ceb6d0d48fc4cc9bb61423ca44182faa695a945f70"
     },
     {
       "bytes": 16622,

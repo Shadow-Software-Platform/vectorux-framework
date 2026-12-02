@@ -478,11 +478,15 @@ impl NreEngine {
         }
 
         let resolved_ed = config.resolved_ed();
-        if resolved_ed.validate().is_err() || config.diffumination.validate().is_err() {
+        if resolved_ed.validate().is_err()
+            || config.diffumination.validate().is_err()
+            || require_finite(viewer_u).is_err()
+            || require_finite(viewer_v).is_err()
+        {
             return Err(LayoutDiagnostic::new(
                 LayoutDiagCode::QuantizationFailure,
                 &doc.root.id,
-                "Invalid EffectiveDisplay or DiffuminationParams",
+                "Invalid EffectiveDisplay, DiffuminationParams, or non-finite viewer coordinates (L-4006)",
             ));
         }
         if config.parallax.validate().is_err() {
@@ -830,15 +834,15 @@ fn detect_dependency_cycles(deps: &BTreeMap<&str, &[String]>) -> Result<(), Layo
     Ok(())
 }
 
-fn intrinsic_node_min_width(node: &NreNode, font_style: &FontStyle) -> Result<f64, LayoutDiagnostic> {
-    if let WidthSpec::Fixed(w) = node.width_spec {
-        if !w.is_finite() || w < 0.0 {
-            return Err(LayoutDiagnostic::new(
-                LayoutDiagCode::QuantizationFailure,
-                &node.id,
-                "Invalid explicit width",
-            ));
-        }
+fn intrinsic_node_min_width(
+    node: &NreNode,
+    font_style: &FontStyle,
+    ignore_fixed: bool,
+) -> Result<f64, LayoutDiagnostic> {
+    validate_node_geometry_fields(node)?;
+    if !ignore_fixed
+        && let WidthSpec::Fixed(w) = node.width_spec
+    {
         return Ok(w);
     }
     let pad_x = node.padding.left + node.padding.right;
@@ -1219,7 +1223,8 @@ fn layout_subtree(
                     });
                 match spec {
                     WidthSpec::MinContent => {
-                        let mw = intrinsic_node_min_width(c, font_style)?;
+                        // L-1009: ignore explicit child Fixed width inside HPanels (BUG-ADV2-04).
+                        let mw = intrinsic_node_min_width(c, font_style, true)?;
                         widths[i] = mw;
                         sum_min += mw;
                     }
@@ -1296,7 +1301,7 @@ fn layout_subtree(
             let mut sum_flex_weight = 0.0_f64;
             for c in &node.children {
                 validate_node_geometry_fields(c)?;
-                let mw = intrinsic_node_min_width(c, font_style)?;
+                let mw = intrinsic_node_min_width(c, font_style, false)?;
                 min_ws.push(mw);
                 sum_min += mw;
                 sum_flex_weight += match c.width_spec {

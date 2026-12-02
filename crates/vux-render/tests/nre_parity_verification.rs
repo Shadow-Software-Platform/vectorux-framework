@@ -511,3 +511,80 @@ fn adversarial_regression_pass4_bug_adv4_01_frac_overflow_and_oklch_bounds() {
         LayoutDiagCode::QuantizationFailure
     );
 }
+
+#[test]
+fn adversarial_regression_pass5_bug_adv5_02_disjoint_clip_and_overpadded_inset_containment() {
+    use vux_render::BBox2D;
+
+    // Disjoint right/bottom clip intersection MUST still satisfy INV-CONTAIN inside clip.
+    let clip = BBox2D::new(10.0, 20.0, 100.0, 80.0);
+    let far_right = BBox2D::new(500.0, 400.0, 50.0, 50.0);
+    let far_left = BBox2D::new(-200.0, -100.0, 40.0, 40.0);
+    for cand in [far_right, far_left] {
+        let inter = cand.intersect(&clip);
+        assert_eq!(inter.w, 0.0);
+        assert_eq!(inter.h, 0.0);
+        assert!(
+            inter.contained_in(&clip, 1.0e-12),
+            "disjoint intersection {inter:?} violated INV-CONTAIN against {clip:?}"
+        );
+    }
+
+    // Over-padded inset (pad.left > w, pad.top > h) MUST stay strictly contained in parent.
+    let pad = PaddingRect {
+        top: 250.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 300.0,
+    };
+    let inner = clip.inset(pad);
+    assert_eq!(inner.w, 0.0);
+    assert_eq!(inner.h, 0.0);
+    assert!(inner.contained_in(&clip, 1.0e-12));
+
+    // Full NRE document with completely off-right clipped child + subnormal fill alpha still
+    // achieves 100% NRE==SvgPathBackend parity and INV-CONTAIN!
+    let cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams::default(),
+        parallax: ParallaxParams::default(),
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let mut root = NreNode::panel("clip-host");
+    root.overflow = OverflowPolicy::Clip;
+    root.padding = PaddingRect::uniform(20.0);
+    let mut off_child = NreNode::panel("completely-off-right");
+    off_child.local_offset = (5000.0, 5000.0);
+    off_child.width_spec = WidthSpec::Fixed(100.0);
+    off_child.explicit_height = Some(100.0);
+    off_child.z = 50.0;
+    off_child.fill = vux_math::OklchColor::new(0.5, 1.0e-320, 1.0, 1.0e-320);
+    root.children = vec![off_child];
+    let doc = NreDocument {
+        root,
+        font_style: FontStyle::default(),
+    };
+    let nre = NreEngine::evaluate_document(&doc, &cfg, 50.0, -25.0).unwrap();
+    let host_content = nre
+        .nodes
+        .iter()
+        .find(|n| n.id == "clip-host")
+        .unwrap()
+        .bbox
+        .inset(PaddingRect::uniform(20.0));
+    let child_bbox = nre
+        .nodes
+        .iter()
+        .find(|n| n.id == "completely-off-right")
+        .unwrap()
+        .bbox;
+    assert!(child_bbox.contained_in(&host_content, 1.0e-9));
+    assert!(nre
+        .diagnostics
+        .iter()
+        .any(|d| d.code == LayoutDiagCode::ClippedOverflow));
+    let peer = render_nre_document_with_svg_peer(&doc, &cfg, 50.0, -25.0).unwrap();
+    assert_eq!(nre.sha256, peer.renderer_snapshot.sha256);
+}

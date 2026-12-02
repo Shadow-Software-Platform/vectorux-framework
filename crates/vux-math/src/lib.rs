@@ -95,9 +95,9 @@ pub use curve::{clip_cubic_positive_z_vec, flatten_cubic_to_vec, flatten_quad_to
 #[cfg(feature = "f64")]
 pub use det_f64::{
     FRAC_PI_2, FRAC_PI_4, LN_2, PI, TAU, abs_f64, acos_f64, asin_f64, atan2_f64, atan_f64,
-    cbrt_f64, ceil_f64, copysign_f64, cos_f64, exp_f64, expm1_f64, floor_f64, hypot_f64, ln_f64,
-    log2_f64, pow_f64, require_finite, round_ties_even_f64, scalbn_f64, sin_cos_f64, sin_f64,
-    sincos_f64, sqrt_f64, tan_f64, trunc_f64,
+    cbrt_f64, ceil_f64, copysign_f64, cos_f64, exp_f64, expm1_f64, floor_f64, fmod_f64, hypot_f64,
+    ln_f64, log2_f64, pow_f64, require_finite, round_ties_even_f64, scalbn_f64, sin_cos_f64,
+    sin_f64, sincos_f64, sqrt_f64, tan_f64, trunc_f64,
 };
 #[cfg(feature = "f64")]
 pub use dsp::{fft_radix2, fft_radix2_f64, parse_wav_pcm16, parse_wav_pcm16_mono};

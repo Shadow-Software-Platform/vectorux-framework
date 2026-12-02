@@ -475,7 +475,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
             if b == 0.0 {
                 return Err(VuxError::InvalidDimension);
             }
-            let out = a - vux_math::trunc_f64(a / b) * b;
+            let out = vux_math::fmod_f64(a, b);
             require_finite(out)?;
             Ok(HciValue::Number(vux_math::normalize_neg_zero(out)))
         }
@@ -487,7 +487,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
                     m = x;
                 }
             }
-            Ok(HciValue::Number(m))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(m)))
         }
         HciBinOp::Max => {
             let mut m = vals[0].as_f64()?;
@@ -497,7 +497,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
                     m = x;
                 }
             }
-            Ok(HciValue::Number(m))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(m)))
         }
         HciBinOp::Includes => match (&vals[0], &vals[1]) {
             (HciValue::IndexSet(set), HciValue::Number(n)) => {

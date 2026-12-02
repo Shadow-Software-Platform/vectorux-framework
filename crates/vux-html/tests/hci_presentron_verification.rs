@@ -862,3 +862,44 @@ fn adversarial_regression_pass4_bug_adv4_02_context_init_nan_and_arith_neg_zero(
         other => panic!("expected Number(0.0), got {other:?}"),
     }
 }
+
+#[test]
+fn adversarial_regression_pass5_bug_adv5_01_exact_mod_and_minmax_neg_zero() {
+    let env = ExprEnv::default();
+
+    // Exact IEEE-754 Mod across non-dyadic decimals, >2^53 integers, and extreme ratio pairs.
+    for (a, b) in [
+        (1.0_f64, 0.1_f64),
+        (1.0e17_f64, 3.0_f64),
+        (1.0e308_f64, 1.0e-308_f64),
+    ] {
+        let expr = HciExpr::Op {
+            op: HciBinOp::Mod,
+            args: vec![
+                HciExpr::Lit(HciValue::Number(a)),
+                HciExpr::Lit(HciValue::Number(b)),
+            ],
+        };
+        let got = match evaluate_expr(&expr, &env).unwrap() {
+            HciValue::Number(v) => v,
+            other => panic!("expected Number, got {other:?}"),
+        };
+        let expected = vux_math::normalize_neg_zero(a % b);
+        assert_eq!(got.to_bits(), expected.to_bits());
+    }
+
+    // Min/Max normalize -0.0 to canonical +0.0.
+    for op in [HciBinOp::Min, HciBinOp::Max] {
+        let expr = HciExpr::Op {
+            op,
+            args: vec![
+                HciExpr::Lit(HciValue::Number(-0.0)),
+                HciExpr::Lit(HciValue::Number(0.0)),
+            ],
+        };
+        match evaluate_expr(&expr, &env).unwrap() {
+            HciValue::Number(v) => assert_eq!(v.to_bits(), 0.0_f64.to_bits()),
+            other => panic!("expected Number(0.0), got {other:?}"),
+        }
+    }
+}

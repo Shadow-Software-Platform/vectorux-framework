@@ -101,6 +101,74 @@ pub const fn trunc_f64(x: f64) -> f64 {
     f64::from_bits(bits & mask)
 }
 
+/// Bit-exact IEEE-754 floating-point remainder `fmod(x, y)` (`0.0 ULP`, zero OS `libm`).
+///
+/// Uses exact unsigned binary long division over 53-bit IEEE-754 significands across all
+/// normal, subnormal, negative, and extreme exponent pairs (including `f64::MAX % f64::MIN_POSITIVE`).
+pub fn fmod_f64(x: f64, y: f64) -> f64 {
+    let ux = x.to_bits();
+    let uy = y.to_bits();
+    let sign_x = ux & 0x8000_0000_0000_0000;
+    let ax = ux & 0x7FFF_FFFF_FFFF_FFFF;
+    let ay = uy & 0x7FFF_FFFF_FFFF_FFFF;
+
+    // Special cases: y == ±0, x is NaN/±Inf, or y is NaN => NaN.
+    if ay == 0 || ax >= 0x7FF0_0000_0000_0000 || ay > 0x7FF0_0000_0000_0000 {
+        return f64::NAN;
+    }
+    if ax <= ay {
+        return if ax == ay { f64::from_bits(sign_x) } else { x };
+    }
+
+    // Extract normalized 53-bit significands (bit 52 set) and biased exponents.
+    let (mut mx, ex): (u64, i32) = {
+        let eb = ((ax >> 52) & 0x7FF) as i32;
+        if eb == 0 {
+            let shift = (ax.leading_zeros() as i32) - 11;
+            (ax << shift, 1 - shift)
+        } else {
+            ((ax & 0x000F_FFFF_FFFF_FFFF) | (1u64 << 52), eb)
+        }
+    };
+    let (my, ey): (u64, i32) = {
+        let eb = ((ay >> 52) & 0x7FF) as i32;
+        if eb == 0 {
+            let shift = (ay.leading_zeros() as i32) - 11;
+            (ay << shift, 1 - shift)
+        } else {
+            ((ay & 0x000F_FFFF_FFFF_FFFF) | (1u64 << 52), eb)
+        }
+    };
+
+    // Binary long division: invariant `mx < 2 * my < 2^54 << u64::MAX`.
+    let mut n = ex - ey;
+    while n > 0 {
+        if mx >= my {
+            mx -= my;
+        }
+        mx <<= 1;
+        n -= 1;
+    }
+    if mx >= my {
+        mx -= my;
+    }
+    if mx == 0 {
+        return f64::from_bits(sign_x);
+    }
+
+    // Re-normalize remainder into normal or subnormal IEEE-754 representation (exact, 0 ULP).
+    let norm_shift = (mx.leading_zeros() as i32) - 11;
+    mx <<= norm_shift;
+    let e = ey - norm_shift;
+    if e >= 1 {
+        f64::from_bits(sign_x | ((e as u64) << 52) | (mx & 0x000F_FFFF_FFFF_FFFF))
+    } else {
+        let rsh = (1 - e) as u32;
+        let sub = if rsh >= 64 { 0 } else { mx >> rsh };
+        f64::from_bits(sign_x | sub)
+    }
+}
+
 /// Exact bit-level floor toward `-Inf` (`0.0 ULP`).
 #[inline]
 pub fn floor_f64(x: f64) -> f64 {

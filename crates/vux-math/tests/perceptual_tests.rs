@@ -440,3 +440,42 @@ fn adversarial_regression_pass4_bug_adv4_03_still_extreme_zmin_and_extreme_sprin
     assert!(v.is_finite());
     assert_eq!(v, 1.0);
 }
+
+#[test]
+fn adversarial_regression_pass5_bug_adv5_01_fmod_f64_bit_exact() {
+    use vux_math::fmod_f64;
+
+    let pairs: [(f64, f64); 18] = [
+        (1.0, 0.1),
+        (-1.0, 0.1),
+        (2.9, 0.1),
+        (0.3, 0.1),
+        (10.0, 3.0),
+        (-10.0, 3.0),
+        (10.0, -3.0),
+        (1.0e17, 3.0),
+        (2.0e17 + 32.0, 3.0),
+        (1.0e20, 3.0),
+        (1.0e308, 1.0e-308),
+        (f64::MAX, f64::MIN_POSITIVE),
+        (f64::MAX, 5.0e-324),
+        (5.0e-324, 5.0e-324),
+        (1.5e-323, 5.0e-324),
+        (-0.0, 1.0),
+        (3.5, f64::INFINITY),
+        (-3.5, -3.5),
+    ];
+    for (a, b) in pairs {
+        let got = fmod_f64(a, b);
+        let expected = a % b;
+        assert_eq!(
+            got.to_bits(),
+            expected.to_bits(),
+            "fmod_f64({a:?}, {b:?})={got:?} != {expected:?}"
+        );
+    }
+    assert!(fmod_f64(1.0, 0.0).is_nan());
+    assert!(fmod_f64(f64::INFINITY, 1.0).is_nan());
+    assert!(fmod_f64(f64::NAN, 1.0).is_nan());
+    assert!(fmod_f64(1.0, f64::NAN).is_nan());
+}

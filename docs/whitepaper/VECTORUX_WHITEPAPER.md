@@ -336,14 +336,14 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#351`, `0f0cfd1f1fd0`)
+### Number One System of Record (SoR) Governance Ledger (seq `#393`, `75d1a7746e13`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #351` (`0f0cfd1f1fd0`) |
+| **Governance Stream Watermark** | `seq #393` (`75d1a7746e13`) |
 | **Active Authoritative Directives (L2)** | `8` |
 | **Active Architectural Decisions (ADRs)** | `20` |
-| **Institutional Lessons Learned** | `24` (`22` verified) |
+| **Institutional Lessons Learned** | `26` (`22` verified) |
 | **Unresolved Execution Crashes** | `26` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
@@ -375,8 +375,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#132` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --no-default-feat…** | When encountering "error[E0277]: the `?` operator can only be applied to values that implement `core::ops::Try`" on `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --re… |
-| `#155` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p vux…** | When encountering "error: test failed, to rerun pass `-p vux-font --test ellipsis_tests`" on `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --rel… |
 | `#160` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_parity_verification --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo…** | When encountering "error[E0560]: struct `vux_math::GlyphRunSpan` has no field named `glyph_offset`" on `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_pa… |
 | `#167` | `YES` | **Real vux-font Pair ('L', ''') Empirically Disproves Legacy OpenSpec R-07 Positive-Kern-Only Check** | Always run exhaustive pair-wise adv(b)+kern(a,b)>=0 sweeps on real production fonts before enabling binary-search ellipsis. |
 | `#169` | `YES` | **Resolved failure in `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`: error[E0425]: cannot find function `sha256` in this scope** | When encountering "error[E0425]: cannot find function `sha256` in this scope" on `node C:\Users\onimu\.gemini\antigravity\brain\e990beea-6cec-4c1e-a698-ab16497bbcca\scratch\verify_nre_wasm32.mjs`, inspect recent changes and avoid previously failed approaches. |
@@ -387,6 +385,8 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#261` | `NO` | **Strict Adversarial Pass 2 Caught and Remediated 7 Defects (BUG-ADV2-01..07)** | 1) Every undo-inverse test must assert fired > 0 and post_state != pre_state before undo. 2) Every binary AST op and context/attr numeric read must enforce exact arity (==2), finiteness, and exact 2^53 integer index bounds. 3) Context-only (region: None) FSM transitions must und… |
 | `#279` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -- -D warnings`: error[E0433]: cannot find type `BTreeMap` in this scope** | When encountering "error[E0433]: cannot find type `BTreeMap` in this scope" on `cargo clippy --workspace --all-targets -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 | `#311` | `NO` | **Strict Adversarial Pass 3 Caught and Remediated 8 Defects (BUG-ADV3-01..08)** | 1) Always run cargo test -p <crate> --no-default-features --release for every no_std crate and gate f64/alloc integration tests cleanly. 2) Validate viewer coordinates before iterating primitives, validate all primitive/node numeric fields (incl. fill OKLCH, sdf_feather, font_si… |
+| `#353` | `NO` | **Pass-4 Adversarial Remediation: NRE Fraction Overflow & OKLCH Bounds, HCI context_init & -0.0, Perceptual Still Short-Circuit (BUG-ADV4-01..03)** | Validate finite sums of fractional layout weights and OKLCH bounds [0,1] in NRE, reject non-finite context_init scalars and normalize -0.0 in HCI arithmetic, and short-circuit zero-scale MotionProfile::Still parallax before computing worst-case z_min bounds. |
+| `#385` | `NO` | **Pass-5 Adversarial Remediation: Exact IEEE-754 fmod_f64 in HCI & INV-CONTAIN Clamping in NRE BBox2D (BUG-ADV5-01..02)** | Use bit-exact IEEE-754 integer-mantissa fmod_f64 instead of a - trunc(a/b)*b in no_std f64 modulo, normalize -0.0 in Min/Max, and clamp BBox2D::inset and BBox2D::intersect origins inside parent/clip bounds so INV-CONTAIN holds even on disjoint or over-padded boxes. |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

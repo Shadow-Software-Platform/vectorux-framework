@@ -255,20 +255,23 @@ impl BBox2D {
         self.y + self.h
     }
 
-    /// Computes inner content rect (`self` minus `pad`), clamping extents to `>= 0.0`.
+    /// Computes inner content rect (`self` minus `pad`), clamping extents to `>= 0.0` and
+    /// keeping the origin strictly inside `[self.x, self.right()] × [self.y, self.bottom()]`
+    /// (`INV-CONTAIN`, `BUG-ADV5-02`).
     #[inline]
     pub fn inset(&self, pad: PaddingRect) -> Self {
         let cw = (self.w - pad.left - pad.right).max(0.0);
         let ch = (self.h - pad.top - pad.bottom).max(0.0);
         Self {
-            x: self.x + pad.left,
-            y: self.y + pad.top,
+            x: (self.x + pad.left).min(self.right()),
+            y: (self.y + pad.top).min(self.bottom()),
             w: cw,
             h: ch,
         }
     }
 
-    /// Intersects `self` with `clip` (`R-09` `overflow:clip` rendered bbox containment).
+    /// Intersects `self` with `clip` (`R-09` `overflow:clip` rendered bbox containment),
+    /// keeping even zero-area disjoint intersections strictly contained in `clip` (`BUG-ADV5-02`).
     #[inline]
     pub fn intersect(&self, clip: &Self) -> Self {
         let x0 = self.x.max(clip.x);
@@ -276,8 +279,8 @@ impl BBox2D {
         let x1 = self.right().min(clip.right());
         let y1 = self.bottom().min(clip.bottom());
         Self {
-            x: x0,
-            y: y0,
+            x: x0.min(clip.right()),
+            y: y0.min(clip.bottom()),
             w: (x1 - x0).max(0.0),
             h: (y1 - y0).max(0.0),
         }
@@ -711,12 +714,16 @@ pub fn render_nre_document_with_svg_peer(
 
         let (r_alpha, r_sat) = match p.material.fill {
             PaintStyle::Solid(c) => {
-                let eff_a = if src.fill.a > 0.0 && src.fill.a <= 1.0 {
+                let eff_a = if src.fill.a >= 1.0e-9 && src.fill.a <= 1.0 {
                     c.a / src.fill.a
                 } else {
                     src.effective_opacity
                 };
-                let eff_s = if src.fill.c > 0.0 { c.c / src.fill.c } else { src.saturation };
+                let eff_s = if src.fill.c >= 1.0e-9 {
+                    c.c / src.fill.c
+                } else {
+                    src.saturation
+                };
                 (eff_a, eff_s)
             }
             _ => (src.effective_opacity, src.saturation),

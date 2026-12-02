@@ -411,3 +411,32 @@ fn e10_4_easings_springs_envelopes_cardinal_spline_and_r3_quantization() {
     assert_eq!(PerceptualDiagCode::QuantizationFailure.code(), "L-4006");
     assert_eq!(PerceptualDiagCode::CompatAdapterActive.code(), "CERT-0001");
 }
+
+#[test]
+fn adversarial_regression_pass4_bug_adv4_03_still_extreme_zmin_and_extreme_spring() {
+    // Still mode short-circuits strictly before worst_case_excessive (no 0.0 * Inf NaN intermediate).
+    let ed_still = EffectiveDisplay::desktop(MotionProfile::Still);
+    let extreme_params = ParallaxParams {
+        focus_z: 1.0e308,
+        camera_to_focus_zc: 600.0,
+        gain: 1.0e308,
+        z_min: Some(-1.0e308),
+    };
+    let s = compute_parallax(&ed_still, &extreme_params, -50.0, 500.0, -500.0).unwrap();
+    assert_eq!(s.dx.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(s.dy.to_bits(), 0.0_f64.to_bits());
+    assert!(!s.excessive_parallax);
+
+    // Extreme finite spring parameters stay strictly finite and pinned cleanly.
+    let v = sample_spring_easing(
+        SpringEasing::Damped {
+            omega0: 1.0e300,
+            zeta: 0.5,
+            duration_s: 1.0e300,
+        },
+        0.5,
+    )
+    .unwrap();
+    assert!(v.is_finite());
+    assert_eq!(v, 1.0);
+}

@@ -940,6 +940,13 @@ pub fn compute_parallax(
 
     let denom = params.focus_z + params.camera_to_focus_zc;
     let scale = motion_parallax_scale(ed.motion_profile);
+    if scale == 0.0 {
+        return Ok(ParallaxSample {
+            dx: 0.0,
+            dy: 0.0,
+            excessive_parallax: false,
+        });
+    }
     let max_dim = ed.width.max(ed.height);
 
     let worst_case_excessive = match params.z_min {
@@ -950,7 +957,7 @@ pub fn compute_parallax(
         None => false,
     };
 
-    if scale == 0.0 || z == params.focus_z {
+    if z == params.focus_z {
         return Ok(ParallaxSample {
             dx: 0.0,
             dy: 0.0,
@@ -1106,7 +1113,9 @@ pub fn sample_spring_easing(spring: SpringEasing, t: f64) -> Result<f64, VuxErro
     };
     let init = SpringState::new(Vec3::new(-1.0, 0.0, 0.0), Vec3::ZERO);
     let state = spring_eval_f64(&params, &init, u * duration_s)?;
-    Ok(normalize_neg_zero(1.0 + state.pos.x))
+    let out = 1.0 + state.pos.x;
+    require_finite(out)?;
+    Ok(normalize_neg_zero(out))
 }
 
 /// Envelope / pulse curves (`R-19b`: `E(0) = 0` and `E(1) = 0`, exempt from Axiom E.1).

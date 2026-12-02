@@ -447,3 +447,67 @@ fn adversarial_regression_pass3_bug_adv3_03_nan_fill_font_size_and_hpanel_weight
     .unwrap();
     assert!(snap.diagnostics.iter().any(|d| d.code == LayoutDiagCode::PanelWidthOverridden));
 }
+
+#[test]
+fn adversarial_regression_pass4_bug_adv4_01_frac_overflow_and_oklch_bounds() {
+    let cfg = PerceptualSceneConfig::default();
+
+    // HPanels fractional weight sum overflowing to +Inf MUST fail with L-4006 (never collapse to w=0).
+    let mut hp_ovf = NreNode::container("hp-ovf", NreNodeKind::HPanels);
+    hp_ovf.hpanel_weights = vec![WidthSpec::Fraction(1.0e308), WidthSpec::Fraction(1.0e308)];
+    hp_ovf.children = vec![NreNode::panel("c0"), NreNode::panel("c1")];
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: hp_ovf,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // HStack fractional weight sum overflowing to +Inf MUST fail with L-4006.
+    let mut hs_ovf = NreNode::container("hs-ovf", NreNodeKind::HStack);
+    let mut a = NreNode::panel("a");
+    a.width_spec = WidthSpec::Fraction(1.0e308);
+    let mut b = NreNode::panel("b");
+    b.width_spec = WidthSpec::Fraction(1.0e308);
+    hs_ovf.children = vec![a, b];
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: hs_ovf,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // Out-of-range OKLCH fill (negative chroma or alpha > 1) MUST fail with L-4006.
+    let mut bad_alpha = NreNode::panel("bad-a");
+    bad_alpha.fill = vux_math::OklchColor::new(0.5, 0.1, 1.0, -0.1);
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_alpha,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+}

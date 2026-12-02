@@ -965,11 +965,14 @@ fn validate_node_geometry_fields(node: &NreNode) -> Result<(), LayoutDiagnostic>
         || !node.fill.c.is_finite()
         || !node.fill.h.is_finite()
         || !node.fill.a.is_finite()
+        || !(0.0..=1.0).contains(&node.fill.l)
+        || node.fill.c < 0.0
+        || !(0.0..=1.0).contains(&node.fill.a)
     {
         return Err(LayoutDiagnostic::new(
             LayoutDiagCode::QuantizationFailure,
             &node.id,
-            "Non-finite OKLCH fill color (L-4006)",
+            "Invalid or non-finite OKLCH fill color (L-4006)",
         ));
     }
     if let Some(eh) = node.explicit_height
@@ -1107,9 +1110,13 @@ fn layout_subtree(
                 Some(res.text)
             }
             OverflowPolicy::Wrap => {
-                let wrapped = wrap_text_lines(txt, content_rect.w, &metrics).map_err(|_| {
+                let wrapped = wrap_text_lines(txt, content_rect.w, &metrics).map_err(|e| {
                     LayoutDiagnostic::new(
-                        LayoutDiagCode::FontMonotonicityViolation,
+                        if e == vux_font::EllipsisError::MonotonicityViolation {
+                            LayoutDiagCode::FontMonotonicityViolation
+                        } else {
+                            LayoutDiagCode::QuantizationFailure
+                        },
                         &node.id,
                         "Text wrap metric failure",
                     )
@@ -1117,9 +1124,13 @@ fn layout_subtree(
                 Some(wrapped)
             }
             OverflowPolicy::Clip => {
-                let w_txt = measure_string_monotonic(txt, &metrics).map_err(|_| {
+                let w_txt = measure_string_monotonic(txt, &metrics).map_err(|e| {
                     LayoutDiagnostic::new(
-                        LayoutDiagCode::FontMonotonicityViolation,
+                        if e == vux_font::EllipsisError::MonotonicityViolation {
+                            LayoutDiagCode::FontMonotonicityViolation
+                        } else {
+                            LayoutDiagCode::QuantizationFailure
+                        },
                         &node.id,
                         "Text clip metric failure",
                     )
@@ -1282,6 +1293,13 @@ fn layout_subtree(
                 }
             }
 
+            if !sum_frac.is_finite() {
+                return Err(LayoutDiagnostic::new(
+                    LayoutDiagCode::QuantizationFailure,
+                    &node.id,
+                    "hpanels fractional weight sum overflowed to non-finite (L-4006)",
+                ));
+            }
             if sum_min > w_avail + 1.0e-9 {
                 return Err(LayoutDiagnostic::new(
                     LayoutDiagCode::ContainerTooNarrow,
@@ -1345,6 +1363,13 @@ fn layout_subtree(
                     WidthSpec::Fraction(f) => f,
                     _ => 0.0,
                 };
+            }
+            if !sum_flex_weight.is_finite() {
+                return Err(LayoutDiagnostic::new(
+                    LayoutDiagCode::QuantizationFailure,
+                    &node.id,
+                    "hstack fractional weight sum overflowed to non-finite (L-4006)",
+                ));
             }
             if sum_min + total_gaps > content_rect.w + 1.0e-9 {
                 return Err(LayoutDiagnostic::new(

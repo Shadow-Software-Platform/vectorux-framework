@@ -441,7 +441,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
                 acc += v.as_f64()?;
             }
             require_finite(acc)?;
-            Ok(HciValue::Number(acc))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(acc)))
         }
         HciBinOp::Sub => {
             let mut acc = vals[0].as_f64()?;
@@ -449,7 +449,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
                 acc -= v.as_f64()?;
             }
             require_finite(acc)?;
-            Ok(HciValue::Number(acc))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(acc)))
         }
         HciBinOp::Mul => {
             let mut acc = 1.0_f64;
@@ -457,7 +457,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
                 acc *= v.as_f64()?;
             }
             require_finite(acc)?;
-            Ok(HciValue::Number(acc))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(acc)))
         }
         HciBinOp::Div => {
             let a = vals[0].as_f64()?;
@@ -467,7 +467,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
             }
             let out = a / b;
             require_finite(out)?;
-            Ok(HciValue::Number(out))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(out)))
         }
         HciBinOp::Mod => {
             let a = vals[0].as_f64()?;
@@ -477,7 +477,7 @@ fn apply_bin_op(op: HciBinOp, vals: &[HciValue]) -> Result<HciValue, VuxError> {
             }
             let out = a - vux_math::trunc_f64(a / b) * b;
             require_finite(out)?;
-            Ok(HciValue::Number(out))
+            Ok(HciValue::Number(vux_math::normalize_neg_zero(out)))
         }
         HciBinOp::Min => {
             let mut m = vals[0].as_f64()?;
@@ -833,6 +833,17 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
             &m.pattern,
             "part-pattern must declare non-empty partOf",
         ));
+    }
+    for v in m.context_init.values() {
+        if let HciValue::Number(n) = v
+            && require_finite(*n).is_err()
+        {
+            return Err(HciDiagnostic::new(
+                HciDiagCode::StructuralSchemaError,
+                &m.pattern,
+                "context_init contains non-finite numeric value",
+            ));
+        }
     }
 
     // Collect valid region -> state sets and check uniqueness & initial state membership (BUG-ADV3-04).

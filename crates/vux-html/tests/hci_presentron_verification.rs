@@ -805,3 +805,60 @@ fn adversarial_regression_pass3_bug_adv3_04_05_06_dup_regions_togglein_bijection
         PresentronDiagCode::Reach2Failure
     );
 }
+
+#[test]
+fn adversarial_regression_pass4_bug_adv4_02_context_init_nan_and_arith_neg_zero() {
+    use std::collections::BTreeMap;
+
+    // Non-finite context_init MUST be rejected by validate_state_machine.
+    let mut bad_ctx = BTreeMap::new();
+    bad_ctx.insert("x".into(), HciValue::Number(f64::NAN));
+    let m = HciStateMachine {
+        artifact_version: "2.0.0",
+        pattern: "nan-ctx-init".into(),
+        family: HciFamily::F6,
+        kind: HciPatternKind::Interactive,
+        authority: HciAuthority::Apg("slider"),
+        host_role: Some("slider".into()),
+        part_of: Vec::new(),
+        attributes: Vec::new(),
+        context_init: bad_ctx,
+        regions: Vec::new(),
+        events: Vec::new(),
+        inputs: Vec::new(),
+        transitions: Vec::new(),
+        host_projection: BTreeMap::new(),
+        traits: vec![HciTrait::Focusable],
+        spec_ref: "test".into(),
+        shipping: ShippingStatus::Shipped,
+    };
+    assert_eq!(
+        validate_state_machine(&m).unwrap_err().code,
+        HciDiagCode::StructuralSchemaError
+    );
+
+    // Arithmetic ops normalize -0.0 to canonical +0.0 bit pattern.
+    let env = ExprEnv::default();
+    let mul_neg_zero = HciExpr::Op {
+        op: HciBinOp::Mul,
+        args: vec![
+            HciExpr::Lit(HciValue::Number(-1.0)),
+            HciExpr::Lit(HciValue::Number(0.0)),
+        ],
+    };
+    match evaluate_expr(&mul_neg_zero, &env).unwrap() {
+        HciValue::Number(v) => assert_eq!(v.to_bits(), 0.0_f64.to_bits()),
+        other => panic!("expected Number(0.0), got {other:?}"),
+    }
+    let mod_neg_zero = HciExpr::Op {
+        op: HciBinOp::Mod,
+        args: vec![
+            HciExpr::Lit(HciValue::Number(-2.0)),
+            HciExpr::Lit(HciValue::Number(1.0)),
+        ],
+    };
+    match evaluate_expr(&mod_neg_zero, &env).unwrap() {
+        HciValue::Number(v) => assert_eq!(v.to_bits(), 0.0_f64.to_bits()),
+        other => panic!("expected Number(0.0), got {other:?}"),
+    }
+}

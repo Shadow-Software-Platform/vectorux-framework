@@ -336,13 +336,13 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#311`, `4a8b00748c71`)
+### Number One System of Record (SoR) Governance Ledger (seq `#351`, `0f0cfd1f1fd0`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #311` (`4a8b00748c71`) |
+| **Governance Stream Watermark** | `seq #351` (`0f0cfd1f1fd0`) |
 | **Active Authoritative Directives (L2)** | `8` |
-| **Active Architectural Decisions (ADRs)** | `18` |
+| **Active Architectural Decisions (ADRs)** | `20` |
 | **Institutional Lessons Learned** | `24` (`22` verified) |
 | **Unresolved Execution Crashes** | `26` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
@@ -360,8 +360,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|
-| `#13` | **ADR-07: Canonical VUXB v1.0 Binary Wire Codec with Per-Column Adaptive 0-ULP Leaves (ACCEPTED)** | 14/14 checks PASS in proofs/adr/adr07_vuxb_codec.json: 0-ULP round-trip incl. -0.0 & row_ids, Class A f32/JSON >= 3.44x (A4 6.110x, A3 5.554x), f64/JSON >= 2.85x (A3 4.003x, 23% smaller than C zlib/brotli), lossy/CBOR8746 >= 4.34x, streaming scan 4.24% (<=5%), 100,000 fuzz mutat… |
-| `#14` | **ADR-08: Bounded Command-Ring Canvas & BFOS/OKLab Raster-to-Vector Media (ACCEPTED)** | 10/10 checks PASS in proofs/adr/adr08_canvas_media.json: 10k clear_rect DeltaRAM = 0 B (0.00 us), translucent compaction <= 49,152 (0.088 us amortized), technical schematic 55.30 dB / SSIM 1.0000 / 3,686 B, UI card 57.33 dB / SSIM 0.9995 / 15,386 B, smooth gradient 38.09 dB / 30… |
 | `#58` | **ADR-09: Pure-Vector Zero-HTML/CSS WebGL2 Tessellation, Full UI Wireframe & Zero-Leak WASM32 Studio (ACCEPTED)** | 10/10 Playwright Chromium E2E checks PASS (proofs/renders/studio_wasm32_webgl2_e2e.json, det SHA-256 49e538c6024753e7): 0 HTML/CSS DOM UI elements, 0-bit DEPTH_BITS, 0 WASM imports, 0 B leaked over 120 frames (13.6 ms med / 13.9 ms p99), +11,739 hidden wireframe px revealed in X… |
 | `#62` | **ADR-10: Number One Native Living Whitepaper Sync & Dual-Tool Ledger Parity** | Every project managed by Number One now inherits deterministic living-whitepaper evidence binding and tamper detection without per-repo custom parsers; dual verification caught and fixed the renders.backends key mismatch in vux-cli. |
 | `#75` | **ADR-11: Live HTML Compiler (vux serve), 5 GLSL Shaders (05 WEB UI), 4 Closed-Outline Vector Fonts, 2D FLATTEN UI** | Verified 13/13 Playwright Chromium E2E checks against real vux serve (0 DOM UI, 0 depth bits, 0 WASM imports, 0 B 120-frame leak, gl.getError==0, live hot-reload rev 1->2), 9/9 WASM32 cross-ISA parity, 0 clippy warnings, ARMv6-M clean. |
@@ -372,6 +370,8 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#145` | **Phase 1 (VUX-SPEC-06 Epic E10) complete & empirically verified: baseline committed (a0b6c74), vux-math::perceptual + vux-render::perceptual + vux-wasm-shim perceptual digest + ADR-09 receipt (7/7 PASS) implemented with 100% x86_64/wasm32 bit-parity (dc7c321b..., 0 imports), ARMv…** | Phase 1 (VUX-SPEC-06 Epic E10) complete & empirically verified: baseline committed (a0b6c74), vux-math::perceptual + vux-render::perceptual + vux-wasm-shim perceptual digest + ADR-09 receipt (7/7 PASS) implemented with 100% x86_64/wasm32 bit-parity (dc7c321b..., 0 imports), ARMv… |
 | `#174` | **Phase 2 (VUX-SPEC-06 Epic E11) complete & empirically verified: Phase 1 committed (3acf2f5), R-07-FIX O(log\|t\|) ellipsis + R-08 width_est (0/1796 misses, 9025 bold pairs OK, real ('L','''') counterexample proven), non-overlap hpanels/clip/<_paint/NRE peer (NRE==Renderer SHA-25…** | Phase 2 (VUX-SPEC-06 Epic E11) complete & empirically verified: Phase 1 committed (3acf2f5), R-07-FIX O(log\|t\|) ellipsis + R-08 width_est (0/1796 misses, 9025 bold pairs OK, real ('L','''') counterexample proven), non-overlap hpanels/clip/<_paint/NRE peer (NRE==Renderer SHA-25… |
 | `#220` | **VUX-SPEC-06 Phases 3 and 4 Complete (Epics E12-E13)** | All VUX-SPEC-06 phases (0-4) verified across clippy, release tests, thumbv6m ELF32 (25891 B, 0 float/alloc), zero-import wasm32-unknown-unknown, live Chromium WebGL2, and dual vux+n1 whitepaper/ledger verification with honest DIR-04 disclosures (P6 Lean ADVISORY_SKIP, Studio com… |
+| `#314` | **ADR-15: VectorUX OS 2.0 Aurora Pure-Vector Desktop & Live VirtualBox Interactive Verification** | Live-verified inside Oracle VirtualBox 7.2.8 VM 'Vector UX OS' (1280x800@32bpp): 0% idle CPU, 13.5 MB vux-desktop RSS, 0 kernel/fbcon cursor bleed, live DHCP IP 10.0.2.15, live Bash + Python 3 execution, live Super Start Menu search & launch, live HTTPS fetch of https://example.… |
+| `#315` | **ADR-16: VectorUX OS 2.1 Zero-Jitter Diff-Blit Compositor, Kernel vtcon Unbind & Full HTML5/SVG/Form Pure-Vector Browser** | 4/4 vux-desktop tests PASS (including script/style non-leak, entity decoding, relative URLs, tables, forms, inline SVG ops), 0 clippy warnings, 247 MB vectorux-os-2.1.0-amd64.iso built with 0 Xorg/Wayland/GTK/Qt/FreeType/Fontconfig packages, and live-verified inside VirtualBox V… |
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|

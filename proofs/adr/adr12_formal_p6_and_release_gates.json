@@ -79,8 +79,8 @@
   },
   "passed_count": 7,
   "run_metadata": {
-    "timestamp_utc": "2026-12-02T02:17:40Z",
-    "wall_clock_ms": 5.983
+    "timestamp_utc": "2026-12-02T13:02:43Z",
+    "wall_clock_ms": 5.292
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,

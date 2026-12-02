@@ -1,6 +1,8 @@
 //! Integration & adversarial verification for `vux_render::perceptual`
 //! (`VUX-SPEC-06` `CONTRA-01`, `CONTRA-04`, `R-14`, `DIR-07`, `K-P-4`).
 
+#![cfg(all(feature = "f64", feature = "alloc"))]
+
 use vux_math::{
     ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, OklchColor,
     PaintStyle, ParallaxParams, PerceptualDiagCode, Q16,
@@ -209,4 +211,133 @@ fn adversarial_regression_bug_adv_13_gradient_stops_u32_max_overflow_guard() {
     };
     let proj2 = apply_perceptual_scene_to_primitives(&[prim], &[], &cfg, 0.0, 0.0).unwrap();
     assert_eq!(proj2.primitives.len(), 1);
+}
+
+#[test]
+fn adversarial_regression_pass3_bug_adv3_01_02_empty_nan_viewer_stroke_grad_and_consistent_projection() {
+    use vux_math::{
+        Aabb3D, GradientStop, MaterialStyle, OklchColor, PaintStyle, PrimitiveGeom,
+        RenderPrimitive, Transform3D, Vec2, Vec3, VuxError,
+    };
+    use vux_render::apply_perceptual_scene_to_primitives;
+
+    let cfg = PerceptualSceneConfig::default();
+
+    // BUG-ADV3-01a: Empty primitives slice MUST still reject non-finite viewer_u / viewer_v.
+    assert_eq!(
+        apply_perceptual_scene_to_primitives(&[], &[], &cfg, f64::NAN, 0.0),
+        Err(VuxError::NonFiniteInput)
+    );
+    assert_eq!(
+        apply_perceptual_scene_to_primitives(&[], &[], &cfg, 0.0, f64::INFINITY),
+        Err(VuxError::NonFiniteInput)
+    );
+
+    // BUG-ADV3-01b: Non-finite sdf_feather or AABB MUST be rejected (never silently survive).
+    let bad_prim = RenderPrimitive {
+        id: 1,
+        dom_node_id: 1,
+        geom: PrimitiveGeom::Sphere {
+            center: Vec3::new(0.0, 0.0, 50.0),
+            radius: 10.0,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3D {
+            min: Vec3::new(-10.0, -10.0, 40.0),
+            max: Vec3::new(10.0, 10.0, 60.0),
+        },
+        material: MaterialStyle {
+            fill: PaintStyle::Solid(OklchColor::new(0.8, 0.1, 1.0, 1.0)),
+            stroke: PaintStyle::Solid(OklchColor::new(0.8, 0.1, 1.0, 1.0)),
+            stroke_width: 1.0,
+            bevel_radius: 0.0,
+            sdf_feather: f64::NAN,
+            clip_id: None,
+            mask_id: None,
+            opaque: true,
+            zero_thickness_cull: false,
+        },
+        portal_id: 0,
+    };
+    assert_eq!(
+        apply_perceptual_scene_to_primitives(&[bad_prim], &[], &cfg, 0.0, 0.0),
+        Err(VuxError::NonFiniteInput)
+    );
+
+    // BUG-ADV3-02a: Gradient strokes MUST be attenuated identically to gradient fills.
+    let stops = vec![
+        GradientStop {
+            offset: 0.0,
+            color: OklchColor::new(0.7, 0.2, 2.0, 1.0),
+        },
+        GradientStop {
+            offset: 1.0,
+            color: OklchColor::new(0.4, 0.15, 2.0, 1.0),
+        },
+    ];
+    let mut stroke_grad_prim = bad_prim;
+    stroke_grad_prim.material.sdf_feather = 0.0;
+    stroke_grad_prim.material.stroke = PaintStyle::LinearGradient {
+        p0: Vec2::new(0.0, 0.0),
+        p1: Vec2::new(10.0, 0.0),
+        stops_offset: 0,
+        stops_len: 2,
+    };
+    let out = apply_perceptual_scene_to_primitives(&[stroke_grad_prim], &stops, &cfg, 0.0, 0.0)
+        .unwrap();
+    let new_off = match out.primitives[0].material.stroke {
+        PaintStyle::LinearGradient { stops_offset, .. } => stops_offset as usize,
+        _ => panic!("expected linear gradient stroke"),
+    };
+    assert_eq!(new_off, 2, "stroke gradient stops must be cloned & attenuated");
+    assert!(out.gradient_stops[new_off].color.a < 0.5);
+    assert!(out.gradient_stops[new_off].color.c < 0.2);
+
+    // BUG-ADV3-02b: project_screen_with_perceptual updates projection_sha256 & rebuilds BSP.
+    let graph = preset_app_inspector();
+    let base = project_screen(&graph, RuntimeTarget::AppUi, 0.0, 0).unwrap();
+    let full_cfg = PerceptualSceneConfig {
+        conformance_tier: ConformanceTier::Certified,
+        ed: EffectiveDisplay::desktop(MotionProfile::Full),
+        diffumination: DiffuminationParams {
+            focus_z: 100.0,
+            depth_extent: 100.0,
+            slider_t: 0.56,
+        },
+        parallax: ParallaxParams {
+            focus_z: 100.0,
+            camera_to_focus_zc: 600.0,
+            gain: 1.0,
+            z_min: None,
+        },
+        ua_prefers_reduced: false,
+        motion_override: None,
+    };
+    let still_cfg = PerceptualSceneConfig {
+        ed: EffectiveDisplay::desktop(MotionProfile::Still),
+        ..full_cfg
+    };
+    let (p_full, _) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::AppUi,
+        0.0,
+        0,
+        &full_cfg,
+        150.0,
+        -75.0,
+    )
+    .unwrap();
+    let (p_still, _) = project_screen_with_perceptual(
+        &graph,
+        RuntimeTarget::AppUi,
+        0.0,
+        0,
+        &still_cfg,
+        150.0,
+        -75.0,
+    )
+    .unwrap();
+    assert_ne!(p_full.projection_sha256, base.projection_sha256);
+    assert_ne!(p_full.projection_sha256, p_still.projection_sha256);
+    assert!(p_full.bsp.is_some());
 }

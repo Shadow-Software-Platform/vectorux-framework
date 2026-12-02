@@ -658,3 +658,150 @@ fn adversarial_regression_pass2_bug_adv2_01_02_03_arity_nan_ctx_none_nondet_and_
         assert_eq!(rt.snapshot(), init, "{id} undo must restore initial snapshot");
     }
 }
+
+#[test]
+fn adversarial_regression_pass3_bug_adv3_04_05_06_dup_regions_togglein_bijection_and_presentron_dims() {
+    use std::collections::BTreeMap;
+    use vux_html::HciEffect;
+
+    // BUG-ADV3-04: Duplicate state names in a region AND duplicate region IDs rejected.
+    let dup_state_m = HciStateMachine {
+        artifact_version: "2.0.0",
+        pattern: "dup-state".into(),
+        family: HciFamily::F3,
+        kind: HciPatternKind::Interactive,
+        authority: HciAuthority::Apg("button"),
+        host_role: Some("button".into()),
+        part_of: Vec::new(),
+        attributes: Vec::new(),
+        context_init: BTreeMap::new(),
+        regions: vec![HciRegion {
+            id: "r".into(),
+            initial: "a".into(),
+            states: vec!["a".into(), "a".into()],
+        }],
+        events: Vec::new(),
+        inputs: Vec::new(),
+        transitions: Vec::new(),
+        host_projection: BTreeMap::new(),
+        traits: vec![HciTrait::Focusable],
+        spec_ref: "test".into(),
+        shipping: ShippingStatus::Shipped,
+    };
+    assert_eq!(
+        validate_state_machine(&dup_state_m).unwrap_err().code,
+        HciDiagCode::StructuralSchemaError
+    );
+
+    let dup_reg_m = HciStateMachine {
+        regions: vec![
+            HciRegion {
+                id: "r".into(),
+                initial: "a".into(),
+                states: vec!["a".into(), "b".into()],
+            },
+            HciRegion {
+                id: "r".into(),
+                initial: "x".into(),
+                states: vec!["x".into(), "y".into()],
+            },
+        ],
+        ..dup_state_m.clone()
+    };
+    assert_eq!(
+        validate_state_machine(&dup_reg_m).unwrap_err().code,
+        HciDiagCode::StructuralSchemaError
+    );
+
+    // BUG-ADV3-05a: ToggleIn on a non-IndexSet context variable returns Err(InvalidFormat) & rolls back.
+    let mut ctx_init = BTreeMap::new();
+    ctx_init.insert("selectedSet".into(), HciValue::Number(123.0));
+    let bad_toggle = HciStateMachine {
+        context_init: ctx_init,
+        regions: vec![HciRegion {
+            id: "r".into(),
+            initial: "a".into(),
+            states: vec!["a".into(), "b".into()],
+        }],
+        events: vec!["go".into()],
+        transitions: vec![HciTransition {
+            on_event: "go".into(),
+            region: Some("r".into()),
+            from: vec!["a".into()],
+            to: Some("b".into()),
+            guard: None,
+            effects: vec![HciEffect::ToggleIn {
+                var: "selectedSet".into(),
+                value: HciExpr::Lit(HciValue::Number(1.0)),
+            }],
+        }],
+        ..dup_state_m
+    };
+    let mut rt = HciRuntime::new(&bad_toggle);
+    let snap_before = rt.snapshot();
+    assert_eq!(rt.dispatch_event("go", 0), Err(VuxError::InvalidFormat));
+    assert_eq!(rt.snapshot(), snap_before);
+
+    // BUG-ADV3-05b: verify_three_way_bijection rejects tampered ledger derived_status or compiled Blocked row.
+    let machines = canonical_hci_state_machines();
+    let mut bad_ledger = canonical_hci_release_ledger();
+    let blocked_idx = bad_ledger
+        .iter()
+        .position(|r| matches!(r.derived_status, ShippingStatus::Blocked(_)))
+        .unwrap();
+    bad_ledger[blocked_idx].compiled = true;
+    assert_eq!(
+        verify_three_way_bijection(&CANONICAL_87_CATALOG, &machines, &bad_ledger)
+            .unwrap_err()
+            .code,
+        HciDiagCode::StructuralSchemaError
+    );
+    let mut bad_ledger2 = canonical_hci_release_ledger();
+    bad_ledger2[0].derived_status = ShippingStatus::ShipsInside;
+    assert_eq!(
+        verify_three_way_bijection(&CANONICAL_87_CATALOG, &machines, &bad_ledger2)
+            .unwrap_err()
+            .code,
+        HciDiagCode::BijectionAsymmetry
+    );
+
+    // BUG-ADV3-06: Presentron SlideGraph rejects dimensions=0 or >3 (PRES-1104) AND restricts
+    // REACH-2 BFS strictly to declared axes (1D graph cannot walk +/-y to reach [0,1,0]!).
+    let mut dim0 = fixture_dense_3x3x2();
+    dim0.dimensions = 0;
+    assert_eq!(
+        dim0.verify_reachability().unwrap_err().code,
+        PresentronDiagCode::UnknownKey
+    );
+    let mut dim4 = fixture_dense_3x3x2();
+    dim4.dimensions = 4;
+    assert_eq!(
+        dim4.verify_reachability().unwrap_err().code,
+        PresentronDiagCode::UnknownKey
+    );
+
+    let make_slide = |id: &str, coord: [i32; 3]| PresentronSlide {
+        id: id.into(),
+        title: id.into(),
+        layers: vec![PresentronLayer::new(Some("L1"), 0.0, 1).unwrap()],
+        focus_z: 0.0,
+        motion_override: None,
+        anchor: (0.5, 0.5),
+        coord,
+    };
+    let off_plane_1d = PresentronSlideGraph {
+        slides: vec![
+            make_slide("s0", [0, 0, 0]),
+            make_slide("s1", [1, 0, 0]),
+            make_slide("s2_off_y", [0, 1, 0]),
+        ],
+        dimensions: 1,
+        cursor_start: [0, 0, 0],
+        motion_profile: MotionProfile::Full,
+        tolerate_reach1_empty_neighbours: false,
+    };
+    assert_eq!(
+        off_plane_1d.verify_reachability().unwrap_err().code,
+        PresentronDiagCode::Reach2Failure
+    );
+}

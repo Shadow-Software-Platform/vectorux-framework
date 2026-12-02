@@ -293,6 +293,14 @@ impl PresentronSlideGraph {
             }
         }
 
+        if !(1..=3).contains(&self.dimensions) {
+            return Err(PresentronError::new(
+                PresentronDiagCode::UnknownKey,
+                "SlideGraph dimensions must be in 1..=3 (PRES-1104)",
+            ));
+        }
+        let dims = self.dimensions as usize;
+
         // Single-node edge case (Appendix G `single-node` fixture).
         if self.slides.len() == 1 {
             let start_ok = coord_map.contains_key(&self.cursor_start);
@@ -302,7 +310,7 @@ impl PresentronSlideGraph {
                     "cursor_start does not exist in SlideGraph (PRES-1106)",
                 ));
             }
-            if !self.tolerate_reach1_empty_neighbours && self.dimensions > 0 {
+            if !self.tolerate_reach1_empty_neighbours {
                 return Err(PresentronError::new(
                     PresentronDiagCode::Reach1Failure,
                     "Single-node graph failed REACH-1 without edge tolerance (PRES-1105)",
@@ -317,9 +325,10 @@ impl PresentronSlideGraph {
             });
         }
 
-        // Compute active axes that have at least one unit-step (+/-1) neighbor edge.
+        // Compute active axes that have at least one unit-step (+/-1) neighbor edge,
+        // strictly restricted to the declared `dims` axes `0..dims` (BUG-ADV3-06).
         let mut active_axes_mask = 0u8;
-        let deltas: [[i32; 3]; 6] = [
+        let all_deltas: [[i32; 3]; 6] = [
             [1, 0, 0],
             [-1, 0, 0],
             [0, 1, 0],
@@ -327,8 +336,9 @@ impl PresentronSlideGraph {
             [0, 0, 1],
             [0, 0, -1],
         ];
+        let active_deltas = &all_deltas[..(dims * 2)];
         for &c in coord_map.keys() {
-            for (di, d) in deltas.iter().enumerate() {
+            for (di, d) in active_deltas.iter().enumerate() {
                 let (Some(nx), Some(ny), Some(nz)) = (
                     c[0].checked_add(d[0]),
                     c[1].checked_add(d[1]),
@@ -344,10 +354,9 @@ impl PresentronSlideGraph {
             }
         }
 
-        // REACH-1: every declared dimension 0..dimensions must have >= 1 active axis edge
+        // REACH-1: every declared dimension 0..dims must have >= 1 active axis edge
         // (catches the historical RC7 collinear collapse where 18 collinear slides claim 3D!).
-        let dims = self.dimensions.min(3);
-        let required_mask: u8 = if dims == 0 { 0 } else { (1u8 << dims) - 1 };
+        let required_mask: u8 = (1u8 << dims) - 1;
         if (active_axes_mask & required_mask) != required_mask {
             return Err(PresentronError::new(
                 PresentronDiagCode::Reach1Failure,
@@ -355,7 +364,7 @@ impl PresentronSlideGraph {
             ));
         }
 
-        // REACH-2: BFS from cursor_start along unit-step axis edges must reach 100% of slides.
+        // REACH-2: BFS from cursor_start along declared-axis unit edges must reach 100% of slides.
         if !coord_map.contains_key(&self.cursor_start) {
             return Err(PresentronError::new(
                 PresentronDiagCode::Reach2Failure,
@@ -368,7 +377,7 @@ impl PresentronSlideGraph {
         queue.push_back(self.cursor_start);
 
         while let Some(c) = queue.pop_front() {
-            for d in &deltas {
+            for d in active_deltas {
                 let (Some(nx), Some(ny), Some(nz)) = (
                     c[0].checked_add(d[0]),
                     c[1].checked_add(d[1]),

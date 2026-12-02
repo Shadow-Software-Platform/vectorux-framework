@@ -875,7 +875,10 @@ fn wrap_text_lines<M: FontMetricSource>(
     max_width: f64,
     metrics: &M,
 ) -> Result<String, vux_font::EllipsisError> {
-    if text.is_empty() || max_width <= 0.0 {
+    if !max_width.is_finite() || max_width < 0.0 {
+        return Err(vux_font::EllipsisError::InvalidWidth);
+    }
+    if text.is_empty() || max_width == 0.0 {
         return Ok(String::new());
     }
     let mut out = String::with_capacity(text.len() + 8);
@@ -890,8 +893,19 @@ fn wrap_text_lines<M: FontMetricSource>(
             continue;
         }
         let adv = metrics.glyph_advance_ed(cl.base)?;
+        if !adv.is_finite() || adv < 0.0 {
+            return Err(vux_font::EllipsisError::NonFiniteMetric);
+        }
         let step = if let Some(p) = prev {
-            (adv + metrics.pair_kern_ed(p, cl.base)?).max(0.0)
+            let k = metrics.pair_kern_ed(p, cl.base)?;
+            if !k.is_finite() {
+                return Err(vux_font::EllipsisError::NonFiniteMetric);
+            }
+            let delta = adv + k;
+            if delta < -1.0e-12 {
+                return Err(vux_font::EllipsisError::MonotonicityViolation);
+            }
+            delta.max(0.0)
         } else {
             adv
         };
@@ -909,6 +923,22 @@ fn wrap_text_lines<M: FontMetricSource>(
     Ok(out)
 }
 
+fn validate_width_spec(spec: WidthSpec, node_id: &str) -> Result<(), LayoutDiagnostic> {
+    match spec {
+        WidthSpec::Fixed(w) if !w.is_finite() || w < 0.0 => Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            node_id,
+            "Invalid WidthSpec::Fixed (must be finite and >= 0)",
+        )),
+        WidthSpec::Fraction(f) if !f.is_finite() || f <= 0.0 => Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            node_id,
+            "Invalid WidthSpec::Fraction (must be finite and > 0)",
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn validate_node_geometry_fields(node: &NreNode) -> Result<(), LayoutDiagnostic> {
     if node.padding.validate().is_err() || !node.gap.is_finite() || node.gap < 0.0 {
         return Err(LayoutDiagnostic::new(
@@ -924,6 +954,24 @@ fn validate_node_geometry_fields(node: &NreNode) -> Result<(), LayoutDiagnostic>
             "Non-finite local_offset (L-4006)",
         ));
     }
+    if !node.font_size_ed.is_finite() || node.font_size_ed <= 0.0 {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Invalid font_size_ed (must be finite and > 0)",
+        ));
+    }
+    if !node.fill.l.is_finite()
+        || !node.fill.c.is_finite()
+        || !node.fill.h.is_finite()
+        || !node.fill.a.is_finite()
+    {
+        return Err(LayoutDiagnostic::new(
+            LayoutDiagCode::QuantizationFailure,
+            &node.id,
+            "Non-finite OKLCH fill color (L-4006)",
+        ));
+    }
     if let Some(eh) = node.explicit_height
         && (!eh.is_finite() || eh < 0.0)
     {
@@ -933,22 +981,9 @@ fn validate_node_geometry_fields(node: &NreNode) -> Result<(), LayoutDiagnostic>
             "Invalid explicit_height (must be finite and >= 0)",
         ));
     }
-    match node.width_spec {
-        WidthSpec::Fixed(w) if !w.is_finite() || w < 0.0 => {
-            return Err(LayoutDiagnostic::new(
-                LayoutDiagCode::QuantizationFailure,
-                &node.id,
-                "Invalid WidthSpec::Fixed (must be finite and >= 0)",
-            ));
-        }
-        WidthSpec::Fraction(f) if !f.is_finite() || f <= 0.0 => {
-            return Err(LayoutDiagnostic::new(
-                LayoutDiagCode::QuantizationFailure,
-                &node.id,
-                "Invalid WidthSpec::Fraction (must be finite and > 0)",
-            ));
-        }
-        _ => {}
+    validate_width_spec(node.width_spec, &node.id)?;
+    for &ws in &node.hpanel_weights {
+        validate_width_spec(ws, &node.id)?;
     }
     Ok(())
 }
@@ -1173,7 +1208,7 @@ fn layout_subtree(
         NreNodeKind::HPanels => {
             let n = node.children.len();
             // §4.3: Every child of hpanels MUST be a panel (else L-1003).
-            for c in &node.children {
+            for (i, c) in node.children.iter().enumerate() {
                 if c.kind != NreNodeKind::Panel {
                     return Err(LayoutDiagnostic::new(
                         LayoutDiagCode::HPanelsChildNotPanel,
@@ -1181,7 +1216,8 @@ fn layout_subtree(
                         "Child of hpanels must be a panel (L-1003)",
                     ));
                 }
-                if matches!(c.width_spec, WidthSpec::Fixed(_)) {
+                let weight_fixed = matches!(node.hpanel_weights.get(i), Some(WidthSpec::Fixed(_)));
+                if matches!(c.width_spec, WidthSpec::Fixed(_)) || weight_fixed {
                     diagnostics.push(LayoutDiagnostic::new(
                         LayoutDiagCode::PanelWidthOverridden,
                         &c.id,

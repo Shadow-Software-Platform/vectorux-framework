@@ -730,10 +730,13 @@ impl<'a> HciRuntime<'a> {
                             .context
                             .entry(var.clone())
                             .or_insert_with(|| HciValue::IndexSet(BTreeSet::new()));
-                        if let HciValue::IndexSet(set) = entry
-                            && !set.remove(&idx)
-                        {
-                            set.insert(idx);
+                        match entry {
+                            HciValue::IndexSet(set) => {
+                                if !set.remove(&idx) {
+                                    set.insert(idx);
+                                }
+                            }
+                            _ => return Err(VuxError::InvalidFormat),
                         }
                     }
                     HciEffect::Emit { event_name } => {
@@ -832,17 +835,17 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
         ));
     }
 
-    // Collect valid region -> state sets and check initial state membership.
+    // Collect valid region -> state sets and check uniqueness & initial state membership (BUG-ADV3-04).
     let mut reg_states: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for r in &m.regions {
-        if r.states.len() < 2 {
+        let set: BTreeSet<&str> = r.states.iter().map(String::as_str).collect();
+        if set.len() != r.states.len() || set.len() < 2 {
             return Err(HciDiagnostic::new(
                 HciDiagCode::StructuralSchemaError,
                 &m.pattern,
-                "region must declare >= 2 states",
+                "region must declare >= 2 distinct states with no duplicates",
             ));
         }
-        let set: BTreeSet<&str> = r.states.iter().map(String::as_str).collect();
         if !set.contains(r.initial.as_str()) {
             return Err(HciDiagnostic::new(
                 HciDiagCode::StructuralSchemaError,
@@ -850,7 +853,13 @@ pub fn validate_state_machine(m: &HciStateMachine) -> Result<(), HciDiagnostic> 
                 "region.initial is not a declared state",
             ));
         }
-        reg_states.insert(r.id.as_str(), set);
+        if reg_states.insert(r.id.as_str(), set).is_some() {
+            return Err(HciDiagnostic::new(
+                HciDiagCode::StructuralSchemaError,
+                &m.pattern,
+                "duplicate region id declared in state machine",
+            ));
+        }
     }
 
     // Validate consumer attributes reference declared regions & declared states.
@@ -1875,6 +1884,13 @@ pub fn verify_three_way_bijection(
             HciWave::B => wave_b_count += 1,
             HciWave::C => wave_c_count += 1,
         }
+        if m.shipping != c.shipping || l.derived_status != c.shipping {
+            return Err(HciDiagnostic::new(
+                HciDiagCode::BijectionAsymmetry,
+                c.id,
+                "3-way shipping status mismatch across catalog, state machine, and release ledger",
+            ));
+        }
         match c.shipping {
             ShippingStatus::Shipped => {
                 if !(l.compiled && l.verified_ok) {
@@ -1887,14 +1903,21 @@ pub fn verify_three_way_bijection(
                 shipped_count += 1;
             }
             ShippingStatus::ShipsInside => {
+                if !(l.compiled && l.verified_ok) {
+                    return Err(HciDiagnostic::new(
+                        HciDiagCode::BijectionAsymmetry,
+                        c.id,
+                        "ShipsInside status must be derived from compiled && verified_ok",
+                    ));
+                }
                 ships_inside_count += 1;
             }
             ShippingStatus::Blocked(reason) => {
-                if reason.as_str().is_empty() || m.shipping != ShippingStatus::Blocked(reason) {
+                if reason.as_str().is_empty() || l.compiled || l.verified_ok {
                     return Err(HciDiagnostic::new(
                         HciDiagCode::StructuralSchemaError,
                         c.id,
-                        "R-16 violation: not-shipped pattern missing machine-readable shipping.blockedBy",
+                        "R-16 violation: blocked pattern must have non-empty blockedBy and !compiled && !verified_ok",
                     ));
                 }
                 blocked_count += 1;

@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "2afb0de0834648ccc52207e3338997b29acb590b0dd4f923eee408935a0e4b0d",
+  "deterministic_ledger_root_sha256": "1a0b22b19e47598120668903d92111421d1b95e3c02436270e623884891c7ff7",
   "files": [
     {
       "bytes": 8586,
@@ -50,9 +50,9 @@
       "sha256": "e3d09b28cbd7f92731b02aaae34b9c90b364370ad745dd64d9c8ecb680fd562c"
     },
     {
-      "bytes": 85320,
+      "bytes": 85443,
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "sha256": "126983856da8d70c1839fe1e41dfcef8e7eb657a605ac3e4bf9984c0973743a7"
+      "sha256": "bb5af1cbb147d1960a5b6480158beee2b242417d708e9e48cf4a0140b283cfea"
     },
     {
       "bytes": 101505,
@@ -212,22 +212,22 @@
     {
       "bytes": 2793,
       "path": "proofs/adr/adr09_perceptual_depth.json",
-      "sha256": "eb80f560e7653a0307e2231b2e6a5bd9a7eb75f8c3fc2ec02a7d7a8e45657e6b"
+      "sha256": "2f2665d75f7cee45a0034ab9b5c14e939a15265ee6bc234b946ea8641837b80b"
     },
     {
-      "bytes": 2092,
+      "bytes": 2093,
       "path": "proofs/adr/adr10_layout_nre_parity.json",
-      "sha256": "a4d326d84e9ef1b6d80c37f9dfcf7a45dff43910748eeeb5bdffe54444b78f72"
+      "sha256": "251f039c299d25e8c9d1863df4f8ca5e67ebfdbe6c1d07469e7f9f989c4a5f9f"
     },
     {
       "bytes": 2151,
       "path": "proofs/adr/adr11_hci_presentron_ptc.json",
-      "sha256": "12d9b44d3534ba87bfa7da4a53fafcb1faf3763ba05d03e582f0b1a32358394c"
+      "sha256": "2effbb7c051d54a931c5e2e1ebade334ca1e9df276fc8d73149ce47af46144c5"
     },
     {
       "bytes": 2949,
       "path": "proofs/adr/adr12_formal_p6_and_release_gates.json",
-      "sha256": "701d364477ef4bfff7fa07ceb6d0d48fc4cc9bb61423ca44182faa695a945f70"
+      "sha256": "8cfdc94c60d3fd43954d96d2dcc7e3cb3a3efdf4d3eee7280d220fe61013d1dc"
     },
     {
       "bytes": 16622,

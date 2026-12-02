@@ -37,3 +37,8 @@ required-features = ["f64"]
 name = "curve_sdf_tests"
 path = "tests/curve_sdf_tests.rs"
 required-features = ["f64", "alloc"]
+
+[[test]]
+name = "perceptual_tests"
+path = "tests/perceptual_tests.rs"
+required-features = ["f64", "alloc"]

@@ -1,6 +1,8 @@
 //! Comprehensive verification & adversarial suite for `vux_render::nre`
 //! (`VUX-SPEC-06` §4.1–§4.3, Epic E11 Stories E11.1–E11.3).
 
+#![cfg(all(feature = "f64", feature = "alloc"))]
+
 use vux_font::{FontStyle, OverflowPolicy};
 use vux_math::{ConformanceTier, DiffuminationParams, EffectiveDisplay, MotionProfile, ParallaxParams};
 use vux_render::{
@@ -368,4 +370,80 @@ fn adversarial_regression_pass2_bug_adv2_04_05_hpanels_l1009_mincontent_and_nan_
             .code,
         LayoutDiagCode::QuantizationFailure
     );
+}
+
+#[test]
+fn adversarial_regression_pass3_bug_adv3_03_nan_fill_font_size_and_hpanel_weights_l1009() {
+    let cfg = PerceptualSceneConfig::default();
+
+    // Non-finite OKLCH fill color MUST fail validation with L-4006 (never crash peer renderer).
+    let mut bad_fill = NreNode::panel("bad-fill");
+    bad_fill.fill = vux_math::OklchColor::new(f64::NAN, 0.1, 1.0, 1.0);
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_fill,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // Invalid font_size_ed <= 0 or NaN MUST fail even when text is None.
+    let mut bad_fs = NreNode::panel("bad-fs");
+    bad_fs.font_size_ed = 0.0;
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_fs,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // HPanels with hpanel_weights containing Fixed(NaN) MUST fail with L-4006.
+    let mut bad_hp = NreNode::container("bad-hp", NreNodeKind::HPanels);
+    bad_hp.hpanel_weights = vec![WidthSpec::Fixed(f64::NAN)];
+    bad_hp.children = vec![NreNode::panel("c0")];
+    assert_eq!(
+        NreEngine::evaluate_document(
+            &NreDocument {
+                root: bad_hp,
+                font_style: FontStyle::default(),
+            },
+            &cfg,
+            0.0,
+            0.0,
+        )
+        .unwrap_err()
+        .code,
+        LayoutDiagCode::QuantizationFailure
+    );
+
+    // HPanels with valid hpanel_weights = [Fixed(500.0)] MUST emit L-1009 override warning.
+    let mut fixed_wt_hp = NreNode::container("fixed-wt-hp", NreNodeKind::HPanels);
+    fixed_wt_hp.hpanel_weights = vec![WidthSpec::Fixed(500.0), WidthSpec::Fraction(1.0)];
+    fixed_wt_hp.children = vec![NreNode::panel("c0"), NreNode::panel("c1")];
+    let snap = NreEngine::evaluate_document(
+        &NreDocument {
+            root: fixed_wt_hp,
+            font_style: FontStyle::default(),
+        },
+        &cfg,
+        0.0,
+        0.0,
+    )
+    .unwrap();
+    assert!(snap.diagnostics.iter().any(|d| d.code == LayoutDiagCode::PanelWidthOverridden));
 }

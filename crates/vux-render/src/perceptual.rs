@@ -20,12 +20,16 @@ use vux_math::{
 };
 
 #[cfg(all(feature = "f64", feature = "alloc"))]
+use vux_bsp::{MAX_RENDER_BSP_DEPTH, RenderBsp3D};
+#[cfg(all(feature = "f64", feature = "alloc"))]
 use vux_math::{
     DiffuminationParams, DiffuminationSample, EffectiveDisplay, GradientStop, OklchColor,
-    PaintStyle, ParallaxParams, PerceptualDiagCode, RenderPrimitive, compute_parallax,
-    sample_diffumination,
+    PaintStyle, ParallaxParams, PerceptualDiagCode, RenderPrimitive, Sha256Hasher,
+    compute_parallax, require_finite, sample_diffumination,
 };
 
+#[cfg(all(feature = "f64", feature = "alloc"))]
+use crate::backend::{quantize_scene_to_q16, quantize_scene_to_q16_with_glyph_grid};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 use crate::screen_sor::{ProjectionResult, RuntimeTarget, VuxScreenGraph, project_screen};
 
@@ -210,9 +214,51 @@ pub fn apply_diffumination_to_gradient_stops(
     out
 }
 
+/// Helper: clones and attenuates gradient stops for any `LinearGradient`/`RadialGradient` paint
+/// with 32-bit overflow-safe bounds checking (covers BOTH `fill` and `stroke`, `BUG-ADV3-02`).
+#[cfg(all(feature = "f64", feature = "alloc"))]
+fn attenuate_gradient_paint(
+    paint: &mut PaintStyle,
+    source_stops: &[GradientStop],
+    out_stops: &mut Vec<GradientStop>,
+    diff: &DiffuminationSample,
+) -> Result<(), VuxError> {
+    let span = match *paint {
+        PaintStyle::LinearGradient {
+            stops_offset,
+            stops_len,
+            ..
+        }
+        | PaintStyle::RadialGradient {
+            stops_offset,
+            stops_len,
+            ..
+        } => Some((stops_offset as usize, stops_len as usize)),
+        _ => None,
+    };
+    if let Some((off, len)) = span
+        && let Some(end) = off.checked_add(len)
+        && end <= source_stops.len()
+        && diff.delta > 0.0
+    {
+        let new_off = u32::try_from(out_stops.len()).map_err(|_| VuxError::DomainOverflow)?;
+        let atten = apply_diffumination_to_gradient_stops(&source_stops[off..end], diff);
+        out_stops.extend_from_slice(&atten);
+        match paint {
+            PaintStyle::LinearGradient { stops_offset, .. }
+            | PaintStyle::RadialGradient { stops_offset, .. } => {
+                *stops_offset = new_off;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Applies Beer-Lambert diffumination and focus-invariant parallax to a single `RenderPrimitive`.
 ///
 /// Uses the primitive AABB center Z as `z_eff`:
+/// - Validates finiteness of primitive AABB, translation, and `sdf_feather` (`BUG-ADV3-01`).
 /// - Attenuates OKLCH chroma (`sigma_air`) and alpha (`alpha_air`) on solid fill/stroke.
 /// - Sets `material.sdf_feather = material.sdf_feather.max(r_blur)` for analytical SDF blur
 ///   in Class 1B/3 (`CONTRA-04`), while `svg_path` emits `0` `feGaussianBlur` filters (`HH-3003`).
@@ -224,8 +270,19 @@ pub fn apply_perceptual_depth_to_primitive(
     viewer_u: f64,
     viewer_v: f64,
 ) -> Result<(RenderPrimitive, PerceptualNodeEffect), VuxError> {
+    prim.aabb.min.require_finite()?;
+    prim.aabb.max.require_finite()?;
+    require_finite(prim.transform.m[0][3])?;
+    require_finite(prim.transform.m[1][3])?;
+    require_finite(prim.material.sdf_feather)?;
+
     let resolved_ed = config.resolved_ed();
-    let z_eff = 0.5 * (prim.aabb.min.z + prim.aabb.max.z);
+    let sum_z = prim.aabb.min.z + prim.aabb.max.z;
+    let z_eff = if sum_z.is_finite() {
+        0.5 * sum_z
+    } else {
+        0.5 * prim.aabb.min.z + 0.5 * prim.aabb.max.z
+    };
     let diff = sample_diffumination(&resolved_ed, &config.diffumination, z_eff)?;
     let par = compute_parallax(&resolved_ed, &config.parallax, z_eff, viewer_u, viewer_v)?;
 
@@ -245,6 +302,10 @@ pub fn apply_perceptual_depth_to_primitive(
     out.aabb.max.x += par.dx;
     out.aabb.min.y += par.dy;
     out.aabb.max.y += par.dy;
+    require_finite(out.transform.m[0][3])?;
+    require_finite(out.transform.m[1][3])?;
+    out.aabb.min.require_finite()?;
+    out.aabb.max.require_finite()?;
 
     let effect = PerceptualNodeEffect {
         prim_id: prim.id,
@@ -277,6 +338,8 @@ pub fn apply_perceptual_scene_to_primitives(
     resolved_ed.validate()?;
     config.diffumination.validate()?;
     config.parallax.validate()?;
+    require_finite(viewer_u)?;
+    require_finite(viewer_v)?;
 
     let mut out_prims = Vec::with_capacity(primitives.len());
     let mut out_stops = gradient_stops.to_vec();
@@ -292,36 +355,18 @@ pub fn apply_perceptual_scene_to_primitives(
 
     for prim in primitives {
         let (mut tp, eff) = apply_perceptual_depth_to_primitive(prim, config, viewer_u, viewer_v)?;
-        // Clone & attenuate gradient stops if this primitive uses a gradient paint.
-        let grad_span = match tp.material.fill {
-            PaintStyle::LinearGradient {
-                stops_offset,
-                stops_len,
-                ..
-            }
-            | PaintStyle::RadialGradient {
-                stops_offset,
-                stops_len,
-                ..
-            } => Some((stops_offset as usize, stops_len as usize)),
-            _ => None,
-        };
-        if let Some((off, len)) = grad_span
-            && let Some(end) = off.checked_add(len)
-            && end <= gradient_stops.len()
-            && eff.delta > 0.0
+        if eff.delta > 0.0
+            && (matches!(
+                tp.material.fill,
+                PaintStyle::LinearGradient { .. } | PaintStyle::RadialGradient { .. }
+            ) || matches!(
+                tp.material.stroke,
+                PaintStyle::LinearGradient { .. } | PaintStyle::RadialGradient { .. }
+            ))
         {
             let diff = sample_diffumination(&resolved_ed, &config.diffumination, eff.z_eff)?;
-            let new_off = out_stops.len() as u32;
-            let atten = apply_diffumination_to_gradient_stops(&gradient_stops[off..end], &diff);
-            out_stops.extend_from_slice(&atten);
-            match &mut tp.material.fill {
-                PaintStyle::LinearGradient { stops_offset, .. }
-                | PaintStyle::RadialGradient { stops_offset, .. } => {
-                    *stops_offset = new_off;
-                }
-                _ => {}
-            }
+            attenuate_gradient_paint(&mut tp.material.fill, gradient_stops, &mut out_stops, &diff)?;
+            attenuate_gradient_paint(&mut tp.material.stroke, gradient_stops, &mut out_stops, &diff)?;
         }
         if eff.out_of_scene_depth {
             saw_out_of_scene = true;
@@ -355,6 +400,8 @@ pub fn apply_perceptual_scene_to_primitives(
 /// - Single-SoR Immutability (`graph.sha256()` unchanged).
 /// - `R-14` Accessibility Invariant (`ProjectionResult::aria_tree` is NEVER hidden or trimmed
 ///   as a function of Beer-Lambert opacity or depth).
+/// - Post-perceptual consistency: rebuilds `proj.bsp`, refreshes `proj.q16_input`, and updates
+///   `proj.projection_sha256` from the parallax-shifted & diffuminated primitives (`BUG-ADV3-02`).
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub fn project_screen_with_perceptual(
     graph: &VuxScreenGraph,
@@ -375,5 +422,56 @@ pub fn project_screen_with_perceptual(
     )?;
     proj.primitives = perc.primitives.clone();
     proj.gradient_stops = perc.gradient_stops.clone();
+
+    // Rebuild Tier 2 RenderBsp3D from post-parallax primitive AABBs.
+    proj.bsp = if proj.primitives.is_empty() {
+        None
+    } else {
+        Some(RenderBsp3D::build_static(&proj.primitives, 2.5)?)
+    };
+    proj.diagnostics.bsp_max_depth = proj.bsp.as_ref().map_or(0, |b| b.max_depth);
+    proj.diagnostics.bsp_depth_ok =
+        usize::from(proj.diagnostics.bsp_max_depth) <= MAX_RENDER_BSP_DEPTH;
+
+    // Refresh Class 0/1A Q16 snapshot if previously quantized.
+    if proj.q16_input.is_some() {
+        let ri = proj.as_render_input();
+        proj.q16_input = match target {
+            RuntimeTarget::PhysicalBraille => quantize_scene_to_q16_with_glyph_grid(
+                &ri,
+                (proj.viewport.width as f64) * 2.0,
+                (proj.viewport.height as f64) * 4.0,
+            )
+            .ok(),
+            _ => quantize_scene_to_q16(&ri).ok(),
+        };
+    }
+
+    // Recompute deterministic projection_sha256 binding base projection + perceptual overlay.
+    let mut h = Sha256Hasher::new();
+    h.update(&proj.projection_sha256);
+    h.update(perc.conformance_tier.as_str().as_bytes());
+    h.update(perc.resolved_ed.motion_profile.as_str().as_bytes());
+    h.update(&perc.resolved_ed.width.to_bits().to_le_bytes());
+    h.update(&perc.resolved_ed.height.to_bits().to_le_bytes());
+    h.update(&perc.resolved_ed.rho_dpi.to_bits().to_le_bytes());
+    h.update(&perc.resolved_ed.viewing_distance_mm.to_bits().to_le_bytes());
+    for eff in &perc.effects {
+        h.update(&eff.prim_id.to_le_bytes());
+        h.update(&eff.alpha_air.to_bits().to_le_bytes());
+        h.update(&eff.r_blur.to_bits().to_le_bytes());
+        h.update(&eff.sigma_air.to_bits().to_le_bytes());
+        h.update(&eff.parallax_dx.to_bits().to_le_bytes());
+        h.update(&eff.parallax_dy.to_bits().to_le_bytes());
+    }
+    for stop in &proj.gradient_stops {
+        h.update(&stop.offset.to_bits().to_le_bytes());
+        h.update(&stop.color.l.to_bits().to_le_bytes());
+        h.update(&stop.color.c.to_bits().to_le_bytes());
+        h.update(&stop.color.h.to_bits().to_le_bytes());
+        h.update(&stop.color.a.to_bits().to_le_bytes());
+    }
+    proj.projection_sha256 = h.finalize();
+
     Ok((proj, perc))
 }

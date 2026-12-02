@@ -5180,11 +5180,8 @@ fn audit_lean_source(src: &str) -> (usize, usize) {
         if trimmed.starts_with("theorem ") {
             theorem_count += 1;
         }
-        if trimmed.starts_with("axiom ") {
-            forbidden_hits += 1;
-        }
         for tok in trimmed.split(|c: char| !c.is_alphanumeric() && c != '_') {
-            if tok == "sorry" || tok == "admit" {
+            if tok == "sorry" || tok == "admit" || tok == "axiom" {
                 forbidden_hits += 1;
             }
         }
@@ -5586,7 +5583,9 @@ theorem ok_thm : True := trivial
         let sneaky = "
 theorem bad_thm : True := by /- harmless -/ sorry
 axiom sneaky_ax : False
+private axiom hidden_ax : False
+protected axiom hidden_ax2 : False
 ";
-        assert_eq!(audit_lean_source(sneaky), (1, 2));
+        assert_eq!(audit_lean_source(sneaky), (1, 4));
     }
 }

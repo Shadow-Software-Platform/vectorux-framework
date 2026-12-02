@@ -1,5 +1,7 @@
 //! Verification & adversarial tests for `vux_font::ellipsis` (`VUX-SPEC-06` §2 `R-07-FIX`, §4.2, `R-08`).
 
+#![cfg(all(feature = "f64", feature = "alloc"))]
+
 use vux_font::{
     DEFAULT_ELLIPSIS, EllipsisError, FontMetricSource, FontStyle, OverflowPolicy, VuxFontMetrics,
     glyph_count, grapheme_clusters, lookup_glyph_by_idx, measure_string_monotonic,

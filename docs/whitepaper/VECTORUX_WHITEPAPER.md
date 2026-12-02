@@ -336,15 +336,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#261`, `231b804968d2`)
+### Number One System of Record (SoR) Governance Ledger (seq `#311`, `4a8b00748c71`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #261` (`231b804968d2`) |
+| **Governance Stream Watermark** | `seq #311` (`4a8b00748c71`) |
 | **Active Authoritative Directives (L2)** | `8` |
 | **Active Architectural Decisions (ADRs)** | `18` |
-| **Institutional Lessons Learned** | `22` (`21` verified) |
-| **Unresolved Execution Crashes** | `23` |
+| **Institutional Lessons Learned** | `24` (`22` verified) |
+| **Unresolved Execution Crashes** | `26` |
 | **Bridge Crew KPI Scores** | Eng `36.8/100` · Sec `43.8/100` · Bridge `0/100` |
 
 | Seq | Severity | Active Directive |
@@ -375,8 +375,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#105` | `YES` | **Enforce .gitattributes * text=auto eol=lf and explicit newline='\n' for Cross-OS SHA-256 Proof Ledgers** | Always commit .gitattributes enforcing * text=auto eol=lf (with explicit binary rules for PNG/PBM/PDF/WASM/ELF) and pass newline='\n' in every Python receipt generator. |
-| `#125` | `YES` | **OpenSpec R-07 Positive-Kern Rejection Is Insufficient; Exact Ellipsis Monotonicity Is adv(b)+kern(a,b)>=0 Without Boundary Kerning** | Always verify prefix-monotonicity predicates algebraically with negative-kern and combining-mark counterexamples before implementing binary-search text truncation. |
 | `#132` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --no-default-feat…** | When encountering "error[E0277]: the `?` operator can only be applied to values that implement `core::ops::Try`" on `powershell -NoProfile -Command cargo clippy -p vux-math --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-math --re… |
 | `#155` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p vux…** | When encountering "error: test failed, to rerun pass `-p vux-font --test ellipsis_tests`" on `powershell -NoProfile -Command cargo clippy -p vux-font --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-font --test ellipsis_tests --rel… |
 | `#160` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_parity_verification --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo…** | When encountering "error[E0560]: struct `vux_math::GlyphRunSpan` has no field named `glyph_offset`" on `powershell -NoProfile -Command cargo clippy -p vux-render --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-render --test nre_pa… |
@@ -387,6 +385,8 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#235` | `YES` | **Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13)** | Strict Adversarial Pass Caught 13 Edge-Case & Lean 4 Defects (BUG-ADV-01..13) |
 | `#246` | `YES` | **Resolved failure in `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html -p vux-render -p vux-cli --release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check -p…** | When encountering "error: very complex type used. Consider factoring parts into `type` definitions" on `powershell -NoProfile -Command cargo clippy --workspace --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test -p vux-html -p vux-render -p… |
 | `#261` | `NO` | **Strict Adversarial Pass 2 Caught and Remediated 7 Defects (BUG-ADV2-01..07)** | 1) Every undo-inverse test must assert fired > 0 and post_state != pre_state before undo. 2) Every binary AST op and context/attr numeric read must enforce exact arity (==2), finiteness, and exact 2^53 integer index bounds. 3) Context-only (region: None) FSM transitions must und… |
+| `#279` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -- -D warnings`: error[E0433]: cannot find type `BTreeMap` in this scope** | When encountering "error[E0433]: cannot find type `BTreeMap` in this scope" on `cargo clippy --workspace --all-targets -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
+| `#311` | `NO` | **Strict Adversarial Pass 3 Caught and Remediated 8 Defects (BUG-ADV3-01..08)** | 1) Always run cargo test -p <crate> --no-default-features --release for every no_std crate and gate f64/alloc integration tests cleanly. 2) Validate viewer coordinates before iterating primitives, validate all primitive/node numeric fields (incl. fill OKLCH, sdf_feather, font_si… |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

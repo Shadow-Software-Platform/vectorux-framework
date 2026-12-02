@@ -146,3 +146,50 @@ fn no_std_zero_float_q16_primitives_hashes_and_spring_stepper() {
     assert_eq!(damped.step(Q16_ONE, Q16_ZERO), (Q16_ONE, Q16_ZERO));
     assert_eq!(damped.step(Q16_ONE, Q16_ZERO), (Q16_ZERO, Q16_ZERO));
 }
+
+#[test]
+fn no_std_zero_float_q16_perceptual_diffumination_parallax_and_kp4() {
+    // Pure-integer Class 0/1A perceptual substrate compiled and executed under --no-default-features.
+    assert_eq!(
+        resolve_motion_profile(true, MotionProfile::Full, Some(MotionProfile::Full)),
+        MotionProfile::Reduce
+    );
+    assert_eq!(
+        resolve_motion_profile(true, MotionProfile::Still, None),
+        MotionProfile::Still
+    );
+    assert!(ConformanceTier::Certified.is_certified());
+    assert!(!ConformanceTier::Compat.is_certified());
+
+    let ed = EffectiveDisplayQ16::default();
+    let r_max = ed.r_max_q16().unwrap();
+    assert!(r_max.0 > 5 * 65_536 && r_max.0 < 6 * 65_536);
+
+    assert_eq!(exp_neg_q16(Q16_ZERO), Ok(Q16_ONE));
+    assert_eq!(exp_neg_q16(Q16(-1)), Err(VuxError::InvalidDimension));
+    assert_eq!(exp_neg_q16(Q16::from_int(15)), Ok(Q16_ZERO));
+
+    let diff = sample_diffumination_q16(&ed, &DiffuminationParamsQ16::default(), Q16::from_int(100))
+        .unwrap();
+    assert_eq!(diff.delta, Q16_ONE);
+    assert!(!diff.out_of_scene_depth);
+    assert!(diff.alpha_air.0 > 0 && diff.alpha_air.0 < Q16_ONE.0);
+    assert!(diff.r_blur.0 > 0 && diff.r_blur.0 <= r_max.0);
+
+    // ADR-15: MotionProfile::Still produces exact zero Q16 parallax.
+    let ed_still = EffectiveDisplayQ16 {
+        motion_profile: MotionProfile::Still,
+        ..ed
+    };
+    let pq = ParallaxParamsQ16 {
+        focus_z: Q16_ZERO,
+        camera_to_focus_zc: Q16::from_int(600),
+        gain: Q16_ONE,
+    };
+    let par_still =
+        compute_parallax_q16(&ed_still, &pq, Q16::from_int(-60), Q16::from_int(300), Q16::from_int(100))
+            .unwrap();
+    assert_eq!(par_still.dx, Q16_ZERO);
+    assert_eq!(par_still.dy, Q16_ZERO);
+    assert!(!par_still.excessive_parallax);
+}

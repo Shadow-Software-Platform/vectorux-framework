@@ -1,7 +1,7 @@
-PRETTY_NAME="VectorUX OS 1.0 (Analytical / Debian Bookworm)"
+PRETTY_NAME="VectorUX OS 2.2 (Aurora Analytical / Debian Bookworm)"
 NAME="VectorUX OS"
-VERSION_ID="1.0"
-VERSION="1.0 (Analytical)"
+VERSION_ID="2.2"
+VERSION="2.2 (Aurora Analytical)"
 VERSION_CODENAME=bookworm
 ID=vectorux
 ID_LIKE=debian

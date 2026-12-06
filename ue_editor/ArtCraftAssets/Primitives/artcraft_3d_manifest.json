@@ -1,0 +1,427 @@
+{
+  "schema_version": "vux-artcraft-3d/1.0",
+  "generator": "ArtCraft SolidCraft CLI",
+  "count": 12,
+  "primitives": [
+    {
+      "id": "vux_prim_beveled_panel",
+      "title": "Beveled UI Panel",
+      "category": "ui_primitive",
+      "specs": [
+        "web-w3c",
+        "windows-fluent2",
+        "macos-hig",
+        "vux-linux",
+        "android-m3",
+        "ios-hig"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_beveled_panel.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_beveled_panel.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_beveled_panel.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_beveled_panel.stl",
+      "glb_bytes": 18488,
+      "obj_bytes": 188042,
+      "glb_sha256": "40da31e16a2abe5b599c989c95f4852107af244a3192bb5c0b4abd2460d9986a",
+      "obj_sha256": "41724bd6f839f0a0e77adf434209640b8baba7c3306499e2fdd19fd9bd45f8be",
+      "volume_mm3": 75929.481,
+      "faces": 18,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          60.0,
+          40.0,
+          8.000000000000004
+        ],
+        "min": [
+          -60.0,
+          -40.00000000000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_lcars_elbow",
+      "title": "LCARS 90-Degree Elbow",
+      "category": "lcars_primitive",
+      "specs": [
+        "lcars",
+        "openxr-vr",
+        "visionos-ar"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_lcars_elbow.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_lcars_elbow.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_lcars_elbow.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_lcars_elbow.stl",
+      "glb_bytes": 11632,
+      "obj_bytes": 91239,
+      "glb_sha256": "45de37b544303be38fad1f86ba986936ac7656e40c86388e55de1f9a4309fc4e",
+      "obj_sha256": "9e8e7fbb778f9a341ebc5eafc8dbeb79e21f16a5779d7b007c26ae0bc9175c78",
+      "volume_mm3": 38138.548,
+      "faces": 12,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          70.0,
+          45.0,
+          6.0
+        ],
+        "min": [
+          -70.0,
+          -45.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_capsule_pill",
+      "title": "Capsule Pill Button",
+      "category": "ui_primitive",
+      "specs": [
+        "ios-hig",
+        "android-m3",
+        "lcars",
+        "visionos-ar",
+        "wearable-watch"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_capsule_pill.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_capsule_pill.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_capsule_pill.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_capsule_pill.stl",
+      "glb_bytes": 80028,
+      "obj_bytes": 1086799,
+      "glb_sha256": "008fa268b34c1f4df34123652e375bc3c3854355849beb805f80286cfdc8b22a",
+      "obj_sha256": "29fdaaadc7e5bd2f8d33dce85022de6622cb977f4e2e1fbad9345385e1e5d93b",
+      "volume_mm3": 29353.769,
+      "faces": 10,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          50.0,
+          16.000000000000007,
+          10.0
+        ],
+        "min": [
+          -50.0,
+          -16.000000000000007,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_torus_dial",
+      "title": "Torus Dial & HUD Reticle",
+      "category": "spatial_primitive",
+      "specs": [
+        "openxr-vr",
+        "visionos-ar",
+        "automotive-hmi",
+        "wearable-watch",
+        "lcars"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_torus_dial.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_torus_dial.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_torus_dial.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_torus_dial.stl",
+      "glb_bytes": 1304012,
+      "obj_bytes": 4117852,
+      "glb_sha256": "92ce97a0d57387f3a5ae510c5daa229dd0f57978dfa6ee9e8a2c9db828de3659",
+      "obj_sha256": "905fcd0da142e9863660514b261527f5aa51064ae44d4615037d7e315bb3c71e",
+      "volume_mm3": 32113.734,
+      "faces": 6,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          51.00000000000001,
+          51.0,
+          14.000000000000002
+        ],
+        "min": [
+          -51.0,
+          -51.0,
+          -7.029811755304521e-16
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_holo_pedestal",
+      "title": "Spatial Holo Pedestal",
+      "category": "spatial_primitive",
+      "specs": [
+        "openxr-vr",
+        "visionos-ar"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_holo_pedestal.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_holo_pedestal.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_holo_pedestal.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_holo_pedestal.stl",
+      "glb_bytes": 71268,
+      "obj_bytes": 305364,
+      "glb_sha256": "22486d0c4caa7d47d661d649f67a8f696a0b075a0dfd2dbe9e6d65092d20ed1e",
+      "obj_sha256": "4f0e1d66588d703985e78db8b24de6c14475456685e416acbdc2498f4199a2dc",
+      "volume_mm3": 64027.229,
+      "faces": 6,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          70.00000000000001,
+          70.00000000000006,
+          12.000000000001389
+        ],
+        "min": [
+          -70.0,
+          -70.0,
+          -6.858022075225178e-15
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_tactile_keycap",
+      "title": "Tactile Keycap Button",
+      "category": "hardware_control",
+      "specs": [
+        "flipper-zero",
+        "windows-fluent2",
+        "macos-hig",
+        "industrial-scada"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_tactile_keycap.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_tactile_keycap.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_tactile_keycap.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_tactile_keycap.stl",
+      "glb_bytes": 66496,
+      "obj_bytes": 826225,
+      "glb_sha256": "ebc0241961c68f8e3eb6c69f2841e798e26c88ce2df421f03a87d1e2f1720414",
+      "obj_sha256": "c2938dab8fc56fde5f24c4cd552ba50b8e594a70a22e056b688a5cdf5c659cc3",
+      "volume_mm3": 5632.081,
+      "faces": 8,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          12.0,
+          12.0,
+          12.0
+        ],
+        "min": [
+          -12.000000000000002,
+          -12.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_slider_rail",
+      "title": "Recessed Slider Rail",
+      "category": "ui_primitive",
+      "specs": [
+        "web-w3c",
+        "android-m3",
+        "ios-hig",
+        "windows-fluent2",
+        "macos-hig",
+        "vux-linux"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_slider_rail.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_slider_rail.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_slider_rail.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_slider_rail.stl",
+      "glb_bytes": 36392,
+      "obj_bytes": 348761,
+      "glb_sha256": "b08e2c886bd2eef9243d72d418b0ec0fc3f883c3e27c52fe105595028e370e38",
+      "obj_sha256": "f64086a93208720bb9158c2a87679b2b7ac9fb65717f8a2cbd4bc837b73a412a",
+      "volume_mm3": 12971.235,
+      "faces": 16,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          55.0,
+          10.0,
+          14.0
+        ],
+        "min": [
+          -55.0,
+          -10.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_knob_encoder",
+      "title": "Rotary Encoder Knob",
+      "category": "hardware_control",
+      "specs": [
+        "automotive-hmi",
+        "industrial-scada",
+        "lcars",
+        "wearable-watch"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_knob_encoder.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_knob_encoder.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_knob_encoder.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_knob_encoder.stl",
+      "glb_bytes": 207440,
+      "obj_bytes": 6593398,
+      "glb_sha256": "97ced24d0984a1feccff9512fc20ec7ccbfd31debfb201de0300a392f4a5f1ac",
+      "obj_sha256": "d02afa221c7d5508aefbbd6bc1fd678d10deffb61f43bd86f8baff3cef9ff894",
+      "volume_mm3": 19293.86,
+      "faces": 56,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          17.999999999999996,
+          18.00000000000001,
+          20.000000000000114
+        ],
+        "min": [
+          -18.000000000000007,
+          -17.99999999999999,
+          -3.5527136788005065e-15
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_curved_visor",
+      "title": "Curved XR Spatial Visor",
+      "category": "spatial_primitive",
+      "specs": [
+        "openxr-vr",
+        "visionos-ar",
+        "automotive-hmi"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_curved_visor.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_curved_visor.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_curved_visor.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_curved_visor.stl",
+      "glb_bytes": 27112,
+      "obj_bytes": 184787,
+      "glb_sha256": "23d948aeaa00552987a5288d9c656c2c905b7ebfa2cd9e8068e7ae87ed30072e",
+      "obj_sha256": "2ad10587a028a890ecb781781e024449f8f234a380e1e76dd08f0f78b1ea431f",
+      "volume_mm3": 74709.641,
+      "faces": 6,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          80.0,
+          180.0,
+          75.0
+        ],
+        "min": [
+          -80.00000000000001,
+          154.51860729374957,
+          -2.130885430516395e-14
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_flipper_chassis",
+      "title": "Flipper Zero Hardware Chassis",
+      "category": "hardware_chassis",
+      "specs": [
+        "flipper-zero"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_flipper_chassis.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_flipper_chassis.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_flipper_chassis.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_flipper_chassis.stl",
+      "glb_bytes": 96000,
+      "obj_bytes": 1479848,
+      "glb_sha256": "bdc032d1d45fa1f83e86e0adc51e217a3bac1dce5540f2215495c2e51252615d",
+      "obj_sha256": "7e621888ad6e93121d4cc4c7b7e66ff62604aeb318e5cba59ad61e5897ea7aeb",
+      "volume_mm3": 85899.018,
+      "faces": 29,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          50.0,
+          20.0,
+          25.0
+        ],
+        "min": [
+          -50.0,
+          -20.000000000000004,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_smartphone_chassis",
+      "title": "Smartphone Handheld Chassis",
+      "category": "hardware_chassis",
+      "specs": [
+        "android-m3",
+        "ios-hig",
+        "web-w3c"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_smartphone_chassis.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_smartphone_chassis.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_smartphone_chassis.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_smartphone_chassis.stl",
+      "glb_bytes": 16840,
+      "obj_bytes": 248545,
+      "glb_sha256": "67024d15533b98a816e2d0e0901f39338188585ec927cbfd55bb21162175e410",
+      "obj_sha256": "75c8df98595a26c920a67dd624a2469c5b54e681d03e4fbcd8a18e6a0404d60a",
+      "volume_mm3": 89788.328,
+      "faces": 15,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          38.0,
+          77.0,
+          8.5
+        ],
+        "min": [
+          -38.0,
+          -77.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "vux_prim_monitor_chassis",
+      "title": "Desktop Monitor Chassis",
+      "category": "hardware_chassis",
+      "specs": [
+        "vux-linux",
+        "windows-fluent2",
+        "macos-hig",
+        "linux-hig",
+        "lcars",
+        "web-w3c"
+      ],
+      "sc_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_monitor_chassis.sc",
+      "glb_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_monitor_chassis.glb",
+      "obj_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_monitor_chassis.obj",
+      "stl_path": "ue_editor/ArtCraftAssets/Primitives/vux_prim_monitor_chassis.stl",
+      "glb_bytes": 10628,
+      "obj_bytes": 199596,
+      "glb_sha256": "c8bfa86f3f0cdf510c18bd2c0422a02b9cc8acac6d51c3d6c7077df7ba0876a0",
+      "obj_sha256": "c706e101087a953999c9cb9ba24eb9fb8743d151a0b32a2d3c85f88e58f94d3b",
+      "volume_mm3": 269845.055,
+      "faces": 25,
+      "bodies": 1,
+      "closed_manifold": true,
+      "bbox": {
+        "max": [
+          110.0,
+          82.5,
+          10.0
+        ],
+        "min": [
+          -110.0,
+          -90.0,
+          0.0
+        ]
+      }
+    }
+  ]
+}

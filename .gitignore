@@ -20,10 +20,27 @@ crates/*/target/
 *.synctex.gz
 *.toc
 
-# Number One local event stream & projections (declarative config.json & whitepaper.json remain tracked)
+# Number One local event stream & projections (declarative config.json, whitepaper.json & bridge/manifest.json remain tracked)
 .numberone/stream/
 .numberone/projections/
 .numberone/daemon.*
+.numberone/bridge/clients/
+.numberone/bridge/context/
+.numberone/bridge/feed.md
+.numberone/bridge/live-*.json
+.numberone/bridge/remote-sync.json
+
+# Built Linux OS distro binaries/ISOs (keep .sha256 receipts & builder scripts)
+distro/out/*.iso
+distro/out/*.deb
+
+# Unreal Engine 5.8 build intermediates & caches (keep VuxEditor.uproject, Source/, Config/, Scripts/, ArtCraftAssets/)
+ue_editor/Binaries/
+ue_editor/Intermediate/
+ue_editor/Saved/
+ue_editor/DerivedDataCache/
+ue_editor/.vs/
+ue_editor/*.sln
 
 # OS metadata
 .DS_Store

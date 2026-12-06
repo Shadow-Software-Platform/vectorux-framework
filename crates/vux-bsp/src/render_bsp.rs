@@ -119,6 +119,9 @@ pub fn clip_ray_to_portal_planes(
         require_finite(plane.dist)?;
         let num = plane.signed_distance(origin);
         let denom = plane.normal.dot(dir);
+        if !num.is_finite() || !denom.is_finite() {
+            return Err(VuxError::DomainOverflow);
+        }
         if abs_f64(denom) <= 1.0e-15 {
             // Ray is parallel to plane: outside half-space => empty intersection.
             if num > 0.0 {
@@ -126,6 +129,9 @@ pub fn clip_ray_to_portal_planes(
             }
         } else {
             let t_hit = -num / denom;
+            if !t_hit.is_finite() {
+                return Err(VuxError::DomainOverflow);
+            }
             if denom > 0.0 {
                 // Moving from interior (<= 0) to exterior (> 0): upper bound on t.
                 if t_hit < exit {
@@ -715,7 +721,9 @@ fn extract_build_entry(prim_idx: u32, p: &RenderPrimitive) -> Result<BuildEntry,
             let mut world_corners = Vec::with_capacity(4);
             for &c in &corners {
                 c.require_finite()?;
-                world_corners.push(p.transform.transform_point(c));
+                let wc = p.transform.transform_point(c);
+                wc.require_finite()?;
+                world_corners.push(wc);
             }
             let e1 = world_corners[1] - world_corners[0];
             let e2 = world_corners[2] - world_corners[0];
@@ -723,13 +731,10 @@ fn extract_build_entry(prim_idx: u32, p: &RenderPrimitive) -> Result<BuildEntry,
             if cross.length() <= 1.0e-12 {
                 cross = e1.cross(world_corners[3] - world_corners[0]);
             }
-            let own_plane = cross
-                .try_normalize()
-                .ok()
-                .map(|n| Plane3D {
-                    normal: n,
-                    dist: n.dot(world_corners[0]),
-                });
+            let own_plane = cross.try_normalize().ok().and_then(|n| {
+                let d = n.dot(world_corners[0]);
+                d.is_finite().then_some(Plane3D { normal: n, dist: d })
+            });
 
             if abs_f64(thickness) <= 1.0e-4 && own_plane.is_some() {
                 let tight = aabb_from_points(&world_corners, p.aabb);
@@ -765,13 +770,16 @@ fn extract_build_entry(prim_idx: u32, p: &RenderPrimitive) -> Result<BuildEntry,
                 p.transform.transform_point(c2),
                 p.transform.transform_point(c3),
             ];
+            for &wc in &world_corners {
+                wc.require_finite()?;
+            }
             let n = (world_corners[1] - world_corners[0])
                 .cross(world_corners[2] - world_corners[0])
                 .try_normalize()
                 .ok();
-            let own_plane = n.map(|normal| Plane3D {
-                normal,
-                dist: normal.dot(world_corners[0]),
+            let own_plane = n.and_then(|normal| {
+                let dist = normal.dot(world_corners[0]);
+                dist.is_finite().then_some(Plane3D { normal, dist })
             });
             let tight = aabb_from_points(&world_corners, p.aabb);
             Ok(BuildEntry {
@@ -796,10 +804,11 @@ fn extract_build_entry(prim_idx: u32, p: &RenderPrimitive) -> Result<BuildEntry,
             require_finite(half_extents_xy[1])?;
             require_finite(half_depth_z)?;
             let wc = p.transform.transform_point(center);
+            wc.require_finite()?;
             let wn = p.transform.transform_vector(Vec3::Z).try_normalize().ok();
-            let own_plane = wn.map(|normal| Plane3D {
-                normal,
-                dist: normal.dot(wc),
+            let own_plane = wn.and_then(|normal| {
+                let dist = normal.dot(wc);
+                dist.is_finite().then_some(Plane3D { normal, dist })
             });
             if abs_f64(half_depth_z) <= 1.0e-4 && own_plane.is_some() {
                 let c0 = Vec3::new(
@@ -828,6 +837,9 @@ fn extract_build_entry(prim_idx: u32, p: &RenderPrimitive) -> Result<BuildEntry,
                     p.transform.transform_point(c2),
                     p.transform.transform_point(c3),
                 ];
+                for &corner in &world_corners {
+                    corner.require_finite()?;
+                }
                 let tight = aabb_from_points(&world_corners, p.aabb);
                 Ok(BuildEntry {
                     prim_idx,
@@ -962,8 +974,8 @@ fn find_best_axis_candidate(
     for axis in 0..3 {
         let lo = vec3_axis(scene_min, axis);
         let hi = vec3_axis(scene_max, axis);
-        let span = hi - lo;
-        if span <= 1.0e-12 {
+        let half_span = 0.5 * hi - 0.5 * lo;
+        if half_span <= 0.5e-12 || !half_span.is_finite() {
             continue;
         }
 
@@ -1012,16 +1024,20 @@ fn find_best_axis_candidate(
                         best_sweep_pos = Some(c);
                     }
                 }
-                // Now consume all starts at `c`.
+                // Now consume all remaining events at `c` (tracking starts AND ends cleanly for thin slabs).
                 while i < events.len() && abs_f64(events[i].0 - c) <= 1.0e-12 {
-                    started += 1;
+                    if events[i].1 > 0 {
+                        started += 1;
+                    } else {
+                        ended += 1;
+                    }
                     i += 1;
                 }
-                // Test exact midpoint of the gap (c, next_c) if a gap exists.
+                // Test exact midpoint of the gap (c, next_c) if a gap exists (overflow-safe).
                 if i < events.len() {
                     let next_c = events[i].0;
-                    if next_c - c > 1.0e-9 {
-                        let mid = 0.5 * (c + next_c);
+                    if 0.5 * next_c - 0.5 * c > 0.5e-9 {
+                        let mid = 0.5 * c + 0.5 * next_c;
                         let neg_m = ended;
                         let pos_m = len.saturating_sub(started);
                         let splits_m = started.saturating_sub(ended);
@@ -1052,17 +1068,18 @@ fn find_best_axis_candidate(
                 best = Some(ev);
             }
         } else {
-            // O(len) binned sweep to locate minimum-split plane along `axis`.
-            let inv_span = (bins as f64) / span;
+            // O(len) binned sweep to locate minimum-split plane along `axis` (overflow-safe).
+            let b_cnt = bins.min(32);
             let mut end_counts = [0usize; 32];
             let mut start_counts = [0usize; 32];
-            let b_cnt = bins.min(32);
 
             for e in entries {
                 let emin = vec3_axis(e.aabb.min, axis);
                 let emax = vec3_axis(e.aabb.max, axis);
-                let b0 = (((emin - lo) * inv_span) as isize).clamp(0, (b_cnt - 1) as isize) as usize;
-                let b1 = (((emax - lo) * inv_span) as isize).clamp(0, (b_cnt - 1) as isize) as usize;
+                let f0 = ((0.5 * emin - 0.5 * lo) / half_span) * (b_cnt as f64);
+                let f1 = ((0.5 * emax - 0.5 * lo) / half_span) * (b_cnt as f64);
+                let b0 = (f0 as isize).clamp(0, (b_cnt - 1) as isize) as usize;
+                let b1 = (f1 as isize).clamp(0, (b_cnt - 1) as isize) as usize;
                 start_counts[b0] += 1;
                 end_counts[b1] += 1;
             }
@@ -1089,15 +1106,16 @@ fn find_best_axis_candidate(
                 }
             }
 
-            let split_pos = lo + span * (best_bin as f64) / (b_cnt as f64);
+            let t_bin = (best_bin as f64) / (b_cnt as f64);
+            let split_pos = lo * (1.0 - t_bin) + hi * t_bin;
             if let Some(ev) =
                 evaluate_candidate(entries, axis_plane(axis, split_pos), prefer_zero_split)
                 && best.is_none_or(|b| ev.score < b.score)
             {
                 best = Some(ev);
             }
-            // Also test centroid midpoint for robust balance.
-            let mid = 0.5 * (lo + hi);
+            // Also test centroid midpoint for robust balance (overflow-safe).
+            let mid = 0.5 * lo + 0.5 * hi;
             if let Some(ev) = evaluate_candidate(entries, axis_plane(axis, mid), prefer_zero_split)
                 && best.is_none_or(|b| ev.score < b.score)
             {
@@ -1480,23 +1498,27 @@ impl RenderBsp3D {
                     c_min = c_min.min(c);
                     c_max = c_max.max(c);
                 }
-                let spans = [c_max.x - c_min.x, c_max.y - c_min.y, c_max.z - c_min.z];
+                let half_spans = [
+                    0.5 * c_max.x - 0.5 * c_min.x,
+                    0.5 * c_max.y - 0.5 * c_min.y,
+                    0.5 * c_max.z - 0.5 * c_min.z,
+                ];
                 let mut axis = 0usize;
-                if spans[1] > spans[axis] {
+                if half_spans[1] > half_spans[axis] {
                     axis = 1;
                 }
-                if spans[2] > spans[axis] {
+                if half_spans[2] > half_spans[axis] {
                     axis = 2;
                 }
 
-                if spans[axis] > 1.0e-12 {
+                if half_spans[axis] > 0.5e-12 && half_spans[axis].is_finite() {
                     let mut keyed: Vec<(f64, BuildEntry)> = entries
                         .into_iter()
                         .map(|e| (vec3_axis(e.aabb.center(), axis), e))
                         .collect();
                     keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
                     let mid = keyed.len() / 2;
-                    let split_d = 0.5 * (keyed[mid - 1].0 + keyed[mid].0);
+                    let split_d = 0.5 * keyed[mid - 1].0 + 0.5 * keyed[mid].0;
                     let right_part = keyed.split_off(mid);
                     let neg_list: Vec<BuildEntry> = keyed.into_iter().map(|(_, e)| e).collect();
                     let pos_list: Vec<BuildEntry> = right_part.into_iter().map(|(_, e)| e).collect();

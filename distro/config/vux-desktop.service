@@ -1,20 +1,20 @@
 [Unit]
-Description=VectorUX OS Pure-Vector Desktop Compositor (/dev/fb0)
+Description=VectorUX OS 2.2 Pure-Vector Desktop Environment (/dev/fb0)
 Documentation=https://github.com/Shadow-Software-Platform/vectorux-framework
-After=systemd-udevd.service local-fs.target
+After=systemd-udevd.service local-fs.target systemd-networkd.service
 Conflicts=getty@tty1.service
 
 [Service]
 Type=simple
+ExecStartPre=-/bin/sh -c 'for c in /sys/class/vtconsole/vtcon*; do grep -qi "frame buffer" "$c/name" 2>/dev/null && echo 0 > "$c/bind"; done'
+ExecStartPre=-/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true'
 ExecStart=/usr/bin/vux-desktop --fb /dev/fb0
 Restart=always
-RestartSec=2
-StandardInput=tty
-StandardOutput=journal+console
-StandardError=journal+console
-TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
+RestartSec=1
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+Environment=HOME=/home/vux
 Environment=VUX_OS_MODE=framebuffer
 
 [Install]

@@ -180,7 +180,7 @@ impl GlyphMeshCache {
                 x += size * adv;
             } else {
                 let (_, meta, _) = lookup_glyph_mode1(ch as u32);
-                x += size * (meta.advance_em().max(0.42) + self.master.tracking) * x_scale;
+                x += size * (meta.advance_em().max(0.42) / VUX_CAP_EM + self.master.tracking) * x_scale;
             }
         }
         x
@@ -549,8 +549,8 @@ struct GlyphShape {
     holes: Vec<Vec<Vec2>>,
 }
 
-/// Builds exact closed-outline contours + ear-clipped triangles for an ASCII glyph in `master`.
-pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyphMesh {
+/// Builds raw closed-outline contours (`(advance_w, shapes)`) for an ASCII glyph in `master`.
+fn build_glyph_shapes(ch: char, master: VectorFontMaster) -> (f64, Vec<GlyphShape>) {
     let sw = master.stem_w;
     let bh = master.bar_h;
     let exp = master.super_exp;
@@ -621,46 +621,55 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
             w = 0.68;
             let mid_y = 0.52;
             let rx_top = 0.27;
-            let ry_top = (1.0 - mid_y + bh * 0.45) * 0.5;
+            let ry_top = (1.0 - mid_y) * 0.5;
             let cy_top = 1.0 - ry_top;
             let cx_top = w - rx_top - 0.04;
 
             let rx_bot = 0.30;
-            let ry_bot = (mid_y + bh * 0.45) * 0.5;
+            let ry_bot = mid_y * 0.5;
             let cy_bot = ry_bot;
             let cx_bot = w - rx_bot;
 
+            // Keep bottom bowl strictly <= mid_y and top bowl strictly >= mid_y (0 waist self-intersections!).
             let mut outer = vec![Vec2::new(0.0, 0.0), Vec2::new(cx_bot, 0.0)];
-            outer.extend(super_arc(cx_bot, cy_bot, rx_bot, ry_bot, -PI * 0.5, PI * 0.42, s, exp));
-            outer.push(Vec2::new(cx_top + rx_top * 0.60, mid_y));
-            outer.extend(super_arc(cx_top, cy_top, rx_top, ry_top, -PI * 0.42, PI * 0.5, s, exp));
+            outer.extend(super_arc(cx_bot, cy_bot, rx_bot, ry_bot, -PI * 0.5, PI * 0.38, s, exp));
+            outer.push(Vec2::new(cx_top + rx_top * 0.45, mid_y));
+            outer.extend(super_arc(cx_top, cy_top, rx_top, ry_top, -PI * 0.38, PI * 0.5, s, exp));
             outer.push(Vec2::new(0.0, 1.0));
 
-            let mut h_top = vec![Vec2::new(sw, mid_y + bh * 0.45)];
+            let h_top_y0 = mid_y + bh * 0.45;
+            let h_top_y1 = 1.0 - bh;
+            let h_top_ry = ((h_top_y1 - h_top_y0) * 0.5).max(0.05);
+            let h_top_cy = 0.5 * (h_top_y0 + h_top_y1);
+            let mut h_top = vec![Vec2::new(sw, h_top_y0)];
             h_top.extend(super_arc(
                 cx_top,
-                cy_top,
+                h_top_cy,
                 (rx_top - sw).max(0.05),
-                (ry_top - bh * 0.86).max(0.05),
+                h_top_ry,
                 -PI * 0.5,
                 PI * 0.5,
                 s,
                 exp,
             ));
-            h_top.push(Vec2::new(sw, 1.0 - bh));
+            h_top.push(Vec2::new(sw, h_top_y1));
 
-            let mut h_bot = vec![Vec2::new(sw, bh)];
+            let h_bot_y0 = bh;
+            let h_bot_y1 = mid_y - bh * 0.45;
+            let h_bot_ry = ((h_bot_y1 - h_bot_y0) * 0.5).max(0.05);
+            let h_bot_cy = 0.5 * (h_bot_y0 + h_bot_y1);
+            let mut h_bot = vec![Vec2::new(sw, h_bot_y0)];
             h_bot.extend(super_arc(
                 cx_bot,
-                cy_bot,
+                h_bot_cy,
                 (rx_bot - sw).max(0.05),
-                (ry_bot - bh * 0.86).max(0.05),
+                h_bot_ry,
                 -PI * 0.5,
                 PI * 0.5,
                 s,
                 exp,
             ));
-            h_bot.push(Vec2::new(sw, mid_y - bh * 0.45));
+            h_bot.push(Vec2::new(sw, h_bot_y1));
 
             add(outer, vec![h_top, h_bot]);
             add_serifs(&mut shapes, &[(sw * 0.5, 0.0), (sw * 0.5, 1.0)]);
@@ -751,19 +760,27 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
             let cy = 0.50;
             let rx = 0.36;
             let ry = 0.50;
+            let bar_top = 0.48;
+            let bar_bot = bar_top - bh;
+            // Align outer & inner arc terminals strictly below bar_top / bar_bot across all 4 masters.
             let mut outer = super_arc(cx, cy, rx, ry, 0.56, 2.0 * PI - 0.16, s * 2, exp);
             outer.extend_from_slice(&[
-                Vec2::new(w, 0.46),
-                Vec2::new(0.36, 0.46),
-                Vec2::new(0.36, 0.46 - bh),
-                Vec2::new(w - sw, 0.46 - bh),
+                Vec2::new(w, bar_top),
+                Vec2::new(0.36, bar_top),
+                Vec2::new(0.36, bar_bot),
+                Vec2::new(w - sw, bar_bot),
             ]);
+            let inner_rx = rx - sw;
+            let inner_ry = ry - bh;
+            // Guarantee inner arc starts at y <= bar_bot - 0.01 so the horizontal crossbar never crosses it.
+            let dy_frac = ((cy - (bar_bot - 0.015)) / inner_ry).clamp(0.25, 0.85);
+            let a_in = vux_math::asin_f64(vux_math::pow_f64(dy_frac, exp * 0.5).clamp(0.0, 0.99));
             let mut inner = super_arc(
                 cx,
                 cy,
-                rx - sw,
-                ry - bh,
-                2.0 * PI - 0.30,
+                inner_rx,
+                inner_ry,
+                2.0 * PI - a_in.max(0.45),
                 0.56,
                 s * 2,
                 exp,
@@ -979,6 +996,7 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
             let cy = 1.0 - ry;
             let cx = w - rx - 0.02;
             let leg_w = sw * 1.12;
+            // Connect outer leg right edge directly to the super_arc start point (zero crossing!).
             let mut outer = vec![
                 Vec2::new(0.0, 0.0),
                 Vec2::new(sw, 0.0),
@@ -986,9 +1004,8 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                 Vec2::new(cx - 0.02, mid_y),
                 Vec2::new(w - leg_w, 0.0),
                 Vec2::new(w, 0.0),
-                Vec2::new(cx + rx * 0.52, mid_y + 0.04),
             ];
-            outer.extend(super_arc(cx, cy, rx, ry, -PI * 0.36, PI * 0.5, s * 2, exp));
+            outer.extend(super_arc(cx, cy, rx, ry, -PI * 0.34, PI * 0.5, s * 2, exp));
             outer.push(Vec2::new(0.0, 1.0));
 
             let mut hole = vec![Vec2::new(sw, mid_y + bh), Vec2::new(cx, mid_y + bh)];
@@ -1275,14 +1292,15 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
         }
         '3' => {
             w = 0.66;
-            let mut spine = cubic_arc(
+            // Split into upper and lower smooth non-crossing lobes to eliminate the 180-deg midpoint cusp flip.
+            let mut upper = cubic_arc(
                 Vec2::new(0.08, 0.82),
                 Vec2::new(0.16, 0.94),
                 Vec2::new(0.34, 0.94),
                 Vec2::new(0.36, 0.94),
                 s,
             );
-            spine.extend_from_slice(
+            upper.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.36, 0.94),
                     Vec2::new(0.58, 0.94),
@@ -1291,7 +1309,7 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            spine.extend_from_slice(
+            upper.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.54, 0.62),
                     Vec2::new(0.50, 0.53),
@@ -1300,16 +1318,16 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            spine.extend_from_slice(
-                &cubic_arc(
-                    Vec2::new(0.24, 0.52),
-                    Vec2::new(0.44, 0.52),
-                    Vec2::new(0.60, 0.44),
-                    Vec2::new(0.60, 0.26),
-                    s,
-                )[1..],
+            add(build_closed_band_outline(&upper, sw * 0.50, bh * 0.50), Vec::new());
+
+            let mut lower = cubic_arc(
+                Vec2::new(0.24, 0.52),
+                Vec2::new(0.44, 0.52),
+                Vec2::new(0.60, 0.44),
+                Vec2::new(0.60, 0.26),
+                s,
             );
-            spine.extend_from_slice(
+            lower.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.60, 0.26),
                     Vec2::new(0.60, 0.06),
@@ -1318,7 +1336,7 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            spine.extend_from_slice(
+            lower.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.32, 0.06),
                     Vec2::new(0.16, 0.06),
@@ -1327,7 +1345,7 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            add(build_closed_band_outline(&spine, sw * 0.50, bh * 0.50), Vec::new());
+            add(build_closed_band_outline(&lower, sw * 0.50, bh * 0.50), Vec::new());
         }
         '4' => {
             w = 0.68;
@@ -1692,17 +1710,15 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
         }
         '&' => {
             w = 0.72;
-            let mut spine = vec![Vec2::new(0.64, 0.02)];
-            spine.extend_from_slice(
-                &cubic_arc(
-                    Vec2::new(0.64, 0.02),
-                    Vec2::new(0.40, 0.28),
-                    Vec2::new(0.18, 0.56),
-                    Vec2::new(0.18, 0.78),
-                    s,
-                )[1..],
+            // Decompose figure-8 ampersand into 2 strictly simple, non-self-intersecting bands.
+            let mut diag_loop = cubic_arc(
+                Vec2::new(0.64, 0.02),
+                Vec2::new(0.40, 0.28),
+                Vec2::new(0.18, 0.56),
+                Vec2::new(0.18, 0.78),
+                s,
             );
-            spine.extend_from_slice(
+            diag_loop.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.18, 0.78),
                     Vec2::new(0.18, 0.96),
@@ -1711,16 +1727,16 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            spine.extend_from_slice(
-                &cubic_arc(
-                    Vec2::new(0.46, 0.78),
-                    Vec2::new(0.46, 0.62),
-                    Vec2::new(0.12, 0.46),
-                    Vec2::new(0.10, 0.24),
-                    s,
-                )[1..],
+            add(build_closed_band_outline(&diag_loop, sw * 0.46, bh * 0.48), Vec::new());
+
+            let mut lower_bowl = cubic_arc(
+                Vec2::new(0.46, 0.78),
+                Vec2::new(0.46, 0.62),
+                Vec2::new(0.12, 0.46),
+                Vec2::new(0.10, 0.24),
+                s,
             );
-            spine.extend_from_slice(
+            lower_bowl.extend_from_slice(
                 &cubic_arc(
                     Vec2::new(0.10, 0.24),
                     Vec2::new(0.08, 0.04),
@@ -1729,7 +1745,7 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                     s,
                 )[1..],
             );
-            add(build_closed_band_outline(&spine, sw * 0.46, bh * 0.48), Vec::new());
+            add(build_closed_band_outline(&lower_bowl, sw * 0.46, bh * 0.48), Vec::new());
         }
         '!' => {
             w = 0.28;
@@ -1779,12 +1795,120 @@ pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyp
                 Vec::new(),
             );
         }
-        _ => {
-            return CachedGlyphMesh {
-                advance: 0.38 * master.x_scale,
-                tris: Vec::new(),
-            };
+        '{' => {
+            w = 0.42;
+            let mut spine = cubic_arc(
+                Vec2::new(0.36, 0.98),
+                Vec2::new(0.16, 0.98),
+                Vec2::new(0.22, 0.56),
+                Vec2::new(0.06, 0.50),
+                s,
+            );
+            spine.extend_from_slice(
+                &cubic_arc(
+                    Vec2::new(0.06, 0.50),
+                    Vec2::new(0.22, 0.44),
+                    Vec2::new(0.16, 0.02),
+                    Vec2::new(0.36, 0.02),
+                    s,
+                )[1..],
+            );
+            add(build_closed_band_outline(&spine, sw * 0.44, bh * 0.44), Vec::new());
         }
+        '}' => {
+            w = 0.42;
+            let mut spine = cubic_arc(
+                Vec2::new(0.06, 0.98),
+                Vec2::new(0.26, 0.98),
+                Vec2::new(0.20, 0.56),
+                Vec2::new(0.36, 0.50),
+                s,
+            );
+            spine.extend_from_slice(
+                &cubic_arc(
+                    Vec2::new(0.36, 0.50),
+                    Vec2::new(0.20, 0.44),
+                    Vec2::new(0.26, 0.02),
+                    Vec2::new(0.06, 0.02),
+                    s,
+                )[1..],
+            );
+            add(build_closed_band_outline(&spine, sw * 0.44, bh * 0.44), Vec::new());
+        }
+        '$' => {
+            w = 0.66;
+            let mut spine = cubic_arc(
+                Vec2::new(0.56, 0.80),
+                Vec2::new(0.54, 0.95),
+                Vec2::new(0.10, 0.95),
+                Vec2::new(0.10, 0.72),
+                s,
+            );
+            spine.extend_from_slice(
+                &cubic_arc(
+                    Vec2::new(0.10, 0.72),
+                    Vec2::new(0.10, 0.54),
+                    Vec2::new(0.58, 0.48),
+                    Vec2::new(0.58, 0.26),
+                    s,
+                )[1..],
+            );
+            spine.extend_from_slice(
+                &cubic_arc(
+                    Vec2::new(0.58, 0.26),
+                    Vec2::new(0.58, 0.04),
+                    Vec2::new(0.10, 0.04),
+                    Vec2::new(0.08, 0.22),
+                    s,
+                )[1..],
+            );
+            add(build_closed_band_outline(&spine, sw * 0.46, bh * 0.46), Vec::new());
+            add_rect(&mut shapes, 0.29, -0.06, 0.29 + sw * 0.68, 1.06);
+        }
+        '@' => {
+            w = 0.78;
+            let cx = 0.39;
+            let cy = 0.50;
+            add(
+                super_arc(cx, cy, 0.35, 0.46, 0.0, 2.0 * PI, s * 2, exp),
+                vec![super_arc(cx, cy, 0.35 - sw * 0.78, 0.46 - bh * 0.85, 0.0, 2.0 * PI, s * 2, exp)],
+            );
+            add(
+                super_arc(cx - 0.02, cy, 0.17, 0.22, 0.0, 2.0 * PI, s * 2, exp),
+                vec![super_arc(cx - 0.02, cy, 0.17 - sw * 0.65, 0.22 - bh * 0.75, 0.0, 2.0 * PI, s * 2, exp)],
+            );
+            add_rect(&mut shapes, cx + 0.10, 0.26, cx + 0.10 + sw * 0.65, 0.72);
+        }
+        '~' => {
+            w = 0.60;
+            let spine = cubic_arc(
+                Vec2::new(0.04, 0.48),
+                Vec2::new(0.18, 0.76),
+                Vec2::new(0.42, 0.24),
+                Vec2::new(0.56, 0.52),
+                s * 2,
+            );
+            add(build_closed_band_outline(&spine, sw * 0.44, bh * 0.48), Vec::new());
+        }
+        '`' => {
+            w = 0.32;
+            add(flat_diag_bar(0.22, 0.72, 0.08, 1.0, sw * 0.75), Vec::new());
+        }
+        _ => {
+            return (0.38, Vec::new());
+        }
+    }
+    (w, shapes)
+}
+
+/// Builds exact closed-outline contours + ear-clipped triangles for an ASCII glyph in `master`.
+pub fn build_closed_glyph_mesh(ch: char, master: VectorFontMaster) -> CachedGlyphMesh {
+    let (w, shapes) = build_glyph_shapes(ch, master);
+    if shapes.is_empty() {
+        return CachedGlyphMesh {
+            advance: 0.38 * master.x_scale,
+            tris: Vec::new(),
+        };
     }
 
     // Apply master x_scale + italic shear and ear-clip every closed shape ONCE!
@@ -1935,25 +2059,56 @@ fn emit_unicode_vux_font_3d(
 ) -> f64 {
     let (adv_u, rings) = flatten_vux_mode2_rings(ch, 600);
     let tris = triangulate_closed_contours_2d(&rings);
-    for [a, b, c] in tris {
-        col.add_tri_layered(
-            Vec3::new(x + a.x * size, y_base + a.y * size, z),
-            Vec3::new(x + b.x * size, y_base + b.y * size, z),
-            Vec3::new(x + c.x * size, y_base + c.y * size, z),
-            Vec3::Z,
-            Vec3::Z,
-            Vec3::Z,
-            color,
-            0.8,
-            0.8,
-            0.8,
-            true,
-            LAYER_GLYPH,
-            false,
-            mode,
-            eye,
-            z_layer,
-        );
+    if !tris.is_empty() {
+        for [a, b, c] in tris {
+            col.add_tri_layered(
+                Vec3::new(x + a.x * size, y_base + a.y * size, z),
+                Vec3::new(x + b.x * size, y_base + b.y * size, z),
+                Vec3::new(x + c.x * size, y_base + c.y * size, z),
+                Vec3::Z,
+                Vec3::Z,
+                Vec3::Z,
+                color,
+                0.8,
+                0.8,
+                0.8,
+                true,
+                LAYER_GLYPH,
+                false,
+                mode,
+                eye,
+                z_layer,
+            );
+        }
+    } else {
+        // Mode 1 analytical stroke fallback for thin symbols
+        let (idx, _, _) = lookup_glyph_mode1(ch as u32);
+        let sc = size / VUX_CAP_EM;
+        let hw = (size * master.stem_w * 0.45).max(0.01);
+        for_each_stroke_f64(idx, |seg| {
+            let (a, b) = match seg {
+                StrokeSegmentF64::Line { p0, p1 } => (p0, p1),
+                StrokeSegmentF64::Quad { p0, p2, .. } => (p0, p2),
+                StrokeSegmentF64::Arc { p0, p1, .. } => (p0, p1),
+            };
+            let ax = x + a.x * sc;
+            let ay = y_base + a.y * sc;
+            let bx = x + b.x * sc;
+            let by = y_base + b.y * sc;
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len = sqrt_f64(dx * dx + dy * dy);
+            if len > 1.0e-4 {
+                let nx = (-dy / len) * hw;
+                let ny = (dx / len) * hw;
+                let q0 = Vec3::new(ax + nx, ay + ny, z);
+                let q1 = Vec3::new(ax - nx, ay - ny, z);
+                let q2 = Vec3::new(bx - nx, by - ny, z);
+                let q3 = Vec3::new(bx + nx, by + ny, z);
+                col.add_tri_layered(q0, q1, q2, Vec3::Z, Vec3::Z, Vec3::Z, color, 1.0, 1.0, 0.25, true, LAYER_GLYPH, false, mode, eye, z_layer);
+                col.add_tri_layered(q0, q2, q3, Vec3::Z, Vec3::Z, Vec3::Z, color, 0.25, 1.0, 1.0, true, LAYER_GLYPH, false, mode, eye, z_layer);
+            }
+        });
     }
     size * (adv_u + master.tracking) * master.x_scale
 }
@@ -1970,21 +2125,52 @@ fn emit_unicode_vux_font_flat_world(
     let (adv_u, rings) = flatten_vux_mode2_rings(ch, 600);
     let nrm = [0.0f32, 0.0, 1.0];
     let tris = triangulate_closed_contours_2d(&rings);
-    for [a, b, c] in tris {
-        out.push_tri(
-            [(x + a.x * size) as f32, (y_base + a.y * size) as f32, 0.0],
-            [(x + b.x * size) as f32, (y_base + b.y * size) as f32, 0.0],
-            [(x + c.x * size) as f32, (y_base + c.y * size) as f32, 0.0],
-            nrm,
-            nrm,
-            nrm,
-            color,
-            0.8,
-            0.8,
-            0.8,
-            true,
-            LAYER_GLYPH,
-        );
+    if !tris.is_empty() {
+        for [a, b, c] in tris {
+            out.push_tri(
+                [(x + a.x * size) as f32, (y_base + a.y * size) as f32, 0.0],
+                [(x + b.x * size) as f32, (y_base + b.y * size) as f32, 0.0],
+                [(x + c.x * size) as f32, (y_base + c.y * size) as f32, 0.0],
+                nrm,
+                nrm,
+                nrm,
+                color,
+                0.8,
+                0.8,
+                0.8,
+                true,
+                LAYER_GLYPH,
+            );
+        }
+    } else {
+        // Mode 1 analytical stroke fallback for thin symbols
+        let (idx, _, _) = lookup_glyph_mode1(ch as u32);
+        let sc = size / VUX_CAP_EM;
+        let hw = (size * master.stem_w * 0.45).max(0.01);
+        for_each_stroke_f64(idx, |seg| {
+            let (a, b) = match seg {
+                StrokeSegmentF64::Line { p0, p1 } => (p0, p1),
+                StrokeSegmentF64::Quad { p0, p2, .. } => (p0, p2),
+                StrokeSegmentF64::Arc { p0, p1, .. } => (p0, p1),
+            };
+            let ax = x + a.x * sc;
+            let ay = y_base + a.y * sc;
+            let bx = x + b.x * sc;
+            let by = y_base + b.y * sc;
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len = sqrt_f64(dx * dx + dy * dy);
+            if len > 1.0e-4 {
+                let nx = (-dy / len) * hw;
+                let ny = (dx / len) * hw;
+                let q0 = [(ax + nx) as f32, (ay + ny) as f32, 0.0];
+                let q1 = [(ax - nx) as f32, (ay - ny) as f32, 0.0];
+                let q2 = [(bx - nx) as f32, (by - ny) as f32, 0.0];
+                let q3 = [(bx + nx) as f32, (by + ny) as f32, 0.0];
+                out.push_tri(q0, q1, q2, nrm, nrm, nrm, color, 1.0, 1.0, 0.25, true, LAYER_GLYPH);
+                out.push_tri(q0, q2, q3, nrm, nrm, nrm, color, 0.25, 1.0, 1.0, true, LAYER_GLYPH);
+            }
+        });
     }
     size * (adv_u + master.tracking) * master.x_scale
 }
@@ -1995,10 +2181,10 @@ mod tests {
 
     #[test]
     fn all_4_masters_triangulate_all_alphanumerics_with_flat_baseline_and_holes() {
-        let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,:/|+*=#%><()[]&!?^";
         for style_id in 0..VECTOR_FONT_COUNT {
             let mut cache = GlyphMeshCache::new(style_id);
-            for ch in chars.chars() {
+            for code in 33u8..=126u8 {
+                let ch = code as char;
                 let m = cache.get_ascii(ch);
                 assert!(
                     !m.tris.is_empty(),
@@ -2021,6 +2207,100 @@ mod tests {
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fn segs_strictly_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+        let cross = |o: Vec2, u: Vec2, v: Vec2| (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x);
+        let d1 = cross(a, b, c);
+        let d2 = cross(a, b, d);
+        let d3 = cross(c, d, a);
+        let d4 = cross(c, d, b);
+        const EPS: f64 = 1.0e-7;
+        ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS))
+            && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS))
+    }
+
+    fn ring_self_intersections(ring: &[Vec2]) -> usize {
+        let n = ring.len();
+        if n < 4 {
+            return 0;
+        }
+        let mut count = 0usize;
+        for i in 0..n {
+            let a = ring[i];
+            let b = ring[(i + 1) % n];
+            for j in (i + 2)..n {
+                if i == 0 && j + 1 == n {
+                    continue;
+                }
+                let c = ring[j];
+                let d = ring[(j + 1) % n];
+                if segs_strictly_intersect(a, b, c, d) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn adv2_22_all_94_ascii_glyphs_across_all_4_masters_have_zero_self_intersections() {
+        let poly_area = |ring: &[Vec2]| -> f64 {
+            let mut sum = 0.0;
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                sum += a.x * b.y - b.x * a.y;
+            }
+            0.5 * sum.abs()
+        };
+        for style_id in 0..VECTOR_FONT_COUNT {
+            let master = VectorFontMaster::from_id(style_id);
+            let xform = |p: Vec2| Vec2::new(p.x * master.x_scale + p.y * master.shear, p.y);
+            for code in 33u8..=126u8 {
+                let ch = (code as char).to_ascii_uppercase();
+                let (_w, shapes) = build_glyph_shapes(ch, master);
+                assert!(!shapes.is_empty(), "empty shapes on '{}' master {}", ch, style_id);
+                for (si, sh) in shapes.iter().enumerate() {
+                    let outer_x: Vec<Vec2> = sh.outer.iter().copied().map(xform).collect();
+                    let self_x = ring_self_intersections(&outer_x);
+                    assert_eq!(
+                        self_x, 0,
+                        "glyph '{}' master {} shape {} outer ring has {} self-intersections!",
+                        ch, style_id, si, self_x
+                    );
+                    let mut expected_area = poly_area(&outer_x);
+                    let mut rings = vec![outer_x];
+                    for (hi, h) in sh.holes.iter().enumerate() {
+                        let hx: Vec<Vec2> = h.iter().copied().map(xform).collect();
+                        let hx_self = ring_self_intersections(&hx);
+                        assert_eq!(
+                            hx_self, 0,
+                            "glyph '{}' master {} shape {} hole {} has {} self-intersections!",
+                            ch, style_id, si, hi, hx_self
+                        );
+                        expected_area -= poly_area(&hx);
+                        rings.push(hx);
+                    }
+                    let tris = triangulate_closed_contours_2d(&rings);
+                    let mut tri_area = 0.0;
+                    for [a, b, c] in &tris {
+                        let area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                        assert!(area2 >= -1.0e-6, "inverted tri on '{}' master {}", ch, style_id);
+                        tri_area += 0.5 * area2.abs();
+                    }
+                    let rel_err = (tri_area - expected_area).abs() / expected_area.max(1.0e-6);
+                    assert!(
+                        rel_err < 0.015,
+                        "glyph '{}' master {} shape {} triangulation area drift {:.2}% (tri={tri_area:.5}, poly={expected_area:.5})",
+                        ch,
+                        style_id,
+                        si,
+                        rel_err * 100.0
+                    );
                 }
             }
         }

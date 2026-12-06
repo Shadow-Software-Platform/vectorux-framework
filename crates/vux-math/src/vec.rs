@@ -60,6 +60,9 @@ impl Vec2 {
 
     #[inline]
     pub fn max_abs(self) -> f64 {
+        if self.x.is_nan() || self.y.is_nan() {
+            return f64::NAN;
+        }
         let ax = abs_f64(self.x);
         let ay = abs_f64(self.y);
         if ax >= ay { ax } else { ay }
@@ -208,6 +211,9 @@ impl Vec3 {
     /// Overflow/underflow-safe Euclidean norm in `f64`.
     #[inline]
     pub fn length(self) -> f64 {
+        if self.x.is_infinite() || self.y.is_infinite() || self.z.is_infinite() {
+            return f64::INFINITY;
+        }
         let m = self.max_abs();
         if m == 0.0 || !m.is_finite() {
             return m;
@@ -220,6 +226,9 @@ impl Vec3 {
 
     #[inline]
     pub fn max_abs(self) -> f64 {
+        if self.x.is_nan() || self.y.is_nan() || self.z.is_nan() {
+            return f64::NAN;
+        }
         let ax = abs_f64(self.x);
         let ay = abs_f64(self.y);
         let az = abs_f64(self.z);
@@ -714,14 +723,23 @@ impl Transform3D {
         }
         let f = 1.0 / tan_f64(0.5 * fov_y_rad);
         let inv_nf = 1.0 / (z_near - z_far);
-        Ok(Self {
+        let res = Self {
             m: [
                 [f / aspect, 0.0, 0.0, 0.0],
                 [0.0, f, 0.0, 0.0],
-                [0.0, 0.0, (z_far + z_near) * inv_nf, 2.0 * z_far * z_near * inv_nf],
+                [
+                    0.0,
+                    0.0,
+                    z_far * inv_nf + z_near * inv_nf,
+                    2.0 * z_far * (z_near * inv_nf),
+                ],
                 [0.0, 0.0, -1.0, 0.0],
             ],
-        })
+        };
+        if !res.is_finite() {
+            return Err(VuxError::DomainOverflow);
+        }
+        Ok(res)
     }
 
     /// Right-handed look-at view matrix (`+Y` up).
@@ -732,34 +750,64 @@ impl Transform3D {
         let f = (target - eye).try_normalize()?;
         let s = f.cross(up).try_normalize()?;
         let u = s.cross(f);
-        Ok(Self {
+        let res = Self {
             m: [
                 [s.x, s.y, s.z, -s.dot(eye)],
                 [u.x, u.y, u.z, -u.dot(eye)],
                 [-f.x, -f.y, -f.z, f.dot(eye)],
                 [0.0, 0.0, 0.0, 1.0],
             ],
-        })
+        };
+        if !res.is_finite() {
+            return Err(VuxError::DomainOverflow);
+        }
+        Ok(res)
     }
 
-    /// General 4x4 Gauss-Jordan inverse with partial pivoting.
+    /// General 4x4 Gauss-Jordan inverse with scale-invariant partial pivoting.
     pub fn try_inverse(&self) -> Result<Self, VuxError> {
         self.require_finite()?;
+        let mut scale = 0.0f64;
+        let mut r = 0;
+        while r < 4 {
+            let mut c = 0;
+            while c < 4 {
+                let v = abs_f64(self.m[r][c]);
+                if v > scale {
+                    scale = v;
+                }
+                c += 1;
+            }
+            r += 1;
+        }
+        if scale == 0.0 || !scale.is_finite() {
+            return Err(VuxError::SingularTransform);
+        }
+
         let mut a = self.m;
+        let mut r0 = 0;
+        while r0 < 4 {
+            let mut c0 = 0;
+            while c0 < 4 {
+                a[r0][c0] /= scale;
+                c0 += 1;
+            }
+            r0 += 1;
+        }
         let mut inv = Self::IDENTITY.m;
 
         let mut col = 0;
         while col < 4 {
             let mut pivot_row = col;
             let mut max_val = abs_f64(a[col][col]);
-            let mut r = col + 1;
-            while r < 4 {
-                let v = abs_f64(a[r][col]);
+            let mut rr = col + 1;
+            while rr < 4 {
+                let v = abs_f64(a[rr][col]);
                 if v > max_val {
                     max_val = v;
-                    pivot_row = r;
+                    pivot_row = rr;
                 }
-                r += 1;
+                rr += 1;
             }
             if max_val <= 1.0e-15 || !max_val.is_finite() {
                 return Err(VuxError::SingularTransform);
@@ -773,6 +821,9 @@ impl Transform3D {
             while c < 4 {
                 a[col][c] /= pivot;
                 inv[col][c] /= pivot;
+                if !a[col][c].is_finite() || !inv[col][c].is_finite() {
+                    return Err(VuxError::SingularTransform);
+                }
                 c += 1;
             }
             let mut row = 0;
@@ -784,6 +835,9 @@ impl Transform3D {
                         while k < 4 {
                             a[row][k] -= factor * a[col][k];
                             inv[row][k] -= factor * inv[col][k];
+                            if !a[row][k].is_finite() || !inv[row][k].is_finite() {
+                                return Err(VuxError::SingularTransform);
+                            }
                             k += 1;
                         }
                     }
@@ -792,7 +846,20 @@ impl Transform3D {
             }
             col += 1;
         }
-        Ok(Self { m: inv })
+        let mut rr2 = 0;
+        while rr2 < 4 {
+            let mut cc2 = 0;
+            while cc2 < 4 {
+                inv[rr2][cc2] /= scale;
+                cc2 += 1;
+            }
+            rr2 += 1;
+        }
+        let res = Self { m: inv };
+        if !res.is_finite() {
+            return Err(VuxError::SingularTransform);
+        }
+        Ok(res)
     }
 }
 
@@ -840,12 +907,12 @@ impl Aabb3 {
 
     #[inline]
     pub fn center(&self) -> Vec3 {
-        (self.min + self.max) * 0.5
+        self.min * 0.5 + self.max * 0.5
     }
 
     #[inline]
     pub fn half_extents(&self) -> Vec3 {
-        (self.max - self.min) * 0.5
+        self.max * 0.5 - self.min * 0.5
     }
 
     #[inline]

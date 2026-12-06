@@ -463,21 +463,49 @@ impl StiefelFrame {
 
         let position_3d = self.project_3d(&centered)?;
 
-        // Projected leaf standard deviations along the 3 Stiefel basis axes.
-        let mut var_proj = [0.0; 3];
-        for (j, &sd) in stddevs.iter().enumerate() {
-            let s = abs_f64(sd);
-            let s2 = s * s;
-            for (c, vp) in var_proj.iter_mut().enumerate() {
-                let y = self.basis[j][c];
-                *vp += y * y * s2;
+        // Projected leaf standard deviations along the 3 Stiefel basis axes (overflow-safe & zero-NaN).
+        let mut proj_std = [0.0f64; 3];
+        for (c, out_sd) in proj_std.iter_mut().enumerate() {
+            let mut max_term = 0.0f64;
+            for (j, &sd) in stddevs.iter().enumerate() {
+                let y = abs_f64(self.basis[j][c]);
+                let s = abs_f64(sd);
+                if y == 0.0 || s == 0.0 {
+                    continue;
+                }
+                let t = y * s;
+                if !t.is_finite() {
+                    return Err(VuxError::DomainOverflow);
+                }
+                if t > max_term {
+                    max_term = t;
+                }
+            }
+            if max_term > 0.0 {
+                let inv = 1.0 / max_term;
+                let mut sum_sq = 0.0f64;
+                for (j, &sd) in stddevs.iter().enumerate() {
+                    let y = abs_f64(self.basis[j][c]);
+                    let s = abs_f64(sd);
+                    if y == 0.0 || s == 0.0 {
+                        continue;
+                    }
+                    let u = (y * s) * inv;
+                    sum_sq += u * u;
+                }
+                let val = max_term * sqrt_f64(sum_sq);
+                if !val.is_finite() {
+                    return Err(VuxError::DomainOverflow);
+                }
+                *out_sd = val;
             }
         }
         let semi_axes = Vec3::new(
-            sqrt_f64(var_proj[0]).max(1.0e-3),
-            sqrt_f64(var_proj[1]).max(1.0e-3),
-            sqrt_f64(var_proj[2]).max(1.0e-3),
+            proj_std[0].max(1.0e-3),
+            proj_std[1].max(1.0e-3),
+            proj_std[2].max(1.0e-3),
         );
+        semi_axes.require_finite()?;
 
         // Residual coordinates orthogonal to the active 3-frame Y(t), ensuring dims 4..N
         // modulate pre-attentive channels cleanly as the Stiefel frame orbits.
@@ -567,7 +595,7 @@ pub fn trustworthiness_tk(
     }
 
     let n = record_count.min(max_n);
-    if n <= 2 || 2 * k >= n {
+    if n <= 2 || k.saturating_mul(2) >= n {
         return Err(VuxError::InvalidDimension);
     }
 
@@ -763,12 +791,49 @@ fn canonicalize_column_signs(basis: &mut [[f64; 3]]) {
     }
 }
 
-/// Twice-modified Gram-Schmidt orthonormalization of a `P x 3` matrix with canonical fallback.
+/// Twice-modified Gram-Schmidt orthonormalization of a `P x 3` matrix with scale-invariant
+/// normalization and canonical fallback.
 fn orthonormalize_3cols_in_place(basis: &mut [[f64; 3]]) -> Result<(), VuxError> {
     if basis.len() < 3 {
         return Err(VuxError::InvalidDimension);
     }
+    let col_norm_safe = |b: &[[f64; 3]], col: usize| -> f64 {
+        let mut m = 0.0f64;
+        for row in b.iter() {
+            let a = abs_f64(row[col]);
+            if a > m {
+                m = a;
+            }
+        }
+        if m == 0.0 || !m.is_finite() {
+            return m;
+        }
+        let inv = 1.0 / m;
+        let mut sum = 0.0f64;
+        for row in b.iter() {
+            let s = row[col] * inv;
+            sum += s * s;
+        }
+        m * sqrt_f64(sum)
+    };
+
     for c in 0..3 {
+        // Pre-normalize incoming column by max-abs so `1e200` / `1e-200` scales never overflow/underflow
+        // during Gram-Schmidt dot products.
+        let mut c_max = 0.0f64;
+        for row in basis.iter() {
+            let a = abs_f64(row[c]);
+            if a > c_max {
+                c_max = a;
+            }
+        }
+        if c_max > 0.0 && c_max.is_finite() {
+            let inv_m = 1.0 / c_max;
+            for row in basis.iter_mut() {
+                row[c] *= inv_m;
+            }
+        }
+
         for _ in 0..2 {
             for prev in 0..c {
                 let mut dot = 0.0;
@@ -780,12 +845,8 @@ fn orthonormalize_3cols_in_place(basis: &mut [[f64; 3]]) -> Result<(), VuxError>
                 }
             }
         }
-        let mut nrm_sq = 0.0;
-        for row in basis.iter() {
-            nrm_sq += row[c] * row[c];
-        }
-        let mut nrm = sqrt_f64(nrm_sq);
-        if nrm <= 1.0e-12 {
+        let mut nrm = col_norm_safe(basis, c);
+        if !nrm.is_finite() || nrm <= 1.0e-12 {
             // Pick canonical unit vector most orthogonal to previous columns.
             let mut best_axis = 0usize;
             let mut best_rem = -1.0f64;
@@ -814,12 +875,8 @@ fn orthonormalize_3cols_in_place(basis: &mut [[f64; 3]]) -> Result<(), VuxError>
                     }
                 }
             }
-            nrm_sq = 0.0;
-            for row in basis.iter() {
-                nrm_sq += row[c] * row[c];
-            }
-            nrm = sqrt_f64(nrm_sq);
-            if nrm <= 1.0e-12 {
+            nrm = col_norm_safe(basis, c);
+            if !nrm.is_finite() || nrm <= 1.0e-12 {
                 return Err(VuxError::SingularTransform);
             }
         }
@@ -827,6 +884,10 @@ fn orthonormalize_3cols_in_place(basis: &mut [[f64; 3]]) -> Result<(), VuxError>
         for row in basis.iter_mut() {
             row[c] *= inv;
         }
+    }
+    let err = frob_gram_err(basis);
+    if !err.is_finite() || err > 1.0e-9 {
+        return Err(VuxError::SingularTransform);
     }
     Ok(())
 }
@@ -992,6 +1053,7 @@ fn expm_pade13(a_in: &[[f64; 6]; 6], m: usize) -> Result<[[f64; 6]; 6], VuxError
     for c in 0..m {
         let mut col_sum = 0.0;
         for row in a_in.iter().take(m) {
+            require_finite(row[c])?;
             let av = abs_f64(row[c]);
             if av > max_abs {
                 max_abs = av;
@@ -1002,12 +1064,16 @@ fn expm_pade13(a_in: &[[f64; 6]; 6], m: usize) -> Result<[[f64; 6]; 6], VuxError
             norm1 = col_sum;
         }
     }
-    require_finite(norm1)?;
 
-    // For large skew-symmetric angles (`norm1 > THETA_13 * 1024`), use exact orthogonal real-Schur
-    // spectral reduction + 1280-bit Payne-Hanek `sin_cos_f64` instead of repeated squaring!
-    if norm1 > THETA_13 * 1024.0 && is_skew_symmetric_6x6(a_in, m, max_abs) {
+    // For large skew-symmetric angles (`norm1 > THETA_13 * 1024`, including `col_sum` overflow on
+    // finite `1e308` skew matrices), use exact orthogonal real-Schur spectral reduction + 1280-bit
+    // Payne-Hanek `sin_cos_f64` instead of repeated squaring!
+    if (!norm1.is_finite() || norm1 > THETA_13 * 1024.0) && is_skew_symmetric_6x6(a_in, m, max_abs)
+    {
         return expm_skew_spectral(a_in, m, max_abs);
+    }
+    if !norm1.is_finite() {
+        return Err(VuxError::DomainOverflow);
     }
 
     let s: u32 = if norm1 > THETA_13 {
@@ -1082,13 +1148,14 @@ fn expm_pade13(a_in: &[[f64; 6]; 6], m: usize) -> Result<[[f64; 6]; 6], VuxError
 }
 
 fn is_skew_symmetric_6x6(a: &[[f64; 6]; 6], m: usize, max_abs: f64) -> bool {
-    let tol = 1.0e-12 * max_abs.max(1.0);
+    let inv_s = if max_abs > 1.0 { 1.0 / max_abs } else { 1.0 };
+    let tol = 1.0e-12;
     for (r, row_r) in a.iter().enumerate().take(m) {
-        if abs_f64(row_r[r]) > tol {
+        if abs_f64(row_r[r] * inv_s) > tol {
             return false;
         }
         for (c, row_c) in a.iter().enumerate().take(m).skip(r + 1) {
-            if abs_f64(row_r[c] + row_c[r]) > tol {
+            if abs_f64(row_r[c] * inv_s + row_c[r] * inv_s) > tol {
                 return false;
             }
         }
@@ -1121,7 +1188,7 @@ fn expm_skew_spectral(
     let mut t_mat = [[0.0f64; 6]; 6];
     for r in 0..m {
         for c in (r + 1)..m {
-            let v = 0.5 * (a_in[r][c] - a_in[c][r]) * inv_s;
+            let v = 0.5 * (a_in[r][c] * inv_s - a_in[c][r] * inv_s);
             t_mat[r][c] = v;
             t_mat[c][r] = -v;
         }

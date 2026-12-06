@@ -402,7 +402,7 @@ impl RgbRasterBackend {
                     return Ok(());
                 };
                 let is_thin = half_depth_z <= 1.0e-4;
-                let clamped_r = corner_radius.clamp(0.0, bx.min(by));
+                let clamped_r = corner_radius.clamp(0.0, bx.min(by).max(0.0));
                 let clamped_bevel = bevel_radius.clamp(0.0, half_depth_z.min(clamped_r).max(0.0));
                 let stroke_hw = prim.material.stroke_width * 0.5;
                 let world_n_flat = transform_normal_inv_transpose(&inv_xf, Vec3::Z);
@@ -1160,8 +1160,8 @@ fn eval_clip_coverage(
             radius,
         } => sdf_rounded_rect_2d_f64(
             p2 - center.xy(),
-            Vec2::new(half_extents.x, half_extents.y),
-            radius.clamp(0.0, half_extents.x.min(half_extents.y)),
+            Vec2::new(half_extents.x.max(0.0), half_extents.y.max(0.0)),
+            radius.clamp(0.0, half_extents.x.min(half_extents.y).max(0.0)),
         )?,
         PrimitiveGeom::ExtrudedRoundedRect {
             center,
@@ -1170,8 +1170,8 @@ fn eval_clip_coverage(
             ..
         } => sdf_rounded_rect_2d_f64(
             p2 - center.xy(),
-            Vec2::new(half_extents_xy[0], half_extents_xy[1]),
-            corner_radius.clamp(0.0, half_extents_xy[0].min(half_extents_xy[1])),
+            Vec2::new(half_extents_xy[0].max(0.0), half_extents_xy[1].max(0.0)),
+            corner_radius.clamp(0.0, half_extents_xy[0].min(half_extents_xy[1]).max(0.0)),
         )?,
         PrimitiveGeom::ClosedContour2D {
             seg_offset,

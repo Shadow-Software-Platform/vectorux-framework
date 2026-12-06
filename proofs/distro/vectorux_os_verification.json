@@ -1,0 +1,21 @@
+{
+  "schema": "vectorux.distro.verification.v1",
+  "distro": "VectorUX OS 1.0 (Debian Bookworm)",
+  "iso_path": "distro/out/vectorux-os-1.0.0-amd64.iso",
+  "iso_bytes": 210200576,
+  "iso_sha256": "5a70444dda06d5cffb9a98ba2bd8d54e675a5c3991fa43b978e7eaf26c0ccf3a",
+  "qemu_boot_ok": true,
+  "qemu_boot_elapsed_sec": 193.67,
+  "framebuffer_screenshot": "proofs/distro/qemu_desktop_boot.png",
+  "framebuffer_width": 1280,
+  "framebuffer_height": 800,
+  "framebuffer_unique_colors": 4704,
+  "framebuffer_sha256": "e1e7e72d51db2ea8935bbd5d192f97b4206bc51512ac1dbef286c7d7e4f3899c",
+  "invariants": {
+    "zero_xorg_wayland_gtk_qt": true,
+    "zero_os_bitmap_fonts": true,
+    "zero_hardware_z_buffer_bytes": 0,
+    "zero_unsafe_blocks": true,
+    "zero_third_party_crates": true
+  }
+}

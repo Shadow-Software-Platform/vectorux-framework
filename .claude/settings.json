@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework' --harness claude-code --event session-start --json"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework' --harness claude-code --event subagent-start --json"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework' --harness claude-code --event subagent-stop --json"
+          }
+        ]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework' --harness claude-code --event task-completed --json"
+          }
+        ]
+      }
+    ]
+  }
+}

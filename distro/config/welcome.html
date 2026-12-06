@@ -2,18 +2,44 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>VectorUX OS 1.0 — Analytical Linux Distribution</title>
+  <title>VectorUX OS 2.2 — Aurora Pure-Vector Desktop</title>
 </head>
 <body>
   <main>
-    <h1>VectorUX OS 1.0 (Debian Bookworm)</h1>
-    <p>Pure-vector Linux distribution with zero X11, zero Wayland, zero OS bitmap fonts, zero raster assets, and zero hardware Z-buffer.</p>
-    <svg width="240" height="80" viewBox="0 0 240 80">
-      <rect x="4" y="4" width="232" height="72" rx="10" fill="#18222e" stroke="#4fd1c5" stroke-width="2" />
-      <circle cx="42" cy="40" r="18" fill="#4fd1c5" />
-      <line x1="74" y1="30" x2="216" y2="30" stroke="#e2e8f0" stroke-width="3" />
-      <line x1="74" y1="50" x2="180" y2="50" stroke="#94a3b8" stroke-width="2" />
+    <h1>VectorUX OS 2.2 (Debian Bookworm)</h1>
+    <p>A pure-vector Linux distribution and KDE/Windows-class desktop environment rendered strictly from analytical SDF equations and <code>vux-font</code> glyphs with <strong>zero X11</strong>, <strong>zero Wayland</strong>, <strong>zero OS bitmap fonts</strong>, and <strong>zero hardware Z-buffer</strong>.</p>
+    <form action="https://www.youtube.com/results" method="get">
+      <input name="search_query" placeholder="Search YouTube videos (live VP9 + Opus vector playback)..." />
+      <button type="submit">Search YouTube</button>
+    </form>
+    <form action="https://lite.duckduckgo.com/lite/" method="get">
+      <input name="q" placeholder="Search the web via DuckDuckGo Lite..." />
+      <button type="submit">Search Web</button>
+    </form>
+    <h2>Included Native Pure-Vector Applications</h2>
+    <ul>
+      <li><strong>VUX Browser (HTML5 + YouTube)</strong>: Native YouTube search &amp; live VP9/Opus video player, BFOS-vectorized <code>&lt;img&gt;</code> &amp; thumbnails, HTML5 <code>&lt;video&gt;</code>/<code>&lt;svg&gt;</code>/<code>&lt;progress&gt;</code>/<code>&lt;table&gt;</code>, CSS cascade, and smart typography normalization.</li>
+      <li><strong>VUX Terminal</strong>: Real interactive Debian Bash shell with history, tab completion, and full CLI suite (<code>git</code>, <code>python3</code>, <code>curl</code>, <code>yt-dlp</code>, <code>vpxdec</code>, <code>vux</code>).</li>
+      <li><strong>VUX Files &amp; Editor</strong>: Live filesystem browser and multi-line syntax-tinted code editor with <code>Ctrl+S</code> disk save.</li>
+      <li><strong>System Monitor, Calculator, Studio &amp; Settings</strong>: Live <code>/proc</code> CPU sparkline, process manager, analytical <code>det_f64</code> calculator, SVG drawing pad, and 4 OKLCH themes.</li>
+    </ul>
+    <h2>Live Analytical SVG, Progress &amp; Table</h2>
+    <progress value="100" max="100">Vector Engine Readiness</progress>
+    <svg viewBox="0 0 360 76" width="360" height="76">
+      <rect x="4" y="4" width="352" height="68" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="2" />
+      <circle cx="44" cy="38" r="20" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2" />
+      <line x1="82" y1="26" x2="328" y2="26" stroke="#e2e8f0" stroke-width="3" />
+      <line x1="82" y1="48" x2="256" y2="48" stroke="#94a3b8" stroke-width="2.5" />
+      <circle cx="300" cy="48" r="8" fill="#4ade80" />
     </svg>
+    <table>
+      <tr><th>Link</th><th>Description</th></tr>
+      <tr><td><a href="https://www.youtube.com">https://www.youtube.com</a></td><td>Native YouTube Search, BFOS Vector Thumbnails &amp; Live Video Playback</td></tr>
+      <tr><td><a href="https://example.com">https://example.com</a></td><td>Live HTTPS connectivity &amp; CSS centered layout</td></tr>
+      <tr><td><a href="https://www.debian.org">https://www.debian.org</a></td><td>Real Debian website (nav pills, forms, relative links)</td></tr>
+      <tr><td><a href="https://news.ycombinator.com">https://news.ycombinator.com</a></td><td>Unwrapped nested layout table tech news feed</td></tr>
+    </table>
+    <pre>Install to VirtualBox VDI / Hard Disk:  sudo vux-install /dev/sda</pre>
   </main>
 </body>
 </html>

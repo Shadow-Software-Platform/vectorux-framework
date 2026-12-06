@@ -4,10 +4,61 @@
   "workspaceName": "VectorUXFramework",
   "attachedAt": "2026-11-28T02:19:03.098Z",
   "authoritativeMode": "strict",
+  "tenant": {
+    "slug": "shadow-software-platform",
+    "name": "Shadow Software Platform",
+    "description": "Shadow Software Platform workspaces",
+    "ownerId": "user:onimurasame",
+    "createdAt": "2026-12-02T15:56:01.211Z",
+    "updatedAt": "2026-12-02T15:56:47.041Z"
+  },
+  "categories": [
+    {
+      "slug": "general",
+      "name": "General",
+      "description": "Default workspace stream category",
+      "ownerId": "user:onimurasame",
+      "tags": [
+        "general"
+      ],
+      "createdAt": "2026-12-02T15:56:01.213Z",
+      "updatedAt": "2026-12-02T15:56:01.213Z"
+    }
+  ],
+  "stream": {
+    "slug": "vectoruxframework",
+    "name": "VectorUXFramework",
+    "description": "",
+    "ownerId": "user:onimurasame",
+    "primaryCategory": "general",
+    "categories": [
+      "general"
+    ],
+    "defaultBranch": "main",
+    "remoteUrl": "https://github.com/Shadow-Software-Platform/vectorux-framework",
+    "tags": [
+      "general",
+      "tenant:shadow-software-platform"
+    ]
+  },
   "watcher": {
     "debounceMs": 250,
     "ignore": [],
     "maxInlineDiffBytes": 16384
+  },
+  "bridge": {
+    "enabled": true,
+    "autoProvision": true,
+    "pollIntervalMs": 250,
+    "syncLiveFeed": true,
+    "releaseWatch": {
+      "enabled": true,
+      "channel": "latest",
+      "pollIntervalMs": 300000,
+      "includePrereleases": false
+    },
+    "remoteUrl": "https://blacknoah.tailea05d7.ts.net",
+    "autoPushRemote": true
   },
   "persistence": {},
   "llm": {

@@ -23,9 +23,12 @@ use crate::codec_io::{JsonVal, sha256_hex};
 // Minimal Deterministic RFC 8259 JSON Reader (Zero External Crates)
 // ============================================================================
 
+const MAX_WP_JSON_DEPTH: usize = 64;
+
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -33,6 +36,7 @@ impl<'a> JsonParser<'a> {
         Self {
             bytes: src.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -50,6 +54,9 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_val(&mut self) -> Result<JsonVal, String> {
+        if self.depth >= MAX_WP_JSON_DEPTH {
+            return Err("JSON nesting depth exceeded".into());
+        }
         self.skip_ws();
         match self.peek() {
             Some(b'{') => self.parse_obj(),
@@ -105,10 +112,26 @@ impl<'a> JsonParser<'a> {
                         }
                         let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
                             .map_err(|_| "invalid utf8 in \\u".to_string())?;
-                        let cp = u32::from_str_radix(hex, 16)
+                        let cp = u16::from_str_radix(hex, 16)
                             .map_err(|_| format!("invalid hex '{}' in \\u", hex))?;
                         self.pos += 4;
-                        if let Some(ch) = char::from_u32(cp) {
+                        if (0xD800..=0xDBFF).contains(&cp)
+                            && self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u")
+                            && self.pos + 6 <= self.bytes.len()
+                        {
+                            let lo_hex = std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
+                                .map_err(|_| "invalid utf8 in low surrogate".to_string())?;
+                            let lo = u16::from_str_radix(lo_hex, 16)
+                                .map_err(|_| format!("invalid hex '{}' in low surrogate", lo_hex))?;
+                            if (0xDC00..=0xDFFF).contains(&lo) {
+                                self.pos += 6;
+                                let combined = 0x10000
+                                    + (((cp as u32 - 0xD800) << 10) | (lo as u32 - 0xDC00));
+                                if let Some(ch) = char::from_u32(combined) {
+                                    out.push(ch);
+                                }
+                            }
+                        } else if let Some(ch) = char::from_u32(cp as u32) {
                             out.push(ch);
                         }
                     }
@@ -172,11 +195,13 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_arr(&mut self) -> Result<JsonVal, String> {
+        self.depth += 1;
         self.pos += 1; // '['
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonVal::Arr(items));
         }
         loop {
@@ -186,19 +211,25 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(JsonVal::Arr(items));
                 }
-                other => return Err(format!("expected ',' or ']' in array, got {:?}", other)),
+                other => {
+                    self.depth -= 1;
+                    return Err(format!("expected ',' or ']' in array, got {:?}", other));
+                }
             }
         }
     }
 
     fn parse_obj(&mut self) -> Result<JsonVal, String> {
+        self.depth += 1;
         self.pos += 1; // '{'
         let mut map = BTreeMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonVal::Obj(map));
         }
         loop {
@@ -206,6 +237,7 @@ impl<'a> JsonParser<'a> {
             let k = self.parse_str()?;
             self.skip_ws();
             if self.peek() != Some(b':') {
+                self.depth -= 1;
                 return Err(format!("expected ':' after key '{}' at {}", k, self.pos));
             }
             self.pos += 1;
@@ -216,9 +248,13 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(JsonVal::Obj(map));
                 }
-                other => return Err(format!("expected ',' or '}}' in object, got {:?}", other)),
+                other => {
+                    self.depth -= 1;
+                    return Err(format!("expected ',' or '}}' in object, got {:?}", other));
+                }
             }
         }
     }
@@ -871,5 +907,22 @@ mod tests {
         let mutated = synced.replacen("12345", "12346", 1);
         let re_synced = replace_living_block(&mutated, "DEMO", "val = 12345").unwrap();
         assert_ne!(mutated, re_synced, "1-digit drift must be detected");
+    }
+
+    #[test]
+    fn adv2_51_whitepaper_json_surrogate_pairs_and_depth_limit() {
+        let raw = r#"{"icon":"\uD83D\uDE80"}"#;
+        let parsed = parse_json_str(raw).expect("parse surrogate pair");
+        assert_eq!(
+            j_str(&parsed, &["icon"]),
+            "🚀",
+            "UTF-16 surrogate pair \\uD83D\\uDE80 must decode to 🚀"
+        );
+
+        let deep = format!("{}{}", "[".repeat(500), "]".repeat(500));
+        assert!(
+            parse_json_str(&deep).is_err(),
+            "500-deep JSON array must be rejected by depth guard"
+        );
     }
 }

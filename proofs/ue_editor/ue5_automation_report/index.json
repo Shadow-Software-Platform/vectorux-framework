@@ -1,0 +1,74 @@
+﻿{
+	"devices": [
+		{
+			"deviceName": "KAGE",
+			"instance": "2433491245D750EF7D6882BD38E9096B",
+			"instanceName": "KAGE-48024",
+			"platform": "WindowsEditor",
+			"oSVersion": "Windows 11 (26H2) [10.0.26300.9974] ",
+			"model": "Default",
+			"gPU": "NVIDIA GeForce RTX 4080 SUPER",
+			"cPUModel": "AMD Ryzen 9 7900X3D 12-Core Processor          ",
+			"rAMInGB": 64,
+			"renderMode": "SM6",
+			"rHI": "",
+			"appInstanceLog": ""
+		}
+	],
+	"reportCreatedOn": "2026.12.05-12.53.48",
+	"succeeded": 3,
+	"succeededWithWarnings": 0,
+	"failed": 0,
+	"notRun": 0,
+	"inProcess": 0,
+	"totalDuration": 15.180271148681641,
+	"comparisonExported": false,
+	"comparisonExportDirectory": "",
+	"tests": [
+		{
+			"testDisplayName": "CatalogAndArtCraft",
+			"fullTestPath": "VuxEditor.CatalogAndArtCraft",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"2433491245D750EF7D6882BD38E9096B"
+			],
+			"duration": 0.0077149979770183563,
+			"dateTime": "2026.12.05-12.53.33",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "DragDropAndRoundTrip",
+			"fullTestPath": "VuxEditor.DragDropAndRoundTrip",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"2433491245D750EF7D6882BD38E9096B"
+			],
+			"duration": 0.13269199430942535,
+			"dateTime": "2026.12.05-12.53.33",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "MultiHardwareSimulator",
+			"fullTestPath": "VuxEditor.MultiHardwareSimulator",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"2433491245D750EF7D6882BD38E9096B"
+			],
+			"duration": 15.039864540100098,
+			"dateTime": "2026.12.05-12.53.33",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		}
+	]
+}

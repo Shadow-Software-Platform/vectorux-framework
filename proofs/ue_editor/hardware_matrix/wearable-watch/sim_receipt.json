@@ -1,0 +1,43 @@
+{
+  "bit_depth": 32,
+  "bsp_depth": 3,
+  "dq_bounds_ok": true,
+  "flash_budget_bytes": 8388608,
+  "flash_estimate_bytes": 66304,
+  "focus_index": 0,
+  "focus_order": [
+    2,
+    3
+  ],
+  "focused_node_id": 2,
+  "glyphs_drawn": 16,
+  "hardware_id": "wearable-watch",
+  "hardware_name": "Smartwatch Circular OLED (watchOS / Wear OS · 416x416)",
+  "native_file": "proofs\\ue_editor\\hardware_matrix\\wearable-watch\\sim_native.png",
+  "native_h": 416,
+  "native_payload_bytes": 590321,
+  "native_payload_ext": "png",
+  "native_payload_sha256": "76e3b62895ca42b97478d9a6d03e2405c1a4140dfd3296e4e1e944e09e597fd4",
+  "native_w": 416,
+  "nyquist_status": "full_ascii_legible",
+  "preview_file": "proofs\\ue_editor\\hardware_matrix\\wearable-watch\\sim_frame.png",
+  "preview_h": 384,
+  "preview_sha256": "76e3b62895ca42b97478d9a6d03e2405c1a4140dfd3296e4e1e944e09e597fd4",
+  "preview_w": 384,
+  "primitives_drawn": 3,
+  "projection_sha256": "8290b9d5f94ca062832f39cde31f71c98608c04cb406ab8a740917d279786972",
+  "refresh_hz": 60,
+  "schema_version": "vux-hardware-sim/1.0",
+  "screen_id": "wearable_watch_complications",
+  "screen_title": "WatchOS / Wear OS Circular Dial",
+  "sor_sha256": "50d0d85a5774cb376d8942cc886eae59a493e1ee9351ffe129690b0351135472",
+  "state_id": 0,
+  "vram_used_bytes": 692224,
+  "warnings": [
+    "1 node(s) below WCAG AA 4.5:1 luminance contrast"
+  ],
+  "wcag_min_ratio": 1.107832665526263,
+  "wcag_pass": false,
+  "wireframe": false,
+  "z_buffer_bytes": 0
+}

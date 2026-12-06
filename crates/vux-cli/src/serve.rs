@@ -416,6 +416,20 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/index.html missing"),
             }
         }
+        ("GET", "/dsl") | ("GET", "/dsl_ide.html") => {
+            let p = ctx.studio_dir.join("dsl_ide.html");
+            match fs::read(&p) {
+                Ok(bytes) => write_http_response(
+                    &mut stream,
+                    200,
+                    "OK",
+                    "text/html; charset=utf-8",
+                    &bytes,
+                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Lax\r\n"),
+                ),
+                Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/dsl_ide.html missing"),
+            }
+        }
         ("GET", "/vux_wasm_shim.wasm") => {
             let p = ctx.studio_dir.join("vux_wasm_shim.wasm");
             match fs::read(&p) {

@@ -268,11 +268,22 @@ impl VuxVideoAsset {
             });
         }
         let mut keyframes = Vec::with_capacity(kf_count.min(256));
+        let mut prev_time: Option<f64> = None;
         for _ in 0..kf_count {
             let time_sec = read_f64_le(&bytes[..payload_len], &mut pos)?;
+            require_finite(time_sec)?;
+            if let Some(pt) = prev_time
+                && time_sec < pt
+            {
+                return Err(VuxError::InvalidFormat);
+            }
+            prev_time = Some(time_sec);
             let cx = read_f64_le(&bytes[..payload_len], &mut pos)?;
             let cy = read_f64_le(&bytes[..payload_len], &mut pos)?;
             let cz = read_f64_le(&bytes[..payload_len], &mut pos)?;
+            require_finite(cx)?;
+            require_finite(cy)?;
+            require_finite(cz)?;
             let flen = read_u32_le(&bytes[..payload_len], &mut pos)? as usize;
             let end = pos.checked_add(flen).ok_or(VuxError::CorruptStream)?;
             if end > payload_len {

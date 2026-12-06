@@ -696,12 +696,23 @@ pub fn wang_steps_quad(c: &QuadBezier3, tol: f64) -> Result<u32, VuxError> {
     if tol <= 0.0 {
         return Err(VuxError::InvalidDimension);
     }
-    let d2 = c.p0 - c.p1 * 2.0 + c.p2;
-    let mag = d2.length();
-    if mag == 0.0 {
+    // Quarter-scaled second difference `(p0 - 2*p1 + p2) / 4` never overflows for any finite f64.
+    let d2_q = (c.p0 * 0.25 - c.p1 * 0.5) + c.p2 * 0.25;
+    let mag_q = d2_q.length();
+    if !mag_q.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
+    if mag_q == 0.0 {
         return Ok(1);
     }
-    let n_f = ceil_f64(sqrt_f64(mag / (4.0 * tol)));
+    let ratio = mag_q / tol;
+    if ratio.is_nan() {
+        return Err(VuxError::DomainOverflow);
+    }
+    let n_f = ceil_f64(sqrt_f64(ratio));
+    if n_f.is_nan() {
+        return Err(VuxError::DomainOverflow);
+    }
     if n_f <= 1.0 {
         Ok(1)
     } else if n_f >= u32::MAX as f64 {
@@ -727,13 +738,25 @@ pub fn wang_steps_cubic(c: &CubicBezier3, tol: f64) -> Result<u32, VuxError> {
     if tol <= 0.0 {
         return Err(VuxError::InvalidDimension);
     }
-    let d0 = (c.p0 - c.p1 * 2.0 + c.p2).length();
-    let d1 = (c.p1 - c.p2 * 2.0 + c.p3).length();
-    let m = if d0 >= d1 { d0 } else { d1 };
-    if m == 0.0 {
+    // Quarter-scaled second differences never overflow for any finite f64;
+    // `(0.75 * m) / tol == 3.0 * (m_q / tol)`.
+    let d0_q = ((c.p0 * 0.25 - c.p1 * 0.5) + c.p2 * 0.25).length();
+    let d1_q = ((c.p1 * 0.25 - c.p2 * 0.5) + c.p3 * 0.25).length();
+    if !d0_q.is_finite() || !d1_q.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
+    let m_q = if d0_q >= d1_q { d0_q } else { d1_q };
+    if m_q == 0.0 {
         return Ok(1);
     }
-    let n_f = ceil_f64(sqrt_f64((0.75 * m) / tol));
+    let ratio = 3.0 * (m_q / tol);
+    if ratio.is_nan() {
+        return Err(VuxError::DomainOverflow);
+    }
+    let n_f = ceil_f64(sqrt_f64(ratio));
+    if n_f.is_nan() {
+        return Err(VuxError::DomainOverflow);
+    }
     if n_f <= 1.0 {
         Ok(1)
     } else if n_f >= u32::MAX as f64 {

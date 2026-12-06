@@ -1,0 +1,63 @@
+{
+  "schema": "vectorux.distro.v2.verification.v1",
+  "distro": "VectorUX OS 2.0 (Aurora Analytical / Debian Bookworm)",
+  "hypervisor": "Oracle VirtualBox 7.2.8r173730 (VM: Vector UX OS, 4 CPUs, 2048 MB RAM, VMSVGA 1280x800@32bpp, usbtablet)",
+  "deb_package": {
+    "path": "distro\\out\\vectorux-os_2.0.0_amd64.deb",
+    "bytes": 1742256,
+    "sha256": "1aea4dadb8abd29c51130cb8ef03d88385fda44bb99def61eea79085d4c23190"
+  },
+  "iso_image": {
+    "path": "distro\\out\\vectorux-os-2.0.0-amd64.iso",
+    "bytes": 257943552,
+    "sha256": "502b3eca3f2a2768d7d8c9daccc398b2bd17271875ca0a7bed495063a9ba7488"
+  },
+  "live_virtualbox_proofs": {
+    "vbox_v2_boot.png": {
+      "bytes": 132348,
+      "sha256": "ef85a0dc366b41c7cba6b6bda2e0129a8b0bcb84f7233541a6a0eeff715d1595"
+    },
+    "vbox_v2_terminal.png": {
+      "bytes": 164330,
+      "sha256": "b6c7cc5699643525900eed9fb844f11a15cab622e6e57d1d793d3d13de74ea53"
+    },
+    "vbox_v2_startmenu.png": {
+      "bytes": 181025,
+      "sha256": "edac399c02af4ab2ee9546a8e99c535f3cd020edb80b1f9356c2a3c363d0564d"
+    },
+    "vbox_v2_browser.png": {
+      "bytes": 204294,
+      "sha256": "a727cb71071a2d3b5c1f1b31b735873a25f392ef8127efe7aa6e66e371d612d4"
+    },
+    "vbox_v2_live_web.png": {
+      "bytes": 124805,
+      "sha256": "356cbf69c28b4f87014d6c68369f045878c32d27ce90bbcb071b0ace061da301"
+    },
+    "vbox_v2_multitask.png": {
+      "bytes": 164201,
+      "sha256": "84e227bc8c0c7d6a4188cb1b1a9f46557efe96151234b5585af678febb566382"
+    },
+    "vbox_v2_wireframe.png": {
+      "bytes": 344010,
+      "sha256": "89a8eee5e2e26dabc466b9293587aa1a138438faed31e7c1885067209a43cf7d"
+    }
+  },
+  "verified_capabilities": {
+    "boot_to_desktop_zero_fbcon_artifacts": true,
+    "dhcp_networking_enp0s3": "10.0.2.15",
+    "live_https_fetch_example_com_via_vux_html": true,
+    "live_bash_and_python3_execution_in_vux_terminal": true,
+    "live_start_menu_super_key_and_instant_search": true,
+    "live_multitask_6_floating_windows": true,
+    "live_f2_full_ui_wireframe_xray": true,
+    "vux_desktop_rss_mb": 13.5,
+    "idle_cpu_percent": 0
+  },
+  "invariants": {
+    "forbid_unsafe_code": true,
+    "external_runtime_crates": 0,
+    "hardware_z_buffer_bytes": 0,
+    "os_bitmap_fonts": 0,
+    "xorg_wayland_gtk_qt_freetype_fontconfig_packages": 0
+  }
+}

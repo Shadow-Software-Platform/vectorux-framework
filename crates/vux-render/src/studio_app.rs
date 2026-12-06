@@ -945,19 +945,37 @@ impl ScreenBuilderSession {
                 let d_size = dx_g - dy_g * 0.5;
                 if let Some(ref mut g) = node.geom {
                     match g {
-                        PrimitiveGeom::ExtrudedRoundedRect { half_extents_xy, .. } => {
+                        PrimitiveGeom::ExtrudedRoundedRect {
+                            half_extents_xy,
+                            corner_radius,
+                            half_depth_z,
+                            bevel_radius,
+                            ..
+                        } => {
                             half_extents_xy[0] = (half_extents_xy[0] + dx_g * 0.6).clamp(1.2, 16.0);
                             half_extents_xy[1] = (half_extents_xy[1] - dy_g * 0.6).clamp(1.0, 12.0);
+                            *corner_radius = corner_radius.clamp(0.0, half_extents_xy[0].min(half_extents_xy[1]));
+                            *bevel_radius = bevel_radius.clamp(0.0, half_depth_z.min(*corner_radius).max(0.0));
                         }
-                        PrimitiveGeom::RoundedBox { half_extents, .. } => {
+                        PrimitiveGeom::RoundedBox {
+                            half_extents,
+                            radius,
+                            ..
+                        } => {
                             half_extents.x = (half_extents.x + dx_g * 0.6).clamp(1.0, 16.0);
                             half_extents.y = (half_extents.y - dy_g * 0.6).clamp(1.0, 12.0);
+                            *radius = radius.clamp(0.0, half_extents.x.min(half_extents.y).min(half_extents.z).max(0.0));
                         }
                         PrimitiveGeom::Sphere { radius, .. } => {
                             *radius = (*radius + d_size * 0.4).clamp(0.8, 10.0);
                         }
-                        PrimitiveGeom::Torus { major_r, .. } => {
+                        PrimitiveGeom::Torus {
+                            major_r,
+                            minor_r,
+                            ..
+                        } => {
                             *major_r = (*major_r + d_size * 0.4).clamp(1.2, 11.0);
+                            *minor_r = minor_r.clamp(0.05, *major_r);
                         }
                         PrimitiveGeom::Capsule { a, b, radius } => {
                             a.x = (a.x - dx_g * 0.3).clamp(-16.0, -0.5);
@@ -2996,7 +3014,8 @@ fn tessellate_builder_projection(
             }
             PrimitiveGeom::ClosedContour2D { z_center, .. } => {
                 emitted_tris_ub += max_prim_tris;
-                let c = map_pt(Vec3::new(0.0, 0.0, z_center));
+                let aabb_c = p.aabb.center();
+                let c = map_pt(Vec3::new(aabb_c.x, aabb_c.y, z_center));
                 let ext = p.aabb.max - p.aabb.min;
                 emit_stage_box_pub(
                     col3d,

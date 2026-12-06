@@ -329,9 +329,9 @@ fn emit_primitive_canvas_path(
             half_depth_z,
             ..
         } => {
-            let bx = half_extents_xy[0];
-            let by = half_extents_xy[1];
-            let r = corner_radius.clamp(0.0, bx.min(by));
+            let bx = half_extents_xy[0].max(0.0);
+            let by = half_extents_xy[1].max(0.0);
+            let r = corner_radius.clamp(0.0, bx.min(by).max(0.0));
             let fz = center.z + half_depth_z;
             let proj = |lx: f64, ly: f64| -> Option<Vec2> {
                 rig.project_world(xf.transform_point(Vec3::new(center.x + lx, center.y + ly, fz)))

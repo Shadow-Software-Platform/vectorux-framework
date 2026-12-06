@@ -2362,11 +2362,39 @@ pub(crate) fn build_data_bsp(
     };
 
     let inv_s = scalbn_f64(1.0, -global.dist_scale_exp);
-    // Scale lambda consistently with `D_scaled = D * 2^(-2*dist_scale_exp)`.
-    let lambda_scaled = scalbn_f64(cfg.lambda, -2 * global.dist_scale_exp);
+    // Scale lambda consistently with `D_scaled = D * 2^(-2*dist_scale_exp)` while preventing
+    // overflow (at extreme tiny scales like 1e-160) and underflow-to-zero (at 1e+166).
+    let (bfos_d_shift, lambda_scaled): (i32, f64) = if cfg.lambda <= 0.0 {
+        (0, 0.0)
+    } else {
+        let bits = cfg.lambda.to_bits();
+        let biased = ((bits >> 52) & 0x7FF) as i32;
+        let lam_exp = if biased == 0 {
+            let mant = bits & 0x000F_FFFF_FFFF_FFFF;
+            -1022 - ((mant.leading_zeros() as i32) - 11)
+        } else {
+            biased - 1023
+        };
+        let eff_exp = lam_exp.saturating_sub(2i32.saturating_mul(global.dist_scale_exp));
+        if eff_exp > 200 {
+            let shift = eff_exp - 200;
+            let delta = (-2i32.saturating_mul(global.dist_scale_exp)).saturating_sub(shift);
+            let lam = scalbn_f64(cfg.lambda, delta);
+            (shift, if lam.is_finite() { lam } else { scalbn_f64(1.0, 200) })
+        } else {
+            let lam = scalbn_f64(cfg.lambda, -2 * global.dist_scale_exp);
+            // Preserve strictly positive tie-break weight so zero-distortion subtrees still prune.
+            (0, if lam > 0.0 { lam } else { 1.0e-300 })
+        }
+    };
     // Small tie-breaker rate weight for candidate selection when lambda == 0 so AxisAligned wins ties cleanly.
     let lambda_local = if lambda_scaled > 0.0 {
-        lambda_scaled
+        if bfos_d_shift > 0 {
+            // In eval_ctx, distortion is unshifted D_scaled; cap lambda_local so scores never overflow.
+            lambda_scaled.min(1.0e150)
+        } else {
+            lambda_scaled
+        }
     } else {
         1.0e-9
     };
@@ -2733,7 +2761,7 @@ pub(crate) fn build_data_bsp(
     }
 
     // Build BFOS DP inputs with exact serialized bit accounting for every internal node & leaf!
-    let make_bfos_inputs = |use_distortion: bool| -> Vec<BfosNodeInput> {
+    let make_bfos_inputs = |use_distortion: bool, d_shift: i32| -> Vec<BfosNodeInput> {
         nodes
             .iter()
             .map(|nd| {
@@ -2753,7 +2781,11 @@ pub(crate) fn build_data_bsp(
                 };
                 BfosNodeInput {
                     leaf_distortion: if use_distortion {
-                        nd.leaf_distortion_scaled
+                        if d_shift > 0 {
+                            scalbn_f64(nd.leaf_distortion_scaled, -d_shift)
+                        } else {
+                            nd.leaf_distortion_scaled
+                        }
                     } else {
                         0.0
                     },
@@ -2771,11 +2803,11 @@ pub(crate) fn build_data_bsp(
     let keep_split = if cfg.lossless {
         // Lossless mode: exact 0-ULP reconstruction at every leaf.
         if cfg.lambda > 0.0 {
-            let inputs = make_bfos_inputs(true);
+            let inputs = make_bfos_inputs(true, bfos_d_shift);
             bfos_prune_dp(&inputs, 0, lambda_scaled)?.keep_split
         } else {
             // Pure exact bit-rate minimization via BFOS DP (J = R).
-            let rate_inputs = make_bfos_inputs(false);
+            let rate_inputs = make_bfos_inputs(false, 0);
             let rate_opt = bfos_prune_dp(&rate_inputs, 0, 1.0)?;
 
             // Check Shannon-floor / incompressible high-entropy fallback (Theorem 4.2):
@@ -2807,7 +2839,7 @@ pub(crate) fn build_data_bsp(
                 // leaves (e.g. Class A3 axis-aligned): use dual-bracket geometric BFOS search to
                 // find the minimum-byte pruned tree achieving `>= eff_target` fine spatial leaves
                 // (~0.7%-1.5% of records per leaf) within a bounded byte budget!
-                let spatial_inputs = make_bfos_inputs(true);
+                let spatial_inputs = make_bfos_inputs(true, 0);
                 let full_res = bfos_prune_dp(&spatial_inputs, 0, 0.0)?;
                 let eff_target = target_leaves.min(full_res.leaf_count);
                 let byte_cap = (((opt_tree_bytes as f64) * 1.12)
@@ -2915,12 +2947,12 @@ pub(crate) fn build_data_bsp(
     } else if let Some(target_rmse) = cfg.target_rmse {
         // Lossy bounded-RMSE mode: binary search largest lambda (smallest rate!) with RMSE <= target_rmse,
         // while strictly preserving hard `max_linf_tol` (`forbid_prune`) constraints!
-        let inputs = make_bfos_inputs(true);
+        let inputs = make_bfos_inputs(true, 0);
         let mn = (record_count * dims) as f64;
         let target_d_scaled = mn * (target_rmse * inv_s) * (target_rmse * inv_s);
 
         let full_res = bfos_prune_dp(&inputs, 0, 0.0)?;
-        let rate_only_inputs = make_bfos_inputs(false);
+        let rate_only_inputs = make_bfos_inputs(false, 0);
         let min_rate_res = bfos_prune_dp(&rate_only_inputs, 0, 1.0)?;
         let min_rate_dist = eval_pruned_distortion(&nodes, &min_rate_res.keep_split, 0);
 
@@ -2969,7 +3001,7 @@ pub(crate) fn build_data_bsp(
         }
     } else {
         // Lossy Lagrangian mode: direct BFOS DP at `cfg.lambda`.
-        let inputs = make_bfos_inputs(true);
+        let inputs = make_bfos_inputs(true, bfos_d_shift);
         bfos_prune_dp(&inputs, 0, lambda_scaled)?.keep_split
     };
 

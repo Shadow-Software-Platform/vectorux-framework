@@ -224,3 +224,77 @@ fn native_hci_ptc_phase3_digest_deterministic() {
     assert_eq!(d1, from_abi, "HCI+PTC ABI byte accessor diverged");
     println!("VUX_NATIVE_HCI_PTC_SHA256:{}", to_hex(&d1));
 }
+
+#[test]
+fn native_dsl_cross_isa_digest_deterministic() {
+    let d1 = vux_wasm_shim::run_dsl_parity_digest();
+    let d2 = vux_wasm_shim::run_dsl_parity_digest();
+    assert_eq!(d1, d2, "VUX-DSL cross-ISA digest not deterministic across runs");
+
+    assert_eq!(vux_wasm_shim::wasm_run_dsl_digest(), 1);
+    let mut from_abi = [0u8; 32];
+    for (i, b) in from_abi.iter_mut().enumerate() {
+        *b = vux_wasm_shim::wasm_dsl_digest_byte(i as u32);
+    }
+    assert_eq!(d1, from_abi, "VUX-DSL ABI byte accessor diverged");
+    println!("VUX_NATIVE_DSL_SHA256:{}", to_hex(&d1));
+}
+
+#[test]
+fn adv2_49_wasm_dsl_ide_utf8_truncation_empty_doc_and_valid_status_json() {
+    vux_wasm_shim::wasm_dsl_ide_init(0, 0);
+    let cap = vux_wasm_shim::wasm_dsl_ide_src_cap() as usize;
+    assert_eq!(cap, 65_536);
+
+    // 1. Construct a >65,536-byte DSL buffer where a 4-byte emoji '🚀' straddles byte 65_536!
+    let mut doc = String::from("screen custom_big_doc {\n    text #t \"");
+    while doc.len() < cap - 2 {
+        doc.push('a');
+    }
+    doc.push('🚀'); // bytes [cap-2 .. cap+2] -> byte `cap` slices right inside '🚀'!
+    doc.push_str("\"\n}\n");
+    let raw = doc.as_bytes();
+    assert!(raw.len() > cap);
+
+    // Stage bytes [0..cap] cleanly (0 unsafe blocks!)
+    vux_wasm_shim::host_dsl_ide_stage_source_bytes(&raw[..cap]);
+    let _ = vux_wasm_shim::wasm_dsl_ide_set_source(cap as u32, 0);
+    let _ = vux_wasm_shim::wasm_dsl_ide_render_frame(1280.0, 800.0, 0.0);
+
+    let stored = vux_wasm_shim::host_dsl_ide_read_source_bytes();
+    let stored_str = String::from_utf8(stored).expect("stored DSL source must be valid UTF-8");
+    assert!(
+        stored_str.starts_with("screen custom_big_doc"),
+        "UTF-8 truncation at 64 KiB silently wiped user doc to Preset 0! prefix={:?}",
+        &stored_str[..stored_str.len().min(60)]
+    );
+
+    // 2. Intentionally clearing the document (len = 0) must stay empty, NOT resurrect Preset 0!
+    let _ = vux_wasm_shim::wasm_dsl_ide_set_source(0, 0);
+    let _ = vux_wasm_shim::wasm_dsl_ide_render_frame(1280.0, 800.0, 0.0);
+    assert_eq!(
+        vux_wasm_shim::wasm_dsl_ide_src_len(),
+        0,
+        "intentionally empty document was overwritten back to Preset 0!"
+    );
+
+    // 3. Status JSON must remain valid balanced JSON even with 200+ diagnostics!
+    let mut spam = String::from("screen s {\n");
+    for i in 0..200 {
+        spam.push_str(&format!("    buton #b{i} \"x\" w: 100 h: 40\n"));
+    }
+    spam.push_str("}\n");
+    let sb = spam.as_bytes();
+    let slen = sb.len().min(cap);
+    vux_wasm_shim::host_dsl_ide_stage_source_bytes(&sb[..slen]);
+    let _ = vux_wasm_shim::wasm_dsl_ide_set_source(slen as u32, 0);
+    let _ = vux_wasm_shim::wasm_dsl_ide_render_frame(1280.0, 800.0, 0.0);
+    let st_bytes = vux_wasm_shim::host_dsl_ide_read_status_bytes();
+    let st_json = String::from_utf8(st_bytes).expect("status JSON must be valid UTF-8");
+    assert!(
+        st_json.starts_with('{') && st_json.ends_with("]}"),
+        "status JSON truncated mid-object! len={} tail={:?}",
+        st_json.len(),
+        &st_json[st_json.len().saturating_sub(40)..]
+    );
+}

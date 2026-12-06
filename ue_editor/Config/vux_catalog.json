@@ -1,0 +1,3935 @@
+{
+  "artifacts": [
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.6,
+      "default_h": 5,
+      "default_w": 44,
+      "id": "art-web-navbar",
+      "label": "WEB NAV",
+      "name": "W3C Top Navigation Bar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Surface",
+      "default_depth": 0.8,
+      "default_h": 14,
+      "default_w": 22,
+      "id": "art-web-card",
+      "label": "ANALYTICS",
+      "name": "W3C Hero Action Card",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Overlay",
+      "default_depth": 2,
+      "default_h": 16,
+      "default_w": 26,
+      "id": "art-web-modal",
+      "label": "CONFIRM ACTION",
+      "name": "W3C Accessible Dialog Modal",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Data",
+      "default_depth": 0.5,
+      "default_h": 16,
+      "default_w": 34,
+      "id": "art-web-datatable",
+      "label": "METRICS TABLE",
+      "name": "W3C Semantic Data Table",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Input",
+      "default_depth": 0.6,
+      "default_h": 4.6,
+      "default_w": 30,
+      "id": "art-web-search",
+      "label": "SEARCH DOCS",
+      "name": "W3C Command Search Bar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.5,
+      "default_h": 4.4,
+      "default_w": 32,
+      "id": "art-web-tabs",
+      "label": "OVERVIEW",
+      "name": "W3C ARIA Tab Strip",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.6,
+      "default_h": 5.2,
+      "default_w": 38,
+      "id": "art-m3-topappbar",
+      "label": "MATERIAL 3",
+      "name": "M3 Top App Bar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Navigation",
+      "default_depth": 0.7,
+      "default_h": 5.4,
+      "default_w": 38,
+      "id": "art-m3-bottomnav",
+      "label": "HOME EXPLORE",
+      "name": "M3 Bottom Navigation Bar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Surface",
+      "default_depth": 1,
+      "default_h": 14,
+      "default_w": 24,
+      "id": "art-m3-card",
+      "label": "DYNAMIC YOU",
+      "name": "M3 Elevated Tonal Card",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Feedback",
+      "default_depth": 1.2,
+      "default_h": 4.6,
+      "default_w": 32,
+      "id": "art-m3-snackbar",
+      "label": "SAVED UNDO",
+      "name": "M3 Action Snackbar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.6,
+      "default_h": 5.6,
+      "default_w": 38,
+      "id": "art-ios-navbar",
+      "label": "SUMMARY",
+      "name": "iOS Large Title NavBar",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Navigation",
+      "default_depth": 0.7,
+      "default_h": 5.2,
+      "default_w": 38,
+      "id": "art-ios-tabbar",
+      "label": "TODAY SHARE",
+      "name": "iOS Vibrancy Tab Bar",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Overlay",
+      "default_depth": 1.8,
+      "default_h": 18,
+      "default_w": 28,
+      "id": "art-ios-sheet",
+      "label": "CONTROL",
+      "name": "iOS Modal Glass Sheet",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "DataViz",
+      "default_depth": 1,
+      "default_h": 16,
+      "default_w": 22,
+      "id": "art-ios-health-card",
+      "label": "MOVE 88%",
+      "name": "iOS Activity Ring Card",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Spatial",
+      "default_depth": 2.2,
+      "default_h": 5.2,
+      "default_w": 34,
+      "id": "art-visionos-ornament",
+      "label": "PLAY PAUSE 3D",
+      "name": "visionOS Floating Ornament Bar",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "Spatial",
+      "default_depth": 1.8,
+      "default_h": 20,
+      "default_w": 32,
+      "id": "art-visionos-window",
+      "label": "SPATIAL VIEW",
+      "name": "visionOS Volumetric Glass Pane",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "Spatial",
+      "default_depth": 1.6,
+      "default_h": 4.8,
+      "default_w": 40,
+      "id": "art-ar-hud-bar",
+      "label": "HDG 042 NE",
+      "name": "AR Optical Waypoint Strip",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "visionos-ar",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "VR Spatial",
+      "default_depth": 2.4,
+      "default_h": 22,
+      "default_w": 18,
+      "id": "art-vr-left-wing",
+      "label": "SYSTEMS",
+      "name": "OpenXR Curved Left Wing",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "VR Spatial",
+      "default_depth": 2.4,
+      "default_h": 22,
+      "default_w": 18,
+      "id": "art-vr-right-wing",
+      "label": "SENSORS",
+      "name": "OpenXR Curved Right Wing",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_holo_pedestal",
+      "category": "VR Control",
+      "default_depth": 2,
+      "default_h": 6,
+      "default_w": 26,
+      "id": "art-vr-wrist-palette",
+      "label": "GRAB TELEPORT",
+      "name": "OpenXR Diegetic Wrist Palette",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "VR Control",
+      "default_depth": 2.2,
+      "default_h": 18,
+      "default_w": 18,
+      "id": "art-vr-radial-pie",
+      "label": "TOOLS",
+      "name": "OpenXR Radial Pie Wheel",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.7,
+      "default_h": 24,
+      "default_w": 12,
+      "id": "art-fluent-navview",
+      "label": "HOME LIB SIM",
+      "name": "Fluent 2 NavigationView Rail",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Action",
+      "default_depth": 0.6,
+      "default_h": 4.8,
+      "default_w": 42,
+      "id": "art-fluent-cmdbar",
+      "label": "NEW SAVE RUN",
+      "name": "Fluent 2 CommandBar",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Inspector",
+      "default_depth": 0.8,
+      "default_h": 22,
+      "default_w": 16,
+      "id": "art-fluent-inspector",
+      "label": "PROPERTIES",
+      "name": "Fluent 2 Property Inspector",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Overlay",
+      "default_depth": 1.8,
+      "default_h": 15,
+      "default_w": 28,
+      "id": "art-fluent-dialog",
+      "label": "DEPLOY BUILD",
+      "name": "Fluent 2 ContentDialog",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Chrome",
+      "default_depth": 0.6,
+      "default_h": 4.8,
+      "default_w": 44,
+      "id": "art-macos-toolbar",
+      "label": "STUDIO PRO",
+      "name": "macOS Unified Title Toolbar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.6,
+      "default_h": 24,
+      "default_w": 12,
+      "id": "art-macos-sidebar",
+      "label": "LAYERS ASSETS",
+      "name": "macOS Translucent Source List",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Inspector",
+      "default_depth": 0.6,
+      "default_h": 24,
+      "default_w": 15,
+      "id": "art-macos-inspector",
+      "label": "INSPECTOR",
+      "name": "macOS Right Inspector Pane",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Desktop",
+      "default_depth": 0.5,
+      "default_h": 3.8,
+      "default_w": 46,
+      "id": "art-vux-topbar",
+      "label": "VUX OS 2.1",
+      "name": "VectorUX OS Top Status Bar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Desktop",
+      "default_depth": 1,
+      "default_h": 5.2,
+      "default_w": 34,
+      "id": "art-vux-dock",
+      "label": "TERM WEB CODE",
+      "name": "VectorUX OS Launcher Dock",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "App",
+      "default_depth": 0.8,
+      "default_h": 16,
+      "default_w": 28,
+      "id": "art-vux-terminal",
+      "label": "VUX@LINUX $",
+      "name": "VectorUX OS Pure-Vector Bash",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "App",
+      "default_depth": 0.8,
+      "default_h": 16,
+      "default_w": 28,
+      "id": "art-vux-sysmon",
+      "label": "CPU 0% 13MB",
+      "name": "VectorUX OS Live SysMon",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_lcars_elbow",
+      "category": "LCARS Frame",
+      "default_depth": 1.2,
+      "default_h": 10,
+      "default_w": 44,
+      "id": "art-lcars-header",
+      "label": "LCARS OPS 47",
+      "name": "LCARS Master Elbow Header",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "LCARS Nav",
+      "default_depth": 1,
+      "default_h": 22,
+      "default_w": 12,
+      "id": "art-lcars-sidebar",
+      "label": "NAV TAC ENG",
+      "name": "LCARS Left Control Column",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "LCARS Viz",
+      "default_depth": 1,
+      "default_h": 16,
+      "default_w": 24,
+      "id": "art-lcars-tactical",
+      "label": "LONG RANGE",
+      "name": "LCARS Sensor Tactical Sweep",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "LCARS Data",
+      "default_depth": 0.8,
+      "default_h": 14,
+      "default_w": 28,
+      "id": "art-lcars-matrix",
+      "label": "WARP CORE",
+      "name": "LCARS Telemetry Data Matrix",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_flipper_chassis",
+      "category": "Embedded",
+      "default_depth": 0.4,
+      "default_h": 22,
+      "default_w": 40,
+      "id": "art-flipper-submenu",
+      "label": "SUB-GHZ NFC",
+      "name": "Flipper Zero Submenu View",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_flipper_chassis",
+      "category": "Embedded",
+      "default_depth": 0.4,
+      "default_h": 20,
+      "default_w": 38,
+      "id": "art-flipper-dialog",
+      "label": "EMULATE KEY?",
+      "name": "Flipper Zero Confirm Dialog",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 4.4,
+      "default_w": 42,
+      "id": "art-flipper-header",
+      "label": "VUX 1-BIT 98%",
+      "name": "Flipper Zero Status Banner",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 16,
+      "default_w": 26,
+      "id": "art-flipper-gauge",
+      "label": "433.92 MHZ",
+      "name": "Flipper Zero RF Signal Gauge",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Chrome",
+      "default_depth": 0.5,
+      "default_h": 4.8,
+      "default_w": 42,
+      "id": "art-adw-headerbar",
+      "label": "SETTINGS",
+      "name": "GNOME Adwaita HeaderBar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "linux-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Settings",
+      "default_depth": 0.5,
+      "default_h": 18,
+      "default_w": 28,
+      "id": "art-adw-prefs",
+      "label": "DISPLAY",
+      "name": "GNOME Preferences Group",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "linux-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Cockpit",
+      "default_depth": 1.2,
+      "default_h": 18,
+      "default_w": 36,
+      "id": "art-auto-cluster",
+      "label": "118 KMH",
+      "name": "Automotive Dual Dial Cluster",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "automotive-hmi",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "Aviation",
+      "default_depth": 1,
+      "default_h": 22,
+      "default_w": 34,
+      "id": "art-efis-pfd",
+      "label": "ALT 35000",
+      "name": "Aviation EFIS Horizon PFD",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "automotive-hmi",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Wearable",
+      "default_depth": 1,
+      "default_h": 24,
+      "default_w": 24,
+      "id": "art-watch-face",
+      "label": "10:09 72BPM",
+      "name": "Watch Circular Complication Dial",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "wearable-watch",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Wearable",
+      "default_depth": 0.8,
+      "default_h": 5,
+      "default_w": 22,
+      "id": "art-watch-toast",
+      "label": "PACE 4:32",
+      "name": "Watch Glance Alert Pill",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "wearable-watch",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_knob_encoder",
+      "category": "SCADA",
+      "default_depth": 1,
+      "default_h": 18,
+      "default_w": 34,
+      "id": "art-scada-loop",
+      "label": "P-101 84 PSI",
+      "name": "SCADA PID Reactor Control Loop",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "industrial-scada",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Accessibility",
+      "default_depth": 0.2,
+      "default_h": 18,
+      "default_w": 38,
+      "id": "art-braille-banner",
+      "label": "TTY 80X24",
+      "name": "Class 0 Braille TUI Frame",
+      "shader_preset": "M_VuxMaster_Wireframe",
+      "spec_id": "industrial-scada",
+      "supports_flipper": true
+    }
+  ],
+  "atomics": [
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Action",
+      "default_depth": 0.6,
+      "default_h": 4.2,
+      "default_label": "SUBMIT",
+      "default_w": 14,
+      "focusable": true,
+      "id": "web-button-primary",
+      "name": "Web Primary Button",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Input",
+      "default_depth": 0.4,
+      "default_h": 4,
+      "default_label": "INPUT VALUE",
+      "default_w": 20,
+      "focusable": true,
+      "id": "web-text-input",
+      "name": "Web Text Input",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "textbox",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_tactile_keycap",
+      "category": "Input",
+      "default_depth": 0.6,
+      "default_h": 4,
+      "default_label": "[X]",
+      "default_w": 4,
+      "focusable": true,
+      "id": "web-checkbox",
+      "name": "Web Checkbox",
+      "primitive_geom": "RoundedBox",
+      "role": "checkbox",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Input",
+      "default_depth": 0.6,
+      "default_h": 4,
+      "default_label": "(O)",
+      "default_w": 4,
+      "focusable": true,
+      "id": "web-radio",
+      "name": "Web Radio Control",
+      "primitive_geom": "Sphere",
+      "role": "radio",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Input",
+      "default_depth": 0.8,
+      "default_h": 3.2,
+      "default_label": "68%",
+      "default_w": 22,
+      "focusable": true,
+      "id": "web-range-slider",
+      "name": "Web Range Slider",
+      "primitive_geom": "Capsule",
+      "role": "slider",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Feedback",
+      "default_depth": 0.5,
+      "default_h": 2.8,
+      "default_label": "78%",
+      "default_w": 22,
+      "focusable": false,
+      "id": "web-progress-bar",
+      "name": "Web Progress Meter",
+      "primitive_geom": "Capsule",
+      "role": "progressbar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Display",
+      "default_depth": 0.4,
+      "default_h": 3,
+      "default_label": "LIVE",
+      "default_w": 10,
+      "focusable": false,
+      "id": "web-badge-pill",
+      "name": "Web Status Badge",
+      "primitive_geom": "Capsule",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Typography",
+      "default_depth": 0.2,
+      "default_h": 4,
+      "default_label": "VECTORUX",
+      "default_w": 26,
+      "focusable": false,
+      "id": "web-heading",
+      "name": "Web Semantic Heading",
+      "primitive_geom": "TextOnly",
+      "role": "heading",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Action",
+      "default_depth": 1,
+      "default_h": 5.2,
+      "default_label": "+ CREATE",
+      "default_w": 16,
+      "focusable": true,
+      "id": "m3-fab-extended",
+      "name": "M3 Extended FAB",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Action",
+      "default_depth": 0.6,
+      "default_h": 4.4,
+      "default_label": "CONFIRM",
+      "default_w": 14,
+      "focusable": true,
+      "id": "m3-tonal-button",
+      "name": "M3 Filled Tonal Button",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Selection",
+      "default_depth": 0.4,
+      "default_h": 3.4,
+      "default_label": "FILTER",
+      "default_w": 11,
+      "focusable": true,
+      "id": "m3-filter-chip",
+      "name": "M3 Filter Chip",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "option",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Selection",
+      "default_depth": 0.8,
+      "default_h": 4.2,
+      "default_label": "ON",
+      "default_w": 8.5,
+      "focusable": true,
+      "id": "m3-switch",
+      "name": "M3 Toggle Switch",
+      "primitive_geom": "Capsule",
+      "role": "switch",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Input",
+      "default_depth": 0.4,
+      "default_h": 4.8,
+      "default_label": "SEARCH",
+      "default_w": 22,
+      "focusable": true,
+      "id": "m3-outlined-field",
+      "name": "M3 Outlined TextField",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "textbox",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Selection",
+      "default_depth": 0.6,
+      "default_h": 4.2,
+      "default_label": "DAY|WK",
+      "default_w": 20,
+      "focusable": true,
+      "id": "m3-segmented-btn",
+      "name": "M3 Segmented Button",
+      "primitive_geom": "Capsule",
+      "role": "radiogroup",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "System",
+      "default_depth": 0.8,
+      "default_h": 3.6,
+      "default_label": "LIVE REC",
+      "default_w": 16,
+      "focusable": false,
+      "id": "ios-dynamic-island",
+      "name": "iOS Dynamic Island Pill",
+      "primitive_geom": "Capsule",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Action",
+      "default_depth": 0.7,
+      "default_h": 4.4,
+      "default_label": "CONTINUE",
+      "default_w": 15,
+      "focusable": true,
+      "id": "ios-glass-button",
+      "name": "iOS Liquid Glass Button",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Selection",
+      "default_depth": 0.7,
+      "default_h": 4,
+      "default_label": "ACTIVE",
+      "default_w": 8,
+      "focusable": true,
+      "id": "ios-toggle-switch",
+      "name": "iOS Spring Toggle",
+      "primitive_geom": "Capsule",
+      "role": "switch",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.5,
+      "default_h": 3.8,
+      "default_label": "A | B | C",
+      "default_w": 22,
+      "focusable": true,
+      "id": "ios-segmented-ctrl",
+      "name": "iOS Segmented Control",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "tablist",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "DataViz",
+      "default_depth": 1,
+      "default_h": 10,
+      "default_label": "88%",
+      "default_w": 10,
+      "focusable": false,
+      "id": "ios-activity-ring",
+      "name": "iOS Activity Ring",
+      "primitive_geom": "Torus",
+      "role": "progressbar",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Spatial",
+      "default_depth": 1.4,
+      "default_h": 4.8,
+      "default_label": "SPATIAL",
+      "default_w": 18,
+      "focusable": true,
+      "id": "visionos-glass-pill",
+      "name": "visionOS Floating Pill",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_holo_pedestal",
+      "category": "Spatial",
+      "default_depth": 2.2,
+      "default_h": 7,
+      "default_label": "PIN",
+      "default_w": 7,
+      "focusable": true,
+      "id": "visionos-gaze-orb",
+      "name": "visionOS Gaze Pin Orb",
+      "primitive_geom": "Sphere",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Spatial",
+      "default_depth": 1.6,
+      "default_h": 9,
+      "default_label": "240M NE",
+      "default_w": 9,
+      "focusable": false,
+      "id": "ar-waypoint-beacon",
+      "name": "AR Field Waypoint Pin",
+      "primitive_geom": "Torus",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "visionos-ar",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Spatial",
+      "default_depth": 1.2,
+      "default_h": 3.8,
+      "default_label": "1.50M",
+      "default_w": 14,
+      "focusable": false,
+      "id": "ar-depth-badge",
+      "name": "AR Depth Telemetry Tag",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "Spatial",
+      "default_depth": 1,
+      "default_h": 14,
+      "default_label": "AR GLASS",
+      "default_w": 24,
+      "focusable": false,
+      "id": "ar-passthrough-plate",
+      "name": "AR Translucent Slate",
+      "primitive_geom": "QuadPanel",
+      "role": "region",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_tactile_keycap",
+      "category": "VR Control",
+      "default_depth": 2.4,
+      "default_h": 5.4,
+      "default_label": "POKE",
+      "default_w": 12,
+      "focusable": true,
+      "id": "vr-poke-button",
+      "name": "OpenXR 3D Poke Button",
+      "primitive_geom": "RoundedBox",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "VR HUD",
+      "default_depth": 1.8,
+      "default_h": 11,
+      "default_label": "LOCK",
+      "default_w": 11,
+      "focusable": true,
+      "id": "vr-holo-reticle",
+      "name": "OpenXR Targeting Reticle",
+      "primitive_geom": "Torus",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_curved_visor",
+      "category": "VR Surface",
+      "default_depth": 1.6,
+      "default_h": 14,
+      "default_label": "VR WING",
+      "default_w": 20,
+      "focusable": false,
+      "id": "vr-curved-slab",
+      "name": "OpenXR Curved Wing Panel",
+      "primitive_geom": "QuadPanel",
+      "role": "region",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_holo_pedestal",
+      "category": "VR Surface",
+      "default_depth": 2,
+      "default_h": 16,
+      "default_label": "STAGE",
+      "default_w": 16,
+      "focusable": false,
+      "id": "vr-holo-pedestal",
+      "name": "OpenXR Stage Pedestal",
+      "primitive_geom": "Torus",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "VR Pointer",
+      "default_depth": 0.8,
+      "default_h": 1.2,
+      "default_label": "",
+      "default_w": 20,
+      "focusable": false,
+      "id": "vr-laser-ray",
+      "name": "OpenXR Raycast Beam",
+      "primitive_geom": "Line",
+      "role": "presentation",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Action",
+      "default_depth": 0.6,
+      "default_h": 4,
+      "default_label": "APPLY",
+      "default_w": 15,
+      "focusable": true,
+      "id": "fluent-accent-btn",
+      "name": "Fluent 2 Accent Button",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Surface",
+      "default_depth": 0.7,
+      "default_h": 12,
+      "default_label": "MICA CARD",
+      "default_w": 22,
+      "focusable": false,
+      "id": "fluent-mica-card",
+      "name": "Fluent 2 Mica Card",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "region",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Feedback",
+      "default_depth": 0.6,
+      "default_h": 4.4,
+      "default_label": "SYNC OK",
+      "default_w": 34,
+      "focusable": false,
+      "id": "fluent-infobar",
+      "name": "Fluent 2 InfoBar",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "alert",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Container",
+      "default_depth": 0.5,
+      "default_h": 5,
+      "default_label": "DETAILS v",
+      "default_w": 26,
+      "focusable": true,
+      "id": "fluent-expander",
+      "name": "Fluent 2 Expander Row",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Chrome",
+      "default_depth": 0.5,
+      "default_h": 2.4,
+      "default_label": "O O O",
+      "default_w": 8,
+      "focusable": true,
+      "id": "macos-traffic-lights",
+      "name": "macOS Window Controls",
+      "primitive_geom": "Capsule",
+      "role": "toolbar",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Action",
+      "default_depth": 0.5,
+      "default_h": 3.6,
+      "default_label": "EXPORT",
+      "default_w": 13,
+      "focusable": true,
+      "id": "macos-push-btn",
+      "name": "macOS Push Button",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.4,
+      "default_h": 3.4,
+      "default_label": "PROJECTS",
+      "default_w": 14,
+      "focusable": true,
+      "id": "macos-source-row",
+      "name": "macOS Sidebar Row",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "treeitem",
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "macos-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Input",
+      "default_depth": 0.5,
+      "default_h": 5,
+      "default_label": "OKLCH",
+      "default_w": 10,
+      "focusable": true,
+      "id": "macos-color-well",
+      "name": "macOS OKLCH Color Well",
+      "primitive_geom": "ColorSlice2D",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "supports_flipper": false
+    },
+    {
+      "artcraft_mesh": "vux_prim_tactile_keycap",
+      "category": "Desktop",
+      "default_depth": 1,
+      "default_h": 5.2,
+      "default_label": "TERM",
+      "default_w": 5.2,
+      "focusable": true,
+      "id": "vux-dock-pill",
+      "name": "VectorUX OS Dock Icon",
+      "primitive_geom": "RoundedBox",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Chrome",
+      "default_depth": 0.6,
+      "default_h": 3.4,
+      "default_label": "VUX SHELL",
+      "default_w": 30,
+      "focusable": false,
+      "id": "vux-win-titlebar",
+      "name": "VectorUX OS Titlebar",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "banner",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "System",
+      "default_depth": 0.6,
+      "default_h": 3.4,
+      "default_label": "F2 X-RAY",
+      "default_w": 14,
+      "focusable": true,
+      "id": "vux-xray-toggle",
+      "name": "VectorUX F2 X-Ray Chip",
+      "primitive_geom": "Capsule",
+      "role": "switch",
+      "shader_preset": "M_VuxMaster_Wireframe",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Telemetry",
+      "default_depth": 0.5,
+      "default_h": 7,
+      "default_label": "CPU 12%",
+      "default_w": 24,
+      "focusable": false,
+      "id": "vux-sparkline",
+      "name": "VectorUX Analytical Wave",
+      "primitive_geom": "CubicBezier",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "vux-linux",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_lcars_elbow",
+      "category": "LCARS Frame",
+      "default_depth": 1,
+      "default_h": 9,
+      "default_label": "LCARS 47",
+      "default_w": 24,
+      "focusable": false,
+      "id": "lcars-elbow-tl",
+      "name": "LCARS Top-Left Elbow",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "banner",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "LCARS Action",
+      "default_depth": 0.9,
+      "default_h": 4.2,
+      "default_label": "47-291",
+      "default_w": 14,
+      "focusable": true,
+      "id": "lcars-pill-cmd",
+      "name": "LCARS Command Pill",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "LCARS Frame",
+      "default_depth": 0.9,
+      "default_h": 3.8,
+      "default_label": "09",
+      "default_w": 8,
+      "focusable": false,
+      "id": "lcars-endcap",
+      "name": "LCARS Asymmetric Endcap",
+      "primitive_geom": "Capsule",
+      "role": "presentation",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "LCARS Alert",
+      "default_depth": 0.8,
+      "default_h": 3.8,
+      "default_label": "RED ALERT",
+      "default_w": 26,
+      "focusable": true,
+      "id": "lcars-alert-bar",
+      "name": "LCARS Alert Status Bar",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "alert",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "LCARS Viz",
+      "default_depth": 0.8,
+      "default_h": 14,
+      "default_label": "SECTOR 001",
+      "default_w": 14,
+      "focusable": false,
+      "id": "lcars-sensor-arc",
+      "name": "LCARS Sensor Sweep Arc",
+      "primitive_geom": "RationalArc",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "LCARS Data",
+      "default_depth": 0.6,
+      "default_h": 6,
+      "default_label": "WARP 9.6",
+      "default_w": 16,
+      "focusable": false,
+      "id": "lcars-numeric-block",
+      "name": "LCARS Telemetry Readout",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 4.2,
+      "default_label": "BAT 98% SD",
+      "default_w": 40,
+      "focusable": false,
+      "id": "flipper-status-bar",
+      "name": "Flipper 1-Bit Status Bar",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "banner",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 4.6,
+      "default_label": "> SUB-GHZ",
+      "default_w": 34,
+      "focusable": true,
+      "id": "flipper-menu-row",
+      "name": "Flipper Focus Menu Row",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "menuitem",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_tactile_keycap",
+      "category": "Embedded",
+      "default_depth": 0.4,
+      "default_h": 3.6,
+      "default_label": "[OK] SCAN",
+      "default_w": 14,
+      "focusable": true,
+      "id": "flipper-dpad-hint",
+      "name": "Flipper D-Pad Key Pill",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 10,
+      "default_label": "433.92",
+      "default_w": 14,
+      "focusable": false,
+      "id": "flipper-freq-gauge",
+      "name": "Flipper RF Frequency Arc",
+      "primitive_geom": "RationalArc",
+      "role": "meter",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Embedded",
+      "default_depth": 0.3,
+      "default_h": 7,
+      "default_label": "RSSI -42",
+      "default_w": 30,
+      "focusable": false,
+      "id": "flipper-signal-wave",
+      "name": "Flipper ASK/FSK Waveform",
+      "primitive_geom": "CubicBezier",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Preferences",
+      "default_depth": 0.4,
+      "default_h": 4.8,
+      "default_label": "NETWORK",
+      "default_w": 26,
+      "focusable": true,
+      "id": "adw-action-row",
+      "name": "Adwaita ActionRow",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "listitem",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "linux-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Action",
+      "default_depth": 0.5,
+      "default_h": 4.2,
+      "default_label": "APPLY",
+      "default_w": 15,
+      "focusable": true,
+      "id": "adw-pill-btn",
+      "name": "Adwaita Suggested Pill",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "linux-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Navigation",
+      "default_depth": 0.5,
+      "default_h": 4,
+      "default_label": "MENU",
+      "default_w": 12,
+      "focusable": true,
+      "id": "kirigami-drawer-btn",
+      "name": "Kirigami Drawer Handle",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "linux-hig",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Cluster",
+      "default_depth": 1,
+      "default_h": 15,
+      "default_label": "118 KMH",
+      "default_w": 15,
+      "focusable": false,
+      "id": "auto-speed-dial",
+      "name": "Automotive Speedometer",
+      "primitive_geom": "RationalArc",
+      "role": "meter",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "automotive-hmi",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_knob_encoder",
+      "category": "Control",
+      "default_depth": 2,
+      "default_h": 10,
+      "default_label": "21.5 C",
+      "default_w": 10,
+      "focusable": true,
+      "id": "auto-rotary-knob",
+      "name": "Automotive HVAC Encoder",
+      "primitive_geom": "Torus",
+      "role": "slider",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "automotive-hmi",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_slider_rail",
+      "category": "Aviation",
+      "default_depth": 0.6,
+      "default_h": 2,
+      "default_label": "FL350",
+      "default_w": 24,
+      "focusable": false,
+      "id": "efis-horizon-bar",
+      "name": "EFIS Pitch Horizon Line",
+      "primitive_geom": "Line",
+      "role": "img",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "automotive-hmi",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_torus_dial",
+      "category": "Wearable",
+      "default_depth": 0.9,
+      "default_h": 11,
+      "default_label": "72 BPM",
+      "default_w": 11,
+      "focusable": true,
+      "id": "watch-complication",
+      "name": "Watch Circular Complication",
+      "primitive_geom": "Torus",
+      "role": "status",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "wearable-watch",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_capsule_pill",
+      "category": "Wearable",
+      "default_depth": 0.7,
+      "default_h": 4.6,
+      "default_label": "START",
+      "default_w": 20,
+      "focusable": true,
+      "id": "watch-action-pill",
+      "name": "Watch Full-Width Pill",
+      "primitive_geom": "Capsule",
+      "role": "button",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "wearable-watch",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_knob_encoder",
+      "category": "Wearable",
+      "default_depth": 1.2,
+      "default_h": 8,
+      "default_label": "SCROLL",
+      "default_w": 4,
+      "focusable": true,
+      "id": "watch-crown-tick",
+      "name": "Watch Crown Detent",
+      "primitive_geom": "RoundedBox",
+      "role": "slider",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "wearable-watch",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "SCADA",
+      "default_depth": 0.6,
+      "default_h": 5.2,
+      "default_label": "ALM HI",
+      "default_w": 16,
+      "focusable": true,
+      "id": "scada-alarm-tile",
+      "name": "ISA-101 Alarm Annunciator",
+      "primitive_geom": "ExtrudedRoundedRect",
+      "role": "alert",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "industrial-scada",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_knob_encoder",
+      "category": "SCADA",
+      "default_depth": 1.2,
+      "default_h": 10,
+      "default_label": "V-104",
+      "default_w": 10,
+      "focusable": true,
+      "id": "scada-valve-symbol",
+      "name": "SCADA Flow Valve Node",
+      "primitive_geom": "Torus",
+      "role": "switch",
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "industrial-scada",
+      "supports_flipper": true
+    },
+    {
+      "artcraft_mesh": "vux_prim_beveled_panel",
+      "category": "Plotter/TTY",
+      "default_depth": 0.2,
+      "default_h": 16,
+      "default_label": "ISO A4",
+      "default_w": 28,
+      "focusable": false,
+      "id": "plotter-blueprint-box",
+      "name": "HPGL/Braille Vector Frame",
+      "primitive_geom": "QuadPanel",
+      "role": "region",
+      "shader_preset": "M_VuxMaster_Wireframe",
+      "spec_id": "industrial-scada",
+      "supports_flipper": true
+    }
+  ],
+  "counts": {
+    "artifacts": 48,
+    "atomics": 64,
+    "hardware_profiles": 13,
+    "specs": 14,
+    "templates": 24,
+    "themes": 18
+  },
+  "hardware_profiles": [
+    {
+      "bit_depth": 1,
+      "category": "Embedded Minimum",
+      "chassis_mesh": "vux_prim_flipper_chassis",
+      "display_class": "Class1AMono1Bit",
+      "flash_budget_bytes": 32768,
+      "hardware_notes": "STM32WB55 Cortex-M4F / ARMv6-M Class 1A floor: Q16.16 zero-float, 1,024 B 1-bit VRAM, orange #FF8C00 LED backlight.",
+      "id": "flipper-zero",
+      "input_model": "5-Way D-Pad (Up/Down/Left/Right) + OK + Back",
+      "min_touch_target_px": 12,
+      "name": "Flipper Zero (Minimum Baseline — 128x64 1-Bit ST7567)",
+      "native_h": 64,
+      "native_w": 128,
+      "preview_h": 256,
+      "preview_w": 512,
+      "refresh_hz": 30,
+      "runtime_target": "physical_oled",
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "vram_bytes": 1024
+    },
+    {
+      "bit_depth": 32,
+      "category": "Linux OS",
+      "chassis_mesh": "vux_prim_monitor_chassis",
+      "display_class": "Class1BRgbRaster",
+      "flash_budget_bytes": 16777216,
+      "hardware_notes": "Direct /dev/fb0 zero-Xorg/Wayland/FreeType compositor (ADR-16): 0 B hardware Z-buffer, diff-blit scanline presentation.",
+      "id": "vectorux-linux",
+      "input_model": "Linux evdev Mouse + Keyboard + F2 Wireframe X-Ray",
+      "min_touch_target_px": 28,
+      "name": "VectorUX OS Aurora Linux (/dev/fb0 Pure-Vector)",
+      "native_h": 800,
+      "native_w": 1280,
+      "preview_h": 400,
+      "preview_w": 640,
+      "refresh_hz": 60,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_PBR",
+      "vram_bytes": 4096000
+    },
+    {
+      "bit_depth": 32,
+      "category": "Desktop OS",
+      "chassis_mesh": "vux_prim_monitor_chassis",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 67108864,
+      "hardware_notes": "Win32 / DirectX GPU SDF presentation with Fluent 2 Mica elevation & WCAG AA/AAA focus traversal.",
+      "id": "windows-desktop",
+      "input_model": "Mouse + Keyboard Tab/Shift+Tab + DPI Scaling",
+      "min_touch_target_px": 32,
+      "name": "Windows 11 Desktop (Fluent 2 / DirectX SDF)",
+      "native_h": 900,
+      "native_w": 1440,
+      "preview_h": 400,
+      "preview_w": 640,
+      "refresh_hz": 120,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_Glass",
+      "vram_bytes": 5184000
+    },
+    {
+      "bit_depth": 32,
+      "category": "Web",
+      "chassis_mesh": "vux_prim_monitor_chassis",
+      "display_class": "Class2Vector",
+      "flash_budget_bytes": 4194304,
+      "hardware_notes": "0 WASM host imports, 0 DOM UI chrome, 0 SVG <text>, 0 banned Canvas2D tokens (DIR-01/DIR-05).",
+      "id": "web-browser",
+      "input_model": "Pointer + Keyboard + WAI-ARIA 1.2 Screen Reader Tree",
+      "min_touch_target_px": 24,
+      "name": "Web Browser (W3C HTML5 / Zero-Import WASM32 + WebGL2)",
+      "native_h": 720,
+      "native_w": 1280,
+      "preview_h": 360,
+      "preview_w": 640,
+      "refresh_hz": 60,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_PBR",
+      "vram_bytes": 3686400
+    },
+    {
+      "bit_depth": 32,
+      "category": "Mobile",
+      "chassis_mesh": "vux_prim_smartphone_chassis",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 33554432,
+      "hardware_notes": "Material Design 3 touch ergonomics, dynamic OKLCH tonal surfaces, punch-hole & bottom gesture safe areas.",
+      "id": "android-phone",
+      "input_model": "Multi-Touch (48dp Target Audit) + Back Gesture",
+      "min_touch_target_px": 48,
+      "name": "Android Mobile (Material 3 · 412x915 dp)",
+      "native_h": 915,
+      "native_w": 412,
+      "preview_h": 640,
+      "preview_w": 288,
+      "refresh_hz": 120,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_PBR",
+      "vram_bytes": 1507920
+    },
+    {
+      "bit_depth": 32,
+      "category": "Mobile",
+      "chassis_mesh": "vux_prim_smartphone_chassis",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 33554432,
+      "hardware_notes": "Apple iOS HIG safe-area geometry, Dynamic Island cutout avoidance, and Liquid Glass vibrancy layers.",
+      "id": "ios-iphone",
+      "input_model": "Multi-Touch (44pt Target Audit) + Dynamic Island",
+      "min_touch_target_px": 44,
+      "name": "Apple iPhone (iOS HIG Liquid Glass · 393x852 pt)",
+      "native_h": 852,
+      "native_w": 393,
+      "preview_h": 624,
+      "preview_w": 288,
+      "refresh_hz": 120,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_Glass",
+      "vram_bytes": 1339344
+    },
+    {
+      "bit_depth": 32,
+      "category": "Augmented Reality",
+      "chassis_mesh": "vux_prim_curved_visor",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 67108864,
+      "hardware_notes": "Spatial glass luminance check (additive optical waveguide visibility) + ergonomic 1.5m depth plane.",
+      "id": "visionos-ar",
+      "input_model": "Eye-Gaze + Finger Pinch (60pt Spatial Audit)",
+      "min_touch_target_px": 60,
+      "name": "Apple visionOS / Optical AR Glasses (Spatial Passthrough)",
+      "native_h": 720,
+      "native_w": 1280,
+      "preview_h": 360,
+      "preview_w": 640,
+      "refresh_hz": 90,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_Glass",
+      "vram_bytes": 3686400
+    },
+    {
+      "bit_depth": 32,
+      "category": "Virtual Reality",
+      "chassis_mesh": "vux_prim_curved_visor",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 67108864,
+      "hardware_notes": "Curved +-30 deg comfort FOV, RenderBsp3D strict zero-Z-buffer stereo depth occlusion (0 inversions).",
+      "id": "openxr-vr",
+      "input_model": "6-DoF Controllers + Laser Ray + Hand Poke",
+      "min_touch_target_px": 60,
+      "name": "OpenXR / Meta Horizon VR Headset (Curved 3D Spatial)",
+      "native_h": 720,
+      "native_w": 1280,
+      "preview_h": 360,
+      "preview_w": 640,
+      "refresh_hz": 90,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_Hologram",
+      "vram_bytes": 3686400
+    },
+    {
+      "bit_depth": 32,
+      "category": "Sci-Fi / Mission Control",
+      "chassis_mesh": "vux_prim_lcars_elbow",
+      "display_class": "Class3GpuSdf",
+      "flash_budget_bytes": 16777216,
+      "hardware_notes": "Full-bleed zero-chrome Okuda console with tactile swept-elbow routing and real-time Red Alert transition.",
+      "id": "lcars-console",
+      "input_model": "Capacitive Multi-Touch + Alert State Override (Nominal/RedAlert)",
+      "min_touch_target_px": 44,
+      "name": "LCARS Starship Bridge Console (Dedicated Touch Deck)",
+      "native_h": 720,
+      "native_w": 1280,
+      "preview_h": 360,
+      "preview_w": 640,
+      "refresh_hz": 60,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_LCARS",
+      "vram_bytes": 3686400
+    },
+    {
+      "bit_depth": 32,
+      "category": "Wearable",
+      "chassis_mesh": "vux_prim_torus_dial",
+      "display_class": "Class1BRgbRaster",
+      "flash_budget_bytes": 8388608,
+      "hardware_notes": "Circular OLED aperture mask clipping corners outside radius R = W/2 with glanceable complication checks.",
+      "id": "wearable-watch",
+      "input_model": "Touch + Digital Rotary Crown Scroll",
+      "min_touch_target_px": 44,
+      "name": "Smartwatch Circular OLED (watchOS / Wear OS · 416x416)",
+      "native_h": 416,
+      "native_w": 416,
+      "preview_h": 384,
+      "preview_w": 384,
+      "refresh_hz": 60,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_PBR",
+      "vram_bytes": 692224
+    },
+    {
+      "bit_depth": 4,
+      "category": "Low-Power Paper",
+      "chassis_mesh": "vux_prim_beveled_panel",
+      "display_class": "Class1BRgbRaster",
+      "flash_budget_bytes": 4194304,
+      "hardware_notes": "Deterministic 4-bit (16-level) electrophoretic luminance quantization on warm paper substrate.",
+      "id": "eink-slate",
+      "input_model": "Stylus / Capacitive Touch + Partial Refresh",
+      "min_touch_target_px": 36,
+      "name": "E-Ink Reader / Slate (4-Bit 16-Level Grayscale · 800x600)",
+      "native_h": 600,
+      "native_w": 800,
+      "preview_h": 384,
+      "preview_w": 512,
+      "refresh_hz": 15,
+      "runtime_target": "gaming_hud",
+      "shader_preset": "M_VuxMaster_PBR",
+      "vram_bytes": 240000
+    },
+    {
+      "bit_depth": 1,
+      "category": "Accessibility / TTY",
+      "chassis_mesh": "vux_prim_monitor_chassis",
+      "display_class": "Class0BrailleTty",
+      "flash_budget_bytes": 32768,
+      "hardware_notes": "Genuine BrailleTtyBackend U+2800..U+28FF Unicode 2x4 subpixel lattice strictly bounded <= 8,192 B/frame.",
+      "id": "braille-tty",
+      "input_model": "Serial / SSH VT100 Keyboard Navigation",
+      "min_touch_target_px": 8,
+      "name": "Class 0 Braille / Serial TTY Terminal (80x24 · <= 8,192 B)",
+      "native_h": 24,
+      "native_w": 80,
+      "preview_h": 384,
+      "preview_w": 640,
+      "refresh_hz": 30,
+      "runtime_target": "physical_braille",
+      "shader_preset": "M_VuxMaster_Wireframe",
+      "vram_bytes": 8192
+    },
+    {
+      "bit_depth": 1,
+      "category": "Vector Plotter",
+      "chassis_mesh": "vux_prim_beveled_panel",
+      "display_class": "Class2Vector",
+      "flash_budget_bytes": 65536,
+      "hardware_notes": "Genuine PlotterHpglBackend Front-to-Back RenderBsp3D hidden-line clipping (0 occluded vector strokes).",
+      "id": "hpgl-plotter",
+      "input_model": "Pen-Up / Pen-Down Toolpath Preview",
+      "min_touch_target_px": 16,
+      "name": "Class 2 HPGL-2 Vector Pen Plotter (640x480 · FTB Clip)",
+      "native_h": 480,
+      "native_w": 640,
+      "preview_h": 384,
+      "preview_w": 512,
+      "refresh_hz": 1,
+      "runtime_target": "physical_plotter",
+      "shader_preset": "M_VuxMaster_Wireframe",
+      "vram_bytes": 0
+    }
+  ],
+  "schema_version": "vux-library/1.0",
+  "specs": [
+    {
+      "category": "Web",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "Universal 199-spec zero-raster web application, semantic form, table, SVG, and MathML architecture.",
+      "display_class": "Class2Vector",
+      "id": "web-w3c",
+      "min_target_px": 24,
+      "name": "W3C Web / HTML5 / ARIA 1.2 / WCAG 2.2",
+      "normative_ref": "WHATWG HTML / W3C WAI-ARIA 1.2 / WCAG 2.2 AA-AAA / SVG 2.0 / MathML Core",
+      "viewport_h": 720,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Mobile",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "48dp touch targets, dynamic OKLCH tonal surfaces, FABs, navigation bars, chips, and bottom sheets.",
+      "display_class": "Class3GpuSdf",
+      "id": "android-m3",
+      "min_target_px": 48,
+      "name": "Android Material Design 3 (Material You)",
+      "normative_ref": "Google Material Design 3 Expressive & Dynamic OKLCH Tonal Elevation",
+      "viewport_h": 915,
+      "viewport_w": 412
+    },
+    {
+      "category": "Mobile",
+      "default_shader": "M_VuxMaster_Glass",
+      "description": "44pt touch ergonomics, Dynamic Island pill, translucent vibrancy glass layers, grouped inset lists.",
+      "display_class": "Class3GpuSdf",
+      "id": "ios-hig",
+      "min_target_px": 44,
+      "name": "Apple iOS & iPadOS HIG (Liquid Glass)",
+      "normative_ref": "Apple Human Interface Guidelines (iOS/iPadOS) + Safe Area & Dynamic Island",
+      "viewport_h": 852,
+      "viewport_w": 393
+    },
+    {
+      "category": "Augmented Reality",
+      "default_shader": "M_VuxMaster_Glass",
+      "description": "60pt gaze-and-pinch targets, floating glass ornaments, volumetric z-depth lift, optical passthrough safety.",
+      "display_class": "Class3GpuSdf",
+      "id": "visionos-ar",
+      "min_target_px": 60,
+      "name": "Apple visionOS & Optical AR Spatial HIG",
+      "normative_ref": "Apple visionOS Spatial Design & Optical Waveguide Additive Luminance",
+      "viewport_h": 720,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Virtual Reality",
+      "default_shader": "M_VuxMaster_Hologram",
+      "description": "World-locked curved panels, +-30 deg comfort cone, laser ray & hand-poke colliders, 0-byte Z-buffer BSP.",
+      "display_class": "Class3GpuSdf",
+      "id": "openxr-vr",
+      "min_target_px": 60,
+      "name": "Meta Horizon OS / OpenXR / MRTK3 Spatial VR",
+      "normative_ref": "Khronos OpenXR 1.1 / Meta Horizon Spatial / MRTK3 Ergonomic Comfort FOV",
+      "viewport_h": 720,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Desktop",
+      "default_shader": "M_VuxMaster_Glass",
+      "description": "Mica/Acrylic depth hierarchy, NavigationView, CommandBar, InfoBar, Reveal focus rings, DPI-aware layouts.",
+      "display_class": "Class3GpuSdf",
+      "id": "windows-fluent2",
+      "min_target_px": 32,
+      "name": "Microsoft Fluent Design System 2 (Windows 11)",
+      "normative_ref": "Microsoft Fluent 2 / WinUI 3 Mica & Acrylic Material Spec",
+      "viewport_h": 900,
+      "viewport_w": 1440
+    },
+    {
+      "category": "Desktop",
+      "default_shader": "M_VuxMaster_Glass",
+      "description": "Traffic-light window chrome, translucent sidebar source lists, unified toolbar, and right-hand pro inspector.",
+      "display_class": "Class3GpuSdf",
+      "id": "macos-hig",
+      "min_target_px": 28,
+      "name": "Apple macOS Desktop Pro HIG",
+      "normative_ref": "Apple macOS Human Interface Guidelines (Unified Toolbar & Split Inspector)",
+      "viewport_h": 900,
+      "viewport_w": 1440
+    },
+    {
+      "category": "Linux OS",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "Direct Linux framebuffer compositor with 0 Xorg/Wayland/FreeType, floating windows, dock, F2 X-Ray wireframe.",
+      "display_class": "Class1BRgbRaster",
+      "id": "vux-linux",
+      "min_target_px": 28,
+      "name": "VectorUX OS Aurora (Linux Pure-Vector Desktop)",
+      "normative_ref": "VectorUX OS ADR-14/15/16 Zero-Xorg /dev/fb0 Pure-Vector Compositor",
+      "viewport_h": 800,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Sci-Fi / Mission Control",
+      "default_shader": "M_VuxMaster_LCARS",
+      "description": "Swept 90-deg elbows, asymmetric rounded pill bars, high-contrast amber/lilac/cyan on black, Red Alert mode.",
+      "display_class": "Class3GpuSdf",
+      "id": "lcars",
+      "min_target_px": 44,
+      "name": "Star Trek LCARS (Library Computer Access/Retrieval)",
+      "normative_ref": "Okuda LCARS Ergonomic Console Spec (Swept Elbows, Pill Endcaps, Alert States)",
+      "viewport_h": 720,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Embedded MCU",
+      "default_shader": "M_VuxMaster_FlipperLCD",
+      "description": "Minimum hardware floor: 1,024 B 1-bit VRAM, 5x7 Nyquist typography, 5-way D-Pad + OK + Back navigation.",
+      "display_class": "Class1AMono1Bit",
+      "id": "flipper-zero",
+      "min_target_px": 12,
+      "name": "Flipper Zero Class 1A 128x64 1-Bit Monochrome",
+      "normative_ref": "Flipper Zero Furi GUI / ST7567 128x64 1-Bit LCD / ARMv6-M Q16.16 <= 32 KiB",
+      "viewport_h": 64,
+      "viewport_w": 128
+    },
+    {
+      "category": "Linux OS",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "Adaptive HeaderBar, NavigationSplitView, PreferencesGroup, ActionRow, and convergent mobile-to-desktop Linux UI.",
+      "display_class": "Class2Vector",
+      "id": "linux-hig",
+      "min_target_px": 34,
+      "name": "GNOME Adwaita HIG & KDE Plasma Kirigami",
+      "normative_ref": "GNOME Human Interface Guidelines 46+ (libadwaita) & KDE Kirigami",
+      "viewport_h": 800,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Cockpit / HMI",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "64dp gloved-touch zones, rotary speed/tach gauges, primary flight display horizon, airspeed/altitude tapes.",
+      "display_class": "Class3GpuSdf",
+      "id": "automotive-hmi",
+      "min_target_px": 64,
+      "name": "Automotive Cockpit (ISO 15005) & Aviation EFIS (ARINC 661)",
+      "normative_ref": "ISO 15005 Glanceable HMI & ARINC 661 Cockpit Display System Spec",
+      "viewport_h": 720,
+      "viewport_w": 1280
+    },
+    {
+      "category": "Wearable",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "Circular viewport safe-radius layout, radial progress rings, crown-scroll action pills, glanceable metrics.",
+      "display_class": "Class1BRgbRaster",
+      "id": "wearable-watch",
+      "min_target_px": 44,
+      "name": "watchOS & Wear OS Circular Micro-Wearable",
+      "normative_ref": "Apple watchOS & Google Wear OS Circular Complication Spec",
+      "viewport_h": 416,
+      "viewport_w": 416
+    },
+    {
+      "category": "Industrial / Accessibility",
+      "default_shader": "M_VuxMaster_PBR",
+      "description": "Process schematics, annunciator alarms, 80x24 Braille TTY <= 8,192 B, 4-bit E-Ink, and vector pen plotters.",
+      "display_class": "Class0BrailleTty",
+      "id": "industrial-scada",
+      "min_target_px": 36,
+      "name": "Industrial SCADA (ISA-101) / Braille TTY / E-Ink / HPGL",
+      "normative_ref": "ANSI/ISA-101 High-Performance HMI + Class 0 Braille TTY + Class 2 HPGL-2",
+      "viewport_h": 600,
+      "viewport_w": 800
+    }
+  ],
+  "templates": [
+    {
+      "default_hardware": "web-browser",
+      "description": "WCAG AAA enterprise KPI dashboard with semantic header, sidebar, data table, and action controls.",
+      "id": "web-saas-dashboard",
+      "mode_hint": "craft",
+      "name": "W3C Web SaaS Analytics Dashboard",
+      "node_count": 11,
+      "orthographic": true,
+      "sor_sha256": "b1385928934feef1e7c55d266069f8c5e5b767afc6f7a86dbd444d00c3f84e63",
+      "spec_id": "web-w3c",
+      "theme_id": "vux-aurora-light"
+    },
+    {
+      "default_hardware": "web-browser",
+      "description": "Zero-raster analytical product showcase, search bar, price cards, and checkout CTA.",
+      "id": "web-ecommerce-storefront",
+      "mode_hint": "play",
+      "name": "W3C Web Responsive Storefront",
+      "node_count": 10,
+      "orthographic": true,
+      "sor_sha256": "368a465385937f6f15f33c70492a20e363ad74e8c6152286e756d26bc3427f1f",
+      "spec_id": "web-w3c",
+      "theme_id": "vux-aurora-light"
+    },
+    {
+      "default_hardware": "web-browser",
+      "description": "Split documentation tree, equation inspector, and live analytical waveform surface.",
+      "id": "web-docs-ide",
+      "mode_hint": "engineer",
+      "name": "W3C Web Technical Docs & Formula Studio",
+      "node_count": 11,
+      "orthographic": true,
+      "sor_sha256": "649e98c48aeaadc55a00404f365e6bf302634441770d62ee698013dc6129b9d1",
+      "spec_id": "web-w3c",
+      "theme_id": "vux-aurora-dark"
+    },
+    {
+      "default_hardware": "android-phone",
+      "description": "Material You tonal elevation cards, 48dp chips, extended FAB, and bottom navigation bar.",
+      "id": "android-m3-home",
+      "mode_hint": "craft",
+      "name": "Android Material 3 Expressive Home",
+      "node_count": 10,
+      "orthographic": true,
+      "sor_sha256": "2081f6ee60874e2f19c4b2e1126e448ee773bb860d2937c1ef1d4261a4fd1ea4",
+      "spec_id": "android-m3",
+      "theme_id": "material3-tonal-indigo"
+    },
+    {
+      "default_hardware": "android-phone",
+      "description": "Dynamic color switches, sliders, and segmented preference rows.",
+      "id": "android-m3-settings",
+      "mode_hint": "craft",
+      "name": "Android Material 3 Dynamic Settings",
+      "node_count": 7,
+      "orthographic": true,
+      "sor_sha256": "016a010cac624435d90122eb4de554734857c8f63dc7afe983b103a388bd61ab",
+      "spec_id": "android-m3",
+      "theme_id": "material3-expressive-emerald"
+    },
+    {
+      "default_hardware": "ios-iphone",
+      "description": "Dynamic Island pill, translucent glass control tiles, brightness slider, and focus toggles.",
+      "id": "ios-hig-control-center",
+      "mode_hint": "craft",
+      "name": "iOS HIG Liquid Glass Control Center",
+      "node_count": 10,
+      "orthographic": true,
+      "sor_sha256": "3bdc177a56a00eec75c9e5c65940f268e324a5d14b56afd9e769e2654d927a36",
+      "spec_id": "ios-hig",
+      "theme_id": "ios-liquid-glass-dark"
+    },
+    {
+      "default_hardware": "ios-iphone",
+      "description": "Grouped inset cards, Torus activity rings, heart-rate sparkline, and vibrancy tab bar.",
+      "id": "ios-hig-health-app",
+      "mode_hint": "play",
+      "name": "iOS HIG Health & Activity Rings",
+      "node_count": 10,
+      "orthographic": true,
+      "sor_sha256": "9d18d445ac74fe3c1e944404b33781e670e1889fec4789ef7c73bddad1877e73",
+      "spec_id": "ios-hig",
+      "theme_id": "ios-liquid-glass-light"
+    },
+    {
+      "default_hardware": "visionos-ar",
+      "description": "Floating glass main volume, 60pt gaze-and-pinch targets, and bottom spatial ornament bar.",
+      "id": "visionos-spatial-cinema",
+      "mode_hint": "craft",
+      "name": "visionOS Spatial AR Glass Workspace",
+      "node_count": 9,
+      "orthographic": false,
+      "sor_sha256": "d3c54f35b7a6906b1319bf0546dc7f6f0209093553cbdebc9ea0eea0d9bf0af5",
+      "spec_id": "visionos-ar",
+      "theme_id": "visionos-spatial-glass"
+    },
+    {
+      "default_hardware": "visionos-ar",
+      "description": "Optical see-through heading compass, waypoint beacon, and distance telemetry pills.",
+      "id": "ar-hud-navigation",
+      "mode_hint": "engineer",
+      "name": "Augmented Reality Field Navigation HUD",
+      "node_count": 5,
+      "orthographic": false,
+      "sor_sha256": "9c9a11c73b5423a0c0a83ebaf3974bcc1fee6cf338572bf45b57f3a844cb0c41",
+      "spec_id": "visionos-ar",
+      "theme_id": "openxr-cyber-holo"
+    },
+    {
+      "default_hardware": "openxr-vr",
+      "description": "Curved left/center/right spatial HUD wings with +-30 deg comfort FOV and zero Z-buffer BSP.",
+      "id": "vr-openxr-command-deck",
+      "mode_hint": "engineer",
+      "name": "OpenXR Curved 3-Panel VR Workstation",
+      "node_count": 9,
+      "orthographic": false,
+      "sor_sha256": "86d1afe08947d08675c0e205b4596b7482bc4ed499b489305b3a1e3a45b7502c",
+      "spec_id": "openxr-vr",
+      "theme_id": "openxr-cyber-holo"
+    },
+    {
+      "default_hardware": "openxr-vr",
+      "description": "3D targeting torus reticle, ballistic trajectory curve, shield telemetry, and wrist palette.",
+      "id": "vr-diegetic-cockpit",
+      "mode_hint": "engineer",
+      "name": "OpenXR Diegetic 3D Mech Cockpit",
+      "node_count": 8,
+      "orthographic": false,
+      "sor_sha256": "e68f849c7fd9be1c7c40675d149aee43f56f0fca318d10b5fee33a6e40324be8",
+      "spec_id": "openxr-vr",
+      "theme_id": "openxr-cyber-holo"
+    },
+    {
+      "default_hardware": "lcars-console",
+      "description": "Authentic Okuda swept elbows, left control column, tactical sweep arc, and Red Alert state.",
+      "id": "lcars-bridge-ops",
+      "mode_hint": "craft",
+      "name": "LCARS Starship Bridge Operations Deck",
+      "node_count": 10,
+      "orthographic": true,
+      "sor_sha256": "9e3a1544a1ccaf4d7619693d61b193f76cdc75677087c7e4c8dde9f65023e05c",
+      "spec_id": "lcars",
+      "theme_id": "lcars-tng-classic"
+    },
+    {
+      "default_hardware": "lcars-console",
+      "description": "Warp core plasma harmonic curve, dilation matrix, and interactive Red Alert override.",
+      "id": "lcars-engineering-warp",
+      "mode_hint": "engineer",
+      "name": "LCARS Main Engineering Warp Matrix",
+      "node_count": 10,
+      "orthographic": false,
+      "sor_sha256": "ffcc58a8a5c5fe391f8da957f0c2285763b15d4e900312560bc81426cc7401a3",
+      "spec_id": "lcars",
+      "theme_id": "lcars-nemesis-blue"
+    },
+    {
+      "default_hardware": "flipper-zero",
+      "description": "Class 1A Q16.16 1-bit launcher with status bar, D-Pad focus submenu (Sub-GHz/NFC/RFID/GPIO).",
+      "id": "flipper-zero-launcher",
+      "mode_hint": "engineer",
+      "name": "Flipper Zero 128x64 1-Bit Launcher",
+      "node_count": 4,
+      "orthographic": true,
+      "sor_sha256": "21c4919ec1ceb1509995902f11a5dd173c00d2482aba81e15a77b54c68614ca6",
+      "spec_id": "flipper-zero",
+      "theme_id": "flipper-orange-1bit"
+    },
+    {
+      "default_hardware": "flipper-zero",
+      "description": "Class 1A live 433.92 MHz frequency gauge, RSSI waveform curve, and 5x7 Nyquist readouts.",
+      "id": "flipper-zero-analyzer",
+      "mode_hint": "engineer",
+      "name": "Flipper Zero 128x64 RF Analyzer",
+      "node_count": 6,
+      "orthographic": true,
+      "sor_sha256": "3524511c021b5422eebf095a03991f152a3a63dae39a15a70578ec75497df541",
+      "spec_id": "flipper-zero",
+      "theme_id": "flipper-orange-1bit"
+    },
+    {
+      "default_hardware": "vectorux-linux",
+      "description": "Full pure-vector /dev/fb0 Linux shell: top bar, Bash terminal, System Monitor, and launcher dock.",
+      "id": "vux-linux-desktop",
+      "mode_hint": "craft",
+      "name": "VectorUX OS Aurora Linux Desktop",
+      "node_count": 14,
+      "orthographic": true,
+      "sor_sha256": "7e609784e5788a269d66e9f3c4d289c6d79b694f7876aee51efc20630848f838",
+      "spec_id": "vux-linux",
+      "theme_id": "vux-aurora-dark"
+    },
+    {
+      "default_hardware": "vectorux-linux",
+      "description": "Real-time 0% idle CPU, 13.5 MB RSS, 0 B Z-buffer telemetry with F2 X-Ray wireframe switch.",
+      "id": "vux-linux-sysmon",
+      "mode_hint": "engineer",
+      "name": "VectorUX OS Kernel & BSP Monitor",
+      "node_count": 8,
+      "orthographic": false,
+      "sor_sha256": "30997357ac5504a802c33816e0cb9cd1d93b9aa22a47e7f94cb587da47fcd98e",
+      "spec_id": "vux-linux",
+      "theme_id": "vux-aurora-dark"
+    },
+    {
+      "default_hardware": "windows-desktop",
+      "description": "WinUI 3 CommandBar, NavigationView rail, Mica cards, InfoBar, and Property Inspector.",
+      "id": "windows-fluent-studio",
+      "mode_hint": "craft",
+      "name": "Windows 11 Fluent 2 Mica Studio",
+      "node_count": 12,
+      "orthographic": true,
+      "sor_sha256": "97cf4a490d7433acb48fe1d8bbc03de52bdcad57078efde8d0649fe4eec94e11",
+      "spec_id": "windows-fluent2",
+      "theme_id": "fluent2-mica-dark"
+    },
+    {
+      "default_hardware": "windows-desktop",
+      "description": "Unified toolbar with traffic lights, source list sidebar, OKLCH color well, and inspector.",
+      "id": "macos-pro-inspector",
+      "mode_hint": "craft",
+      "name": "macOS HIG Pro Creative Inspector",
+      "node_count": 12,
+      "orthographic": true,
+      "sor_sha256": "efe4efe9110eef71692e79ec32c2b6b9cfa1fab6f1b8db5d5c3331e05ac8bc43",
+      "spec_id": "macos-hig",
+      "theme_id": "macos-graphite-pro"
+    },
+    {
+      "default_hardware": "vectorux-linux",
+      "description": "HeaderBar, NavigationSplitView, ActionRows, and suggested pill apply controls.",
+      "id": "gnome-adwaita-prefs",
+      "mode_hint": "craft",
+      "name": "GNOME Adwaita Linux Preferences",
+      "node_count": 7,
+      "orthographic": true,
+      "sor_sha256": "86b6db1db5576ea7d037fbd6a27929ddaa375bcfbc31de86f3a40e88725f1fd5",
+      "spec_id": "linux-hig",
+      "theme_id": "vux-aurora-light"
+    },
+    {
+      "default_hardware": "windows-desktop",
+      "description": "ISO 15005 dual speed/power arc dials, gear indicator, and 64dp climate rotary controls.",
+      "id": "auto-cockpit-cluster",
+      "mode_hint": "craft",
+      "name": "Automotive Digital Instrument Cluster",
+      "node_count": 5,
+      "orthographic": true,
+      "sor_sha256": "da65c4493792dfd06dde534760b7e7cf1f96858845b9b8a972abc90c5a8ab4de",
+      "spec_id": "automotive-hmi",
+      "theme_id": "automotive-night-amber"
+    },
+    {
+      "default_hardware": "windows-desktop",
+      "description": "Artificial horizon pitch ladder, airspeed/altitude tapes, heading torus, and flight director.",
+      "id": "aviation-efis-pfd",
+      "mode_hint": "engineer",
+      "name": "Aviation ARINC 661 Glass Cockpit PFD",
+      "node_count": 5,
+      "orthographic": false,
+      "sor_sha256": "3b993994664aa8fb760099ed07e43f82f9a3cfb7f27c4a06a32f586bd857e83d",
+      "spec_id": "automotive-hmi",
+      "theme_id": "automotive-night-amber"
+    },
+    {
+      "default_hardware": "wearable-watch",
+      "description": "Circular safe-area activity rings, 72 BPM heart metric, and full-width crown action pill.",
+      "id": "wearable-watch-complications",
+      "mode_hint": "play",
+      "name": "WatchOS / Wear OS Circular Dial",
+      "node_count": 3,
+      "orthographic": true,
+      "sor_sha256": "50d0d85a5774cb376d8942cc886eae59a493e1ee9351ffe129690b0351135472",
+      "spec_id": "wearable-watch",
+      "theme_id": "vux-aurora-dark"
+    },
+    {
+      "default_hardware": "braille-tty",
+      "description": "High-performance reactor flow loop, alarm annunciators, and Class 0/2 Braille & HPGL parity.",
+      "id": "scada-industrial-plant",
+      "mode_hint": "engineer",
+      "name": "ISA-101 SCADA Control & Braille/Plotter",
+      "node_count": 8,
+      "orthographic": true,
+      "sor_sha256": "fc33c7b278e4bbf27e15518415dc8a5a32893cb3cab1e15278e2159f12163c59",
+      "spec_id": "industrial-scada",
+      "theme_id": "scada-iso-control"
+    }
+  ],
+  "themes": [
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.18,
+        "h": 5.15,
+        "hex": "#ad8dff",
+        "l": 0.72,
+        "rgba8": [
+          173,
+          141,
+          255,
+          255
+        ]
+      },
+      "artcraft_material": "mat_carbon_tactical",
+      "bg": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.45,
+        "hex": "#02050b",
+        "l": 0.11,
+        "rgba8": [
+          2,
+          5,
+          11,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.05,
+        "h": 4.4,
+        "hex": "#2e445c",
+        "l": 0.38,
+        "rgba8": [
+          46,
+          68,
+          92,
+          255
+        ]
+      },
+      "id": "vux-aurora-dark",
+      "min_wcag_ratio": 15.968852979295248,
+      "name": "VectorUX Aurora Dark",
+      "primary": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 3.95,
+        "hex": "#00bcef",
+        "l": 0.74,
+        "rgba8": [
+          0,
+          188,
+          239,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "vux-linux",
+      "surface": {
+        "alpha": 1,
+        "c": 0.03,
+        "h": 4.45,
+        "hex": "#0a1421",
+        "l": 0.19,
+        "rgba8": [
+          10,
+          20,
+          33,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.4,
+        "hex": "#eaeff5",
+        "l": 0.95,
+        "rgba8": [
+          234,
+          239,
+          245,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 3.6,
+        "hex": "#00919e",
+        "l": 0.6,
+        "rgba8": [
+          0,
+          145,
+          158,
+          255
+        ]
+      },
+      "artcraft_material": "mat_ceramic_matte",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.35,
+        "hex": "#edf2f8",
+        "l": 0.96,
+        "rgba8": [
+          237,
+          242,
+          248,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.4,
+        "hex": "#a2acb7",
+        "l": 0.74,
+        "rgba8": [
+          162,
+          172,
+          183,
+          255
+        ]
+      },
+      "id": "vux-aurora-light",
+      "min_wcag_ratio": 17.524027912704266,
+      "name": "VectorUX Aurora Daylight",
+      "primary": {
+        "alpha": 1,
+        "c": 0.19,
+        "h": 4.45,
+        "hex": "#0067c8",
+        "l": 0.52,
+        "rgba8": [
+          0,
+          103,
+          200,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "web-w3c",
+      "surface": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.35,
+        "hex": "#f9fcff",
+        "l": 0.99,
+        "rgba8": [
+          249,
+          252,
+          255,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.4,
+        "hex": "#060c13",
+        "l": 0.15,
+        "rgba8": [
+          6,
+          12,
+          19,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.14,
+        "h": 5.65,
+        "hex": "#ea9ef1",
+        "l": 0.8,
+        "rgba8": [
+          234,
+          158,
+          241,
+          255
+        ]
+      },
+      "artcraft_material": "mat_ceramic_matte",
+      "bg": {
+        "alpha": 1,
+        "c": 0.03,
+        "h": 4.7,
+        "hex": "#050815",
+        "l": 0.14,
+        "rgba8": [
+          5,
+          8,
+          21,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.05,
+        "h": 4.7,
+        "hex": "#424c69",
+        "l": 0.42,
+        "rgba8": [
+          66,
+          76,
+          105,
+          255
+        ]
+      },
+      "id": "material3-tonal-indigo",
+      "min_wcag_ratio": 14.555253301769728,
+      "name": "Android Material 3 Tonal Indigo",
+      "primary": {
+        "alpha": 1,
+        "c": 0.15,
+        "h": 4.8,
+        "hex": "#9aaaff",
+        "l": 0.76,
+        "rgba8": [
+          154,
+          170,
+          255,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "surface": {
+        "alpha": 1,
+        "c": 0.04,
+        "h": 4.7,
+        "hex": "#13192d",
+        "l": 0.22,
+        "rgba8": [
+          19,
+          25,
+          45,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.7,
+        "hex": "#e6ebf9",
+        "l": 0.94,
+        "rgba8": [
+          230,
+          235,
+          249,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 1.45,
+        "hex": "#ab7e00",
+        "l": 0.62,
+        "rgba8": [
+          171,
+          126,
+          0,
+          255
+        ]
+      },
+      "artcraft_material": "mat_ceramic_matte",
+      "bg": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 2.75,
+        "hex": "#e4f3e9",
+        "l": 0.95,
+        "rgba8": [
+          228,
+          243,
+          233,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.04,
+        "h": 2.75,
+        "hex": "#91ad9b",
+        "l": 0.72,
+        "rgba8": [
+          145,
+          173,
+          155,
+          255
+        ]
+      },
+      "id": "material3-expressive-emerald",
+      "min_wcag_ratio": 16.8093342889978,
+      "name": "Android Material 3 Expressive Emerald",
+      "primary": {
+        "alpha": 1,
+        "c": 0.15,
+        "h": 2.75,
+        "hex": "#007748",
+        "l": 0.5,
+        "rgba8": [
+          0,
+          119,
+          72,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "android-m3",
+      "surface": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 2.75,
+        "hex": "#f3fbf6",
+        "l": 0.98,
+        "rgba8": [
+          243,
+          251,
+          246,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.03,
+        "h": 2.75,
+        "hex": "#031108",
+        "l": 0.16,
+        "rgba8": [
+          3,
+          17,
+          8,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.19,
+        "h": 2.55,
+        "hex": "#12a93a",
+        "l": 0.64,
+        "rgba8": [
+          18,
+          169,
+          58,
+          255
+        ]
+      },
+      "artcraft_material": "mat_frosted_glass",
+      "bg": {
+        "alpha": 1,
+        "c": 0.015,
+        "h": 4.3,
+        "hex": "#e3ecf5",
+        "l": 0.94,
+        "rgba8": [
+          227,
+          236,
+          245,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.3,
+        "hex": "#adb9c4",
+        "l": 0.78,
+        "rgba8": [
+          173,
+          185,
+          196,
+          255
+        ]
+      },
+      "id": "ios-liquid-glass-light",
+      "min_wcag_ratio": 17.04793433619479,
+      "name": "iOS HIG Liquid Glass Light",
+      "primary": {
+        "alpha": 1,
+        "c": 0.2,
+        "h": 4.45,
+        "hex": "#006fd7",
+        "l": 0.55,
+        "rgba8": [
+          0,
+          111,
+          215,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "surface": {
+        "alpha": 0.92,
+        "c": 0.008,
+        "h": 4.3,
+        "hex": "#f4f9fe",
+        "l": 0.98,
+        "rgba8": [
+          244,
+          249,
+          254,
+          235
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.3,
+        "hex": "#040609",
+        "l": 0.12,
+        "rgba8": [
+          4,
+          6,
+          9,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 2.55,
+        "hex": "#5ecd6b",
+        "l": 0.76,
+        "rgba8": [
+          94,
+          205,
+          107,
+          255
+        ]
+      },
+      "artcraft_material": "mat_frosted_glass",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.35,
+        "hex": "#010203",
+        "l": 0.08,
+        "rgba8": [
+          1,
+          2,
+          3,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.03,
+        "h": 4.35,
+        "hex": "#313f4c",
+        "l": 0.36,
+        "rgba8": [
+          49,
+          63,
+          76,
+          255
+        ]
+      },
+      "id": "ios-liquid-glass-dark",
+      "min_wcag_ratio": 16.59047248003115,
+      "name": "iOS HIG Liquid Glass Dark",
+      "primary": {
+        "alpha": 1,
+        "c": 0.19,
+        "h": 4.45,
+        "hex": "#3492ff",
+        "l": 0.66,
+        "rgba8": [
+          52,
+          146,
+          255,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "ios-hig",
+      "surface": {
+        "alpha": 0.9,
+        "c": 0.02,
+        "h": 4.35,
+        "hex": "#0f171f",
+        "l": 0.2,
+        "rgba8": [
+          15,
+          23,
+          31,
+          230
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.35,
+        "hex": "#f3f5f8",
+        "l": 0.97,
+        "rgba8": [
+          243,
+          245,
+          248,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.1,
+        "h": 4.8,
+        "hex": "#ccd5ff",
+        "l": 0.88,
+        "rgba8": [
+          204,
+          213,
+          255,
+          255
+        ]
+      },
+      "artcraft_material": "mat_frosted_glass",
+      "bg": {
+        "alpha": 0.85,
+        "c": 0.02,
+        "h": 4.2,
+        "hex": "#01060c",
+        "l": 0.12,
+        "rgba8": [
+          1,
+          6,
+          12,
+          217
+        ]
+      },
+      "border": {
+        "alpha": 0.9,
+        "c": 0.05,
+        "h": 4.1,
+        "hex": "#698ca0",
+        "l": 0.62,
+        "rgba8": [
+          105,
+          140,
+          160,
+          230
+        ]
+      },
+      "id": "visionos-spatial-glass",
+      "min_wcag_ratio": 13.730680033662422,
+      "name": "visionOS Spatial Translucent Glass",
+      "primary": {
+        "alpha": 1,
+        "c": 0.12,
+        "h": 3.9,
+        "hex": "#71daff",
+        "l": 0.84,
+        "rgba8": [
+          113,
+          218,
+          255,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "visionos-ar",
+      "surface": {
+        "alpha": 0.78,
+        "c": 0.03,
+        "h": 4.2,
+        "hex": "#1b2b36",
+        "l": 0.28,
+        "rgba8": [
+          27,
+          43,
+          54,
+          199
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.2,
+        "hex": "#f6f9fc",
+        "l": 0.98,
+        "rgba8": [
+          246,
+          249,
+          252,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.2,
+        "h": 5.25,
+        "hex": "#bc90ff",
+        "l": 0.74,
+        "rgba8": [
+          188,
+          144,
+          255,
+          255
+        ]
+      },
+      "artcraft_material": "mat_hologram_grid",
+      "bg": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.55,
+        "hex": "#000104",
+        "l": 0.07,
+        "rgba8": [
+          0,
+          1,
+          4,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 3.8,
+        "hex": "#00aaca",
+        "l": 0.68,
+        "rgba8": [
+          0,
+          170,
+          202,
+          255
+        ]
+      },
+      "id": "openxr-cyber-holo",
+      "min_wcag_ratio": 17.34270761400018,
+      "name": "OpenXR Holographic Cyan/Violet",
+      "primary": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 3.75,
+        "hex": "#00cdee",
+        "l": 0.78,
+        "rgba8": [
+          0,
+          205,
+          238,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Hologram",
+      "spec_id": "openxr-vr",
+      "surface": {
+        "alpha": 0.88,
+        "c": 0.05,
+        "h": 4.2,
+        "hex": "#000f1b",
+        "l": 0.16,
+        "rgba8": [
+          0,
+          15,
+          27,
+          224
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 3.85,
+        "hex": "#e4f5fb",
+        "l": 0.96,
+        "rgba8": [
+          228,
+          245,
+          251,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.12,
+        "h": 3.8,
+        "hex": "#4fd0f1",
+        "l": 0.8,
+        "rgba8": [
+          79,
+          208,
+          241,
+          255
+        ]
+      },
+      "artcraft_material": "mat_anodized_chassis",
+      "bg": {
+        "alpha": 1,
+        "c": 0.015,
+        "h": 4.4,
+        "hex": "#05090f",
+        "l": 0.14,
+        "rgba8": [
+          5,
+          9,
+          15,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.4,
+        "hex": "#363e48",
+        "l": 0.36,
+        "rgba8": [
+          54,
+          62,
+          72,
+          255
+        ]
+      },
+      "id": "fluent2-mica-dark",
+      "min_wcag_ratio": 15.768376122181332,
+      "name": "Windows 11 Fluent 2 Mica Dark",
+      "primary": {
+        "alpha": 1,
+        "c": 0.15,
+        "h": 4.15,
+        "hex": "#25b0f6",
+        "l": 0.72,
+        "rgba8": [
+          37,
+          176,
+          246,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "surface": {
+        "alpha": 1,
+        "c": 0.018,
+        "h": 4.4,
+        "hex": "#121920",
+        "l": 0.21,
+        "rgba8": [
+          18,
+          25,
+          32,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.4,
+        "hex": "#eff2f5",
+        "l": 0.96,
+        "rgba8": [
+          239,
+          242,
+          245,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 3.9,
+        "hex": "#0081a1",
+        "l": 0.56,
+        "rgba8": [
+          0,
+          129,
+          161,
+          255
+        ]
+      },
+      "artcraft_material": "mat_ceramic_matte",
+      "bg": {
+        "alpha": 1,
+        "c": 0.008,
+        "h": 4.35,
+        "hex": "#eaeff4",
+        "l": 0.95,
+        "rgba8": [
+          234,
+          239,
+          244,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.015,
+        "h": 4.35,
+        "hex": "#b0b8c1",
+        "l": 0.78,
+        "rgba8": [
+          176,
+          184,
+          193,
+          255
+        ]
+      },
+      "id": "fluent2-mica-light",
+      "min_wcag_ratio": 17.211739630517428,
+      "name": "Windows 11 Fluent 2 Mica Light",
+      "primary": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 4.35,
+        "hex": "#0060a5",
+        "l": 0.48,
+        "rgba8": [
+          0,
+          96,
+          165,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_Glass",
+      "spec_id": "windows-fluent2",
+      "surface": {
+        "alpha": 1,
+        "c": 0.004,
+        "h": 4.35,
+        "hex": "#fafcfe",
+        "l": 0.99,
+        "rgba8": [
+          250,
+          252,
+          254,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.35,
+        "hex": "#06090d",
+        "l": 0.14,
+        "rgba8": [
+          6,
+          9,
+          13,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.14,
+        "h": 1.45,
+        "hex": "#d5a12a",
+        "l": 0.74,
+        "rgba8": [
+          213,
+          161,
+          42,
+          255
+        ]
+      },
+      "artcraft_material": "mat_anodized_chassis",
+      "bg": {
+        "alpha": 1,
+        "c": 0.008,
+        "h": 4.4,
+        "hex": "#0b0e11",
+        "l": 0.16,
+        "rgba8": [
+          11,
+          14,
+          17,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.012,
+        "h": 4.4,
+        "hex": "#3e4349",
+        "l": 0.38,
+        "rgba8": [
+          62,
+          67,
+          73,
+          255
+        ]
+      },
+      "id": "macos-graphite-pro",
+      "min_wcag_ratio": 14.592129605179627,
+      "name": "macOS Graphite Studio Pro",
+      "primary": {
+        "alpha": 1,
+        "c": 0.18,
+        "h": 4.45,
+        "hex": "#348ff9",
+        "l": 0.65,
+        "rgba8": [
+          52,
+          143,
+          249,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "macos-hig",
+      "surface": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.4,
+        "hex": "#1a1d22",
+        "l": 0.23,
+        "rgba8": [
+          26,
+          29,
+          34,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.004,
+        "h": 4.4,
+        "hex": "#eceff1",
+        "l": 0.95,
+        "rgba8": [
+          236,
+          239,
+          241,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 5.2,
+        "hex": "#b793ff",
+        "l": 0.74,
+        "rgba8": [
+          183,
+          147,
+          255,
+          255
+        ]
+      },
+      "artcraft_material": "mat_lcars_console",
+      "bg": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.4,
+        "hex": "#000000",
+        "l": 0.04,
+        "rgba8": [
+          0,
+          0,
+          0,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.14,
+        "h": 4.25,
+        "hex": "#5dbaff",
+        "l": 0.76,
+        "rgba8": [
+          93,
+          186,
+          255,
+          255
+        ]
+      },
+      "id": "lcars-tng-classic",
+      "min_wcag_ratio": 15.780048384733876,
+      "name": "LCARS Classic Amber & Lilac (TNG/Voyager)",
+      "primary": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 1.25,
+        "hex": "#fca500",
+        "l": 0.79,
+        "rgba8": [
+          252,
+          165,
+          0,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "surface": {
+        "alpha": 1,
+        "c": 0.015,
+        "h": 4.4,
+        "hex": "#04080d",
+        "l": 0.13,
+        "rgba8": [
+          4,
+          8,
+          13,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.12,
+        "h": 1.3,
+        "hex": "#ffdfb5",
+        "l": 0.92,
+        "rgba8": [
+          255,
+          223,
+          181,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.15,
+        "h": 1.35,
+        "hex": "#fab63f",
+        "l": 0.82,
+        "rgba8": [
+          250,
+          182,
+          63,
+          255
+        ]
+      },
+      "artcraft_material": "mat_lcars_console",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.45,
+        "hex": "#000001",
+        "l": 0.04,
+        "rgba8": [
+          0,
+          0,
+          1,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 4.3,
+        "hex": "#2298ed",
+        "l": 0.66,
+        "rgba8": [
+          34,
+          152,
+          237,
+          255
+        ]
+      },
+      "id": "lcars-nemesis-blue",
+      "min_wcag_ratio": 17.289201474887367,
+      "name": "LCARS Nemesis Tactical Ice Blue",
+      "primary": {
+        "alpha": 1,
+        "c": 0.14,
+        "h": 4.1,
+        "hex": "#40befd",
+        "l": 0.76,
+        "rgba8": [
+          64,
+          190,
+          253,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "surface": {
+        "alpha": 1,
+        "c": 0.03,
+        "h": 4.4,
+        "hex": "#020a15",
+        "l": 0.14,
+        "rgba8": [
+          2,
+          10,
+          21,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.04,
+        "h": 4.1,
+        "hex": "#ddf2ff",
+        "l": 0.95,
+        "rgba8": [
+          221,
+          242,
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.18,
+        "h": 1.3,
+        "hex": "#ffbc5a",
+        "l": 0.84,
+        "rgba8": [
+          255,
+          188,
+          90,
+          255
+        ]
+      },
+      "artcraft_material": "mat_lcars_console",
+      "bg": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 0.45,
+        "hex": "#020000",
+        "l": 0.06,
+        "rgba8": [
+          2,
+          0,
+          0,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.22,
+        "h": 0.45,
+        "hex": "#ff5450",
+        "l": 0.68,
+        "rgba8": [
+          255,
+          84,
+          80,
+          255
+        ]
+      },
+      "id": "lcars-red-alert",
+      "min_wcag_ratio": 17.343615739111346,
+      "name": "LCARS Red Alert Tactical Override",
+      "primary": {
+        "alpha": 1,
+        "c": 0.24,
+        "h": 0.45,
+        "hex": "#fd2a34",
+        "l": 0.64,
+        "rgba8": [
+          253,
+          42,
+          52,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_LCARS",
+      "spec_id": "lcars",
+      "surface": {
+        "alpha": 1,
+        "c": 0.06,
+        "h": 0.45,
+        "hex": "#210102",
+        "l": 0.16,
+        "rgba8": [
+          33,
+          1,
+          2,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.05,
+        "h": 0.5,
+        "hex": "#ffedea",
+        "l": 0.96,
+        "rgba8": [
+          255,
+          237,
+          234,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#000000",
+        "l": 0,
+        "rgba8": [
+          0,
+          0,
+          0,
+          255
+        ]
+      },
+      "artcraft_material": "mat_oled_pixel_matrix",
+      "bg": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#ffffff",
+        "l": 1,
+        "rgba8": [
+          255,
+          255,
+          255,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#000000",
+        "l": 0,
+        "rgba8": [
+          0,
+          0,
+          0,
+          255
+        ]
+      },
+      "id": "flipper-orange-1bit",
+      "min_wcag_ratio": 21,
+      "name": "Flipper Zero ST7567 Orange 1-Bit",
+      "primary": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#000000",
+        "l": 0,
+        "rgba8": [
+          0,
+          0,
+          0,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_FlipperLCD",
+      "spec_id": "flipper-zero",
+      "surface": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#ffffff",
+        "l": 1,
+        "rgba8": [
+          255,
+          255,
+          255,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#000000",
+        "l": 0,
+        "rgba8": [
+          0,
+          0,
+          0,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#424242",
+        "l": 0.38,
+        "rgba8": [
+          66,
+          66,
+          66,
+          255
+        ]
+      },
+      "artcraft_material": "mat_eink_paper",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 1.65,
+        "hex": "#e0ded7",
+        "l": 0.9,
+        "rgba8": [
+          224,
+          222,
+          215,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#292929",
+        "l": 0.28,
+        "rgba8": [
+          41,
+          41,
+          41,
+          255
+        ]
+      },
+      "id": "eink-paper-highcontrast",
+      "min_wcag_ratio": 15.069656515237718,
+      "name": "E-Ink Matte 4-Bit Electrophoretic",
+      "primary": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#161616",
+        "l": 0.2,
+        "rgba8": [
+          22,
+          22,
+          22,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "industrial-scada",
+      "surface": {
+        "alpha": 1,
+        "c": 0.008,
+        "h": 1.65,
+        "hex": "#f0eee9",
+        "l": 0.95,
+        "rgba8": [
+          240,
+          238,
+          233,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0,
+        "h": 0,
+        "hex": "#060606",
+        "l": 0.12,
+        "rgba8": [
+          6,
+          6,
+          6,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 2.65,
+        "hex": "#52cd7c",
+        "l": 0.76,
+        "rgba8": [
+          82,
+          205,
+          124,
+          255
+        ]
+      },
+      "artcraft_material": "mat_carbon_tactical",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.4,
+        "hex": "#010102",
+        "l": 0.07,
+        "rgba8": [
+          1,
+          1,
+          2,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.08,
+        "h": 1.25,
+        "hex": "#74501f",
+        "l": 0.46,
+        "rgba8": [
+          116,
+          80,
+          31,
+          255
+        ]
+      },
+      "id": "automotive-night-amber",
+      "min_wcag_ratio": 17.48260133432084,
+      "name": "Automotive & Aviation Night Cockpit",
+      "primary": {
+        "alpha": 1,
+        "c": 0.17,
+        "h": 1.2,
+        "hex": "#fca002",
+        "l": 0.78,
+        "rgba8": [
+          252,
+          160,
+          2,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "automotive-hmi",
+      "surface": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.4,
+        "hex": "#060c13",
+        "l": 0.15,
+        "rgba8": [
+          6,
+          12,
+          19,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 1.3,
+        "hex": "#faf0e3",
+        "l": 0.96,
+        "rgba8": [
+          250,
+          240,
+          227,
+          255
+        ]
+      }
+    },
+    {
+      "accent": {
+        "alpha": 1,
+        "c": 0.2,
+        "h": 1.35,
+        "hex": "#e8a200",
+        "l": 0.76,
+        "rgba8": [
+          232,
+          162,
+          0,
+          255
+        ]
+      },
+      "artcraft_material": "mat_anodized_chassis",
+      "bg": {
+        "alpha": 1,
+        "c": 0.01,
+        "h": 4.3,
+        "hex": "#171b1f",
+        "l": 0.22,
+        "rgba8": [
+          23,
+          27,
+          31,
+          255
+        ]
+      },
+      "border": {
+        "alpha": 1,
+        "c": 0.02,
+        "h": 4.3,
+        "hex": "#5a656e",
+        "l": 0.5,
+        "rgba8": [
+          90,
+          101,
+          110,
+          255
+        ]
+      },
+      "id": "scada-iso-control",
+      "min_wcag_ratio": 12.128432483626252,
+      "name": "ISA-101 High-Performance SCADA Slate",
+      "primary": {
+        "alpha": 1,
+        "c": 0.16,
+        "h": 3.8,
+        "hex": "#00bee2",
+        "l": 0.74,
+        "rgba8": [
+          0,
+          190,
+          226,
+          255
+        ]
+      },
+      "shader_preset": "M_VuxMaster_PBR",
+      "spec_id": "industrial-scada",
+      "surface": {
+        "alpha": 1,
+        "c": 0.012,
+        "h": 4.3,
+        "hex": "#292f34",
+        "l": 0.3,
+        "rgba8": [
+          41,
+          47,
+          52,
+          255
+        ]
+      },
+      "text": {
+        "alpha": 1,
+        "c": 0.005,
+        "h": 4.3,
+        "hex": "#eff2f5",
+        "l": 0.96,
+        "rgba8": [
+          239,
+          242,
+          245,
+          255
+        ]
+      }
+    }
+  ]
+}

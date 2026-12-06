@@ -356,8 +356,11 @@ pub fn eval_glyph_3d_sdf_f64(
             }
         }
     };
-    let f_2d_safe = if f_2d_em.is_infinite() {
+    let is_empty_glyph = crate::rom_mode1::glyph_commands(glyph_idx).is_empty();
+    let f_2d_safe = if is_empty_glyph {
         EMPTY_GLYPH_SDF_EM
+    } else if !f_2d_em.is_finite() {
+        return Err(VuxError::DomainOverflow);
     } else {
         f_2d_em
     };

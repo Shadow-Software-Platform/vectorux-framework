@@ -1,0 +1,48 @@
+{
+  "schema": "vectorux.distro.v21.verification.v1",
+  "distro": "VectorUX OS 2.1 (Aurora Analytical / Debian Bookworm)",
+  "hypervisor": "Oracle VirtualBox 7.2.8r173730 (VM: Vector UX OS, 4 CPUs, 2048 MB RAM, VMSVGA 1280x800@32bpp, usbtablet)",
+  "deb_package": {
+    "path": "distro\\out\\vectorux-os_2.1.0_amd64.deb",
+    "bytes": 1772736,
+    "sha256": "b5d353b779ca05626310e3e38280b24a0b84d0f474c44db220b2c30d50efa0d7"
+  },
+  "iso_image": {
+    "path": "distro\\out\\vectorux-os-2.1.0-amd64.iso",
+    "bytes": 257978368,
+    "sha256": "1d35908bdd22464b872891f131623101937f8833de698339e746b95761236869"
+  },
+  "live_virtualbox_proofs": {
+    "vbox_v21_example.png": {
+      "bytes": 129304,
+      "sha256": "752366e9fce85f5daa7e1a44785df6eacf49c8c48f7145d98c706eebef5e74ab"
+    },
+    "vbox_v21_debian.png": {
+      "bytes": 143701,
+      "sha256": "ea83865769d5c9dcd18037c54322375640a2a94ac2d41639028afdc593c3666c"
+    },
+    "vbox_v21_hn.png": {
+      "bytes": 240555,
+      "sha256": "4f9982152d24ac509ea2724859d0da6a5f9f1230b3dcc0c7a0607ee69b93afc9"
+    }
+  },
+  "fixes_verified": {
+    "fbcon_vtcon_unbound_zero_console_flash": true,
+    "console_tty1_removed_from_grub": true,
+    "wallpaper_cache_and_perimeter_shadows": true,
+    "zero_tear_row_diff_fbdev_blitting": true,
+    "vux_browser_exact_htmltag_ast_zero_css_js_leak": true,
+    "vux_browser_responsive_pixel_wrap_and_inline_links": true,
+    "vux_browser_relative_url_resolution_and_hover_preview": true,
+    "vux_browser_interactive_forms_tables_and_real_svg": true,
+    "vux_browser_non_blocking_async_https_fetch": true,
+    "vux_browser_light_paper_and_dark_reader_toggle": true
+  },
+  "invariants": {
+    "forbid_unsafe_code": true,
+    "external_runtime_crates": 0,
+    "hardware_z_buffer_bytes": 0,
+    "os_bitmap_fonts": 0,
+    "xorg_wayland_gtk_qt_freetype_fontconfig_packages": 0
+  }
+}

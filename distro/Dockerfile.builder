@@ -1,5 +1,5 @@
 # Reproducible Debian Bookworm builder + QEMU boot verifier for VectorUX OS
-FROM rust:1.90-bookworm
+FROM rust:bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 

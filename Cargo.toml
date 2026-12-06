@@ -6,6 +6,7 @@ members = [
     "crates/vux-bsp",
     "crates/vux-render",
     "crates/vux-html",
+    "crates/vux-dsl",
     "crates/vux-cli",
     "crates/vux-desktop",
 ]

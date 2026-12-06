@@ -1,0 +1,395 @@
+{
+  "schema_version": "vux-artcraft-materials/1.0",
+  "materials_count": 8,
+  "bakes_count": 2,
+  "materials": [
+    {
+      "id": "mat_anodized_chassis",
+      "title": "Anodized Brushed Titanium",
+      "ue_shader": "M_VuxMaster_PBR",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_basecolor.png",
+          "bytes": 12893,
+          "sha256": "21b0dbbfa2c6a86be717a800e6475bff84803ecd7ec36f20bfe3fb187dcbf589"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_height.png",
+          "bytes": 4808,
+          "sha256": "62626f61f50086dd8aa108621945b63cd03871d726704feb19b9b6dd157b101d"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_metallic.png",
+          "bytes": 3703,
+          "sha256": "cac4052d5102842770b7087a59efdd84cce9171c8cc1ffacfba84c1b5e983867"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_normal.png",
+          "bytes": 14076,
+          "sha256": "e27f5bdb50e5b6f2ef313766581fde4fc72e3aae1ee1483454ddc61bd54a6954"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_anodized_chassis/mat_anodized_chassis_roughness.png",
+          "bytes": 3704,
+          "sha256": "c9318c50d319584057036a90d387d759134c093552e1420de886428ea3e0f8c0"
+        }
+      }
+    },
+    {
+      "id": "mat_frosted_glass",
+      "title": "Frosted Liquid Glass",
+      "ue_shader": "M_VuxMaster_Glass",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_basecolor.png",
+          "bytes": 18037,
+          "sha256": "a1426fec635d7d295ab5148c2e6bedf5d9b389091b6f0bb869e928584ff57995"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_height.png",
+          "bytes": 323227,
+          "sha256": "9f710818e8e60791040a1f1dde1ecf99a61fcabf37d5827c037f26cabce473ac"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_metallic.png",
+          "bytes": 3703,
+          "sha256": "3fc22604d43855dae473171bd967dfe072524bd0b13aadcca09b16b5b6f0f55c"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_normal.png",
+          "bytes": 941078,
+          "sha256": "2fcdaea3c708060f152cf7884817e49caf1b8210d086bbc428f52215605652d5"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_frosted_glass/mat_frosted_glass_roughness.png",
+          "bytes": 3703,
+          "sha256": "b60b0ba46618597802ec48b733988091864d73b55753a43ccfbc065e5ebab703"
+        }
+      }
+    },
+    {
+      "id": "mat_lcars_console",
+      "title": "LCARS Satin Console",
+      "ue_shader": "M_VuxMaster_LCARS",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_basecolor.png",
+          "bytes": 14078,
+          "sha256": "de33815d6fc0851f887d4f70ecfcc19f7f03bad18aab3f2d5161f04d443f7a6d"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_height.png",
+          "bytes": 9372,
+          "sha256": "e38ae7e0fda20ff4f3427a0a1c6adb2cf1b7477af533eee2fda600d7a3eb5854"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_metallic.png",
+          "bytes": 3704,
+          "sha256": "0aa900a38820d475d3bb039b451d5da9437d0304286683d5c56263702b0f14e2"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_normal.png",
+          "bytes": 39148,
+          "sha256": "64c2d84bbb1b718d1c9df783f37d026556179c165ea6b63e4d7042f9c3ce0936"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_lcars_console/mat_lcars_console_roughness.png",
+          "bytes": 3703,
+          "sha256": "3db4c89f46ed83b249d4a4ce5c34c43e904fc58d13cb46f56d3cdc2fed1400b2"
+        }
+      }
+    },
+    {
+      "id": "mat_carbon_tactical",
+      "title": "Tactical Carbon Twill",
+      "ue_shader": "M_VuxMaster_PBR",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_basecolor.png",
+          "bytes": 103654,
+          "sha256": "a5114bd275bfbb011c304f06a2551a311155b87463c661c68415bb16afb68561"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_height.png",
+          "bytes": 139816,
+          "sha256": "6abd50859be8f92840872de47ff3029d9bc81ee3046ba3492b02af71eea7243b"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_metallic.png",
+          "bytes": 3704,
+          "sha256": "a7300eb593f0cf091b06985f10db898982aedb9702194d4600f07736bbbf7934"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_normal.png",
+          "bytes": 666916,
+          "sha256": "69b93435c9eeb1e98d6ab81ae65fe3ddba6b8091ffe28ad86c56f06adea943f9"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_carbon_tactical/mat_carbon_tactical_roughness.png",
+          "bytes": 3704,
+          "sha256": "3df4d167b78da2c41e6ef9a0d0ed6ad6162f34c6813415b6b445f9be435e437c"
+        }
+      }
+    },
+    {
+      "id": "mat_oled_pixel_matrix",
+      "title": "Flipper 1-Bit & OLED Matrix",
+      "ue_shader": "M_VuxMaster_FlipperLCD",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_basecolor.png",
+          "bytes": 94110,
+          "sha256": "e9b6780ea8da66abf047d8fbf519db729bf8fc909002799a7dd9804c1314b5b3"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_height.png",
+          "bytes": 129592,
+          "sha256": "143c1d177f15ffe8e67c5b94b2220e21c299897028a5c99af63b5fd7f46c1001"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_metallic.png",
+          "bytes": 3703,
+          "sha256": "3f3ce0360f28303d19730cce7ac221f32cb08c8e79935b64ffca2b49c8b564c3"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_normal.png",
+          "bytes": 801958,
+          "sha256": "d59878158c25f0aaf0ad2ee210b8083f07eb9babea9c1e82b57948ba83b79f8c"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_oled_pixel_matrix/mat_oled_pixel_matrix_roughness.png",
+          "bytes": 3704,
+          "sha256": "ba7882c22d4420534ccf3040de980797789a634336be8ee269a80840797ce346"
+        }
+      }
+    },
+    {
+      "id": "mat_eink_paper",
+      "title": "E-Ink Matte Electrophoretic Paper",
+      "ue_shader": "M_VuxMaster_PBR",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_basecolor.png",
+          "bytes": 221428,
+          "sha256": "ce40389f78b5b1dc72abb919222953f4697003dca59a3c6f0389f9dd3533d1e4"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_height.png",
+          "bytes": 342964,
+          "sha256": "09c28afadcd2f29d0c7cd2adf257e9978f55887b76fa333263ae370e3e5c430c"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_metallic.png",
+          "bytes": 3701,
+          "sha256": "1c4280ff9ff97c0caae5883aa0b60e76c59e64250949228bab7b665de75084e3"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_normal.png",
+          "bytes": 1375328,
+          "sha256": "14f4adf5dfc6d9bd2954514f5318a8ec6c27854e428274c696f8dcd5835cceaf"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_eink_paper/mat_eink_paper_roughness.png",
+          "bytes": 3704,
+          "sha256": "885b31f4f955c2f23fc605cc417354a77c04ba2d2e1586d64fe6772401a6f0e3"
+        }
+      }
+    },
+    {
+      "id": "mat_hologram_grid",
+      "title": "Spatial Hologram Hex Grid",
+      "ue_shader": "M_VuxMaster_Hologram",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_basecolor.png",
+          "bytes": 307248,
+          "sha256": "ab6539dff7942b71fca3cd273c110d6164a2aab6f1ab75309c4e9ba5af65308d"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_height.png",
+          "bytes": 194430,
+          "sha256": "2eebf6422596086f758cbacbedc79e57345c564bba0dcd44d6554e033eefe1fc"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_metallic.png",
+          "bytes": 3704,
+          "sha256": "76c585f91011515c916cefabfaea32731c41f6d2f4d32da6d5250995a13805ad"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_normal.png",
+          "bytes": 663775,
+          "sha256": "a323c4877bac9be2a6a6a2708b3442c8d2fdd61deb78deaf9535322e10df7e76"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_hologram_grid/mat_hologram_grid_roughness.png",
+          "bytes": 3703,
+          "sha256": "226eec94e5adf4727941fe42aaac50027457327d92da915fcd8a45a1d2258ac5"
+        }
+      }
+    },
+    {
+      "id": "mat_ceramic_matte",
+      "title": "Daylight Ceramic Matte",
+      "ue_shader": "M_VuxMaster_PBR",
+      "sbs_path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte.sbs",
+      "preview_path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_preview.png",
+      "maps": {
+        "ambientocclusion": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_ambientocclusion.png",
+          "bytes": 3701,
+          "sha256": "a75c8841e1672aa0ade7b2a5ef9fab5b1791faad89d630996177116e3f4f0f4b"
+        },
+        "basecolor": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_basecolor.png",
+          "bytes": 11390,
+          "sha256": "b5867d17754057a332235f70fe8c0f38cd1a81f337e02864efcdce9826174b48"
+        },
+        "height": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_height.png",
+          "bytes": 3704,
+          "sha256": "a14e255cf2cae4f862952bcc2bd8155f28020f61feb1b08790f620313aaaac0a"
+        },
+        "metallic": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_metallic.png",
+          "bytes": 3701,
+          "sha256": "1c4280ff9ff97c0caae5883aa0b60e76c59e64250949228bab7b665de75084e3"
+        },
+        "normal": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_normal.png",
+          "bytes": 11386,
+          "sha256": "58fc1d9db87b73e0654cb893bfcb416d7ac50435f51d1545de7262143a339a9e"
+        },
+        "roughness": {
+          "path": "ue_editor/ArtCraftAssets/Materials/mat_ceramic_matte/mat_ceramic_matte_roughness.png",
+          "bytes": 3704,
+          "sha256": "8dda78a30b00bde404ebf3cde40a42b7e8d387384d6ddb162eeeee4e14e01fe6"
+        }
+      }
+    }
+  ],
+  "bakes": [
+    {
+      "id": "vux_prim_beveled_panel",
+      "tcraft_path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/vux_prim_beveled_panel.tcraft",
+      "preview_path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/vux_prim_beveled_panel_render.png",
+      "baked_maps": {
+        "mesh_Panel_ambientOcclusion": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_ambientOcclusion.png",
+          "bytes": 2421,
+          "sha256": "f56ee58b9ea0652093209a0f7b969c7ee3c0327bd293979eb90462001e04841c"
+        },
+        "mesh_Panel_baseColor": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_baseColor.png",
+          "bytes": 4985,
+          "sha256": "014c894e2734dd5ecab248f4228d189b59019a47195957264015b52569bcd7e9"
+        },
+        "mesh_Panel_height": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_height.png",
+          "bytes": 3702,
+          "sha256": "177c990cdda328f9e3d6d1dba73ce4429e5f5e2ea4bed3bedc2808e8642e3054"
+        },
+        "mesh_Panel_metallic": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_metallic.png",
+          "bytes": 2421,
+          "sha256": "f61f8028baa8a37911af6e984d240280fb0d929e7b759dc3a4a5803ac9205b08"
+        },
+        "mesh_Panel_normal": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_normal.png",
+          "bytes": 4984,
+          "sha256": "179f2358d5722fb1ff9ab6e68681c8a77b5cf883f9a5defdbddada7e24bc204f"
+        },
+        "mesh_Panel_roughness": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_beveled_panel/mesh_Panel_roughness.png",
+          "bytes": 2422,
+          "sha256": "6a4a6e50971786b481be6a83d11931be772289580d13f150688296f7d3b625ef"
+        }
+      }
+    },
+    {
+      "id": "vux_prim_flipper_chassis",
+      "tcraft_path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/vux_prim_flipper_chassis.tcraft",
+      "preview_path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/vux_prim_flipper_chassis_render.png",
+      "baked_maps": {
+        "mesh_FlipperChassis_ambientOcclusion": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_ambientOcclusion.png",
+          "bytes": 51121,
+          "sha256": "e1ab46014bc1e074b5679ca03e98a918ca4c513e6c86b9d7b54c9a820a723ada"
+        },
+        "mesh_FlipperChassis_baseColor": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_baseColor.png",
+          "bytes": 4985,
+          "sha256": "014c894e2734dd5ecab248f4228d189b59019a47195957264015b52569bcd7e9"
+        },
+        "mesh_FlipperChassis_height": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_height.png",
+          "bytes": 3702,
+          "sha256": "177c990cdda328f9e3d6d1dba73ce4429e5f5e2ea4bed3bedc2808e8642e3054"
+        },
+        "mesh_FlipperChassis_metallic": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_metallic.png",
+          "bytes": 2421,
+          "sha256": "f61f8028baa8a37911af6e984d240280fb0d929e7b759dc3a4a5803ac9205b08"
+        },
+        "mesh_FlipperChassis_normal": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_normal.png",
+          "bytes": 4984,
+          "sha256": "179f2358d5722fb1ff9ab6e68681c8a77b5cf883f9a5defdbddada7e24bc204f"
+        },
+        "mesh_FlipperChassis_roughness": {
+          "path": "ue_editor/ArtCraftAssets/Textures/vux_prim_flipper_chassis/mesh_FlipperChassis_roughness.png",
+          "bytes": 2422,
+          "sha256": "6a4a6e50971786b481be6a83d11931be772289580d13f150688296f7d3b625ef"
+        }
+      }
+    }
+  ]
+}

@@ -6,7 +6,10 @@
 
 mod codec_io;
 mod datasets;
+mod dsl_cmd;
+mod dsl_lsp;
 mod elf_audit;
+mod library_cmd;
 mod screen_cmd;
 mod serve;
 mod showcase;
@@ -67,7 +70,10 @@ fn print_usage() {
            vux verify --suite <adr|all> [--adr 01,02,...] [--receipt-dir|--out-dir <dir>]\n\
            vux whitepaper <sync|verify> [--root <dir>]\n\
            vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]\n\
-           vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]"
+           vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]\n\
+           vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]\n\
+           vux library <catalog|template> [args]\n\
+           vux sim <profiles|run|export-flipper> [args]"
     );
 }
 
@@ -86,6 +92,9 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "verify" => cmd_verify(&args[1..]),
         "whitepaper" => cmd_whitepaper(&args[1..]),
         "screen" => screen_cmd::run_screen_cli(&args[1..]),
+        "dsl" => dsl_cmd::run_dsl_cli(&args[1..]),
+        "library" => library_cmd::run_library_cli(&args[1..]),
+        "sim" => library_cmd::run_sim_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),
         other => Err(format!("unknown subcommand '{}'", other)),
     }

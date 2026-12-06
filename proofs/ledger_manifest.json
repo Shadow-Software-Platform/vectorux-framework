@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "dea0938d817d348a959e337d7cc269b83ee9e5ac8d73abd72d70383be6d5926f",
+  "deterministic_ledger_root_sha256": "797d34ccdeb74b64c0cfc0c5247ee97d839c6c58150ca8553d743905a0fa2bdf",
   "files": [
     {
       "bytes": 8586,
@@ -50,9 +50,9 @@
       "sha256": "e3d09b28cbd7f92731b02aaae34b9c90b364370ad745dd64d9c8ecb680fd562c"
     },
     {
-      "bytes": 85134,
+      "bytes": 85997,
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "sha256": "704b093bdcdcffd0e271d0ebbccd73b825bbdaf218aef1d7e12c9bbcac9dff0a"
+      "sha256": "ccaf659d3443a31213fcbe57428f8f688151bb1015b2cc4f62848e1aebde09be"
     },
     {
       "bytes": 101505,
@@ -235,9 +235,9 @@
       "sha256": "4df6f688c161d5f27e74e39e2a5365669fdb814e4f43c3dc844d3890aaf8a513"
     },
     {
-      "bytes": 5967,
+      "bytes": 6770,
       "path": "proofs/cross_isa/wasm32_parity.json",
-      "sha256": "b2d61e1e3c527c1fb4100f2314a51c10d60e4935ff62b4899e7be20a7204cd2d"
+      "sha256": "5eb0cbaa5ae99b58086f517f7bce5e0e3dd7b72bebd9459a7be9b550d9a5baae"
     },
     {
       "bytes": 10900,
@@ -285,49 +285,49 @@
       "sha256": "d6efd72afb44b224edffb0803c49e5fb14e8c7ba608aa20bfac1997b7e545ef8"
     },
     {
-      "bytes": 79932,
+      "bytes": 79976,
       "path": "proofs/renders/studio_01_solid.png",
-      "sha256": "9c361552d5938150deecc4c2c25ce8f56269f57b3cab07a932884a8c3611d8a8"
+      "sha256": "905d3e2a5206c152bbf18cf15864f79cb8a41b9dc6fcbe409262ef55d591e2bf"
     },
     {
-      "bytes": 375801,
+      "bytes": 375805,
       "path": "proofs/renders/studio_02_occluded_wire.png",
-      "sha256": "0f85e98b4b20d9a69be4c341778c3cf16fbad61e99afdfd8e2f282fb46dd467d"
+      "sha256": "99dbd094590652f289eafe17270aa9897f46d68b06944e1579641a100fc51cb4"
     },
     {
-      "bytes": 485146,
+      "bytes": 485193,
       "path": "proofs/renders/studio_03_xray_wire.png",
-      "sha256": "b04afa4b6e22de2134c24031e79c19deff6cc8c990359b2085d551dc0424bd85"
+      "sha256": "23692fdb716c3008e463b1fdab8bee8499e2bbee8047a1c45e227425b687410d"
     },
     {
-      "bytes": 315453,
+      "bytes": 315298,
       "path": "proofs/renders/studio_04_occlusion_lab_wire.png",
-      "sha256": "c90641a9bf70fb91b1801013d61e6e4a92a5c923432d1e69e29c88615a093b0d"
+      "sha256": "31384467463fc393e8cd4327bcb99902e74e591256fe744164770f4c91ec6858"
     },
     {
-      "bytes": 97163,
+      "bytes": 97273,
       "path": "proofs/renders/studio_05_stiefel16d_solid.png",
-      "sha256": "ed184c20661d30296e79b8373211ee08bf66ea946073a582515824bdf56d8349"
+      "sha256": "70ab1004f7023db13da3b665e95d857f596210e9d7c1cd77ab46b8a393a29afc"
     },
     {
-      "bytes": 358590,
+      "bytes": 358490,
       "path": "proofs/renders/studio_06_vuxfont_mode2_wire.png",
-      "sha256": "0775cce4b9c40cb37fed719f66fb9ea86b51be32aed165a1c75fdae9e0bbb3b8"
+      "sha256": "43c283a85255c96b889611b17561134a65fbbb824864750935fcccecfe475e99"
     },
     {
-      "bytes": 71157,
+      "bytes": 71151,
       "path": "proofs/renders/studio_07_webui_live_html_2d.png",
-      "sha256": "c2ee88c55621cd3876ec8cd97a1f6e21da577a2dd9db2910ea86b36d3f7651da"
+      "sha256": "bc26de24b6d6a7200b1f0958d3ff999b0c9f8a0f83934b0e626d191d6ca662b0"
     },
     {
-      "bytes": 94032,
+      "bytes": 94064,
       "path": "proofs/renders/studio_08_webui_live_html_3d.png",
-      "sha256": "a4d89189a243047c04af6696ed3729c6f4f7cd7e64ab9a8f800209a3fc6bf5fc"
+      "sha256": "00800f9a7945c50edd77c8354ff5af1b8ab0623f92a2472195aa3ff5f383b462"
     },
     {
-      "bytes": 236789,
+      "bytes": 236934,
       "path": "proofs/renders/studio_09_cyber_crt_eurostile.png",
-      "sha256": "8fb574aa01351cf1446ad76606f8815d49e736e61f8d38e28bb842d8d7db052d"
+      "sha256": "da3509f6706a17ec3fa47a30fff7845e9285d3fd0597a96f23fdd5829ceea8c9"
     },
     {
       "bytes": 4713,
@@ -335,9 +335,9 @@
       "sha256": "1d2ec2ec75ebf3e01292cdc236b4264325f00a6b180294605a9b2fb161fbc07c"
     },
     {
-      "bytes": 5020,
+      "bytes": 5018,
       "path": "proofs/renders/studio_wasm32_webgl2_e2e.json",
-      "sha256": "9ab78307116451aff96a41319ca9bcb99f6be33981af18165ee95eeaebc24642"
+      "sha256": "2095764097251125ec3c9dce94f436ac8a01a7fdbdd038a033a73113d61a987e"
     },
     {
       "bytes": 6841,

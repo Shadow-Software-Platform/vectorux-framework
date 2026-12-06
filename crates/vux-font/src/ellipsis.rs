@@ -130,6 +130,9 @@ impl VuxFontMetrics {
 
 impl FontMetricSource for VuxFontMetrics {
     fn glyph_advance_ed(&self, ch: char) -> Result<f64, EllipsisError> {
+        if crate::shaper::is_bidi_control(ch) {
+            return Ok(0.0);
+        }
         let (idx, meta, _) = lookup_glyph_mode1(ch as u32);
         let adv_em = if meta.is_combining() {
             // Standalone orphan combining mark cell advance matches `shaper.rs` (`0.40 em`).
@@ -145,6 +148,9 @@ impl FontMetricSource for VuxFontMetrics {
     }
 
     fn pair_kern_ed(&self, prev: char, next: char) -> Result<f64, EllipsisError> {
+        if crate::shaper::is_bidi_control(prev) || crate::shaper::is_bidi_control(next) {
+            return Ok(0.0);
+        }
         let (l, _, _) = lookup_glyph_mode1(prev as u32);
         let (r, _, _) = lookup_glyph_mode1(next as u32);
         let kern_em = compute_kerning_weight_em(l, r, self.style.weight, self.style.tracking)
@@ -200,7 +206,8 @@ pub fn verify_metric_monotonicity<M: FontMetricSource>(
             if reject_positive_kerns && k > 0.0 {
                 return Err(EllipsisError::LegacyPositivePairKern);
             }
-            if adv_b + k < -1.0e-12 {
+            let tol = 1.0e-12 * adv_b.max(vux_math::abs_f64(k));
+            if adv_b + k < -tol {
                 return Err(EllipsisError::MonotonicityViolation);
             }
         }
@@ -227,7 +234,8 @@ pub fn measure_string_monotonic<M: FontMetricSource>(
                 return Err(EllipsisError::NonFiniteMetric);
             }
             let delta = adv + k;
-            if delta < -1.0e-12 {
+            let tol = 1.0e-12 * adv.max(vux_math::abs_f64(k));
+            if delta < -tol {
                 return Err(EllipsisError::MonotonicityViolation);
             }
             delta.max(0.0)
@@ -281,7 +289,8 @@ pub fn truncate_with_ellipsis<M: FontMetricSource>(
                 return Err(EllipsisError::NonFiniteMetric);
             }
             let delta = adv + k;
-            if delta < -1.0e-12 {
+            let tol = 1.0e-12 * adv.max(vux_math::abs_f64(k));
+            if delta < -tol {
                 return Err(EllipsisError::MonotonicityViolation);
             }
             delta.max(0.0)

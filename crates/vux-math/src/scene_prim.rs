@@ -325,16 +325,20 @@ pub fn quantize_primitive_to_q16(p: &RenderPrimitive) -> Result<RenderPrimitiveQ
             half_extents_xy,
             corner_radius,
             half_depth_z,
-            ..
-        } => PrimitiveGeomQ16::RoundedBox {
-            center: vec3_to_q16_checked(center)?,
-            half_extents: vec3_to_q16_checked(Vec3::new(
-                half_extents_xy[0],
-                half_extents_xy[1],
-                half_depth_z,
-            ))?,
-            radius: q16_from_f64_checked(corner_radius.min(half_depth_z))?,
-        },
+            bevel_radius,
+        } => {
+            let _ = q16_from_f64_checked(corner_radius)?;
+            require_finite(bevel_radius)?;
+            PrimitiveGeomQ16::RoundedBox {
+                center: vec3_to_q16_checked(center)?,
+                half_extents: vec3_to_q16_checked(Vec3::new(
+                    half_extents_xy[0],
+                    half_extents_xy[1],
+                    half_depth_z,
+                ))?,
+                radius: q16_from_f64_checked(corner_radius.min(half_depth_z))?,
+            }
+        }
         PrimitiveGeom::ClosedContour2D {
             z_center,
             half_depth_z,
@@ -416,9 +420,12 @@ pub fn quantize_primitive_to_q16(p: &RenderPrimitive) -> Result<RenderPrimitiveQ
         flags,
     };
 
+    let id = u16::try_from(p.id).map_err(|_| VuxError::OutOfDomainQ16)?;
+    let dom_node_id = u16::try_from(p.dom_node_id).map_err(|_| VuxError::OutOfDomainQ16)?;
+
     Ok(RenderPrimitiveQ16 {
-        id: (p.id & 0xFFFF) as u16,
-        dom_node_id: (p.dom_node_id & 0xFFFF) as u16,
+        id,
+        dom_node_id,
         geom,
         transform,
         material,

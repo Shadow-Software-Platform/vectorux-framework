@@ -1,0 +1,110 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "VUX-DSL-LIVE-IDE-WEBGL2-E2E",
+  "adrs_verified": [
+    "ADR-01",
+    "ADR-07",
+    "ADR-18"
+  ],
+  "viewport": "1280x800",
+  "dom_ui_element_count": 0,
+  "body_children": [
+    "CANVAS",
+    "SCRIPT"
+  ],
+  "depth_bits": 0,
+  "stencil_bits": 0,
+  "wasm_imports": 0,
+  "arena_delta_60_frames_bytes": 0,
+  "initial_ui_tris": 22028,
+  "written_ui_tris": 22028,
+  "autocomplete_count": 1,
+  "autocomplete_top": "button",
+  "signature_label": "oklch(L: 0..1, C: 0..0.4, H: deg|rad, A: 0..1)",
+  "quickfix_errors_before": 1,
+  "quickfix_errors_after": 0,
+  "nav_detail_viewport": "detail",
+  "nav_detail_breadcrumbs": [
+    "Dashboard",
+    "Telemetry Detail"
+  ],
+  "nav_after_breadcrumb_click": "dashboard",
+  "context_menu_items": [
+    "Inspect SDF Equation",
+    "Open Detail View",
+    "Open Telemetry Detail",
+    "Open Settings",
+    "Reset Viewport",
+    "Toggle Wireframe"
+  ],
+  "checks": [
+    {
+      "name": "zero_dom_ui_chrome",
+      "passed": true
+    },
+    {
+      "name": "static_banlist_clean",
+      "passed": true
+    },
+    {
+      "name": "zero_depth_and_stencil_bits",
+      "passed": true
+    },
+    {
+      "name": "zero_wasm_imports_and_gl_errors",
+      "passed": true
+    },
+    {
+      "name": "zero_byte_60_frame_arena_leak",
+      "passed": true
+    },
+    {
+      "name": "non_truncated_pure_vector_tri_buffer",
+      "passed": true
+    },
+    {
+      "name": "vscode_autocomplete_popup_and_tab_accept",
+      "passed": true
+    },
+    {
+      "name": "immediate_signature_help_param_docs",
+      "passed": true
+    },
+    {
+      "name": "quickfix_auto_repair_to_zero_errors",
+      "passed": true
+    },
+    {
+      "name": "live_preview_nav_fsm_and_breadcrumbs",
+      "passed": true
+    },
+    {
+      "name": "five_tier_scoped_right_click_context_menu",
+      "passed": true
+    },
+    {
+      "name": "utf8_64k_boundary_truncation_preserves_user_doc",
+      "passed": true
+    },
+    {
+      "name": "webgl_context_lost_and_restored_recovery",
+      "passed": true
+    },
+    {
+      "name": "narrow_400x300_viewport_responsive_toolbar_bounds",
+      "passed": true
+    }
+  ],
+  "passed_count": 14,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "1e7e15d3d2c3eac4e6a24b815a34de7ec66987aa3692058babac204ac24413df",
+  "run_metadata": {
+    "timestamp_utc": "2026-12-06T16:59:31Z",
+    "wall_clock_ms": 1864.02,
+    "console_errors": [],
+    "page_errors": [],
+    "banned_hits": []
+  }
+}

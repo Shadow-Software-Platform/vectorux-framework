@@ -21,6 +21,7 @@ vux-font = { path = "../vux-font", default-features = false, features = ["f64", 
 vux-bsp = { path = "../vux-bsp", default-features = false, features = ["f64", "alloc"] }
 vux-render = { path = "../vux-render", default-features = false, features = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"] }
 vux-html = { path = "../vux-html", default-features = false, features = ["f64", "alloc"] }
+vux-dsl = { path = "../vux-dsl", default-features = false, features = ["f64", "alloc"] }
 
 [profile.release]
 opt-level = 3

@@ -14,6 +14,7 @@ name = "vux-cli"
 version = "0.1.0"
 dependencies = [
  "vux-bsp",
+ "vux-dsl",
  "vux-font",
  "vux-html",
  "vux-math",
@@ -22,6 +23,17 @@ dependencies = [
 
 [[package]]
 name = "vux-desktop"
+version = "0.1.0"
+dependencies = [
+ "vux-bsp",
+ "vux-font",
+ "vux-html",
+ "vux-math",
+ "vux-render",
+]
+
+[[package]]
+name = "vux-dsl"
 version = "0.1.0"
 dependencies = [
  "vux-bsp",

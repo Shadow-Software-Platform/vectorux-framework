@@ -1163,7 +1163,7 @@ pub extern "C" fn wasm_metric(kind: u32) -> u32 {
 // ============================================================================
 
 const MAX_STUDIO_SCENE_F32: usize = 2_621_440; // 10 MiB .bss (48,545 tris; 0 B on disk in .wasm)
-const MAX_STUDIO_UI_F32: usize = 2_097_152;    // 8 MiB .bss (38,836 tris; 0 B on disk in .wasm)
+const MAX_STUDIO_UI_F32: usize = 4_320_000;    // 16.5 MiB .bss (80,000 tris; 0 B on disk in .wasm)
 const MAX_STUDIO_META_U32: usize = 96;
 const MAX_STUDIO_HITZONES: usize = 80;
 const MAX_STUDIO_HITZONE_F32: usize = MAX_STUDIO_HITZONES * 6;
@@ -1279,9 +1279,12 @@ fn store_studio_state(st: &StudioState) {
 }
 
 fn store_active_preset_slug(slug: &str) {
-    let bytes = slug.as_bytes();
-    let len = bytes.len().min(32);
-    for (i, &b) in bytes[..len].iter().enumerate() {
+    let mut len = slug.len().min(32);
+    while len > 0 && !slug.is_char_boundary(len) {
+        len -= 1;
+    }
+    let bytes = &slug.as_bytes()[..len];
+    for (i, &b) in bytes.iter().enumerate() {
         STUDIO_ACTIVE_PRESET_BUF[i].store(b, Ordering::Relaxed);
     }
     for slot in &STUDIO_ACTIVE_PRESET_BUF[len..] {
@@ -1558,13 +1561,20 @@ pub extern "C" fn wasm_studio_load_html(len: u32, rev: u32) -> u32 {
         for slot in &STUDIO_HTML_BUF[..clamped] {
             bytes.push(slot.load(Ordering::Relaxed));
         }
-        if let Ok(html_str) = core::str::from_utf8(&bytes)
+        // If input was truncated at MAX_STUDIO_HTML_BYTES mid-UTF-8 char, back up to valid prefix!
+        let valid_len = match core::str::from_utf8(&bytes) {
+            Ok(_) => bytes.len(),
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => 0,
+        };
+        if valid_len > 0
+            && let Ok(html_str) = core::str::from_utf8(&bytes[..valid_len])
             && !html_str.trim().is_empty()
         {
             let vp = Viewport::new(720, 440, 1.0, 8);
             match compile_html_to_scene(html_str, vp, 0.0) {
                 Ok(scene) => {
-                    STUDIO_HTML_LEN.store(clamped as u32, Ordering::Relaxed);
+                    STUDIO_HTML_LEN.store(valid_len as u32, Ordering::Relaxed);
                     STUDIO_HTML_REV.store(rev.max(1), Ordering::Relaxed);
                     let mut st = load_studio_state();
                     st.live_html_rev = rev.max(1);
@@ -2503,4 +2513,735 @@ pub extern "C" fn wasm_hci_ptc_digest_byte(idx: u32) -> u8 {
     } else {
         0
     }
+}
+
+// ============================================================================
+// VUX-DSL Cross-ISA Determinism Digest & Zero-DOM Pure-Vector Live DSL IDE
+// (ZERO `unsafe {}` blocks, ZERO WASM imports, 0-byte per-frame arena leak!)
+// ============================================================================
+
+static DSL_DIGEST_BUF: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+
+/// Runs the canonical 6-pillar `vux-dsl` workload (`VUX-SPEC-08`, `ADR-18`) and returns
+/// its bit-exact FIPS 180-4 SHA-256 digest across `x86_64` and `wasm32-unknown-unknown`.
+pub fn run_dsl_parity_digest() -> [u8; 32] {
+    vux_dsl::run_dsl_cross_isa_digest()
+}
+
+/// Exported WASM entrypoint executing the canonical `vux-dsl` cross-ISA digest (`1` = ok).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_run_dsl_digest() -> u32 {
+    let mark = arena_mark();
+    let digest = run_dsl_parity_digest();
+    for (i, &b) in digest.iter().enumerate() {
+        DSL_DIGEST_BUF[i].store(b, Ordering::Relaxed);
+    }
+    arena_reset(mark);
+    1
+}
+
+/// Exported byte accessor (`0..32`) for the `vux-dsl` cross-ISA SHA-256 digest.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_digest_byte(idx: u32) -> u8 {
+    let i = idx as usize;
+    if i < DSL_DIGEST_BUF.len() {
+        DSL_DIGEST_BUF[i].load(Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
+const MAX_DSL_IDE_SRC_BYTES: usize = 65_536;
+const MAX_DSL_IDE_STATUS_BYTES: usize = 32_768;
+
+static DSL_IDE_INITIALIZED: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_SRC_BUF: [AtomicU8; MAX_DSL_IDE_SRC_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_SRC_BYTES];
+static DSL_IDE_SRC_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_LAST_GOOD_BUF: [AtomicU8; MAX_DSL_IDE_SRC_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_SRC_BYTES];
+static DSL_IDE_LAST_GOOD_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_UNDO_BUF: [AtomicU8; MAX_DSL_IDE_SRC_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_SRC_BYTES];
+static DSL_IDE_UNDO_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_UNDO_CURSOR: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_REDO_BUF: [AtomicU8; MAX_DSL_IDE_SRC_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_SRC_BYTES];
+static DSL_IDE_REDO_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_REDO_CURSOR: AtomicU32 = AtomicU32::new(0);
+
+static DSL_IDE_CURSOR: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_SCROLL: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_PRESET: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_RENDER_MODE: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_AC_OPEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_AC_SEL: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_REV: AtomicU32 = AtomicU32::new(1);
+static DSL_IDE_FRAME_COUNT: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_DEPTH_BITS: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_WASM_IMPORTS: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_CTX_OPEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_CTX_X: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_CTX_Y: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_CTX_TARGET_BUF: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+static DSL_IDE_CTX_TARGET_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_NAV_VP_BUF: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+static DSL_IDE_NAV_VP_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_NAV_HIST_BUF: [AtomicU8; 1024] = [const { AtomicU8::new(0) }; 1024];
+static DSL_IDE_NAV_HIST_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_BANNER_BUF: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static DSL_IDE_BANNER_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_TABSTOPS: [AtomicU32; 34] = [const { AtomicU32::new(0) }; 34];
+static DSL_IDE_STATUS_BUF: [AtomicU8; MAX_DSL_IDE_STATUS_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_STATUS_BYTES];
+static DSL_IDE_STATUS_LEN: AtomicU32 = AtomicU32::new(0);
+
+fn atomic_read_string(buf: &[AtomicU8], len_atom: &AtomicU32) -> alloc::string::String {
+    let n = (len_atom.load(Ordering::Relaxed) as usize).min(buf.len());
+    let mut bytes = Vec::with_capacity(n);
+    for b in &buf[..n] {
+        bytes.push(b.load(Ordering::Relaxed));
+    }
+    match alloc::string::String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            let valid = e.utf8_error().valid_up_to();
+            let raw = e.into_bytes();
+            alloc::string::String::from_utf8(raw[..valid].to_vec()).unwrap_or_default()
+        }
+    }
+}
+
+fn atomic_write_str(buf: &[AtomicU8], len_atom: &AtomicU32, s: &str) {
+    let mut n = s.len().min(buf.len());
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    let raw = &s.as_bytes()[..n];
+    for (i, &b) in raw.iter().enumerate() {
+        buf[i].store(b, Ordering::Relaxed);
+    }
+    len_atom.store(n as u32, Ordering::Relaxed);
+}
+
+fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
+    use vux_dsl::{DslEditorSession, compile_dsl};
+
+    if DSL_IDE_INITIALIZED.load(Ordering::Relaxed) == 0 {
+        let sess = DslEditorSession::new_preset(0);
+        persist_dsl_ide_session(&sess, false);
+        DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+        return sess;
+    }
+
+    let src_use = atomic_read_string(&DSL_IDE_SRC_BUF, &DSL_IDE_SRC_LEN);
+
+    let mut sess = DslEditorSession::from_source(src_use);
+    sess.preset_index = DSL_IDE_PRESET.load(Ordering::Relaxed) as usize;
+    sess.compile_revision = DSL_IDE_REV.load(Ordering::Relaxed).max(1);
+    sess.cursor = (DSL_IDE_CURSOR.load(Ordering::Relaxed) as usize).min(sess.source.len());
+    while sess.cursor > 0 && !sess.source.is_char_boundary(sess.cursor) {
+        sess.cursor -= 1;
+    }
+    sess.scroll_line = DSL_IDE_SCROLL.load(Ordering::Relaxed) as usize;
+
+    // Preserve last-good preview world when current source has syntax/compile errors!
+    if sess.compiled.has_errors() {
+        let good_src = atomic_read_string(&DSL_IDE_LAST_GOOD_BUF, &DSL_IDE_LAST_GOOD_LEN);
+        if !good_src.is_empty() {
+            let good_bundle = compile_dsl(&good_src);
+            if !good_bundle.screens.is_empty() {
+                sess.world = vux_dsl::RuntimeWorld::from_bundle(good_bundle);
+            }
+        }
+    }
+
+    // Restore persisted full Navigation FSM history stack + active viewport pointer (`ADV-07`)
+    let saved_hist = atomic_read_string(&DSL_IDE_NAV_HIST_BUF, &DSL_IDE_NAV_HIST_LEN);
+    let mut restored_hist = false;
+    if !saved_hist.is_empty() && sess.world.nav.restore_history_compact(&saved_hist) {
+        let next_sc = sess.world.nav.pointer.screen_id.clone();
+        if next_sc != sess.world.active_screen_id
+            && sess.world.bundle.screens.contains_key(&next_sc)
+        {
+            sess.world.load_screen(&next_sc);
+        }
+        sess.world.sync_viewport_scope();
+        restored_hist = true;
+    }
+    if !restored_hist {
+        let saved_vp = atomic_read_string(&DSL_IDE_NAV_VP_BUF, &DSL_IDE_NAV_VP_LEN);
+        if !saved_vp.is_empty()
+            && saved_vp != sess.world.nav.pointer.viewport_id
+            && sess.world.nav.viewports.contains_key(&saved_vp)
+        {
+            let _ = sess.world.go_to_viewport(&saved_vp);
+        }
+    }
+
+    // Restore undo / redo 1-level snapshot
+    let undo_len = DSL_IDE_UNDO_LEN.load(Ordering::Relaxed) as usize;
+    if undo_len > 0 {
+        let u_src = atomic_read_string(&DSL_IDE_UNDO_BUF, &DSL_IDE_UNDO_LEN);
+        let u_cur = DSL_IDE_UNDO_CURSOR.load(Ordering::Relaxed) as usize;
+        sess.undo_stack.push((u_src, u_cur));
+    }
+    let redo_len = DSL_IDE_REDO_LEN.load(Ordering::Relaxed) as usize;
+    if redo_len > 0 {
+        let r_src = atomic_read_string(&DSL_IDE_REDO_BUF, &DSL_IDE_REDO_LEN);
+        let r_cur = DSL_IDE_REDO_CURSOR.load(Ordering::Relaxed) as usize;
+        sess.redo_stack.push((r_src, r_cur));
+    }
+
+    // Restore active snippet tabstops
+    let ts_cnt = (DSL_IDE_TABSTOPS[0].load(Ordering::Relaxed) as usize).min(16);
+    sess.tabstop_idx = DSL_IDE_TABSTOPS[1].load(Ordering::Relaxed) as usize;
+    sess.active_tabstops.clear();
+    for i in 0..ts_cnt {
+        let s = DSL_IDE_TABSTOPS[2 + i * 2].load(Ordering::Relaxed) as usize;
+        let e = DSL_IDE_TABSTOPS[3 + i * 2].load(Ordering::Relaxed) as usize;
+        sess.active_tabstops.push((s, e));
+    }
+
+    // Restore autocomplete open/selected & refresh IntelliSense for current cursor
+    let ac_open = DSL_IDE_AC_OPEN.load(Ordering::Relaxed) != 0;
+    let ac_sel = DSL_IDE_AC_SEL.load(Ordering::Relaxed) as usize;
+    sess.refresh_intellisense(ac_open);
+    sess.completion_open = ac_open
+        && sess
+            .completion
+            .as_ref()
+            .is_some_and(|c| !c.items.is_empty());
+    if let Some(ref c) = sess.completion
+        && !c.items.is_empty()
+    {
+        sess.completion_selected = ac_sel.min(c.items.len() - 1);
+    }
+
+    // Restore right-click 5-tier context menu state if open
+    if DSL_IDE_CTX_OPEN.load(Ordering::Relaxed) != 0 {
+        let cx = f32::from_bits(DSL_IDE_CTX_X.load(Ordering::Relaxed));
+        let cy = f32::from_bits(DSL_IDE_CTX_Y.load(Ordering::Relaxed));
+        let target_dom = atomic_read_string(&DSL_IDE_CTX_TARGET_BUF, &DSL_IDE_CTX_TARGET_LEN);
+        let target_eid = if target_dom.is_empty() {
+            None
+        } else {
+            sess.world
+                .entities
+                .values()
+                .find(|e| e.dom_id == target_dom)
+                .map(|e| e.id)
+        };
+        sess.context_menu_items = sess.world.resolve_context_menu(target_eid);
+        sess.context_menu_open = !sess.context_menu_items.is_empty();
+        sess.context_menu_pos = (cx, cy);
+    }
+
+    let banner = atomic_read_string(&DSL_IDE_BANNER_BUF, &DSL_IDE_BANNER_LEN);
+    if !banner.is_empty() {
+        sess.status_banner = banner;
+    }
+
+    sess
+}
+
+fn persist_dsl_ide_session(sess: &vux_dsl::DslEditorSession, bump_rev: bool) {
+    atomic_write_str(&DSL_IDE_SRC_BUF, &DSL_IDE_SRC_LEN, &sess.source);
+    if !sess.compiled.has_errors() && !sess.compiled.screens.is_empty() {
+        atomic_write_str(&DSL_IDE_LAST_GOOD_BUF, &DSL_IDE_LAST_GOOD_LEN, &sess.source);
+    }
+    if let Some((u_src, u_cur)) = sess.undo_stack.last() {
+        atomic_write_str(&DSL_IDE_UNDO_BUF, &DSL_IDE_UNDO_LEN, u_src);
+        DSL_IDE_UNDO_CURSOR.store(*u_cur as u32, Ordering::Relaxed);
+    } else {
+        DSL_IDE_UNDO_LEN.store(0, Ordering::Relaxed);
+    }
+    if let Some((r_src, r_cur)) = sess.redo_stack.last() {
+        atomic_write_str(&DSL_IDE_REDO_BUF, &DSL_IDE_REDO_LEN, r_src);
+        DSL_IDE_REDO_CURSOR.store(*r_cur as u32, Ordering::Relaxed);
+    } else {
+        DSL_IDE_REDO_LEN.store(0, Ordering::Relaxed);
+    }
+
+    DSL_IDE_CURSOR.store(sess.cursor as u32, Ordering::Relaxed);
+    DSL_IDE_SCROLL.store(sess.scroll_line as u32, Ordering::Relaxed);
+    DSL_IDE_PRESET.store(sess.preset_index as u32, Ordering::Relaxed);
+    DSL_IDE_AC_OPEN.store(u32::from(sess.completion_open), Ordering::Relaxed);
+    DSL_IDE_AC_SEL.store(sess.completion_selected as u32, Ordering::Relaxed);
+    if bump_rev {
+        let next_rev = DSL_IDE_REV
+            .load(Ordering::Relaxed)
+            .saturating_add(1)
+            .max(1);
+        DSL_IDE_REV.store(next_rev, Ordering::Relaxed);
+    }
+
+    atomic_write_str(
+        &DSL_IDE_NAV_VP_BUF,
+        &DSL_IDE_NAV_VP_LEN,
+        &sess.world.nav.pointer.viewport_id,
+    );
+    let compact_hist = sess.world.nav.serialize_history_compact();
+    atomic_write_str(&DSL_IDE_NAV_HIST_BUF, &DSL_IDE_NAV_HIST_LEN, &compact_hist);
+    atomic_write_str(&DSL_IDE_BANNER_BUF, &DSL_IDE_BANNER_LEN, &sess.status_banner);
+
+    let ts_cnt = sess.active_tabstops.len().min(16);
+    DSL_IDE_TABSTOPS[0].store(ts_cnt as u32, Ordering::Relaxed);
+    DSL_IDE_TABSTOPS[1].store(sess.tabstop_idx as u32, Ordering::Relaxed);
+    for (i, &(s, e)) in sess.active_tabstops[..ts_cnt].iter().enumerate() {
+        DSL_IDE_TABSTOPS[2 + i * 2].store(s as u32, Ordering::Relaxed);
+        DSL_IDE_TABSTOPS[3 + i * 2].store(e as u32, Ordering::Relaxed);
+    }
+
+    DSL_IDE_CTX_OPEN.store(u32::from(sess.context_menu_open), Ordering::Relaxed);
+    DSL_IDE_CTX_X.store(sess.context_menu_pos.0.to_bits(), Ordering::Relaxed);
+    DSL_IDE_CTX_Y.store(sess.context_menu_pos.1.to_bits(), Ordering::Relaxed);
+    if !sess.context_menu_open {
+        DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
+    }
+}
+
+fn write_dsl_ide_status_json(
+    sess: &vux_dsl::DslEditorSession,
+    frame: &vux_dsl::DslIdeFrame,
+    written_ui_tris: u32,
+) {
+    use alloc::format;
+    use alloc::string::String;
+    use vux_dsl::{bytes_hex, push_json_escaped};
+
+    let (line, col) = sess.cursor_line_col();
+    let crumbs = sess.world.breadcrumbs();
+    let mut out = String::with_capacity(2048);
+    out.push_str("{\"preset\":");
+    out.push_str(&format!("{}", sess.preset_index));
+    out.push_str(",\"preset_name\":\"");
+    push_json_escaped(&mut out, vux_dsl::dsl_preset_name(sess.preset_index));
+    out.push_str(&format!(
+        "\",\"revision\":{},\"cursor\":{},\"line\":{},\"col\":{},\"scroll_line\":{},\"render_mode\":{}",
+        DSL_IDE_REV.load(Ordering::Relaxed),
+        sess.cursor,
+        line,
+        col,
+        sess.scroll_line,
+        DSL_IDE_RENDER_MODE.load(Ordering::Relaxed)
+    ));
+    out.push_str(",\"viewport_id\":\"");
+    push_json_escaped(&mut out, &sess.world.nav.pointer.viewport_id);
+    out.push_str("\",\"breadcrumbs\":[");
+    for (i, b) in crumbs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        push_json_escaped(&mut out, &b.label);
+        out.push('"');
+    }
+    out.push_str(&format!(
+        "],\"entity_count\":{},\"error_count\":{},\"warning_count\":{},\"total_diagnostics\":{}",
+        frame.preview_entity_count,
+        frame.diag_error_count,
+        frame.diag_warning_count,
+        sess.compiled.diagnostics.len()
+    ));
+    out.push_str(&format!(
+        ",\"completion_open\":{},\"completion_count\":{},\"completion_selected\":{}",
+        sess.completion_open,
+        sess.completion.as_ref().map(|c| c.items.len()).unwrap_or(0),
+        sess.completion_selected
+    ));
+    out.push_str(",\"top_completion\":\"");
+    if let Some(item) = sess
+        .completion
+        .as_ref()
+        .and_then(|c| c.items.get(sess.completion_selected))
+    {
+        push_json_escaped(&mut out, &item.label);
+    }
+    out.push_str("\",\"signature_active\":");
+    out.push_str(if sess.signature.is_some() {
+        "true"
+    } else {
+        "false"
+    });
+    out.push_str(",\"signature_label\":\"");
+    if let Some(ref sig) = sess.signature {
+        push_json_escaped(&mut out, &sig.label);
+    }
+    out.push_str(&format!(
+        "\",\"context_menu_open\":{},\"context_menu_items\":[",
+        sess.context_menu_open
+    ));
+    for (i, item) in sess.context_menu_items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        push_json_escaped(&mut out, &item.label);
+        out.push('"');
+    }
+    out.push_str(&format!(
+        "],\"ui_tris\":{},\"written_ui_tris\":{},\"hit_zone_count\":{},\"frame_count\":{},\"depth_bits\":{},\"wasm_imports\":{},\"arena_bytes\":{},\"frame_sha256\":\"",
+        frame.ui.tri_count,
+        written_ui_tris,
+        frame.hit_zones.len(),
+        DSL_IDE_FRAME_COUNT.load(Ordering::Relaxed),
+        DSL_IDE_DEPTH_BITS.load(Ordering::Relaxed),
+        DSL_IDE_WASM_IMPORTS.load(Ordering::Relaxed),
+        arena_mark()
+    ));
+    out.push_str(&bytes_hex(&frame.frame_sha256));
+    out.push_str("\",\"status_banner\":\"");
+    push_json_escaped(&mut out, &sess.status_banner);
+    out.push_str("\",\"diagnostics\":[");
+    for (emitted_diags, d) in sess.compiled.diagnostics.iter().take(8).enumerate() {
+        let mut entry = String::new();
+        if emitted_diags > 0 {
+            entry.push(',');
+        }
+        entry.push_str("{\"code\":\"");
+        push_json_escaped(&mut entry, &d.code);
+        entry.push_str("\",\"severity\":\"");
+        push_json_escaped(&mut entry, d.severity.as_str());
+        entry.push_str("\",\"message\":\"");
+        push_json_escaped(&mut entry, &d.message);
+        entry.push_str("\",\"tip\":\"");
+        push_json_escaped(&mut entry, &d.tip);
+        entry.push_str("\",\"has_fix\":");
+        entry.push_str(if d.suggested_fix.is_some() {
+            "true"
+        } else {
+            "false"
+        });
+        entry.push('}');
+        if out.len() + entry.len() + 2 > MAX_DSL_IDE_STATUS_BYTES {
+            break;
+        }
+        out.push_str(&entry);
+    }
+    out.push_str("]}");
+
+    if out.len() <= MAX_DSL_IDE_STATUS_BYTES {
+        atomic_write_str(&DSL_IDE_STATUS_BUF, &DSL_IDE_STATUS_LEN, &out);
+    } else {
+        // Fallback minimal guaranteed-valid JSON if upstream strings ever exceed cap!
+        let fallback = format!(
+            "{{\"preset\":{},\"revision\":{},\"error_count\":{},\"warning_count\":{},\"ui_tris\":{},\"written_ui_tris\":{},\"diagnostics\":[]}}",
+            sess.preset_index,
+            DSL_IDE_REV.load(Ordering::Relaxed),
+            frame.diag_error_count,
+            frame.diag_warning_count,
+            frame.ui.tri_count,
+            written_ui_tris,
+        );
+        atomic_write_str(&DSL_IDE_STATUS_BUF, &DSL_IDE_STATUS_LEN, &fallback);
+    }
+}
+
+/// Initializes the Pure-Vector Zero-HTML/CSS WebGL2 Live DSL IDE session.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
+    let mark = arena_mark();
+    {
+        DSL_IDE_DEPTH_BITS.store(depth_bits, Ordering::Relaxed);
+        DSL_IDE_WASM_IMPORTS.store(wasm_imports, Ordering::Relaxed);
+        DSL_IDE_RENDER_MODE.store(0, Ordering::Relaxed);
+        DSL_IDE_FRAME_COUNT.store(0, Ordering::Relaxed);
+        DSL_IDE_REV.store(1, Ordering::Relaxed);
+        DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
+        DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
+        let sess = vux_dsl::DslEditorSession::new_preset(0);
+        persist_dsl_ide_session(&sess, false);
+        DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+    }
+    arena_reset(mark);
+}
+
+/// Loads one of the 4 built-in VUX-DSL presets (`0..=3`) immediately.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_load_preset(preset_idx: u32) -> u32 {
+    let mark = arena_mark();
+    let errs = {
+        let sess = vux_dsl::DslEditorSession::new_preset(preset_idx as usize);
+        DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
+        DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
+        persist_dsl_ide_session(&sess, true);
+        DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+        sess.error_count() as u32
+    };
+    arena_reset(mark);
+    errs
+}
+
+/// Pointer to the 64 KiB `.bss` DSL source staging buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_src_ptr() -> *const AtomicU8 {
+    DSL_IDE_SRC_BUF.as_ptr()
+}
+
+/// Capacity in bytes of the DSL source buffer (`65_536`).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_src_cap() -> u32 {
+    MAX_DSL_IDE_SRC_BYTES as u32
+}
+
+/// Current byte length of the live DSL source text.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_src_len() -> u32 {
+    DSL_IDE_SRC_LEN.load(Ordering::Relaxed)
+}
+
+/// Commits source staged into `wasm_dsl_ide_src_ptr()[0..len]`, sets cursor byte offset,
+/// and live-recompiles immediately (preserving last-good preview if errored!).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_set_source(len: u32, cursor: u32) -> u32 {
+    let mark = arena_mark();
+    let errs = {
+        let mut n = (len as usize).min(MAX_DSL_IDE_SRC_BYTES);
+        // Back up across any truncated trailing UTF-8 sequence so partial multi-byte chars never corrupt the buffer!
+        if n > 0 {
+            let mut tail_len = n.min(4);
+            let mut tail = [0u8; 4];
+            for i in 0..tail_len {
+                tail[i] = DSL_IDE_SRC_BUF[n - tail_len + i].load(Ordering::Relaxed);
+            }
+            while tail_len > 0 {
+                // Find start of last codepoint in `tail[..tail_len]`
+                let mut start = tail_len - 1;
+                while start > 0 && (tail[start] & 0xC0) == 0x80 {
+                    start -= 1;
+                }
+                let lead = tail[start];
+                let expected = if lead < 0x80 {
+                    1
+                } else if (lead & 0xE0) == 0xC0 {
+                    2
+                } else if (lead & 0xF0) == 0xE0 {
+                    3
+                } else if (lead & 0xF8) == 0xF0 {
+                    4
+                } else {
+                    0
+                };
+                if expected > 0 && start + expected == tail_len {
+                    break;
+                }
+                let drop = tail_len - start;
+                n -= drop;
+                tail_len = start;
+            }
+        }
+        DSL_IDE_SRC_LEN.store(n as u32, Ordering::Relaxed);
+        DSL_IDE_CURSOR.store(cursor.min(n as u32), Ordering::Relaxed);
+        DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+        let mut sess = load_dsl_ide_session();
+        sess.refresh_intellisense(false);
+        persist_dsl_ide_session(&sess, true);
+        sess.error_count() as u32
+    };
+    arena_reset(mark);
+    errs
+}
+
+/// Routes a keyboard code (`32..=126` ASCII or `vux_dsl::KEY_*` control codes) into the live editor!
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_key_down(code: u32) -> u32 {
+    let mark = arena_mark();
+    let rev = {
+        let mut sess = load_dsl_ide_session();
+        sess.handle_key(code);
+        persist_dsl_ide_session(&sess, true);
+        DSL_IDE_REV.load(Ordering::Relaxed)
+    };
+    arena_reset(mark);
+    rev
+}
+
+/// Routes a pointer click (`is_right != 0` opens the 5-tier scoped right-click context menu!)
+/// into the Pure-Vector Live DSL IDE.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_pointer_down(
+    w: f32,
+    h: f32,
+    mx: f32,
+    my: f32,
+    is_right: u32,
+) -> u32 {
+    let mark = arena_mark();
+    let changed = {
+        let mut sess = load_dsl_ide_session();
+        let mut mode = DSL_IDE_RENDER_MODE.load(Ordering::Relaxed);
+        let right = is_right != 0;
+
+        // If right-clicking inside preview, capture target entity dom_id for cross-frame persistence
+        if right {
+            let lay = vux_dsl::IdeLayout::compute(w as f64, h as f64);
+            if (mx as f64) >= lay.preview_x && (my as f64) >= lay.preview_y {
+                let vp = sess
+                    .world
+                    .active_compiled_screen()
+                    .map(|s| s.graph.design_viewport)
+                    .unwrap_or(Viewport {
+                        width: 640,
+                        height: 520,
+                        dpi_scale: 1.0,
+                        bit_depth: 8,
+                    });
+                let stage_x = lay.preview_x + 10.0;
+                let stage_y = lay.preview_y + 30.0;
+                let stage_w = (lay.preview_w - 20.0).max(120.0);
+                let stage_h = (lay.preview_h - 86.0).max(120.0);
+                let scale = (stage_w / (vp.width as f64).max(1.0))
+                    .min(stage_h / (vp.height as f64).max(1.0))
+                    .clamp(0.2, 2.0);
+                let vx = ((mx as f64) - stage_x) / scale;
+                let vy = ((my as f64) - stage_y) / scale;
+                let dom_id = sess
+                    .world
+                    .hit_test_2d(vx, vy)
+                    .and_then(|eid| sess.world.entities.get(&eid).map(|e| e.dom_id.clone()))
+                    .unwrap_or_default();
+                atomic_write_str(&DSL_IDE_CTX_TARGET_BUF, &DSL_IDE_CTX_TARGET_LEN, &dom_id);
+            }
+        }
+
+        let did_change = vux_dsl::handle_ide_pointer_down(
+            &mut sess,
+            w as f64,
+            h as f64,
+            mx,
+            my,
+            right,
+            &mut mode,
+        );
+        DSL_IDE_RENDER_MODE.store(mode, Ordering::Relaxed);
+        persist_dsl_ide_session(&sess, did_change);
+        u32::from(did_change)
+    };
+    arena_reset(mark);
+    changed
+}
+
+/// Renders one complete 100% Pure-Vector Zero-HTML/CSS WebGL2 Live DSL IDE frame into
+/// `STUDIO_UI_WORDS` + `STUDIO_META_WORDS` + `STUDIO_HITZONE_*` and resets the arena (`0 B` leak!).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_render_frame(w: f32, h: f32, dt_sec: f32) -> u32 {
+    let mark = arena_mark();
+    let written_tris = {
+        let sess = load_dsl_ide_session();
+        let mode = DSL_IDE_RENDER_MODE.load(Ordering::Relaxed);
+        let frame = vux_dsl::render_dsl_ide_frame(&sess, w as f64, h as f64, mode, dt_sec);
+
+        let ui_len = frame.ui.data.len().min(MAX_STUDIO_UI_F32);
+        for (i, &f) in frame.ui.data[..ui_len].iter().enumerate() {
+            STUDIO_UI_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
+        }
+        let written_ui_tris = (ui_len / 54) as u32;
+
+        for (i, &f) in frame.mvp_ui.iter().enumerate() {
+            STUDIO_META_WORDS[16 + i].store(f.to_bits(), Ordering::Relaxed);
+        }
+        STUDIO_META_WORDS[36].store(ui_len as u32, Ordering::Relaxed);
+        STUDIO_META_WORDS[38].store(written_ui_tris, Ordering::Relaxed);
+        STUDIO_META_WORDS[43].store(mode, Ordering::Relaxed);
+
+        let hz_cnt = frame.hit_zones.len().min(MAX_STUDIO_HITZONES);
+        STUDIO_META_WORDS[50].store(hz_cnt as u32, Ordering::Relaxed);
+        for (i, (z, label)) in frame.hit_zones[..hz_cnt].iter().enumerate() {
+            let o = i * 6;
+            STUDIO_HITZONE_WORDS[o].store(z.id, Ordering::Relaxed);
+            STUDIO_HITZONE_WORDS[o + 1].store(z.kind, Ordering::Relaxed);
+            STUDIO_HITZONE_WORDS[o + 2].store(z.x.to_bits(), Ordering::Relaxed);
+            STUDIO_HITZONE_WORDS[o + 3].store(z.y.to_bits(), Ordering::Relaxed);
+            STUDIO_HITZONE_WORDS[o + 4].store(z.w.to_bits(), Ordering::Relaxed);
+            STUDIO_HITZONE_WORDS[o + 5].store(z.h.to_bits(), Ordering::Relaxed);
+
+            let lbl_bytes = label.as_bytes();
+            let lbl_len = lbl_bytes.len().min(HITZONE_LABEL_STRIDE);
+            let loff = i * HITZONE_LABEL_STRIDE;
+            for (j, &b) in lbl_bytes[..lbl_len].iter().enumerate() {
+                STUDIO_HITZONE_LABELS[loff + j].store(b, Ordering::Relaxed);
+            }
+            for j in lbl_len..HITZONE_LABEL_STRIDE {
+                STUDIO_HITZONE_LABELS[loff + j].store(0, Ordering::Relaxed);
+            }
+        }
+
+        let fc = DSL_IDE_FRAME_COUNT.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        STUDIO_META_WORDS[51].store(fc, Ordering::Relaxed);
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        STUDIO_META_WORDS[52].store(wasm_runtime::peak_bytes(), Ordering::Relaxed);
+        #[cfg(not(all(target_arch = "wasm32", not(test))))]
+        STUDIO_META_WORDS[52].store(0, Ordering::Relaxed);
+
+        for i in 0..8 {
+            let word = u32::from_le_bytes([
+                frame.frame_sha256[i * 4],
+                frame.frame_sha256[i * 4 + 1],
+                frame.frame_sha256[i * 4 + 2],
+                frame.frame_sha256[i * 4 + 3],
+            ]);
+            STUDIO_META_WORDS[54 + i].store(word, Ordering::Relaxed);
+        }
+
+        write_dsl_ide_status_json(&sess, &frame, written_ui_tris);
+        written_ui_tris
+    };
+    arena_reset(mark);
+    STUDIO_META_WORDS[53].store(arena_mark() as u32, Ordering::Relaxed);
+    written_tris
+}
+
+/// Pointer to the live DSL IDE JSON telemetry buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_status_json_ptr() -> *const AtomicU8 {
+    DSL_IDE_STATUS_BUF.as_ptr()
+}
+
+/// Byte length of the live DSL IDE JSON telemetry buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_status_json_len() -> u32 {
+    DSL_IDE_STATUS_LEN.load(Ordering::Relaxed)
+}
+
+/// Safe host-parity test helpers (zero `unsafe {}` blocks even in integration tests!).
+#[cfg(feature = "host_parity")]
+pub fn host_dsl_ide_stage_source_bytes(bytes: &[u8]) {
+    let n = bytes.len().min(MAX_DSL_IDE_SRC_BYTES);
+    for (i, &b) in bytes[..n].iter().enumerate() {
+        DSL_IDE_SRC_BUF[i].store(b, Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "host_parity")]
+pub fn host_dsl_ide_read_source_bytes() -> alloc::vec::Vec<u8> {
+    let n = (DSL_IDE_SRC_LEN.load(Ordering::Relaxed) as usize).min(MAX_DSL_IDE_SRC_BYTES);
+    let mut out = alloc::vec::Vec::with_capacity(n);
+    for slot in &DSL_IDE_SRC_BUF[..n] {
+        out.push(slot.load(Ordering::Relaxed));
+    }
+    out
+}
+
+#[cfg(feature = "host_parity")]
+pub fn host_dsl_ide_read_status_bytes() -> alloc::vec::Vec<u8> {
+    let n = (DSL_IDE_STATUS_LEN.load(Ordering::Relaxed) as usize).min(MAX_DSL_IDE_STATUS_BYTES);
+    let mut out = alloc::vec::Vec::with_capacity(n);
+    for slot in &DSL_IDE_STATUS_BUF[..n] {
+        out.push(slot.load(Ordering::Relaxed));
+    }
+    out
 }

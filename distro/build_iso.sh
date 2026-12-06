@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds a bootable hybrid BIOS+UEFI Debian Bookworm Live ISO (vectorux-os-1.0.0-amd64.iso)
-# with ZERO X11, ZERO Wayland, ZERO GTK/Qt, ZERO FreeType/Fontconfig, booting directly into
-# the pure-vector vux-desktop compositor on /dev/fb0.
-#
-# Usage: ./distro/build_iso.sh <path-to-vectorux-os_1.0.0_amd64.deb> <out-dir>
+# Builds a bootable hybrid BIOS+UEFI Debian Bookworm Live ISO (vectorux-os-2.0.0-amd64.iso)
+# with full daily-driver CLI utilities, automatic DHCP networking, normal sudo user `vux`,
+# pre-populated Documents/, and ZERO X11/Wayland/GTK/Qt/FreeType/Fontconfig bloat.
 
-DEB_PATH="${1:?path to vectorux-os_1.0.0_amd64.deb required}"
+DEB_PATH="${1:?path to vectorux-os_2.0.0_amd64.deb required}"
 OUT_DIR="${2:-distro/out}"
-ISO_NAME="vectorux-os-1.0.0-amd64.iso"
+ISO_NAME="vectorux-os-2.2.0-amd64.iso"
 WORK_DIR="$(mktemp -d /tmp/vux-iso.XXXXXX)"
 trap 'umount -lf "$WORK_DIR/chroot/proc" "$WORK_DIR/chroot/sys" "$WORK_DIR/chroot/dev" 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
 
@@ -22,7 +20,7 @@ mount --bind /dev "$WORK_DIR/chroot/dev"
 mount -t proc proc "$WORK_DIR/chroot/proc"
 mount -t sysfs sysfs "$WORK_DIR/chroot/sys"
 
-echo "[VECTORUX-OS] Step 2/5: installing kernel, live-boot, systemd-sysv, and vectorux-os.deb"
+echo "[VECTORUX-OS] Step 2/5: installing kernel, live-boot, networking, daily-driver CLI suite, and vectorux-os.deb"
 cp "$DEB_PATH" "$WORK_DIR/chroot/tmp/vectorux-os.deb"
 chroot "$WORK_DIR/chroot" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
@@ -31,17 +29,113 @@ apt-get install -y --no-install-recommends \
     linux-image-amd64 \
     live-boot \
     systemd-sysv \
+    systemd-resolved \
+    sudo \
     kbd \
     iproute2 \
-    ca-certificates
+    iputils-ping \
+    curl \
+    wget \
+    ca-certificates \
+    openssh-client \
+    procps \
+    less \
+    file \
+    tar \
+    gzip \
+    unzip \
+    python3 \
+    git \
+    nano \
+    parted \
+    e2fsprogs \
+    dosfstools \
+    usbutils \
+    pciutils \
+    vpx-tools \
+    opus-tools \
+    alsa-utils \
+    libjpeg-turbo-progs \
+    netpbm \
+    webp
+# Install latest standalone pure-Python yt-dlp (zero FreeType/X11) for 2026 YouTube VP9/Opus streams
+curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+chmod 0755 /usr/local/bin/yt-dlp
 dpkg -i /tmp/vectorux-os.deb
 rm -f /tmp/vectorux-os.deb
+
 echo "vectorux-os" > /etc/hostname
+cat > /etc/hosts <<'HOSTS'
+127.0.0.1 localhost
+127.0.1.1 vectorux-os
+HOSTS
+ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf || true
+
 echo "root:vectorux" | chpasswd
+if ! id -u vux >/dev/null 2>&1; then
+    useradd -m -s /bin/bash -G sudo,video,input,audio vux
+    echo "vux:vux" | chpasswd
+    echo "vux ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/vux
+    chmod 0440 /etc/sudoers.d/vux
+fi
+
+# Pre-populate rich user Documents so VUX Files, Editor, Browser, and Terminal work immediately
+mkdir -p /home/vux/Desktop /home/vux/Documents /home/vux/Projects
+cat > /home/vux/Documents/README.txt <<'DOC'
+VectorUX OS 2.0 (Aurora Analytical / Debian Bookworm)
+=====================================================
+
+Quick Shortcuts:
+  Super (Windows key)  : Open Start Menu & Instant App Search
+  F2                   : Toggle Full UI Wireframe / X-Ray Mode
+  Ctrl + Alt + T       : Launch VUX Terminal
+  Alt + Tab            : Switch Windows
+  Alt + F4             : Close Focused Window
+  Super + Left / Right : Snap Window Left / Right Half
+  Super + Up           : Maximize Focused Window
+  Ctrl + S (in Editor) : Save File Directly to Disk
+  Right-Click Desktop  : Context Menu
+
+Credentials:
+  User: vux  (password: vux, passwordless sudo)
+  Root: root (password: vectorux)
+
+Install to Hard Disk / VirtualBox VDI:
+  sudo vux-install /dev/sda
+DOC
+
+cat > /home/vux/Documents/hello.rs <<'RS'
+// VectorUX OS 2.0 — Pure-Vector Rust Example
+// Edit this file and press Ctrl+S to save directly to disk!
+
+fn main() {
+    let distro = "VectorUX OS 2.0 (Debian Bookworm)";
+    let z_buffer_bytes = 0usize;
+    let os_bitmap_fonts = 0usize;
+    println!("{distro}: {z_buffer_bytes} B Z-buffer, {os_bitmap_fonts} OS fonts.");
+}
+RS
+
+cat > /home/vux/Documents/demo.py <<'PY'
+#!/usr/bin/env python3
+"""Run me in VUX Terminal with: python3 ~/Documents/demo.py"""
+import platform, os
+
+print("VectorUX OS 2.0 Python Environment Ready")
+print(f"Kernel : {platform.system()} {platform.release()} ({platform.machine()})")
+print(f"CPUs   : {os.cpu_count()}")
+PY
+
+cp /usr/share/vectorux/welcome.html /home/vux/Documents/welcome.html
+chown -R vux:vux /home/vux
+
+# Ensure /etc/network/interfaces directory exists for live-boot init
+mkdir -p /etc/network
+
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Verify zero raster desktop bloat (no Xorg, Wayland, GTK, Qt, FreeType, Fontconfig)
+# Enforce ZERO raster desktop bloat (no Xorg, Wayland, GTK, Qt, FreeType, Fontconfig)
 if dpkg -l | grep -E '^(ii)\s+(xserver-xorg|libgtk|libqt|libfreetype|fontconfig)'; then
     echo "ERROR: forbidden raster desktop package detected!" >&2
     exit 1

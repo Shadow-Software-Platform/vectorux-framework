@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# VectorUX OS 2.0 Hard-Disk / VirtualBox VDI Installer
+# Usage: sudo vux-install /dev/sda
+
+DISK="${1:-}"
+if [ -z "$DISK" ] || [ ! -b "$DISK" ]; then
+    echo "Usage: sudo vux-install /dev/sdX   (target block device, e.g. /dev/sda)"
+    lsblk -d -o NAME,SIZE,MODEL
+    exit 1
+fi
+
+echo "[VECTORUX-INSTALL] WARNING: This will erase all data on $DISK."
+read -r -p "Type YES to install VectorUX OS 2.0 to $DISK: " CONFIRM
+if [ "$CONFIRM" != "YES" ]; then
+    echo "Aborted."
+    exit 1
+fi
+
+parted -s "$DISK" mklabel msdos
+parted -s "$DISK" mkpart primary ext4 1MiB 100%
+parted -s "$DISK" set 1 boot on
+PART="${DISK}1"
+mkfs.ext4 -F -L VECTORUX_ROOT "$PART"
+
+MNT="/mnt/vux-target"
+mkdir -p "$MNT"
+mount "$PART" "$MNT"
+
+echo "[VECTORUX-INSTALL] Copying live VectorUX OS 2.0 filesystem to $PART..."
+cp -ax / "$MNT/" 2>/dev/null || rsync -aAX --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' / "$MNT/"
+mkdir -p "$MNT"/{dev,proc,sys,tmp,run,mnt}
+
+UUID="$(blkid -s UUID -o value "$PART")"
+cat > "$MNT/etc/fstab" <<EOF
+UUID=$UUID / ext4 errors=remount-ro 0 1
+EOF
+
+mount --bind /dev "$MNT/dev"
+mount -t proc proc "$MNT/proc"
+mount -t sysfs sysfs "$MNT/sys"
+chroot "$MNT" grub-install --target=i386-pc "$DISK"
+chroot "$MNT" update-grub
+umount -lf "$MNT/sys" "$MNT/proc" "$MNT/dev" "$MNT"
+
+echo "[VECTORUX-INSTALL] Installation complete! Remove the ISO and reboot."

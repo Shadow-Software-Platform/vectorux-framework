@@ -1,0 +1,19 @@
+[package]
+name = "vux-dsl"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Comprehensive VectorUX DSL compiler, real-time entity & jQuery selector runtime, non-blocking correlation-ID event bus, global viewport navigation FSM, 5-tier scoped contexts, headless equation testing VM, and VSCode-grade pure-vector IntelliSense & Live IDE."
+
+[features]
+default = ["f64", "alloc", "std"]
+f64 = ["vux-math/f64", "vux-font/f64", "vux-bsp/f64", "vux-render/f64", "vux-html/f64"]
+alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc", "vux-render/alloc", "vux-html/alloc"]
+std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std", "vux-render/std", "vux-html/std"]
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
+vux-font = { path = "../vux-font", default-features = false, features = ["f64", "alloc", "font-tier1-full", "font-mode2"] }
+vux-bsp = { path = "../vux-bsp", default-features = false, features = ["f64", "alloc"] }
+vux-render = { path = "../vux-render", default-features = false, features = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"] }
+vux-html = { path = "../vux-html", default-features = false, features = ["f64", "alloc"] }

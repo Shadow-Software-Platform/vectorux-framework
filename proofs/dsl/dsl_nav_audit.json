@@ -1,0 +1,22 @@
+{
+  "dangling_targets": [],
+  "dead_ends": [],
+  "initial_breadcrumbs": [
+    "Dashboard"
+  ],
+  "initial_viewport": "dashboard",
+  "non_deterministic_triggers": [],
+  "parent_cycle_detected": false,
+  "reachable_viewports": 3,
+  "source": "preset:mission",
+  "total_transitions": 5,
+  "total_viewports": 3,
+  "unreachable": [],
+  "valid": true,
+  "viewport_context_menu": [
+    "Open Telemetry Detail",
+    "Open Settings",
+    "Reset Viewport",
+    "Toggle Wireframe"
+  ]
+}

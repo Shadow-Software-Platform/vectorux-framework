@@ -2537,6 +2537,17 @@ pub fn evaluate_video_frame_ot(
     if asset.keyframes.is_empty() {
         return Ok((Vec3::ZERO, Vec::new(), 0.0));
     }
+    let mut prev_t: Option<f64> = None;
+    for kf in &asset.keyframes {
+        require_finite(kf.time_sec)?;
+        kf.centroid.require_finite()?;
+        if let Some(pt) = prev_t
+            && kf.time_sec < pt
+        {
+            return Err(VuxError::InvalidFormat);
+        }
+        prev_t = Some(kf.time_sec);
+    }
     if asset.keyframes.len() == 1 {
         let kf = &asset.keyframes[0];
         return Ok((kf.centroid, kf.frame.polygons.clone(), -1.0));

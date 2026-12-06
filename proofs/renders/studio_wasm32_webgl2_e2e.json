@@ -11,19 +11,19 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 3113085,
+    "size_bytes": 4403581,
     "import_count": 0,
-    "arena_peak_bytes": 18440304,
+    "arena_peak_bytes": 18425608,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
     "scene_tris": 1051,
-    "ui_tris": 16603,
-    "opaque_tris": 17246,
+    "ui_tris": 16580,
+    "opaque_tris": 17223,
     "trans_tris": 408,
-    "vux_font_glyph_tris": 14147,
+    "vux_font_glyph_tris": 14124,
     "bsp_max_depth": 4,
-    "frame_sha256": "0ff672eb83f40ce81548babfaae343bd732d0894be1e7cf65caca693d6679593"
+    "frame_sha256": "08da1043c4a52822781ff2e1a33e43913fd07fbf8092fc22334646f7426dd613"
   },
   "scene2_stiefel16d_bsp_depth": 6,
   "scene3_vuxfont_mode2_scene_tris": 1551,
@@ -35,8 +35,8 @@
   "scene5_live_html_metrics": {
     "hot_reload_rev_before": 1,
     "hot_reload_rev_after": 2,
-    "flatten_2d_scene_tris": 4748,
-    "bsp_3d_scene_tris": 4960,
+    "flatten_2d_scene_tris": 4743,
+    "bsp_3d_scene_tris": 4955,
     "flatten_2d_sort_bypassed": true,
     "dom_nodes_compiled": 126,
     "aria_nodes_compiled": 41,
@@ -120,7 +120,7 @@
     },
     {
       "name": "spatial_dock_alignment_and_vux_font_triangulation",
-      "measured": 14147,
+      "measured": 14124,
       "threshold": ">= 1000 closed-outline UI glyph triangles with left dock < W/2 and right dock > W/2",
       "unit": "triangles",
       "passed": true
@@ -151,7 +151,7 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "2c30d31d71b55848ef6059822c43187eb64449ebaa7c06897fae757f1c40f45c",
+  "deterministic_payload_sha256": "5251e9a5910a5391c3661925395de65d6f8db495d9563aabb168bb4cd31fe7ca",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -164,9 +164,9 @@
     "proofs/renders/studio_09_cyber_crt_eurostile.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T20:55:58Z",
-    "wasm_120_frame_median_ms": 22.1,
-    "wasm_120_frame_p99_ms": 25.5,
-    "wall_clock_ms": 13778.83
+    "timestamp_utc": "2026-12-06T17:08:07Z",
+    "wasm_120_frame_median_ms": 22.6,
+    "wasm_120_frame_p99_ms": 28,
+    "wall_clock_ms": 14835.49
   }
 }

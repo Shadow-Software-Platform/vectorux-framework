@@ -32,6 +32,10 @@ pub mod png_encoder;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod canvas2d_js;
 #[cfg(all(feature = "f64", feature = "alloc"))]
+pub mod catalog_library;
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub mod hardware_sim;
+#[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod nre;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod plotter_hpgl;
@@ -73,6 +77,20 @@ pub use backend::{
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use canvas2d_js::{BANNED_JS_TOKENS, Canvas2dJsBackend, audit_js_banlist};
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub use catalog_library::{
+    ARTIFACTS, ATOMICS, ArtifactDef, ArtifactPattern, AtomicDef, AtomicShapeKind,
+    LIBRARY_CATALOG_SCHEMA_VERSION, TEMPLATES, THEMES, TemplateDef, ThemeDef, UI_SPECS, UiSpecDef,
+    all_artifacts, all_atomics, all_templates, all_themes, all_ui_specs, apply_theme_to_graph,
+    build_artifact_nodes, build_atomic_node, build_template_graph, find_artifact, find_atomic,
+    find_spec, find_template, find_theme,
+};
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub use hardware_sim::{
+    HARDWARE_PROFILES, HARDWARE_SIM_SCHEMA_VERSION, HardwareProfile, HardwareProfileId,
+    HardwareSimResult, SimInputEvent, SimInputState, all_hardware_profiles,
+    export_flipper_c_source, simulate_hardware,
+};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use nre::{
     BBox2D, DiagSeverity, LayoutDiagCode, LayoutDiagnostic, MAX_NRE_DEPTH, NreDocument, NreEngine,

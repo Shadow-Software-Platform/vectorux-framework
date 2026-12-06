@@ -106,7 +106,9 @@ fn push_rounded_rect_svg_path(
     radius: f64,
     decimals: u8,
 ) -> bool {
-    let r = radius.clamp(0.0, bx.min(by));
+    let bx = bx.max(0.0);
+    let by = by.max(0.0);
+    let r = radius.clamp(0.0, bx.min(by).max(0.0));
     let proj = |lx: f64, ly: f64| -> Option<Vec2> {
         let wp = xf.transform_point(Vec3::new(center.x + lx, center.y + ly, center.z));
         rig.project_world(wp).map(|(p, _)| p)

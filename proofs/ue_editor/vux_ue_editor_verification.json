@@ -1,0 +1,93 @@
+{
+  "schema_version": "vux-ue-editor-proof/1.1",
+  "spec_ref": "docs/specs/07_UNREAL_ENGINE_EDITOR_AND_HARDWARE_SIMULATOR.md",
+  "unreal_engine_version": "5.8.3",
+  "ui_aesthetic_theme": "Carbon-Titanium & Molten-Copper Studio (Obsidian #0C0B0A + Smoked Glass + Molten Copper #F0A23A + Aerospace Vermilion #FF5533 + Instrument Jade #32C982 + Live Visual Card Thumbnails + Optical Millimetre Ruler)",
+  "library_counts": {
+    "ui_specs": 14,
+    "oklch_themes": 18,
+    "atomics": 64,
+    "artifacts": 48,
+    "templates": 24,
+    "hardware_profiles": 13,
+    "artcraft_assets": 20
+  },
+  "artcraft_foundry": {
+    "solidcraft_3d_primitives": 12,
+    "all_closed_manifold": true,
+    "materialcraft_pbr_sets": 8,
+    "texturecraft_mesh_bakes": 2,
+    "vectorcraft_icons_svg_sha256": "d736ec2514b58b27fb9d64927202aa1f96f03bcd7ac9380d236f40f395e4b671",
+    "ue5_imported_meshes": 12,
+    "ue5_imported_textures": 33,
+    "ue5_compiled_shaders": 7
+  },
+  "verification": {
+    "rust_core_cli_passed": 302,
+    "rust_clippy_warnings": 0,
+    "rust_no_std_q16_passed": 7,
+    "armv6m_q16_class1a_core_elf_audit": {
+      "aeabi_d_count": 0,
+      "aeabi_f_count": 0,
+      "bss_bytes": 1040,
+      "clean_q16_baremetal_le_32kb": true,
+      "data_bytes": 0,
+      "e_machine": 40,
+      "file": "crates\\vux-thumb-harness\\target\\thumbv6m-none-eabi\\release\\vux-thumb-harness",
+      "rodata_bytes": 483,
+      "rust_alloc_count": 0,
+      "text_bytes": 25408,
+      "text_plus_rodata_bytes": 25891
+    },
+    "ue5_cpp_automation_succeeded": 3,
+    "ue5_cpp_automation_failed": 0,
+    "ue5_cpp_automation_warnings": 0,
+    "hardware_matrix_profiles_passed": 13,
+    "hardware_matrix_all_zero_zbuffer": true,
+    "hardware_matrix_all_within_flash_budget": true,
+    "flipper_c_export_bytes": 15845,
+    "flipper_c_export_sha256": "b616fa265979e5be81416bf50b046c63838b65b53fcb6a50ad943677a153ba09"
+  },
+  "live_ue5_gpu_captures": [
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_01_2d_ortho_lcars.png",
+      "bytes": 146445,
+      "sha256": "5ab439ba4f848441c6fe30af3e0d3ad3739d3b1b1207fd05851f445617c89130"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_02_3d_spatial_artcraft.png",
+      "bytes": 765895,
+      "sha256": "9640fb806bbe2b267b155a3cbbe6b9885ce073e24d6f409eb29758529c1e7ae6"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_03_curved_xr_hologram.png",
+      "bytes": 851961,
+      "sha256": "900b561fabbac74c82c4d80246e4a82342dcf104f1468c071948ec362b5bbc33"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_04_wireframe_xray.png",
+      "bytes": 1709268,
+      "sha256": "9b45a1d0dbb02a67b8ff8191e0d0265b4a6174cfd268cb76678c2c2ccf675f49"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_05_sim_flipper_zero.png",
+      "bytes": 304066,
+      "sha256": "74046e78185a4efeba8b36b7dff7b8863ca1c91d72b7e8b9efbb63f26b41ee62"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_06_sim_flipper_3d_chassis.png",
+      "bytes": 757367,
+      "sha256": "046d7283584f7fdef84cf2e67cfb4a9e688a5003b8ac2f90fee298c2f994c30a"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_07_sim_vectorux_linux.png",
+      "bytes": 461896,
+      "sha256": "23d6ae48d0e77ae5a70e0a31e6b73729c5e8b8a5a58dda4e7fff67d90cfc2c87"
+    },
+    {
+      "file": "proofs/ue_editor/live_captures/ue5_08_sim_windows_fluent.png",
+      "bytes": 446926,
+      "sha256": "34541fb16e5b7a411c7e5a1bdf19d56acc40bd1d73afd43c149a2f46405ce2f9"
+    }
+  ]
+}

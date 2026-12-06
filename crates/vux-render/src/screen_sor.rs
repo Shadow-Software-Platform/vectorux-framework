@@ -430,6 +430,9 @@ pub mod sor_host {
             PrimitiveGeom::Sphere { center, radius } => {
                 req_vec3(center)?;
                 require_finite(radius)?;
+                if radius < 0.0 {
+                    return Err(VuxError::InvalidDimension);
+                }
             }
             PrimitiveGeom::RoundedBox {
                 center,
@@ -439,6 +442,9 @@ pub mod sor_host {
                 req_vec3(center)?;
                 req_vec3(half_extents)?;
                 require_finite(radius)?;
+                if half_extents.x < 0.0 || half_extents.y < 0.0 || half_extents.z < 0.0 || radius < 0.0 {
+                    return Err(VuxError::InvalidDimension);
+                }
             }
             PrimitiveGeom::ExtrudedRoundedRect {
                 center,
@@ -453,6 +459,14 @@ pub mod sor_host {
                 require_finite(corner_radius)?;
                 require_finite(half_depth_z)?;
                 require_finite(bevel_radius)?;
+                if half_extents_xy[0] < 0.0
+                    || half_extents_xy[1] < 0.0
+                    || corner_radius < 0.0
+                    || half_depth_z < 0.0
+                    || bevel_radius < 0.0
+                {
+                    return Err(VuxError::InvalidDimension);
+                }
             }
             PrimitiveGeom::ClosedContour2D {
                 z_center,
@@ -1609,12 +1623,12 @@ pub mod sor_host {
                 return Err(VuxError::InvalidDimension);
             }
 
-            let mut seen_ids: Vec<u32> = Vec::with_capacity(self.nodes.len());
-            for node in &self.nodes {
-                if seen_ids.contains(&node.id) {
+            let mut id_to_idx: alloc::collections::BTreeMap<u32, usize> =
+                alloc::collections::BTreeMap::new();
+            for (i, node) in self.nodes.iter().enumerate() {
+                if id_to_idx.insert(node.id, i).is_some() {
                     return Err(VuxError::InvalidFormat);
                 }
-                seen_ids.push(node.id);
                 node.layout.require_finite()?;
                 if let Some(ref g) = node.geom {
                     req_geom(g)?;
@@ -1685,23 +1699,32 @@ pub mod sor_host {
                 }
             }
 
-            // Validate parent links and acyclicity.
-            for node in &self.nodes {
-                let mut cur = node.parent;
-                let mut hops = 0usize;
-                while let Some(pid) = cur {
-                    if !seen_ids.contains(&pid) {
-                        return Err(VuxError::CorruptStream);
+            // O(N log N) iterative 3-color parent-link validation and cycle detection
+            // (0 = unvisited, 1 = on active path, 2 = verified acyclic).
+            let mut color = vec![0u8; self.nodes.len()];
+            let mut path: Vec<usize> = Vec::new();
+            for start in 0..self.nodes.len() {
+                if color[start] != 0 {
+                    continue;
+                }
+                path.clear();
+                let mut cur = start;
+                loop {
+                    color[cur] = 1;
+                    path.push(cur);
+                    if let Some(pid) = self.nodes[cur].parent {
+                        let p_idx = *id_to_idx.get(&pid).ok_or(VuxError::CorruptStream)?;
+                        match color[p_idx] {
+                            1 => return Err(VuxError::CyclicReference),
+                            2 => break,
+                            _ => cur = p_idx,
+                        }
+                    } else {
+                        break;
                     }
-                    if pid == node.id || hops > self.nodes.len() {
-                        return Err(VuxError::CyclicReference);
-                    }
-                    hops += 1;
-                    cur = self
-                        .nodes
-                        .iter()
-                        .find(|n| n.id == pid)
-                        .and_then(|n| n.parent);
+                }
+                for &idx in &path {
+                    color[idx] = 2;
                 }
             }
 
@@ -1740,7 +1763,7 @@ pub mod sor_host {
                 }
                 seen_state_ids.push(st.id);
                 for ov in &st.overrides {
-                    if !seen_ids.contains(&ov.node_id) {
+                    if !id_to_idx.contains_key(&ov.node_id) {
                         return Err(VuxError::CorruptStream);
                     }
                     if let Some(off) = ov.offset {
@@ -3112,12 +3135,27 @@ pub mod sor_host {
                         }
                         _ => return Err(VuxError::ParseFailure),
                     }
+                } else if b < 0x80 {
+                    out.push(b as char);
+                    self.pos += 1;
                 } else {
-                    let s = core::str::from_utf8(&self.bytes[self.pos..])
+                    let char_len = if (b & 0xE0) == 0xC0 {
+                        2
+                    } else if (b & 0xF0) == 0xE0 {
+                        3
+                    } else if (b & 0xF8) == 0xF0 {
+                        4
+                    } else {
+                        return Err(VuxError::ParseFailure);
+                    };
+                    if self.pos + char_len > self.bytes.len() {
+                        return Err(VuxError::ParseFailure);
+                    }
+                    let s = core::str::from_utf8(&self.bytes[self.pos..self.pos + char_len])
                         .map_err(|_| VuxError::ParseFailure)?;
                     let ch = s.chars().next().ok_or(VuxError::ParseFailure)?;
                     out.push(ch);
-                    self.pos += ch.len_utf8();
+                    self.pos += char_len;
                 }
             }
             Err(VuxError::ParseFailure)
@@ -4048,55 +4086,74 @@ pub mod sor_host {
     }
 
     fn resolve_effective_visible(
-        idx: usize,
-        nodes: &[ScreenNode],
+        start_idx: usize,
+        parent_idx: &[Option<usize>],
         own_visible: &[bool],
         cache: &mut [Option<bool>],
         visiting: &mut [bool],
     ) -> bool {
-        if let Some(v) = cache[idx] {
+        if let Some(v) = cache[start_idx] {
             return v;
         }
-        if visiting[idx] {
-            return false;
-        }
-        if !own_visible[idx] {
-            cache[idx] = Some(false);
-            return false;
-        }
-        visiting[idx] = true;
-        let vis = if let Some(pid) = nodes[idx].parent
-            && let Some(p_idx) = nodes.iter().position(|n| n.id == pid)
-        {
-            resolve_effective_visible(p_idx, nodes, own_visible, cache, visiting)
-        } else {
-            true
+        let mut chain: Vec<usize> = Vec::new();
+        let mut cur = start_idx;
+        let result = loop {
+            if let Some(v) = cache[cur] {
+                break v;
+            }
+            if visiting[cur] {
+                break false;
+            }
+            if !own_visible[cur] {
+                cache[cur] = Some(false);
+                break false;
+            }
+            visiting[cur] = true;
+            chain.push(cur);
+            if let Some(p_idx) = parent_idx[cur] {
+                cur = p_idx;
+            } else {
+                break true;
+            }
         };
-        visiting[idx] = false;
-        cache[idx] = Some(vis);
-        vis
+        for idx in chain {
+            visiting[idx] = false;
+            cache[idx] = Some(result);
+        }
+        result
     }
 
     fn resolve_node_layout(
-        idx: usize,
+        start_idx: usize,
         nodes: &[ScreenNode],
+        parent_idx: &[Option<usize>],
         stack_steps: &[Vec3],
         cache: &mut [Option<Vec3>],
     ) -> Vec3 {
-        if let Some(v) = cache[idx] {
+        if let Some(v) = cache[start_idx] {
             return v;
         }
-        let own = own_layout_offset(nodes[idx].layout) + stack_steps[idx];
-        let parent_off = if let Some(pid) = nodes[idx].parent
-            && let Some(p_idx) = nodes.iter().position(|n| n.id == pid)
-        {
-            resolve_node_layout(p_idx, nodes, stack_steps, cache)
-        } else {
-            Vec3::ZERO
-        };
-        let total = parent_off + own;
-        cache[idx] = Some(total);
-        total
+        let mut chain: Vec<usize> = Vec::new();
+        let mut cur = start_idx;
+        let mut base = Vec3::ZERO;
+        while chain.len() <= nodes.len() {
+            if let Some(v) = cache[cur] {
+                base = v;
+                break;
+            }
+            chain.push(cur);
+            if let Some(p_idx) = parent_idx[cur] {
+                cur = p_idx;
+            } else {
+                break;
+            }
+        }
+        for &idx in chain.iter().rev() {
+            let own = own_layout_offset(nodes[idx].layout) + stack_steps[idx];
+            base = base + own;
+            cache[idx] = Some(base);
+        }
+        cache[start_idx].unwrap_or(Vec3::ZERO)
     }
 
     /// Statelessly projects an immutable `&VuxScreenGraph` onto any `RuntimeTarget` at `(time_s, state_id)`.
@@ -4178,13 +4235,25 @@ pub mod sor_host {
             state_scales.push(state_scale);
         }
 
+        let id_to_idx: alloc::collections::BTreeMap<u32, usize> = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id, i))
+            .collect();
+        let parent_idx: Vec<Option<usize>> = graph
+            .nodes
+            .iter()
+            .map(|n| n.parent.and_then(|pid| id_to_idx.get(&pid).copied()))
+            .collect();
+
         let mut visible_cache: Vec<Option<bool>> = vec![None; graph.nodes.len()];
         let mut visible_visiting: Vec<bool> = vec![false; graph.nodes.len()];
         let mut visible_flags: Vec<bool> = Vec::with_capacity(graph.nodes.len());
         for i in 0..graph.nodes.len() {
             visible_flags.push(resolve_effective_visible(
                 i,
-                &graph.nodes,
+                &parent_idx,
                 &own_visible_flags,
                 &mut visible_cache,
                 &mut visible_visiting,
@@ -4192,34 +4261,25 @@ pub mod sor_host {
         }
 
         let mut stack_steps: Vec<Vec3> = vec![Vec3::ZERO; graph.nodes.len()];
-        let mut child_cursor: Vec<(u32, f64)> = Vec::new();
+        let mut child_cursor: alloc::collections::BTreeMap<u32, f64> =
+            alloc::collections::BTreeMap::new();
         for (node_idx, node) in graph.nodes.iter().enumerate() {
             if visible_flags[node_idx]
                 && let Some(pid) = node.parent
-                && let Some(pnode) = graph.nodes.iter().find(|n| n.id == pid)
+                && let Some(p_i) = parent_idx[node_idx]
             {
-                let cur_idx = child_cursor.iter().position(|(id, _)| *id == pid);
+                let pnode = &graph.nodes[p_i];
                 stack_steps[node_idx] = match pnode.layout {
                     LayoutRule::StackRow { gap, align_y, .. } => {
-                        let off = if let Some(idx) = cur_idx {
-                            let val = child_cursor[idx].1;
-                            child_cursor[idx].1 += 4.0 + gap;
-                            val
-                        } else {
-                            child_cursor.push((pid, 4.0 + gap));
-                            0.0
-                        };
+                        let entry = child_cursor.entry(pid).or_insert(0.0);
+                        let off = *entry;
+                        *entry += 4.0 + gap;
                         Vec3::new(off, align_y, 0.0)
                     }
                     LayoutRule::StackCol { gap, align_x, .. } => {
-                        let off = if let Some(idx) = cur_idx {
-                            let val = child_cursor[idx].1;
-                            child_cursor[idx].1 -= 3.0 + gap;
-                            val
-                        } else {
-                            child_cursor.push((pid, -(3.0 + gap)));
-                            0.0
-                        };
+                        let entry = child_cursor.entry(pid).or_insert(0.0);
+                        let off = *entry;
+                        *entry -= 3.0 + gap;
                         Vec3::new(align_x, off, 0.0)
                     }
                     _ => Vec3::ZERO,
@@ -4229,7 +4289,13 @@ pub mod sor_host {
 
         let mut layout_cache: Vec<Option<Vec3>> = vec![None; graph.nodes.len()];
         for i in 0..graph.nodes.len() {
-            let _ = resolve_node_layout(i, &graph.nodes, &stack_steps, &mut layout_cache);
+            let _ = resolve_node_layout(
+                i,
+                &graph.nodes,
+                &parent_idx,
+                &stack_steps,
+                &mut layout_cache,
+            );
         }
 
         // Precompute visible node centers for smin_cubic_f64 evaluation.
@@ -4387,14 +4453,54 @@ pub mod sor_host {
                     let sxf = Transform3D::scaling(vec3_splat(total_scale))?;
                     xf = xf.mul_mat(&sxf);
                 }
-                let aabb = compute_primitive_aabb(target_geom, &graph.contour_segs);
+                let local_aabb = compute_primitive_aabb(target_geom, &graph.contour_segs);
+                let aabb = if xf == Transform3D::IDENTITY {
+                    local_aabb
+                } else {
+                    let corners = [
+                        Vec3::new(local_aabb.min.x, local_aabb.min.y, local_aabb.min.z),
+                        Vec3::new(local_aabb.max.x, local_aabb.min.y, local_aabb.min.z),
+                        Vec3::new(local_aabb.min.x, local_aabb.max.y, local_aabb.min.z),
+                        Vec3::new(local_aabb.max.x, local_aabb.max.y, local_aabb.min.z),
+                        Vec3::new(local_aabb.min.x, local_aabb.min.y, local_aabb.max.z),
+                        Vec3::new(local_aabb.max.x, local_aabb.min.y, local_aabb.max.z),
+                        Vec3::new(local_aabb.min.x, local_aabb.max.y, local_aabb.max.z),
+                        Vec3::new(local_aabb.max.x, local_aabb.max.y, local_aabb.max.z),
+                    ];
+                    let mut mn = xf.transform_point(corners[0]);
+                    let mut mx = mn;
+                    for &c in &corners[1..] {
+                        let tp = xf.transform_point(c);
+                        mn = mn.min(tp);
+                        mx = mx.max(tp);
+                    }
+                    Aabb3 { min: mn, max: mx }
+                };
                 node_bounds = Some(aabb);
 
-                // WCAG non-text contrast check for focusable/interactive geometry.
+                // WCAG 2.1 SC 1.4.11 non-text contrast check for focusable/interactive geometry:
+                // either visible fill OR visible border/stroke must contrast >= 3.0:1 against background.
                 let fg_col = resolve_paint_solid_color(mat.fill, &graph.gradient_stops);
                 let stroke_col = resolve_paint_solid_color(mat.stroke, &graph.gradient_stops);
-                let best_fg = if fg_col.a >= 0.25 { fg_col } else { stroke_col };
-                let ratio = wcag_contrast_ratio(best_fg, effective_bg)?;
+                let fill_ratio = if fg_col.a >= 0.25 {
+                    wcag_contrast_ratio(fg_col, effective_bg)?
+                } else {
+                    0.0
+                };
+                let stroke_ratio = if mat.stroke_width > 0.0 && stroke_col.a >= 0.25 {
+                    wcag_contrast_ratio(stroke_col, effective_bg)?
+                } else {
+                    0.0
+                };
+                let ratio = if fill_ratio >= stroke_ratio {
+                    if fill_ratio > 0.0 {
+                        fill_ratio
+                    } else {
+                        wcag_contrast_ratio(stroke_col, effective_bg)?
+                    }
+                } else {
+                    stroke_ratio
+                };
                 node_contrast = Some(ratio);
                 if ratio < min_wcag_contrast {
                     min_wcag_contrast = ratio;
@@ -4475,9 +4581,12 @@ pub mod sor_host {
                     text_color.a = (text_color.a * op).clamp(0.0, 1.0);
                 }
 
+                let effective_node_fill = state_fill_override
+                    .map(PaintStyle::Solid)
+                    .unwrap_or(node.material.fill);
                 let text_bg = node
                     .geom
-                    .map(|_| resolve_paint_solid_color(node.material.fill, &graph.gradient_stops))
+                    .map(|_| resolve_paint_solid_color(effective_node_fill, &graph.gradient_stops))
                     .filter(|c| c.a > 0.5)
                     .unwrap_or(effective_bg);
 

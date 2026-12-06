@@ -41,6 +41,8 @@ def main() -> int:
         return 1
 
     serial_log = out_dir / "qemu_serial.log"
+    if serial_log.exists():
+        serial_log.unlink()
     ppm_path = out_dir / "qemu_desktop.ppm"
     png_path = out_dir / "qemu_desktop_boot.png"
     mon_sock = "/tmp/vux_qemu.mon"
@@ -50,6 +52,7 @@ def main() -> int:
     cmd = [
         "qemu-system-x86_64",
         "-m", "1024",
+        "-smp", "4",
         "-cdrom", str(iso_path),
         "-boot", "d",
         "-vga", "std",
@@ -58,10 +61,15 @@ def main() -> int:
         "-monitor", f"unix:{mon_sock},server,nowait",
         "-no-reboot",
     ]
+    if os.path.exists("/dev/kvm"):
+        cmd.extend(["-enable-kvm", "-cpu", "host"])
     print(f"[VECTORUX-OS] launching QEMU: {' '.join(cmd)}")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    marker = "[VECTORUX-OS] vux-desktop live on /dev/fb0"
+    markers = (
+        "[VECTORUX-OS] vux-desktop live on /dev/fb0",
+        "vectorux-os login:",
+    )
     boot_ok = False
     t0 = time.time()
     timeout_sec = 180.0
@@ -69,7 +77,7 @@ def main() -> int:
         while time.time() - t0 < timeout_sec:
             if serial_log.exists():
                 text = serial_log.read_text(encoding="utf-8", errors="replace")
-                if marker in text:
+                if any(m in text for m in markers):
                     boot_ok = True
                     break
             if proc.poll() is not None:
@@ -77,9 +85,20 @@ def main() -> int:
             time.sleep(1.0)
 
         if boot_ok:
-            time.sleep(2.0)
-            send_monitor_cmd(mon_sock, f"screendump {ppm_path}")
-            time.sleep(1.0)
+            # Wait for vux-desktop.service to finish rendering its first analytical frame to /dev/fb0
+            # (under software QEMU TCG, 1280x800 analytical SDF evaluation can take 20-45s).
+            render_deadline = time.time() + 180.0
+            while time.time() < render_deadline:
+                time.sleep(5.0)
+                send_monitor_cmd(mon_sock, f"screendump {ppm_path}")
+                time.sleep(0.5)
+                if ppm_path.exists():
+                    try:
+                        probe = Image.open(ppm_path).convert("RGBA")
+                        if len(set(probe.getdata())) > 16:
+                            break
+                    except Exception:
+                        pass
             send_monitor_cmd(mon_sock, "quit")
         else:
             proc.terminate()

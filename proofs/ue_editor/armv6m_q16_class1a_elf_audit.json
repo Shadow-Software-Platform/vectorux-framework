@@ -1,0 +1,14 @@
+﻿{
+  "aeabi_d_count": 0,
+  "aeabi_f_count": 0,
+  "bss_bytes": 1040,
+  "clean_q16_baremetal_le_32kb": true,
+  "data_bytes": 0,
+  "e_machine": 40,
+  "file": "crates\\vux-thumb-harness\\target\\thumbv6m-none-eabi\\release\\vux-thumb-harness",
+  "rodata_bytes": 483,
+  "rust_alloc_count": 0,
+  "text_bytes": 25408,
+  "text_plus_rodata_bytes": 25891
+}
+

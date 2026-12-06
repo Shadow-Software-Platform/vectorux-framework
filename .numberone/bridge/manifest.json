@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "contract": "numberone-bridge-bootstrap/v1",
+  "generatedAt": "2026-12-02T15:56:47.053Z",
+  "manifestDigest": "60c34cbefab4e47c02def20db370615327a57f69973b61460ba9131cf8c21582",
+  "workspace": {
+    "workspaceId": "01M8FZ5THT7EK3Y0HWAYA9KMJC",
+    "workspaceName": "VectorUXFramework",
+    "workspaceRoot": "V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\VectorUXFramework",
+    "eventsDir": ".numberone/stream/events",
+    "headPath": ".numberone/stream/head.json",
+    "configPath": ".numberone/config.json"
+  },
+  "tenant": {
+    "slug": "shadow-software-platform",
+    "name": "Shadow Software Platform",
+    "description": "Shadow Software Platform workspaces",
+    "ownerId": "user:onimurasame",
+    "createdAt": "2026-12-02T15:56:01.211Z",
+    "updatedAt": "2026-12-02T15:56:47.041Z"
+  },
+  "categories": [
+    {
+      "slug": "general",
+      "name": "General",
+      "description": "Default workspace stream category",
+      "ownerId": "user:onimurasame",
+      "tags": [
+        "general"
+      ],
+      "createdAt": "2026-12-02T15:56:01.213Z",
+      "updatedAt": "2026-12-02T15:56:01.213Z"
+    }
+  ],
+  "stream": {
+    "slug": "vectoruxframework",
+    "name": "VectorUXFramework",
+    "description": "",
+    "ownerId": "user:onimurasame",
+    "primaryCategory": "general",
+    "categories": [
+      "general"
+    ],
+    "defaultBranch": "main",
+    "remoteUrl": "https://github.com/Shadow-Software-Platform/vectorux-framework",
+    "tags": [
+      "general",
+      "tenant:shadow-software-platform"
+    ],
+    "workspaceId": "01M8FZ5THT7EK3Y0HWAYA9KMJC"
+  },
+  "bridgeBootstrap": {
+    "autoCreateTenant": true,
+    "autoCreateGroups": true,
+    "autoRegisterRepo": true,
+    "bridgeUrl": "https://blacknoah.tailea05d7.ts.net",
+    "tenant": {
+      "slug": "shadow-software-platform",
+      "name": "Shadow Software Platform",
+      "description": "Shadow Software Platform workspaces",
+      "ownerId": "user:onimurasame"
+    },
+    "groups": [
+      {
+        "slug": "general",
+        "name": "General",
+        "description": "Default workspace stream category",
+        "ownerId": "user:onimurasame"
+      }
+    ],
+    "repo": {
+      "groupSlug": "general",
+      "slug": "vectoruxframework",
+      "name": "VectorUXFramework",
+      "description": "",
+      "ownerId": "user:onimurasame",
+      "workspaceId": "01M8FZ5THT7EK3Y0HWAYA9KMJC",
+      "defaultBranch": "main",
+      "remoteUrl": "https://github.com/Shadow-Software-Platform/vectorux-framework",
+      "tags": [
+        "general",
+        "tenant:shadow-software-platform"
+      ]
+    }
+  }
+}

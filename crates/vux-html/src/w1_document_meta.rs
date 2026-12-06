@@ -2017,7 +2017,9 @@ fn compile_autonomous_custom_element(
             let badge_font_size = 10.0_f64.min((0.35 * lbox.height).max(6.0));
             let badge_h = (badge_font_size * 1.65).min(0.45 * lbox.height).max(8.0);
             let est_w = (badge_label.chars().count() as f64) * badge_font_size * 0.62;
-            let badge_w = (est_w + 12.0).clamp(20.0_f64.min(lbox.width - 4.0), (lbox.width - 8.0).max(16.0).min(lbox.width));
+            let max_w = (lbox.width - 8.0).max(16.0).min(lbox.width);
+            let min_w = 20.0_f64.min(max_w);
+            let badge_w = (est_w + 12.0).clamp(min_w, max_w);
             let bhx = 0.5 * badge_w;
             let bhy = 0.5 * badge_h;
             let bhz: f64 = 0.6;

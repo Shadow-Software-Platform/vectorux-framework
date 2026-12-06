@@ -904,6 +904,9 @@ fn require_geom_finite(geom: &PrimitiveGeom) -> Result<(), VuxError> {
         PrimitiveGeom::Sphere { center, radius } => {
             center.require_finite()?;
             require_finite(radius)?;
+            if radius < 0.0 {
+                return Err(VuxError::InvalidDimension);
+            }
         }
         PrimitiveGeom::RoundedBox {
             center,
@@ -913,6 +916,9 @@ fn require_geom_finite(geom: &PrimitiveGeom) -> Result<(), VuxError> {
             center.require_finite()?;
             half_extents.require_finite()?;
             require_finite(radius)?;
+            if half_extents.x < 0.0 || half_extents.y < 0.0 || half_extents.z < 0.0 || radius < 0.0 {
+                return Err(VuxError::InvalidDimension);
+            }
         }
         PrimitiveGeom::ExtrudedRoundedRect {
             center,
@@ -927,6 +933,14 @@ fn require_geom_finite(geom: &PrimitiveGeom) -> Result<(), VuxError> {
             require_finite(corner_radius)?;
             require_finite(half_depth_z)?;
             require_finite(bevel_radius)?;
+            if half_extents_xy[0] < 0.0
+                || half_extents_xy[1] < 0.0
+                || corner_radius < 0.0
+                || half_depth_z < 0.0
+                || bevel_radius < 0.0
+            {
+                return Err(VuxError::InvalidDimension);
+            }
         }
         PrimitiveGeom::ClosedContour2D {
             z_center,

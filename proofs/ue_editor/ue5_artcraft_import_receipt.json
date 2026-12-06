@@ -1,0 +1,217 @@
+{
+  "imported_meshes": [
+    {
+      "name": "vux_prim_beveled_panel",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_capsule_pill",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_curved_visor",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_flipper_chassis",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_holo_pedestal",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_knob_encoder",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_lcars_elbow",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_monitor_chassis",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_slider_rail",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_smartphone_chassis",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_tactile_keycap",
+      "ok": true
+    },
+    {
+      "name": "vux_prim_torus_dial",
+      "ok": true
+    }
+  ],
+  "imported_textures": [
+    {
+      "name": "T_mat_anodized_chassis_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_anodized_chassis_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_anodized_chassis_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_anodized_chassis_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_carbon_tactical_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_carbon_tactical_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_carbon_tactical_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_carbon_tactical_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_ceramic_matte_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_ceramic_matte_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_ceramic_matte_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_ceramic_matte_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_eink_paper_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_eink_paper_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_eink_paper_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_eink_paper_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_frosted_glass_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_frosted_glass_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_frosted_glass_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_frosted_glass_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_hologram_grid_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_hologram_grid_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_hologram_grid_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_hologram_grid_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_lcars_console_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_lcars_console_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_lcars_console_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_lcars_console_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_mat_oled_pixel_matrix_basecolor",
+      "ok": true
+    },
+    {
+      "name": "T_mat_oled_pixel_matrix_normal",
+      "ok": true
+    },
+    {
+      "name": "T_mat_oled_pixel_matrix_roughness",
+      "ok": true
+    },
+    {
+      "name": "T_mat_oled_pixel_matrix_metallic",
+      "ok": true
+    },
+    {
+      "name": "T_VuxAtomicIcons",
+      "ok": true
+    }
+  ],
+  "compiled_shaders": [
+    {
+      "name": "M_VuxMaster_PBR",
+      "ok": true
+    },
+    {
+      "name": "M_VuxMaster_Glass",
+      "ok": true
+    },
+    {
+      "name": "M_VuxMaster_Hologram",
+      "ok": true
+    },
+    {
+      "name": "M_VuxMaster_LCARS",
+      "ok": true
+    },
+    {
+      "name": "M_VuxMaster_FlipperLCD",
+      "ok": true
+    },
+    {
+      "name": "M_VuxMaster_Wireframe",
+      "ok": true
+    },
+    {
+      "name": "M_VuxSimScreen",
+      "ok": true
+    }
+  ],
+  "saved_map": "/Game/Maps/VuxEditorStage"
+}

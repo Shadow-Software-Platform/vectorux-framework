@@ -23,7 +23,16 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 PINNED_USES_RX = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w.-]+)?@[0-9a-f]{40}$")
 PIPE_SHELL_RX = re.compile(r"\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b")
-CORE_CRATES = ["vux-math", "vux-font", "vux-bsp", "vux-html", "vux-render", "vux-cli"]
+CORE_CRATES = [
+    "vux-math",
+    "vux-font",
+    "vux-bsp",
+    "vux-html",
+    "vux-render",
+    "vux-cli",
+    "vux-dsl",
+    "vux-desktop",
+]
 BANNED_STUDIO_TOKENS = [
     "fillText",
     "strokeText",
@@ -107,11 +116,12 @@ def audit_dir02_and_dir05() -> list[str]:
         if unsafe_block_rx.search("\n".join(code_lines)):
             errors.append(f"DIR-02 violation: unsafe block detected in {rs.relative_to(ROOT)}")
 
-    # DIR-01 / DIR-05: studio/index.html banlist clean
-    studio_html = (ROOT / "studio" / "index.html").read_text(encoding="utf-8")
-    for tok in BANNED_STUDIO_TOKENS:
-        if tok in studio_html:
-            errors.append(f"DIR-01/05 violation: banned token '{tok}' found in studio/index.html")
+    # DIR-01 / DIR-05: studio/index.html & studio/dsl_ide.html banlist clean
+    for html_name in ("index.html", "dsl_ide.html"):
+        studio_html = (ROOT / "studio" / html_name).read_text(encoding="utf-8")
+        for tok in BANNED_STUDIO_TOKENS:
+            if tok in studio_html:
+                errors.append(f"DIR-01/05 violation: banned token '{tok}' found in studio/{html_name}")
 
     return errors
 
@@ -125,7 +135,7 @@ def main() -> int:
     wf_count = len(list(WORKFLOWS_DIR.glob("*.yml"))) + len(list(WORKFLOWS_DIR.glob("*.yaml")))
     print(
         f"GOVERNANCE & WORKFLOW AUDIT PASSED: {wf_count} SHA-pinned workflow(s) | "
-        f"DIR-02 clean (6 workspace crates, 0 external deps, 0 unsafe blocks) | "
+        f"DIR-02 clean ({len(CORE_CRATES)} workspace crates, 0 external deps, 0 unsafe blocks) | "
         f"DIR-05 studio banlist clean."
     )
     return 0

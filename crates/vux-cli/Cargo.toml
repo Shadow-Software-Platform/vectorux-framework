@@ -13,3 +13,4 @@ vux-font = { path = "../vux-font", features = ["std"] }
 vux-bsp = { path = "../vux-bsp", features = ["std"] }
 vux-render = { path = "../vux-render", features = ["std"] }
 vux-html = { path = "../vux-html", features = ["std"] }
+vux-dsl = { path = "../vux-dsl", features = ["std"] }

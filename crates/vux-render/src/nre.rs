@@ -590,6 +590,7 @@ pub fn render_nre_document_with_svg_peer(
     let resolved_ed = config.resolved_ed();
 
     let mut prims: Vec<RenderPrimitive> = Vec::with_capacity(snapshot.nodes.len());
+    let mut node_prim_idx: Vec<Option<usize>> = Vec::with_capacity(snapshot.nodes.len());
     let mut positioned_glyphs = Vec::new();
     let mut glyph_runs = Vec::new();
     let mut font_diags = Vec::new();
@@ -597,6 +598,10 @@ pub fn render_nre_document_with_svg_peer(
     for (idx, node) in snapshot.nodes.iter().enumerate() {
         let w = node.bbox.w.max(0.0);
         let h = node.bbox.h.max(0.0);
+        if w <= 0.0 || h <= 0.0 {
+            node_prim_idx.push(None);
+            continue;
+        }
         let cx = node.bbox.x + node.parallax_offset.0 + 0.5 * w;
         // Convert top-down ED Y to right-handed +Y UP world coordinates.
         let cy = resolved_ed.height - (node.bbox.y + node.parallax_offset.1 + 0.5 * h);
@@ -620,6 +625,7 @@ pub fn render_nre_document_with_svg_peer(
             min: Vec3::new(cx - 0.5 * w, cy - 0.5 * h, cz - 0.25),
             max: Vec3::new(cx + 0.5 * w, cy + 0.5 * h, cz + 0.25),
         };
+        node_prim_idx.push(Some(prims.len()));
         prims.push(RenderPrimitive {
             id: (idx as u32) + 1,
             dom_node_id: (node.doc_order as u32) + 1,
@@ -702,51 +708,74 @@ pub fn render_nre_document_with_svg_peer(
     // RenderPrimitive geometry/material pipeline (zero circular reuse of NRE fields!)
     // so any drift in primitive AABB, Z-order, parallax translation, Beer-Lambert opacity/chroma,
     // or analytical sdf_feather immediately breaks NRE/Renderer SHA-256 bit-parity.
-    let mut renderer_nodes: Vec<SnapshotNode> = Vec::with_capacity(prims.len());
-    for (p, src) in prims.iter().zip(snapshot.nodes.iter()) {
-        let rw = p.aabb.max.x - p.aabb.min.x;
-        let rh = p.aabb.max.y - p.aabb.min.y;
-        let rz = 0.5 * (p.aabb.min.z + p.aabb.max.z);
-        let rx_shifted = p.aabb.min.x;
-        let ry_shifted = resolved_ed.height - p.aabb.max.y;
-        let rx = rx_shifted - src.parallax_offset.0;
-        let ry = ry_shifted - src.parallax_offset.1;
+    let mut renderer_nodes: Vec<SnapshotNode> = Vec::with_capacity(snapshot.nodes.len());
+    for (src, prim_opt) in snapshot.nodes.iter().zip(node_prim_idx.iter()) {
+        if let Some(pi) = *prim_opt {
+            let p = &prims[pi];
+            let rw = p.aabb.max.x - p.aabb.min.x;
+            let rh = p.aabb.max.y - p.aabb.min.y;
+            let rz = 0.5 * (p.aabb.min.z + p.aabb.max.z);
+            let rx_shifted = p.aabb.min.x;
+            let ry_shifted = resolved_ed.height - p.aabb.max.y;
+            let rx = rx_shifted - src.parallax_offset.0;
+            let ry = ry_shifted - src.parallax_offset.1;
 
-        let (r_alpha, r_sat) = match p.material.fill {
-            PaintStyle::Solid(c) => {
-                let eff_a = if src.fill.a >= 1.0e-9 && src.fill.a <= 1.0 {
-                    c.a / src.fill.a
-                } else {
-                    src.effective_opacity
-                };
-                let eff_s = if src.fill.c >= 1.0e-9 {
-                    c.c / src.fill.c
-                } else {
-                    src.saturation
-                };
-                (eff_a, eff_s)
-            }
-            _ => (src.effective_opacity, src.saturation),
-        };
+            let (r_alpha, r_sat) = match p.material.fill {
+                PaintStyle::Solid(c) => {
+                    let eff_a = if src.fill.a >= 1.0e-9 && src.fill.a <= 1.0 {
+                        c.a / src.fill.a
+                    } else {
+                        src.effective_opacity
+                    };
+                    let eff_s = if src.fill.c >= 1.0e-9 {
+                        c.c / src.fill.c
+                    } else {
+                        src.saturation
+                    };
+                    (eff_a, eff_s)
+                }
+                _ => (src.effective_opacity, src.saturation),
+            };
 
-        renderer_nodes.push(SnapshotNode {
-            id: src.id.clone(),
-            doc_order: (p.dom_node_id as usize) - 1,
-            pre_clip_bbox: src.pre_clip_bbox,
-            bbox: BBox2D::new(rx, ry, rw, rh),
-            z_eff: rz,
-            effective_opacity: r_alpha,
-            blur_radius: p.material.sdf_feather,
-            saturation: r_sat,
-            parallax_offset: src.parallax_offset,
-            motion_profile: resolved_ed.motion_profile,
-            role: src.role.clone(),
-            name: src.name.clone(),
-            aria_hidden: src.aria_hidden,
-            rendered_text: src.rendered_text.clone(),
-            font_size_ed: src.font_size_ed,
-            fill: src.fill,
-        });
+            renderer_nodes.push(SnapshotNode {
+                id: src.id.clone(),
+                doc_order: (p.dom_node_id as usize) - 1,
+                pre_clip_bbox: src.pre_clip_bbox,
+                bbox: BBox2D::new(rx, ry, rw, rh),
+                z_eff: rz,
+                effective_opacity: r_alpha,
+                blur_radius: p.material.sdf_feather,
+                saturation: r_sat,
+                parallax_offset: src.parallax_offset,
+                motion_profile: resolved_ed.motion_profile,
+                role: src.role.clone(),
+                name: src.name.clone(),
+                aria_hidden: src.aria_hidden,
+                rendered_text: src.rendered_text.clone(),
+                font_size_ed: src.font_size_ed,
+                fill: src.fill,
+            });
+        } else {
+            // Clipped to zero area: no visible primitive emitted, preserve exact empty clipped bbox.
+            renderer_nodes.push(SnapshotNode {
+                id: src.id.clone(),
+                doc_order: src.doc_order,
+                pre_clip_bbox: src.pre_clip_bbox,
+                bbox: BBox2D::new(src.bbox.x, src.bbox.y, src.bbox.w.max(0.0), src.bbox.h.max(0.0)),
+                z_eff: src.z_eff,
+                effective_opacity: src.effective_opacity,
+                blur_radius: src.blur_radius,
+                saturation: src.saturation,
+                parallax_offset: src.parallax_offset,
+                motion_profile: resolved_ed.motion_profile,
+                role: src.role.clone(),
+                name: src.name.clone(),
+                aria_hidden: src.aria_hidden,
+                rendered_text: src.rendered_text.clone(),
+                font_size_ed: src.font_size_ed,
+                fill: src.fill,
+            });
+        }
     }
 
     let canonical_json =

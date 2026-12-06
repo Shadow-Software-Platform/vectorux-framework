@@ -254,28 +254,37 @@ pub fn sdf_superquadric(
 
     let q1 = 2.0 / eps1;
     let q2 = 2.0 / eps2;
+    if !q1.is_finite() || !q2.is_finite() || q1 <= 0.0 || q2 <= 0.0 {
+        return Err(VuxError::DomainOverflow);
+    }
 
     let px_a = p.x / a.x;
     let py_a = p.y / a.y;
     let pz_a = p.z / a.z;
+    if !px_a.is_finite() || !py_a.is_finite() || !pz_a.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
 
     let ux = hypot_f64(px_a, EPS_REG);
     let uy = hypot_f64(py_a, EPS_REG);
     let uz = hypot_f64(pz_a, EPS_REG);
 
     let r_xy = if ux >= uy { ux } else { uy };
-    let s_xy = r_xy
-        * pow_f64(
-            pow_f64(ux / r_xy, q2) + pow_f64(uy / r_xy, q2),
-            1.0 / q2,
-        );
+    let inv_q2 = 1.0 / q2;
+    let inv_q1 = 1.0 / q1;
+    if !inv_q1.is_finite() || !inv_q2.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
+    let s_xy = r_xy * pow_f64(pow_f64(ux / r_xy, q2) + pow_f64(uy / r_xy, q2), inv_q2);
+    if !s_xy.is_finite() || s_xy <= 0.0 {
+        return Err(VuxError::DomainOverflow);
+    }
 
     let m = if s_xy >= uz { s_xy } else { uz };
-    let r_tilde = m
-        * pow_f64(
-            pow_f64(s_xy / m, q1) + pow_f64(uz / m, q1),
-            1.0 / q1,
-        );
+    let r_tilde = m * pow_f64(pow_f64(s_xy / m, q1) + pow_f64(uz / m, q1), inv_q1);
+    if !r_tilde.is_finite() || r_tilde <= 0.0 {
+        return Err(VuxError::DomainOverflow);
+    }
     let g_reg = r_tilde - 1.0;
 
     // Form dimensionless unit ratios (px_a / ux) in [-1, 1] before dividing by `a.*` once,
@@ -298,6 +307,9 @@ pub fn sdf_superquadric(
     };
 
     let grad = Vec3::new(gx, gy, gz);
+    if !grad.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
     let gnorm = grad.length();
     let denom = if gnorm >= EPS_N { gnorm } else { EPS_N };
     let raw_d = g_reg / denom;
@@ -308,6 +320,9 @@ pub fn sdf_superquadric(
     } else {
         raw_d
     };
+    if !d.is_finite() {
+        return Err(VuxError::DomainOverflow);
+    }
     Ok((d, grad))
 }
 
@@ -596,13 +611,26 @@ pub fn winding_quad_bezier_2d_f64(p: Vec2, p0: Vec2, p1: Vec2, p2: Vec2) -> Resu
     p1.require_finite()?;
     p2.require_finite()?;
 
-    let a_y = (p2.y - p1.y) - (p1.y - p0.y);
+    let mut a_y = (p2.y - p1.y) - (p1.y - p0.y);
+    let mut num_y = p0.y - p1.y;
+    if !a_y.is_finite() || !num_y.is_finite() {
+        let ys = abs_f64(p0.y).max(abs_f64(p1.y)).max(abs_f64(p2.y));
+        if ys > 0.0 && ys.is_finite() {
+            let y0 = p0.y / ys;
+            let y1 = p1.y / ys;
+            let y2 = p2.y / ys;
+            a_y = (y2 - y1) - (y1 - y0);
+            num_y = y0 - y1;
+        }
+    }
     if abs_f64(a_y) > 0.0 && a_y.is_finite() {
-        let t_ext = (p0.y - p1.y) / a_y;
+        let t_ext = num_y / a_y;
         if t_ext > 0.0 && t_ext < 1.0 {
-            let m01 = p0.lerp(p1, t_ext);
-            let m12 = p1.lerp(p2, t_ext);
-            let m012 = m01.lerp(m12, t_ext);
+            let u = 1.0 - t_ext;
+            let convex = |a: Vec2, b: Vec2| Vec2::new(a.x * u + b.x * t_ext, a.y * u + b.y * t_ext);
+            let m01 = convex(p0, p1);
+            let m12 = convex(p1, p2);
+            let m012 = convex(m01, m12);
             return Ok(winding_monotonic_quad_2d(p, p0, m01, m012)
                 + winding_monotonic_quad_2d(p, m012, m12, p2));
         }

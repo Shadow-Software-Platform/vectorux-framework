@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Pure-Vector Render Pipeline Dataflow",
+    "subtitle": "How declarative UI, glyphs, and N-D geometry compile through exact BSP visibility into 6 display backends with zero raster font atlases",
+    "output": "docs/portal/diagrams/render-pipeline-dataflow.html",
+    "animation": "trace",
+    "visual_preset": "signal-flow",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Shadow-Software-Platform/vectorux-framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1c501b916ac114a252bd6b85c6e4f24774d054dc"
+    },
+    "views": [
+      {
+        "id": "all_stages",
+        "label": "End-to-End Flow",
+        "focus": ["src_html", "src_dsl", "ir_scene", "ir_font", "bsp_tree", "vuxb_codec", "math_q16", "math_f64", "out_webgl", "out_mono", "out_tty"],
+        "note": "Complete compilation and raster/vector emission flow from source markup to display hardware."
+      },
+      {
+        "id": "low_power",
+        "label": "Class 1A Q16 Path",
+        "focus": ["src_dsl", "ir_scene", "ir_font", "bsp_tree", "math_q16", "out_mono", "out_tty"],
+        "note": "Zero-float Q16.16 + Mode 1 Stroke ROM path for microcontrollers, e-ink, and Atari 68k."
+      },
+      {
+        "id": "gpu_sdf",
+        "label": "Class 3 WebGL2 Path",
+        "focus": ["src_html", "ir_scene", "bsp_tree", "vuxb_codec", "math_f64", "out_webgl"],
+        "note": "Analytical WebGL2 SDF and instanced tessellation path used by Studio and Desktop."
+      }
+    ],
+    "viewBox": [1076, 580]
+  },
+  "stages": [
+    { "label": "1. Authoring" },
+    { "label": "2. Vector IR" },
+    { "label": "3. Exact BSP & Codec" },
+    { "label": "4. Dual Arithmetic" },
+    { "label": "5. Display Backends" }
+  ],
+  "nodes": [
+    {
+      "id": "src_html",
+      "type": "frontend",
+      "label": "HTML / SVG",
+      "sublabel": "199 elements",
+      "tag": "vux-html",
+      "stage": 0,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-html/src/parser.rs", "line": 1, "end_line": 60, "label": "HTML parser" }
+      ]
+    },
+    {
+      "id": "src_dsl",
+      "type": "security",
+      "label": "VUX-DSL",
+      "sublabel": "Reactive VM",
+      "tag": "vux-dsl",
+      "stage": 0,
+      "row": 1,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-dsl/src/runtime.rs", "line": 1, "end_line": 60, "label": "DSL runtime" }
+      ]
+    },
+    {
+      "id": "ir_scene",
+      "type": "backend",
+      "label": "SceneIR",
+      "sublabel": "W1-W5 + ARIA",
+      "tag": "16 B Prim",
+      "stage": 1,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-html/src/scene_ir.rs", "line": 1, "end_line": 60, "label": "Scene IR" }
+      ]
+    },
+    {
+      "id": "ir_font",
+      "type": "backend",
+      "label": "vux-font",
+      "sublabel": "Stroke + Bezier",
+      "tag": "0 Bitmaps",
+      "stage": 1,
+      "row": 1,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-font/src/lib.rs", "line": 19, "end_line": 55, "label": "Glyph shapes" }
+      ]
+    },
+    {
+      "id": "bsp_tree",
+      "type": "database",
+      "label": "Exact N-D BSP",
+      "sublabel": "Painter + Stiefel",
+      "tag": "Zero Z-Fight",
+      "stage": 2,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-bsp/src/render_bsp.rs", "line": 1, "end_line": 60, "label": "BSP solver" }
+      ]
+    },
+    {
+      "id": "vuxb_codec",
+      "type": "database",
+      "label": "VUXB Codec",
+      "sublabel": "rANS + SHA-256",
+      "tag": "3.2x Ratio",
+      "stage": 2,
+      "row": 1,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-bsp/src/vuxb.rs", "line": 1, "end_line": 60, "label": "VUXB codec" }
+      ]
+    },
+    {
+      "id": "math_f64",
+      "type": "cloud",
+      "label": "det_f64 Core",
+      "sublabel": "IEEE-754 + Tess",
+      "tag": "Class 2-5",
+      "stage": 3,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-render/src/tessellator.rs", "line": 1, "end_line": 60, "label": "tessellator" }
+      ]
+    },
+    {
+      "id": "math_q16",
+      "type": "security",
+      "label": "Q16.16 Core",
+      "sublabel": "Zero-float fixed",
+      "tag": "Class 1A/1B",
+      "stage": 3,
+      "row": 1,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-bsp/src/render_bsp_q30.rs", "line": 1, "end_line": 55, "label": "Q30 BSP" }
+      ]
+    },
+    {
+      "id": "out_webgl",
+      "type": "frontend",
+      "label": "WebGL2 & RGB",
+      "sublabel": "SDF + PNG/SVG",
+      "tag": "120 FPS",
+      "stage": 4,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-render/src/webgl2_sdf.rs", "line": 1, "end_line": 60, "label": "WebGL2 SDF" }
+      ]
+    },
+    {
+      "id": "out_mono",
+      "type": "external",
+      "label": "1-Bit & E-Ink",
+      "sublabel": "Flipper · SM124",
+      "tag": "mono_1bit",
+      "stage": 4,
+      "row": 1,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-render/src/mono_1bit.rs", "line": 1, "end_line": 60, "label": "1-bit raster" }
+      ]
+    },
+    {
+      "id": "out_tty",
+      "type": "messagebus",
+      "label": "TTY & HP-GL/2",
+      "sublabel": "Braille + Plotter",
+      "tag": "Class 1/5",
+      "stage": 4,
+      "row": 2,
+      "width": 124,
+      "sources": [
+        { "path": "crates/vux-render/src/braille_tty.rs", "line": 1, "end_line": 55, "label": "Braille TTY" },
+        { "path": "crates/vux-render/src/plotter_hpgl.rs", "line": 1, "end_line": 55, "label": "HP-GL/2" }
+      ]
+    }
+  ],
+  "flows": [
+    { "from": "src_html", "to": "ir_scene", "label": "Vectorize", "variant": "emphasis", "route": "straight" },
+    { "from": "src_dsl", "to": "ir_font", "label": "DSL + Text", "variant": "security", "route": "straight" },
+    { "from": "ir_font", "to": "ir_scene", "label": "Glyph Curves", "fromSide": "top", "toSide": "bottom", "route": "straight" },
+    { "from": "ir_scene", "to": "bsp_tree", "label": "Polygons", "variant": "emphasis", "route": "straight" },
+    { "from": "bsp_tree", "to": "vuxb_codec", "label": "Serialize", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "route": "straight", "labelDx": 36, "labelDy": 24 },
+    { "from": "bsp_tree", "to": "math_f64", "label": "Sorted", "variant": "emphasis", "route": "straight" },
+    { "from": "vuxb_codec", "to": "math_q16", "label": "Q30 Decode", "variant": "security", "route": "straight" },
+    { "from": "math_f64", "to": "out_webgl", "label": "SDF Insts", "variant": "emphasis", "route": "straight" },
+    { "from": "math_q16", "to": "out_mono", "label": "Bitplane", "variant": "security", "route": "straight" },
+    { "from": "math_q16", "to": "out_tty", "label": "Cells / Pen", "route": "bottom-channel" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Vector Law Invariant",
+      "items": [
+        "Every glyph, border, and 3D mesh stays parametric",
+        "Zoom 1x to 65,536x with O(1) RAM overhead",
+        "Deterministic Screen SoR telemetry on every frame"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Exact Visibility Ordering",
+      "items": [
+        "Render-BSP eliminates depth-buffer Z-fighting",
+        "Stiefel manifold projects N-D slices to 3D",
+        "Wireframe X-Ray exposes true occluded edges"
+      ]
+    }
+  ]
+}

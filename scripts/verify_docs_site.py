@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""
+VectorUXFramework Documentation Portal — Automated Playwright Chromium E2E Verifier.
+
+Serves `_site/` locally under a simulated GitHub Pages project subpath
+(`/vectorux-framework/`) to prove subpath-safe relative routing, then verifies:
+  1. 0 HTTP 4xx/5xx responses across ALL pages, JS, CSS, PNGs, SVGs, WASM, fonts, JSON, PDF
+  2. 0 console errors and 0 uncaught page errors (including WebGL2 GLSL shader compilation)
+  3. 0 broken images and 0 horizontal overflow on Desktop (1440x900) and Mobile (390x844)
+  4. Interactive transitions on /, /guide/, /examples/, /architecture/, /reference/, /api/, /whitepaper/, /studio/, /ide/
+  5. KaTeX mathematical equation rendering in /whitepaper/ (0 .katex-error nodes)
+  6. All 5 standalone Archify showcase diagrams render valid <svg> cleanly
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import http.server
+import json
+import socketserver
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SUBPATH = "/vectorux-framework"
+
+
+class SubpathHandler(http.server.SimpleHTTPRequestHandler):
+    """Serves `_site/` mounted at `/vectorux-framework/` to match GitHub Pages exact routing."""
+
+    def translate_path(self, path: str) -> str:
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean == SUBPATH:
+            clean = "/"
+        elif clean.startswith(SUBPATH + "/"):
+            clean = clean[len(SUBPATH):]
+        else:
+            return str(Path(self.directory) / "__NONEXISTENT_OUTSIDE_SUBPATH__")
+        return super().translate_path(clean)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+
+class QuietThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def start_server(site_dir: Path) -> tuple[QuietThreadingServer, int]:
+    handler = functools.partial(SubpathHandler, directory=str(site_dir))
+    srv = QuietThreadingServer(("127.0.0.1", 0), handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, port
+
+
+def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
+    if shots_dir:
+        shots_dir.mkdir(parents=True, exist_ok=True)
+
+    srv, port = start_server(site_dir)
+    base = f"http://127.0.0.1:{port}{SUBPATH}"
+
+    routes = [
+        ("home", f"{base}/"),
+        ("guide", f"{base}/guide/"),
+        ("examples", f"{base}/examples/"),
+        ("architecture", f"{base}/architecture/"),
+        ("reference", f"{base}/reference/"),
+        ("api_index", f"{base}/api/"),
+        ("api_vux_math", f"{base}/api/vux_math/index.html"),
+        ("api_vux_dsl", f"{base}/api/vux_dsl/index.html"),
+        ("whitepaper", f"{base}/whitepaper/"),
+        ("studio", f"{base}/studio/"),
+        ("ide", f"{base}/ide/"),
+        ("diag_arch", f"{base}/diagrams/anywhere-runtime-architecture.html"),
+        ("diag_dataflow", f"{base}/diagrams/render-pipeline-dataflow.html"),
+        ("diag_workflow", f"{base}/diagrams/vux-dsl-compile-workflow.html"),
+        ("diag_sequence", f"{base}/diagrams/runtime-frame-sequence.html"),
+        ("diag_lifecycle", f"{base}/diagrams/document-release-lifecycle.html"),
+    ]
+
+    failures: list[str] = []
+    report: dict[str, Any] = {"subpath_base": base, "routes": {}}
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=[
+                    "--use-gl=angle",
+                    "--use-angle=swiftshader",
+                    "--enable-webgl",
+                    "--ignore-gpu-blocklist",
+                ],
+            )
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = ctx.new_page()
+
+            for name, url in routes:
+                console_errs: list[str] = []
+                page_errs: list[str] = []
+                bad_http: list[str] = []
+
+                def on_console(msg: Any) -> None:
+                    if msg.type == "error":
+                        console_errs.append(msg.text)
+
+                def on_pageerr(err: Any) -> None:
+                    page_errs.append(str(err))
+
+                def on_resp(resp: Any) -> None:
+                    if resp.status >= 400:
+                        bad_http.append(f"{resp.status} {resp.url}")
+
+                page.on("console", on_console)
+                page.on("pageerror", on_pageerr)
+                page.on("response", on_resp)
+
+                resp = page.goto(url, wait_until="networkidle", timeout=30000)
+                page.wait_for_timeout(600)
+
+                status = resp.status if resp else 0
+                if status != 200:
+                    bad_http.append(f"MAIN {status} {url}")
+
+                metrics = page.evaluate(
+                    """() => {
+                      const imgs = [...document.querySelectorAll('img')];
+                      const broken = imgs.filter(i => i.getAttribute('loading') !== 'lazy' ? (!i.complete || i.naturalWidth === 0) : (i.complete && i.naturalWidth === 0)).map(i => i.src);
+                      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+                      const svgs = document.querySelectorAll('svg').length;
+                      const katexNodes = document.querySelectorAll('.katex').length;
+                      const katexErrs = document.querySelectorAll('.katex-error').length;
+                      return { imgCount: imgs.length, broken, overflow, svgs, katexNodes, katexErrs };
+                    }"""
+                )
+
+                # Route-specific functional & interactive assertions
+                extra: dict[str, Any] = {}
+                if name == "home":
+                    # Test shader toggle, wireframe toggle, hardware ring next, Archify tab switch, Ctrl+K search
+                    page.click("#shaderBtn")
+                    page.wait_for_timeout(150)
+                    shader_lbl = page.text_content("#shaderBtn") or ""
+                    if "Holo Iso-Field" not in shader_lbl:
+                        failures.append(f"home: shaderBtn did not advance (got '{shader_lbl}')")
+                    page.click("#shaderBtn")
+                    page.click("#shaderBtn")  # back to Fresnel SDF
+
+                    page.click("#wireBtn")
+                    page.wait_for_timeout(150)
+                    wire_lbl = page.text_content("#wireBtn") or ""
+                    if "ON" not in wire_lbl:
+                        failures.append(f"home: wireBtn did not toggle ON (got '{wire_lbl}')")
+                    page.click("#wireBtn")  # back OFF for clean screenshot
+
+                    page.click("#nextHwBtn")
+                    page.wait_for_function("() => (document.getElementById('hwIndex')?.textContent || '').includes('02 / 07')", timeout=5000)
+                    page.click("#prevHwBtn")
+                    page.wait_for_function("() => (document.getElementById('hwIndex')?.textContent || '').includes('01 / 07')", timeout=5000)
+
+                    page.click('#archTabs button[data-diag="dataflow"]')
+                    page.wait_for_timeout(250)
+                    arch_src = page.get_attribute("#archLiveFrame", "src") or ""
+                    if "render-pipeline-dataflow.html" not in arch_src:
+                        failures.append(f"home: Archify tab switch failed (iframe src='{arch_src}')")
+
+                    page.click("#searchBtn")
+                    page.wait_for_timeout(300)
+                    page.fill("#searchInput", "Atari")
+                    page.wait_for_timeout(200)
+                    search_hits = page.locator("#searchList a.search-row").count()
+                    if search_hits < 1:
+                        failures.append("home: Ctrl+K search returned 0 results for 'Atari'")
+                    page.click("#closeSearchBtn")
+                    page.wait_for_timeout(150)
+                    extra = {"search_hits_atari": search_hits}
+
+                elif name == "whitepaper":
+                    # Force-scroll down briefly so lazy SVG figures load, then verify KaTeX + SVG + Lean 4 + Ledger
+                    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                    page.wait_for_timeout(600)
+                    page.evaluate("window.scrollTo(0, 0)")
+                    page.wait_for_timeout(200)
+                    wp_stats = page.evaluate(
+                        """() => ({
+                          katex: document.querySelectorAll('.katex').length,
+                          katexErr: document.querySelectorAll('.katex-error').length,
+                          figsBroken: [...document.querySelectorAll('.wp-figure img')].filter(i => !i.complete || i.naturalWidth === 0).map(i => i.src),
+                          ledgerRows: document.querySelectorAll('#ledgerTable tbody tr').length,
+                          leanTabs: document.querySelectorAll('#leanTabs button').length
+                        })"""
+                    )
+                    if wp_stats["katex"] < 20:
+                        failures.append(f"whitepaper: expected >= 20 KaTeX rendered equations, got {wp_stats['katex']}")
+                    if wp_stats["katexErr"] > 0:
+                        failures.append(f"whitepaper: {wp_stats['katexErr']} KaTeX parse errors")
+                    if wp_stats["figsBroken"]:
+                        failures.append(f"whitepaper: broken SVG figures: {wp_stats['figsBroken']}")
+                    if wp_stats["ledgerRows"] < 50:
+                        failures.append(f"whitepaper: expected >= 50 sealed ledger rows, got {wp_stats['ledgerRows']}")
+                    extra = wp_stats
+
+                elif name == "examples":
+                    page.click("#shotNextBtn")
+                    page.wait_for_function("() => (document.getElementById('shotCounter')?.textContent || '').includes('CAPTURE 02')", timeout=5000)
+                    ctr = page.text_content("#shotCounter") or ""
+                    extra = {"shot_counter": ctr}
+
+                elif name.startswith("diag_"):
+                    if metrics["svgs"] < 1:
+                        failures.append(f"{name}: expected rendered Archify <svg>, got 0")
+
+                if shots_dir and name in ("home", "guide", "examples", "architecture", "reference", "api_vux_math", "whitepaper"):
+                    page.screenshot(path=str(shots_dir / f"prod_{name}.png"), full_page=False)
+
+                if bad_http:
+                    failures.append(f"{name}: HTTP errors {bad_http}")
+                if console_errs:
+                    failures.append(f"{name}: console errors {console_errs}")
+                if page_errs:
+                    failures.append(f"{name}: page errors {page_errs}")
+                if metrics["broken"]:
+                    failures.append(f"{name}: broken images {metrics['broken']}")
+                if name not in ("studio", "ide") and not name.startswith("diag_") and metrics["overflow"] > 2:
+                    failures.append(f"{name}: desktop horizontal overflow {metrics['overflow']}px")
+
+                report["routes"][name] = {
+                    "status": status,
+                    "http_errors": len(bad_http),
+                    "console_errors": len(console_errs),
+                    "page_errors": len(page_errs),
+                    "broken_imgs": len(metrics["broken"]),
+                    "overflow_px": metrics["overflow"],
+                    **extra,
+                }
+
+                page.remove_listener("console", on_console)
+                page.remove_listener("pageerror", on_pageerr)
+                page.remove_listener("response", on_resp)
+
+            # Verify PDF & JSON direct downloads return HTTP 200
+            for asset_rel in ("whitepaper/vectorux_whitepaper.pdf", "proofs/ledger_manifest.json", "assets/search-index.json"):
+                r = ctx.request.get(f"{base}/{asset_rel}")
+                if r.status != 200 or len(r.body()) < 100:
+                    failures.append(f"asset {asset_rel}: HTTP {r.status}, bytes={len(r.body())}")
+
+            # Mobile viewport zero-overflow check on core pages (390x844)
+            m_ctx = browser.new_context(viewport={"width": 390, "height": 844})
+            m_page = m_ctx.new_page()
+            for m_name, m_url in [("home_mobile", f"{base}/"), ("guide_mobile", f"{base}/guide/"), ("whitepaper_mobile", f"{base}/whitepaper/")]:
+                m_page.goto(m_url, wait_until="networkidle", timeout=30000)
+                m_page.wait_for_timeout(400)
+                ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                if ov > 2:
+                    failures.append(f"{m_name}: mobile horizontal overflow {ov}px")
+                report["routes"][m_name] = {"overflow_px": ov}
+            m_ctx.close()
+            browser.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    if failures:
+        print(json.dumps(report, indent=2))
+        for f in failures:
+            print(f"FAIL: {f}", file=sys.stderr)
+        return 1
+
+    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 3 mobile viewports + 3 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow errors.")
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Verify built VectorUX documentation portal in Playwright Chromium.")
+    ap.add_argument("--site-dir", type=Path, default=ROOT / "_site", help="Path to built _site directory")
+    ap.add_argument("--shots-dir", type=Path, default=None, help="Optional directory to save verification screenshots")
+    args = ap.parse_args()
+    return verify_site(args.site_dir.resolve(), args.shots_dir.resolve() if args.shots_dir else None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

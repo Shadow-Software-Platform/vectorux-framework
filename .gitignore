@@ -42,6 +42,9 @@ ue_editor/DerivedDataCache/
 ue_editor/.vs/
 ue_editor/*.sln
 
+# Static documentation portal build output
+_site/
+
 # OS metadata
 .DS_Store
 Thumbs.db

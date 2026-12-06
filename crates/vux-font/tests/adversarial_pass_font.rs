@@ -152,12 +152,30 @@ fn systemic_coverage_overflow_policies_clip_and_wrap() {
     let metrics = VuxFontMetrics::new(style, 12.0).unwrap();
     let long = "VECTOR_UX_TYPOGRAPHY_ENGINE";
 
-    for policy in [OverflowPolicy::Clip, OverflowPolicy::Wrap, OverflowPolicy::Ellipsis] {
-        let out = truncate_with_ellipsis(long, 60.0, policy, &metrics).unwrap();
-        assert!(out.truncated);
-        assert!(out.measured_width_ed <= 60.0 + 1.0e-9);
-        assert!(out.text.ends_with("..."));
-    }
+    let clipped = truncate_with_ellipsis(long, 60.0, OverflowPolicy::Clip, &metrics).unwrap();
+    assert!(clipped.truncated);
+    assert!(clipped.measured_width_ed <= 60.0 + 1.0e-9);
+    assert!(
+        !clipped.text.ends_with("..."),
+        "OverflowPolicy::Clip must NOT append ellipsis, got {:?}",
+        clipped.text
+    );
+
+    let wrapped = truncate_with_ellipsis(long, 60.0, OverflowPolicy::Wrap, &metrics).unwrap();
+    assert!(wrapped.truncated);
+    assert!(
+        wrapped.text.contains('\n'),
+        "OverflowPolicy::Wrap must emit newline-wrapped lines, got {:?}",
+        wrapped.text
+    );
+    assert!(!wrapped.text.ends_with("..."));
+    assert_eq!(wrapped.text.replace('\n', ""), long);
+
+    let ellipsized = truncate_with_ellipsis(long, 60.0, OverflowPolicy::Ellipsis, &metrics).unwrap();
+    assert!(ellipsized.truncated);
+    assert!(ellipsized.measured_width_ed <= 60.0 + 1.0e-9);
+    assert!(ellipsized.text.ends_with("..."));
+
     assert_eq!(
         truncate_with_ellipsis(long, 60.0, OverflowPolicy::Error, &metrics),
         Err(EllipsisError::TextDoesNotFit)

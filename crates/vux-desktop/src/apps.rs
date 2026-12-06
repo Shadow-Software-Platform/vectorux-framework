@@ -257,34 +257,60 @@ impl TerminalState {
             return None;
         }
 
-        // Real OS shell execution
-        #[cfg(target_os = "linux")]
-        let output = Command::new("/bin/bash")
-            .arg("-c")
-            .arg(trimmed)
-            .current_dir(&self.cwd)
-            .env("TERM", "dumb")
-            .env("COLUMNS", "96")
-            .output();
-
-        #[cfg(not(target_os = "linux"))]
-        let output = Command::new("cmd")
-            .args(["/C", trimmed])
-            .current_dir(&self.cwd)
-            .output();
-
-        match output {
-            Ok(res) => {
-                let stdout = strip_ansi(&String::from_utf8_lossy(&res.stdout));
-                let stderr = strip_ansi(&String::from_utf8_lossy(&res.stderr));
-                if !stdout.is_empty() {
-                    self.push_output(&stdout);
+        // Bounded OS shell execution (5-second timeout prevents blocking commands from hanging the compositor)
+        let mut cmd = {
+            #[cfg(target_os = "linux")]
+            {
+                let mut c = Command::new("/bin/bash");
+                c.arg("-c")
+                    .arg(trimmed)
+                    .current_dir(&self.cwd)
+                    .env("TERM", "dumb")
+                    .env("COLUMNS", "96");
+                c
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let mut c = Command::new("cmd");
+                c.args(["/C", trimmed]).current_dir(&self.cwd);
+                c
+            }
+        };
+        match cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                let mut timed_out = false;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) => break,
+                        Ok(None) if std::time::Instant::now() >= deadline => {
+                            let _ = child.kill();
+                            timed_out = true;
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
+                        Err(_) => break,
+                    }
                 }
-                if !stderr.is_empty() {
-                    self.push_output(&stderr);
-                }
-                if stdout.is_empty() && stderr.is_empty() && !res.status.success() {
-                    self.push_output(&format!("[exit status: {:?}]", res.status.code()));
+                if let Ok(res) = child.wait_with_output() {
+                    let stdout = strip_ansi(&String::from_utf8_lossy(&res.stdout));
+                    let stderr = strip_ansi(&String::from_utf8_lossy(&res.stderr));
+                    if !stdout.is_empty() {
+                        self.push_output(&stdout);
+                    }
+                    if !stderr.is_empty() {
+                        self.push_output(&stderr);
+                    }
+                    if timed_out {
+                        self.push_output("[terminated: command exceeded 5s non-interactive timeout]");
+                    } else if stdout.is_empty() && stderr.is_empty() && !res.status.success() {
+                        self.push_output(&format!("[exit status: {:?}]", res.status.code()));
+                    }
                 }
             }
             Err(e) => {

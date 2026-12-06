@@ -2,6 +2,7 @@
 
 use core::panic::PanicInfo;
 use vux_bsp::{INVALID_NODE_U16, Plane3DQ30, RenderBspNodeQ30, RenderBspSliceQ30};
+use vux_font::{StrokeCmd, glyph_commands, lookup_glyph_mode1};
 use vux_math::{
     CameraQ30, Mat3Q30, MaterialStyleQ16, PrimitiveGeomQ16, Q16, Q16_ONE, Q16_ZERO, Q30, Q30_ONE,
     Q30_ZERO, RenderInputQ16, RenderPrimitiveQ16, Transform3DQ30, Vec3Q16, ViewportQ16,
@@ -66,50 +67,37 @@ fn rot_yx_q30(yaw_step: i32, pitch_step: i32) -> Mat3Q30 {
     }
 }
 
-fn glyph_3x5(ch: u8) -> [u8; 5] {
-    match ch {
-        b'A' => [2, 5, 7, 5, 5],
-        b'B' => [6, 5, 6, 5, 6],
-        b'C' => [3, 4, 4, 4, 3],
-        b'D' => [6, 5, 5, 5, 6],
-        b'E' => [7, 4, 6, 4, 7],
-        b'F' => [7, 4, 6, 4, 4],
-        b'G' => [3, 4, 5, 5, 3],
-        b'H' => [5, 5, 7, 5, 5],
-        b'I' => [7, 2, 2, 2, 7],
-        b'K' => [5, 5, 6, 5, 5],
-        b'L' => [4, 4, 4, 4, 7],
-        b'M' => [5, 7, 5, 5, 5],
-        b'N' => [6, 5, 5, 5, 5],
-        b'O' => [2, 5, 5, 5, 2],
-        b'P' => [6, 5, 6, 4, 4],
-        b'Q' => [2, 5, 5, 7, 3],
-        b'R' => [6, 5, 6, 5, 5],
-        b'S' => [3, 4, 2, 1, 6],
-        b'T' => [7, 2, 2, 2, 2],
-        b'U' => [5, 5, 5, 5, 7],
-        b'V' => [5, 5, 5, 5, 2],
-        b'W' => [5, 5, 5, 7, 5],
-        b'X' => [5, 5, 2, 5, 5],
-        b'Y' => [5, 5, 2, 2, 2],
-        b'Z' => [7, 1, 2, 4, 7],
-        b'0' => [7, 5, 5, 5, 7],
-        b'1' => [2, 6, 2, 2, 7],
-        b'2' => [7, 1, 7, 4, 7],
-        b'3' => [7, 1, 3, 1, 7],
-        b'4' => [5, 5, 7, 1, 1],
-        b'5' => [7, 4, 7, 1, 7],
-        b'6' => [7, 4, 7, 5, 7],
-        b'7' => [7, 1, 1, 2, 2],
-        b'8' => [7, 5, 7, 5, 7],
-        b'9' => [7, 5, 7, 1, 7],
-        b':' => [0, 2, 0, 2, 0],
-        b'/' => [1, 1, 2, 4, 4],
-        b'-' => [0, 0, 7, 0, 0],
-        b'.' => [0, 0, 0, 0, 2],
-        b'>' => [4, 2, 1, 2, 4],
-        _ => [0, 0, 0, 0, 0],
+/// Draws a single vector glyph directly from `vux_font`'s Mode 1 vector stroke ROM
+/// (zero raster bitmap fonts, 100% ASCII + Latin-1 + J/Q/Z coverage, DIR-01 compliant).
+fn draw_vux_font_glyph(vram: &mut [u8], x0: i32, y0: i32, ch: char, cell_w: i32, cell_h: i32, on: bool) -> u32 {
+    let (_, meta, _) = lookup_glyph_mode1(ch as u32);
+    let cmds = glyph_commands(meta);
+    let mut segs = 0u32;
+    let map_x = |gx: i8| x0 + ((gx as i32) * cell_w) / 48;
+    let map_y = |gy: i8| y0 + cell_h - ((gy as i32) * cell_h) / 64;
+    for cmd in cmds {
+        match *cmd {
+            StrokeCmd::Line { x0: ax, y0: ay, x1: bx, y1: by } => {
+                draw_line(vram, map_x(ax), map_y(ay), map_x(bx), map_y(by), on);
+                segs += 1;
+            }
+            StrokeCmd::Quad { x0: ax, y0: ay, cx, cy, x1: bx, y1: by } => {
+                let mx = (ax as i32 + 2 * (cx as i32) + bx as i32) >> 2;
+                let my = (ay as i32 + 2 * (cy as i32) + by as i32) >> 2;
+                let (px0, py0) = (map_x(ax), map_y(ay));
+                let (pmx, pmy) = (x0 + (mx * cell_w) / 48, y0 + cell_h - (my * cell_h) / 64);
+                let (px1, py1) = (map_x(bx), map_y(by));
+                draw_line(vram, px0, py0, pmx, pmy, on);
+                draw_line(vram, pmx, pmy, px1, py1, on);
+                segs += 2;
+            }
+            StrokeCmd::Dot { x, y } => {
+                set_px(vram, map_x(x), map_y(y), on);
+                segs += 1;
+            }
+        }
     }
+    segs
 }
 
 #[inline]
@@ -158,35 +146,23 @@ fn draw_line(vram: &mut [u8], mut x0: i32, mut y0: i32, x1: i32, y1: i32, on: bo
     }
 }
 
-fn draw_str(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) {
+fn draw_str(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) -> u32 {
+    let mut segs = 0u32;
     for (i, &ch) in text.iter().enumerate() {
-        let g = glyph_3x5(ch);
-        let gx = x0 + (i as i32) * 4;
-        for r in 0..5 {
-            for c in 0..3 {
-                if ((g[r] >> (2 - c)) & 1) != 0 {
-                    set_px(vram, gx + c as i32, y0 + r as i32, on);
-                }
-            }
-        }
+        let gx = x0 + (i as i32) * 5;
+        segs += draw_vux_font_glyph(vram, gx, y0, ch as char, 4, 5, on);
     }
+    segs
 }
 
-/// 3x scaled (9x15) bold display typography for cinematic splash branding.
-fn draw_str_3x(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) {
+/// 3x scaled vector display typography rendered from `vux-font` Mode 1 strokes.
+fn draw_str_3x(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) -> u32 {
+    let mut segs = 0u32;
     for (i, &ch) in text.iter().enumerate() {
-        let g = glyph_3x5(ch);
         let gx = x0 + (i as i32) * 11;
-        for r in 0..5 {
-            for c in 0..3 {
-                if ((g[r] >> (2 - c)) & 1) != 0 {
-                    let px = gx + (c as i32) * 3;
-                    let py = y0 + (r as i32) * 3;
-                    fill_rect(vram, px, py, 3, 3, on);
-                }
-            }
-        }
+        segs += draw_vux_font_glyph(vram, gx, y0, ch as char, 9, 14, on);
     }
+    segs
 }
 
 fn draw_u32(vram: &mut [u8], x0: i32, y0: i32, mut val: u32, on: bool) {
@@ -354,16 +330,17 @@ pub extern "C" fn vux_flipper_render_frame(
         for b in vram.iter_mut() {
             *b = 0;
         }
+        let mut segs = 0u32;
         fill_rect(vram, 0, 0, 128, 8, true);
-        draw_str(vram, 3, 1, b"6/6 SYS TELEMETRY", false);
-        draw_str(vram, 4, 12, b"ENGINE: VECTORUX 1A", true);
-        draw_str(vram, 4, 20, b"MATH:   Q16.16 / Q30", true);
-        draw_str(vram, 4, 28, b"Z-BUF:  0 BYTES", true);
-        draw_str(vram, 4, 36, b"VRAM:   1024 B 1-BIT", true);
-        draw_str(vram, 4, 44, b"FLOATS: 0  ALLOC: 0", true);
+        segs += draw_str(vram, 3, 1, b"6/6 SYS TELEMETRY", false);
+        segs += draw_str(vram, 4, 12, b"ENGINE: VECTORUX 1A", true);
+        segs += draw_str(vram, 4, 20, b"MATH:   Q16.16 / Q30", true);
+        segs += draw_str(vram, 4, 28, b"Z-BUF:  0 BYTES", true);
+        segs += draw_str(vram, 4, 36, b"VRAM:   1024 B 1-BIT", true);
+        segs += draw_str(vram, 4, 44, b"FONT:   VUX-FONT ROM", true);
         draw_line(vram, 0, 56, 127, 56, true);
-        draw_str(vram, 3, 58, b"BACK:MENU", true);
-        return 42_000;
+        segs += draw_str(vram, 3, 58, b"BACK:MENU", true);
+        return segs;
     }
 
     let mat_mid = MaterialStyleQ16 {

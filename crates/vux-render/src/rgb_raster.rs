@@ -112,15 +112,66 @@ impl RgbRasterBackend {
         let light = self.light_dir.normalized_or(Vec3::new(0.0, 0.7, 0.7));
         let (order, max_depth) = collect_bsp_order(input, BspTraverseOrder::BackToFront);
         let mut primitives_drawn = 0u32;
+        let mut glyphs_drawn = 0u32;
 
-        for prim_idx in order {
-            let prim = &input.primitives[prim_idx];
-            self.rasterize_primitive(&mut fb, w, h, &rig, prim, input, light)?;
-            primitives_drawn = primitives_drawn.saturating_add(1);
+        // Z-interleaved Back-to-Front draw list (primitives + glyph runs sorted by camera depth,
+        // breaking ties with primitives before glyph runs) so foreground panels & modal scrims
+        // cleanly occlude background text instead of text bleeding through foreground cards!
+        enum DrawItem {
+            Prim { idx: usize, order_rank: usize, depth_cam: f64 },
+            GlyphRun { idx: usize, depth_cam: f64 },
         }
+        let mut items: Vec<DrawItem> = Vec::with_capacity(order.len() + input.glyph_runs.len());
+        for (rank, prim_idx) in order.into_iter().enumerate() {
+            let prim = &input.primitives[prim_idx];
+            let center_w = prim.transform.transform_point(prim.aabb.center());
+            let depth_cam = (center_w - rig.eye).dot(rig.forward);
+            items.push(DrawItem::Prim {
+                idx: prim_idx,
+                order_rank: rank,
+                depth_cam,
+            });
+        }
+        for (ridx, run) in input.glyph_runs.iter().enumerate() {
+            let origin_w = run.transform.transform_point(Vec3::ZERO);
+            let depth_cam = (origin_w - rig.eye).dot(rig.forward);
+            items.push(DrawItem::GlyphRun {
+                idx: ridx,
+                depth_cam,
+            });
+        }
+        // Sort descending by camera depth (farthest first); within 1e-4 tolerance preserve BSP rank
+        // and paint primitives before coplanar glyph runs.
+        items.sort_by(|a, b| {
+            let (da, ka, ra) = match *a {
+                DrawItem::Prim { depth_cam, order_rank, .. } => (depth_cam, 0u8, order_rank),
+                DrawItem::GlyphRun { depth_cam, idx } => (depth_cam, 1u8, idx),
+            };
+            let (db, kb, rb) = match *b {
+                DrawItem::Prim { depth_cam, order_rank, .. } => (depth_cam, 0u8, order_rank),
+                DrawItem::GlyphRun { depth_cam, idx } => (depth_cam, 1u8, idx),
+            };
+            if abs_f64(da - db) > 1.0e-4 {
+                db.total_cmp(&da)
+            } else {
+                ka.cmp(&kb).then_with(|| ra.cmp(&rb))
+            }
+        });
 
-        // Rasterize analytical vector glyph runs (Mode 1 & Mode 2 SDF — zero bitmap/OS fonts!).
-        let glyphs_drawn = self.rasterize_glyph_runs(&mut fb, w, &rig, input)?;
+        for item in items {
+            match item {
+                DrawItem::Prim { idx, .. } => {
+                    let prim = &input.primitives[idx];
+                    self.rasterize_primitive(&mut fb, w, h, &rig, prim, input, light)?;
+                    primitives_drawn = primitives_drawn.saturating_add(1);
+                }
+                DrawItem::GlyphRun { idx, .. } => {
+                    glyphs_drawn = glyphs_drawn.saturating_add(
+                        self.rasterize_single_glyph_run(&mut fb, w, &rig, input, &input.glyph_runs[idx])?,
+                    );
+                }
+            }
+        }
 
         let byte_len = pixel_count.checked_mul(4).ok_or(VuxError::DomainOverflow)?;
         let mut rgba = Vec::with_capacity(byte_len);
@@ -922,17 +973,18 @@ impl RgbRasterBackend {
         }
     }
 
-    /// Evaluates every `GlyphRunSpan` strictly via analytical `vux-font` Mode 1 / Mode 2 SDFs
+    /// Evaluates a single `GlyphRunSpan` strictly via analytical `vux-font` Mode 1 / Mode 2 SDFs
     /// with screen-space Jacobian gradient-normalized AA (ZERO OS/bitmap fonts!).
-    fn rasterize_glyph_runs(
+    fn rasterize_single_glyph_run(
         &self,
         fb: &mut [LinearRgba],
         w: usize,
         rig: &CameraRig,
         input: &RenderInput<'_>,
+        run: &vux_font::GlyphRunSpan,
     ) -> Result<u32, VuxError> {
         let mut drawn = 0u32;
-        for run in input.glyph_runs {
+        for run in core::iter::once(run) {
             let start = run.start as usize;
             let end = start
                 .saturating_add(run.len as usize)

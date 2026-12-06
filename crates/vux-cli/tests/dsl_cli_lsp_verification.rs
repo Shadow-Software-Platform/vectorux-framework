@@ -376,3 +376,66 @@ fn adv_08_lsp_utf16_emoji_positions_and_didchange() {
         hov
     );
 }
+
+#[test]
+fn sec_dos_01_lsp_linear_utf8_json_and_oversized_header_rejection() {
+    use std::time::Instant;
+
+    // 1. 1 MiB multi-byte UTF-8 JSON string payload MUST parse in O(N) (< 1s, previously ~10^11 byte scans!)
+    let mut big_utf8 = String::with_capacity(512 * 1024);
+    for _ in 0..(128 * 1024) {
+        big_utf8.push('é'); // 2-byte UTF-8
+    }
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///big.vuxdsl","languageId":"vuxdsl","version":1,"text":"// {}"}}}}}}"#,
+        big_utf8
+    );
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&lsp_frame(&body));
+    payload.extend_from_slice(&lsp_frame(
+        r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#,
+    ));
+    payload.extend_from_slice(&lsp_frame(
+        r#"{"jsonrpc":"2.0","method":"exit","params":null}"#,
+    ));
+
+    let t0 = Instant::now();
+    let mut child = Command::new(vux_bin())
+        .args(["dsl", "lsp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn vux dsl lsp");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(&payload).unwrap();
+    }
+    let output = child.wait_with_output().expect("wait lsp");
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert!(output.status.success());
+    assert!(
+        elapsed_ms < 2_500,
+        "O(N^2) UTF-8 JSON DoS regression in dsl_lsp: took {} ms",
+        elapsed_ms
+    );
+
+    // 2. Oversized header line (> 8 KiB without newline) MUST be rejected cleanly without OOM
+    let huge_hdr = format!("X-Junk: {}\r\nContent-Length: 2\r\n\r\n{{}}", "A".repeat(16_384));
+    let mut child2 = Command::new(vux_bin())
+        .args(["dsl", "lsp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn vux dsl lsp 2");
+    {
+        let mut stdin = child2.stdin.take().unwrap();
+        let _ = stdin.write_all(huge_hdr.as_bytes());
+    }
+    let out2 = child2.wait_with_output().expect("wait lsp 2");
+    assert!(
+        !out2.status.success() || String::from_utf8_lossy(&out2.stderr).contains("8 KiB"),
+        "Oversized header line must be rejected"
+    );
+}

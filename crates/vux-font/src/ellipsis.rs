@@ -323,6 +323,73 @@ pub fn truncate_with_ellipsis<M: FontMetricSource>(
         return Err(EllipsisError::TextDoesNotFit);
     }
 
+    // Distinct OverflowPolicy::Clip — binary-search maximal prefix <= max_width_ed WITHOUT "..."
+    if matches!(policy, OverflowPolicy::Clip) {
+        let mut lo = 0usize;
+        let mut hi = n;
+        let mut probes = 0usize;
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            probes += 1;
+            if prefix_w[mid] <= max_width_ed {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let cut_bytes = if lo == 0 { 0 } else { byte_ends[lo - 1] };
+        return Ok(EllipsisOutcome {
+            text: String::from(&text[..cut_bytes]),
+            retained_graphemes: lo,
+            total_graphemes: n,
+            measured_width_ed: prefix_w[lo],
+            truncated: true,
+            binary_search_probes: probes,
+        });
+    }
+
+    // Distinct OverflowPolicy::Wrap — greedy line-wrapping into '\n'-delimited lines <= max_width_ed
+    if matches!(policy, OverflowPolicy::Wrap) {
+        let mut wrapped = String::with_capacity(text.len() + 16);
+        let mut line_start_g = 0usize;
+        let mut max_line_w = 0.0f64;
+        let mut probes = 0usize;
+        while line_start_g < n {
+            let base_w = prefix_w[line_start_g];
+            let mut lo = line_start_g;
+            let mut hi = n;
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                probes += 1;
+                if prefix_w[mid] - base_w <= max_width_ed {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            let next_g = if lo == line_start_g { line_start_g + 1 } else { lo };
+            let start_b = if line_start_g == 0 { 0 } else { byte_ends[line_start_g - 1] };
+            let end_b = byte_ends[next_g - 1];
+            if !wrapped.is_empty() {
+                wrapped.push('\n');
+            }
+            wrapped.push_str(&text[start_b..end_b]);
+            let lw = (prefix_w[next_g] - base_w).max(0.0);
+            if lw > max_line_w {
+                max_line_w = lw;
+            }
+            line_start_g = next_g;
+        }
+        return Ok(EllipsisOutcome {
+            text: wrapped,
+            retained_graphemes: n,
+            total_graphemes: n,
+            measured_width_ed: max_line_w,
+            truncated: true,
+            binary_search_probes: probes,
+        });
+    }
+
     let w_ell = measure_string_monotonic(DEFAULT_ELLIPSIS, metrics)?;
     if w_ell > max_width_ed {
         return Ok(EllipsisOutcome {

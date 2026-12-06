@@ -838,6 +838,10 @@ pub fn render_dsl_ide_frame(
     });
 
     for (_, _, eid) in &draw_order {
+        // Guard WASM triangle budget & cull offscreen widgets (eliminates 300+ widget triangle blowup!)
+        if ui.tri_count >= 68_000 {
+            break;
+        }
         let Some(ent) = session.world.entities.get(eid) else {
             continue;
         };
@@ -846,6 +850,13 @@ pub fn render_dsl_ide_frame(
         let sy = stage_y + ry * scale;
         let sw = (rw * scale).max(4.0);
         let sh = (rh * scale).max(4.0);
+        if sx + sw < stage_x - 2.0
+            || sx > stage_x + stage_w + 2.0
+            || sy + sh < stage_y - 2.0
+            || sy > stage_y + stage_h + 2.0
+        {
+            continue;
+        }
         let fill_lin = match ent.node.material.fill {
             PaintStyle::Solid(c) => oklch_to_lin_rgba(c),
             _ => c_bg_card,

@@ -7,6 +7,8 @@ members = [
     "crates/vux-render",
     "crates/vux-html",
     "crates/vux-dsl",
+    "crates/vux-runtime",
+    "crates/vux-genui",
     "crates/vux-cli",
     "crates/vux-desktop",
 ]
@@ -16,9 +18,14 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Shadow-Software-Platform/vectorux-framework"
+homepage = "https://github.com/Shadow-Software-Platform/vectorux-framework"
+keywords = ["vector-graphics", "ui", "gui", "genui", "no-std"]
+categories = ["gui", "graphics", "rendering"]
 
 [profile.release]
 opt-level = 3

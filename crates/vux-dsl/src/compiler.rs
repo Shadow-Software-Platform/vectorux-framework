@@ -178,6 +178,7 @@ pub struct EntityBlueprint {
     pub provides: BTreeMap<String, DslValue>,
     pub events: Vec<EventHandlerDef>,
     pub context_menu: Vec<ContextMenuItemDef>,
+    pub reactive_props: BTreeMap<String, Expr>,
     pub source_span: Span,
     pub min_wcag_contrast: Option<f64>,
 }
@@ -1383,7 +1384,15 @@ impl<'a> ScreenBuilder<'a> {
             .or_else(|| prop_vals.get("label"))
             .or_else(|| prop_vals.get("placeholder"))
             .and_then(|(v, _)| v.as_str().map(String::from))
-            .or_else(|| node.label.clone());
+            .or_else(|| {
+                node.label.as_ref().map(|lbl| {
+                    if lbl.contains("{$") {
+                        crate::ast::interpolate_dsl_template(lbl, local_env)
+                    } else {
+                        lbl.clone()
+                    }
+                })
+            });
 
         let text_col = prop_vals
             .get("text_color")
@@ -1700,6 +1709,23 @@ impl<'a> ScreenBuilder<'a> {
             visible_in_states: None,
         });
 
+        // Retain reactive property bindings (`$var`, `{$var}`, expressions) for live runtime updates!
+        let mut reactive_props: BTreeMap<String, Expr> = BTreeMap::new();
+        for p in &node.props {
+            if expr_is_reactive(&p.value) {
+                reactive_props.insert(p.key.clone(), p.value.clone());
+            }
+        }
+        if let Some(ref lbl) = node.label
+            && lbl.contains("{$")
+            && !reactive_props.contains_key("text")
+        {
+            reactive_props.insert(
+                String::from("text"),
+                Expr::Literal(DslValue::Text(lbl.clone()), node.span),
+            );
+        }
+
         self.entities.push(EntityBlueprint {
             node_id,
             dom_id,
@@ -1713,6 +1739,7 @@ impl<'a> ScreenBuilder<'a> {
             provides,
             events: node.events.clone(),
             context_menu: node.context_menu.clone(),
+            reactive_props,
             source_span: node.span,
             min_wcag_contrast,
         });
@@ -1768,12 +1795,10 @@ impl<'a> ScreenBuilder<'a> {
                     }
                 }
             } else if is_row {
-                let slot_w = if node.kind == "hpanels" {
-                    ((inner_w - gap * (child_count.saturating_sub(1) as f64)) / (child_count as f64))
-                        .max(20.0)
-                } else {
-                    (inner_w / (child_count as f64)).max(24.0)
-                };
+                // Subtract (child_count - 1) * gap before dividing so rows NEVER overflow container width!
+                let slot_w = ((inner_w - gap * (child_count.saturating_sub(1) as f64))
+                    / (child_count as f64))
+                    .max(20.0);
                 let cross_h = if node.kind == "hpanels" || node.kind == "row" {
                     Some(inner_h)
                 } else {
@@ -1991,6 +2016,7 @@ impl<'a> ScreenBuilder<'a> {
                         provides: BTreeMap::new(),
                         events: node.events.clone(),
                         context_menu: node.context_menu.clone(),
+                        reactive_props: BTreeMap::new(),
                         source_span: node.span,
                         min_wcag_contrast: Some(cat_theme.min_wcag_ratio()),
                     });
@@ -2024,6 +2050,7 @@ impl<'a> ScreenBuilder<'a> {
                             provides: BTreeMap::new(),
                             events: Vec::new(),
                             context_menu: Vec::new(),
+                            reactive_props: BTreeMap::new(),
                             source_span: node.span,
                             min_wcag_contrast: Some(cat_theme.min_wcag_ratio()),
                         });
@@ -2057,6 +2084,7 @@ impl<'a> ScreenBuilder<'a> {
                                 provides: BTreeMap::new(),
                                 events: Vec::new(),
                                 context_menu: Vec::new(),
+                                reactive_props: BTreeMap::new(),
                                 source_span: node.span,
                                 min_wcag_contrast: Some(7.0),
                             });
@@ -2587,5 +2615,22 @@ pub fn compute_node_rect_2d(node: &ScreenNode, contour_segs: &[ContourSeg2D]) ->
             ..
         } => (norm_zero(anchor_x + offset_x), norm_zero(anchor_y + offset_y), 120.0, 32.0),
         _ => (0.0, 0.0, 120.0, 24.0),
+    }
+}
+
+/// Returns `true` if `expr` references a dynamic `$var`/token, an interpolated `"{$var}"` template,
+/// or a compound expression depending on runtime state.
+fn expr_is_reactive(expr: &Expr) -> bool {
+    match expr {
+        Expr::TokenRef(_, _) => true,
+        Expr::Literal(DslValue::Text(s), _) => s.contains("{$"),
+        Expr::Literal(_, _) => false,
+        Expr::IdentPath(parts, _) => {
+            !(parts.len() == 1 && matches!(parts[0].as_str(), "true" | "false" | "null"))
+        }
+        Expr::List(items, _) | Expr::Tuple(items, _) => items.iter().any(expr_is_reactive),
+        Expr::Call { args, .. } => args.iter().any(expr_is_reactive),
+        Expr::Unary { expr, .. } => expr_is_reactive(expr),
+        Expr::Binary { lhs, rhs, .. } => expr_is_reactive(lhs) || expr_is_reactive(rhs),
     }
 }

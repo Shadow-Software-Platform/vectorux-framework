@@ -380,11 +380,28 @@ pub fn run_serve_cli(args: &[String]) -> Result<u8, String> {
     println!("  target     : {:?}", target);
     println!("  endpoints  : GET / | GET /api/live | GET /api/pages | POST /api/compile | GET /api/health");
 
-    for stream in listener.incoming().flatten() {
+    let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    const MAX_CONCURRENT_CONNS: usize = 32;
+
+    for mut stream in listener.incoming().flatten() {
+        let cur = active_conns.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if cur >= MAX_CONCURRENT_CONNS {
+            active_conns.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            write_json_error(&mut stream, 503, "Service Unavailable", "too many concurrent connections");
+            continue;
+        }
         let ctx_c = Arc::clone(&ctx);
-        let _ = thread::spawn(move || {
-            handle_connection(stream, &ctx_c);
-        });
+        let conns_c = Arc::clone(&active_conns);
+        if thread::Builder::new()
+            .name("vux-serve-worker".into())
+            .spawn(move || {
+                handle_connection(stream, &ctx_c);
+                conns_c.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            })
+            .is_err()
+        {
+            active_conns.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
     }
     Ok(0)
 }
@@ -393,8 +410,17 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
-    let Some((method, target_uri, body)) = read_http_request(&mut stream) else {
-        return;
+    let (method, target_uri, body, origin) = match read_http_request(&mut stream) {
+        Ok(req) => req,
+        Err(HttpReadError::Closed) => return,
+        Err(HttpReadError::BadRequest(msg)) => {
+            write_json_error(&mut stream, 400, "Bad Request", msg);
+            return;
+        }
+        Err(HttpReadError::PayloadTooLarge) => {
+            write_json_error(&mut stream, 413, "Payload Too Large", "request exceeds size cap");
+            return;
+        }
     };
     let (path, query) = match target_uri.split_once('?') {
         Some((p, q)) => (p, q),
@@ -411,7 +437,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                     "OK",
                     "text/html; charset=utf-8",
                     &bytes,
-                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Lax\r\n"),
+                    Some("Set-Cookie: vux_live=1; Path=/; HttpOnly; SameSite=Strict\r\n"),
                 ),
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/index.html missing"),
             }
@@ -425,7 +451,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                     "OK",
                     "text/html; charset=utf-8",
                     &bytes,
-                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Lax\r\n"),
+                    Some("Set-Cookie: vux_live=1; Path=/; HttpOnly; SameSite=Strict\r\n"),
                 ),
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/dsl_ide.html missing"),
             }
@@ -482,6 +508,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
             }
         }
         ("POST", "/api/compile") => {
+            if let Some(ref orig) = origin
+                && !is_loopback_origin(orig)
+            {
+                write_json_error(&mut stream, 403, "Forbidden", "cross-origin POST rejected");
+                return;
+            }
             if body.len() > MAX_LIVE_HTML_BYTES {
                 write_json_error(&mut stream, 413, "Payload Too Large", "HTML exceeds 256 KiB cap");
                 return;
@@ -498,7 +530,15 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
             }
         }
         ("OPTIONS", _) => {
-            write_http_response(&mut stream, 204, "No Content", "text/plain", &[], None);
+            let cors_hdr = origin
+                .as_deref()
+                .filter(|o| is_loopback_origin(o))
+                .map(|o| {
+                    format!(
+                        "Access-Control-Allow-Origin: {o}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+                    )
+                });
+            write_http_response(&mut stream, 204, "No Content", "text/plain", &[], cors_hdr.as_deref());
         }
         _ => {
             write_json_error(&mut stream, 404, "Not Found", "endpoint not found");
@@ -666,15 +706,40 @@ fn extract_query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+enum HttpReadError {
+    Closed,
+    BadRequest(&'static str),
+    PayloadTooLarge,
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    if o.contains('\r') || o.contains('\n') {
+        return false;
+    }
+    let rest = o
+        .strip_prefix("http://")
+        .or_else(|| o.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = rest.split([':', '/']).next().unwrap_or("");
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+) -> Result<(String, String, Vec<u8>, Option<String>), HttpReadError> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
     let mut header_end: Option<usize> = None;
     let mut content_len: usize = 0;
+    let mut saw_content_len = false;
+    let mut origin: Option<String> = None;
+    let mut scan_from: usize = 0;
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
 
     loop {
         if buf.len() >= MAX_HTTP_REQUEST_BYTES {
-            return None;
+            return Err(HttpReadError::PayloadTooLarge);
         }
         let n = match stream.read(&mut tmp) {
             Ok(0) => break,
@@ -684,17 +749,51 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
         let cap = (MAX_HTTP_REQUEST_BYTES - buf.len()).min(n);
         buf.extend_from_slice(&tmp[..cap]);
 
-        if header_end.is_none()
-            && let Some(pos) = find_subslice(&buf, b"\r\n\r\n")
-        {
-            header_end = Some(pos + 4);
-            let hdr_str = String::from_utf8_lossy(&buf[..pos]);
-            for line in hdr_str.lines().skip(1) {
-                if let Some((k, v)) = line.split_once(':')
-                    && k.trim().eq_ignore_ascii_case("content-length")
-                {
-                    content_len = v.trim().parse::<usize>().unwrap_or(0).min(MAX_LIVE_HTML_BYTES + 1);
+        if header_end.is_none() {
+            // O(N) incremental scan for `\r\n\r\n` (eliminates O(N^2) 1-byte trickle CPU DoS)
+            let window_start = scan_from.saturating_sub(3);
+            if let Some(rel) = find_subslice(&buf[window_start..], b"\r\n\r\n") {
+                let pos = window_start + rel;
+                if pos > MAX_HEADER_BYTES {
+                    return Err(HttpReadError::BadRequest("HTTP headers exceed 16 KiB cap"));
                 }
+                header_end = Some(pos + 4);
+                let hdr_str = std::str::from_utf8(&buf[..pos])
+                    .map_err(|_| HttpReadError::BadRequest("non-UTF8 HTTP headers"))?;
+                for line in hdr_str.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim();
+                        if key.eq_ignore_ascii_case("transfer-encoding") {
+                            // Reject Transfer-Encoding to eliminate CL/TE request smuggling
+                            return Err(HttpReadError::BadRequest(
+                                "Transfer-Encoding is not supported",
+                            ));
+                        }
+                        if key.eq_ignore_ascii_case("content-length") {
+                            let parsed = v.trim().parse::<usize>().map_err(|_| {
+                                HttpReadError::BadRequest("malformed Content-Length header")
+                            })?;
+                            if saw_content_len {
+                                return Err(HttpReadError::BadRequest(
+                                    "duplicate Content-Length header rejected",
+                                ));
+                            }
+                            if parsed > MAX_LIVE_HTML_BYTES {
+                                return Err(HttpReadError::PayloadTooLarge);
+                            }
+                            saw_content_len = true;
+                            content_len = parsed;
+                        }
+                        if key.eq_ignore_ascii_case("origin") {
+                            origin = Some(v.trim().to_string());
+                        }
+                    }
+                }
+            } else {
+                if buf.len() > MAX_HEADER_BYTES {
+                    return Err(HttpReadError::BadRequest("HTTP headers exceed 16 KiB cap"));
+                }
+                scan_from = buf.len();
             }
         }
         if let Some(hend) = header_end
@@ -704,15 +803,24 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
         }
     }
 
-    let hend = header_end?;
-    let hdr_str = String::from_utf8_lossy(&buf[..hend.saturating_sub(4)]);
-    let req_line = hdr_str.lines().next()?;
+    let hend = header_end.ok_or(HttpReadError::Closed)?;
+    let hdr_str = std::str::from_utf8(&buf[..hend.saturating_sub(4)])
+        .map_err(|_| HttpReadError::BadRequest("non-UTF8 HTTP headers"))?;
+    let req_line = hdr_str.lines().next().ok_or(HttpReadError::Closed)?;
     let mut parts = req_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let uri = parts.next()?.to_string();
-    let body_end = (hend + content_len).min(buf.len());
-    let body = buf[hend..body_end].to_vec();
-    Some((method, uri, body))
+    let method = parts
+        .next()
+        .ok_or(HttpReadError::BadRequest("missing HTTP method"))?
+        .to_string();
+    let uri = parts
+        .next()
+        .ok_or(HttpReadError::BadRequest("missing HTTP URI"))?
+        .to_string();
+    if buf.len() < hend.saturating_add(content_len) {
+        return Err(HttpReadError::BadRequest("truncated HTTP body"));
+    }
+    let body = buf[hend..hend + content_len].to_vec();
+    Ok((method, uri, body, origin))
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {

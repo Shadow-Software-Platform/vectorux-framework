@@ -84,30 +84,68 @@ mod wasm_runtime {
     use core::alloc::{GlobalAlloc, Layout};
     use core::cell::UnsafeCell;
     use core::panic::PanicInfo;
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-    /// 64 MiB zero-initialized `.bss` linear-memory bump arena (0 bytes on disk in `.wasm`).
+    /// 64 MiB zero-initialized `.bss` linear-memory arena backed by a ZERO-`unsafe`-block
+    /// reclaiming free-list allocator (`dealloc` actively reclaims freed blocks so 1,000+ widgets
+    /// never OOM-trap!).
     const ARENA_BYTES: usize = 64 * 1024 * 1024;
+    /// Free-list slot capacity (metadata stored purely in `AtomicU32`s — ZERO pointer derefs!).
+    const FREE_SLOTS: usize = 4096;
 
     #[repr(align(16))]
-    pub struct WasmBumpArena {
+    pub struct WasmReclaimingArena {
         buf: UnsafeCell<[u8; ARENA_BYTES]>,
         head: AtomicUsize,
         peak: AtomicUsize,
+        /// Free block offsets (`0` = empty slot; real offsets are stored as `offset + 1`).
+        free_off: [AtomicU32; FREE_SLOTS],
+        /// Free block byte capacities.
+        free_len: [AtomicU32; FREE_SLOTS],
     }
 
     #[allow(unsafe_code)]
-    unsafe impl Sync for WasmBumpArena {}
+    unsafe impl Sync for WasmReclaimingArena {}
 
     #[allow(unsafe_code)]
-    unsafe impl GlobalAlloc for WasmBumpArena {
+    unsafe impl GlobalAlloc for WasmReclaimingArena {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            let align = layout.align().max(1);
-            let size = layout.size();
+            let align = layout.align().max(16);
+            let size = layout.size().max(16);
+            let aligned_size = (size.saturating_add(15)) & !15;
+            let base = self.buf.get() as *mut u8;
+
+            // 1. Best-fit / first-fit scan of reclaimed free-list slots (reuses freed Vec/String buffers!)
+            for i in 0..FREE_SLOTS {
+                let raw_off = self.free_off[i].load(Ordering::Relaxed);
+                if raw_off == 0 {
+                    continue;
+                }
+                let blk_len = self.free_len[i].load(Ordering::Relaxed) as usize;
+                let off = (raw_off - 1) as usize;
+                let aligned_off = (off.saturating_add(align - 1)) & !(align - 1);
+                let pad = aligned_off - off;
+                if blk_len >= aligned_size.saturating_add(pad)
+                    && self.free_off[i]
+                        .compare_exchange(raw_off, 0, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    // Return leftover tail (> 64 B) back to free slot to limit fragmentation
+                    let leftover = blk_len - (aligned_size + pad);
+                    if leftover >= 64 {
+                        let tail_off = aligned_off + aligned_size;
+                        self.free_len[i].store(leftover as u32, Ordering::Relaxed);
+                        self.free_off[i].store((tail_off + 1) as u32, Ordering::Release);
+                    }
+                    return base.wrapping_add(aligned_off);
+                }
+            }
+
+            // 2. Fall back to deterministic bump allocation
             let mut cur = self.head.load(Ordering::Relaxed);
             loop {
                 let aligned = (cur.saturating_add(align - 1)) & !(align - 1);
-                let next = match aligned.checked_add(size) {
+                let next = match aligned.checked_add(aligned_size) {
                     Some(n) if n <= ARENA_BYTES => n,
                     _ => return core::ptr::null_mut(),
                 };
@@ -129,22 +167,97 @@ mod wasm_runtime {
                         }
                     }
                     // `UnsafeCell::get` and `wrapping_add` are 100% safe — ZERO `unsafe {}` blocks.
-                    return (self.buf.get() as *mut u8).wrapping_add(aligned);
+                    return base.wrapping_add(aligned);
                 }
                 cur = self.head.load(Ordering::Relaxed);
             }
         }
 
-        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
-            // Bounded deterministic bump arena for single-pass parity runs.
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if ptr.is_null() {
+                return;
+            }
+            let base = self.buf.get() as usize;
+            let addr = ptr as usize;
+            if addr < base || addr >= base + ARENA_BYTES {
+                return;
+            }
+            let off = addr - base;
+            let size = (layout.size().max(16).saturating_add(15)) & !15;
+
+            // Fast-path LIFO reclaim directly off the bump head when freeing the top allocation!
+            let end = off.saturating_add(size);
+            if self
+                .head
+                .compare_exchange(end, off, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return;
+            }
+
+            // Otherwise push into an empty free-list slot (or coalesce with left/right adjacent slot)
+            for i in 0..FREE_SLOTS {
+                let raw_off = self.free_off[i].load(Ordering::Relaxed);
+                if raw_off != 0 {
+                    let s_off = (raw_off - 1) as usize;
+                    let s_len = self.free_len[i].load(Ordering::Relaxed) as usize;
+                    if s_off + s_len == off
+                        && self.free_off[i]
+                            .compare_exchange(raw_off, 0, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok()
+                    {
+                        let new_len = s_len + size;
+                        if s_off + new_len == self.head.load(Ordering::Relaxed)
+                            && self
+                                .head
+                                .compare_exchange(s_off + new_len, s_off, Ordering::AcqRel, Ordering::Relaxed)
+                                .is_ok()
+                        {
+                            return;
+                        }
+                        self.free_len[i].store(new_len as u32, Ordering::Relaxed);
+                        self.free_off[i].store(raw_off, Ordering::Release);
+                        return;
+                    }
+                    if off + size == s_off
+                        && self.free_off[i]
+                            .compare_exchange(raw_off, 0, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok()
+                    {
+                        let new_len = size + s_len;
+                        if off + new_len == self.head.load(Ordering::Relaxed)
+                            && self
+                                .head
+                                .compare_exchange(off + new_len, off, Ordering::AcqRel, Ordering::Relaxed)
+                                .is_ok()
+                        {
+                            return;
+                        }
+                        self.free_len[i].store(new_len as u32, Ordering::Relaxed);
+                        self.free_off[i].store((off + 1) as u32, Ordering::Release);
+                        return;
+                    }
+                }
+            }
+            for i in 0..FREE_SLOTS {
+                if self.free_off[i]
+                    .compare_exchange(0, (off + 1) as u32, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    self.free_len[i].store(size as u32, Ordering::Relaxed);
+                    return;
+                }
+            }
         }
     }
 
     #[global_allocator]
-    static ALLOC: WasmBumpArena = WasmBumpArena {
+    static ALLOC: WasmReclaimingArena = WasmReclaimingArena {
         buf: UnsafeCell::new([0u8; ARENA_BYTES]),
         head: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
+        free_off: [const { AtomicU32::new(0) }; FREE_SLOTS],
+        free_len: [const { AtomicU32::new(0) }; FREE_SLOTS],
     };
 
     pub fn peak_bytes() -> u32 {
@@ -156,6 +269,18 @@ mod wasm_runtime {
     }
 
     pub fn reset_head(mark: usize) {
+        // Clear any free-list entries overlapping or extending past `mark`
+        for i in 0..FREE_SLOTS {
+            let raw_off = ALLOC.free_off[i].load(Ordering::Relaxed);
+            if raw_off != 0 {
+                let s_off = (raw_off - 1) as usize;
+                let s_len = ALLOC.free_len[i].load(Ordering::Relaxed) as usize;
+                if s_off >= mark || s_off.saturating_add(s_len) > mark {
+                    ALLOC.free_off[i].store(0, Ordering::Relaxed);
+                    ALLOC.free_len[i].store(0, Ordering::Relaxed);
+                }
+            }
+        }
         ALLOC.head.store(mark, Ordering::Relaxed);
     }
 

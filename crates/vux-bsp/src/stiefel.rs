@@ -523,10 +523,10 @@ impl StiefelFrame {
                     + self.basis[j][2] * ytz[2]);
         }
 
-        let u_l = if n > 3 { standardized[3] } else { resid[0] };
-        let u_c = if n > 4 { standardized[4] } else { 0.0 };
+        let u_l = if n > 3 { resid[3] } else { resid[0] };
+        let u_c = if n > 4 { resid[4] } else { 0.0 };
         let u_h = if n > 5 {
-            standardized[5]
+            resid[5]
         } else if n > 3 {
             resid[3]
         } else {
@@ -536,21 +536,21 @@ impl StiefelFrame {
 
         // Superquadric exponents eps1, eps2 in [0.2, 2.0] (convex zero-overshoot family).
         let u_e1 = if n > 6 {
-            standardized[6]
+            resid[6]
         } else if n > 5 {
             resid[5]
         } else {
             0.0
         };
-        let u_e2 = if n > 7 { standardized[7] } else { u_e1 };
+        let u_e2 = if n > 7 { resid[7] } else { u_e1 };
         let phi_e1 = algebraic_bijection(u_e1)?;
         let phi_e2 = algebraic_bijection(u_e2)?;
         let eps1 = (0.2 * pow_f64(10.0, phi_e1)).clamp(0.2, 2.0);
         let eps2 = (0.2 * pow_f64(10.0, phi_e2)).clamp(0.2, 2.0);
 
-        // Glyph orientation vector from dims 7..9 (or hue/exponent fallback when N < 9).
+        // Glyph orientation vector from orthogonal residual dims 6..9 (or hue/exponent fallback when N < 9).
         let glyph_dir = if n >= 9 {
-            Vec3::new(standardized[6], standardized[7], standardized[8]).normalized_or(Vec3::Y)
+            Vec3::new(resid[6], resid[7], resid[8]).normalized_or(Vec3::Y)
         } else {
             let (sh, ch) = sin_cos_f64(color.h);
             Vec3::new(ch, sh, 2.0 * phi_e1 - 1.0).normalized_or(Vec3::Y)

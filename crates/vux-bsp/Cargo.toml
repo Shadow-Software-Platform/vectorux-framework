@@ -1,7 +1,14 @@
 [package]
 name = "vux-bsp"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUXFramework Tier-0 deterministic no_std BSP compression (VUXB), Stiefel Padé(13) projections, and 3D render BSP"
 
 [features]
 default = ["f64", "alloc"]
@@ -10,7 +17,7 @@ alloc = ["vux-math/alloc"]
 std = ["f64", "alloc", "vux-math/std"]
 
 [dependencies]
-vux-math = { path = "../vux-math", default-features = false }
+vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
 
 [[test]]
 name = "bsp_verification"

@@ -2,16 +2,21 @@
 name = "vux-desktop"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-description = "Zero-dependency, zero-unsafe, pure-vector Linux Desktop Environment & Compositor for VectorUX OS (Debian)"
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Experimental pure-vector Linux /dev/fb0 framebuffer desktop prototype (see vux-runtime for production cross-platform GPU apps)"
 
 [[bin]]
 name = "vux-desktop"
 path = "src/main.rs"
 
 [dependencies]
-vux-math = { path = "../vux-math", features = ["alloc", "f64"] }
-vux-font = { path = "../vux-font", features = ["alloc", "f64", "font-mode2"] }
-vux-bsp = { path = "../vux-bsp", features = ["alloc", "f64"] }
-vux-html = { path = "../vux-html" }
-vux-render = { path = "../vux-render", features = ["alloc", "f64", "font-mode2"] }
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["alloc", "f64"] }
+vux-font = { version = "0.2.0", path = "../vux-font", features = ["alloc", "f64", "font-mode2"] }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["alloc", "f64"] }
+vux-html = { version = "0.2.0", path = "../vux-html" }
+vux-render = { version = "0.2.0", path = "../vux-render", features = ["alloc", "f64", "font-mode2"] }

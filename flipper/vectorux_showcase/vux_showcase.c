@@ -104,6 +104,9 @@ int32_t vectorux_showcase_app(void* p) {
     UNUSED(p);
 
     VuxAppState* st = malloc(sizeof(VuxAppState));
+    if(!st) {
+        return -1;
+    }
     st->mode = VuxModeSplash;
     st->splash_tick = 0;
     st->menu_idx = 0;

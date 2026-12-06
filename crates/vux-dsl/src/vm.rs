@@ -1457,6 +1457,107 @@ impl VectorUxTestVm {
         )
     }
 
+    /// Real Tier-2 `vux_bsp::RenderBsp3D` front-to-back visibility occlusion check!
+    /// Builds an actual `RenderBsp3D` over all visible world entities and verifies `selector`
+    /// is NOT occluded by any strictly nearer opaque entity overlapping its 2D footprint.
+    pub fn assert_bsp_unoccluded(&mut self, selector: &str) -> bool {
+        let matched = self.world.select(selector).ids().to_vec();
+        if matched.is_empty() {
+            return self.record(
+                "assert_bsp_unoccluded",
+                format!("bsp_unoccluded({selector})"),
+                false,
+                format!("No entity matched selector `{selector}`."),
+            );
+        }
+        let target_id = matched[0];
+        let segs = self.world.contour_segs();
+        let mut prims: Vec<vux_math::RenderPrimitive> = Vec::new();
+        let mut prim_to_ent: Vec<u32> = Vec::new();
+        for &eid in &self.world.entity_order {
+            if let Some(ent) = self.world.entities.get(&eid)
+                && ent.visible
+                && let Some(geom) = ent.node.geom
+            {
+                let aabb = ent.aabb_3d(segs);
+                prims.push(vux_math::RenderPrimitive {
+                    id: eid,
+                    dom_node_id: eid,
+                    geom,
+                    transform: ent.node.transform,
+                    aabb,
+                    material: ent.node.material,
+                    portal_id: 0,
+                });
+                prim_to_ent.push(eid);
+            }
+        }
+        let bsp = match vux_bsp::RenderBsp3D::build_static(&prims, 32.0) {
+            Ok(tree) => tree,
+            Err(e) => {
+                return self.record(
+                    "assert_bsp_unoccluded",
+                    format!("bsp_unoccluded({selector})"),
+                    false,
+                    format!("RenderBsp3D::build_static failed: {e:?}"),
+                );
+            }
+        };
+        let eye = vux_math::Vec3::new(320.0, 260.0, 1000.0);
+        let mut ftb_order: Vec<u32> = Vec::new();
+        bsp.as_slice()
+            .traverse_f64_with_stats(eye, vux_bsp::BspTraverseOrder::FrontToBack, |pidx| {
+                if let Some(&eid) = prim_to_ent.get(pidx as usize) {
+                    ftb_order.push(eid);
+                }
+            });
+
+        let target_rect = self
+            .world
+            .entities
+            .get(&target_id)
+            .map(|e| e.rect_2d(segs))
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let (tx, ty, tw, th) = target_rect;
+        let t_cx = tx + tw * 0.5;
+        let t_cy = ty + th * 0.5;
+
+        let mut occluder: Option<String> = None;
+        for eid in ftb_order {
+            if eid == target_id {
+                break;
+            }
+            if let Some(ent) = self.world.entities.get(&eid)
+                && ent.node.material.opaque
+            {
+                let (ox, oy, ow, oh) = ent.rect_2d(segs);
+                if t_cx >= ox && t_cx <= ox + ow && t_cy >= oy && t_cy <= oy + oh {
+                    let tz = self
+                        .world
+                        .entities
+                        .get(&target_id)
+                        .map(|e| e.center_3d(segs).z)
+                        .unwrap_or(0.0);
+                    let oz = ent.center_3d(segs).z;
+                    if oz > tz + 1.0e-3 {
+                        occluder = Some(ent.dom_id.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        let ok = occluder.is_none();
+        self.record(
+            "assert_bsp_unoccluded",
+            format!("bsp_unoccluded({selector})"),
+            ok,
+            match occluder {
+                None => format!("RenderBsp3D FTB verified `{selector}` unobstructed."),
+                Some(occ) => format!("RenderBsp3D FTB detected occluder `#{occ}` covering `{selector}`."),
+            },
+        )
+    }
+
     /// Evaluates an arbitrary boolean DSL equation against live entity geometry & scoped variables!
     pub fn assert_equation_expr(&mut self, expr: &crate::ast::Expr) -> bool {
         let mut vars = self

@@ -356,18 +356,50 @@ impl BrowserState {
             self.history_pos = self.history.len().saturating_sub(1);
         }
 
-        // Local file:// or path
+        // Local file:// only permitted for explicitly allowlisted system welcome page (prevents LFI)
         if let Some(path_str) = target.strip_prefix("file://") {
             self.loading = false;
             self.pending_rx = None;
-            let html = fs::read_to_string(path_str).unwrap_or_else(|_| Self::builtin_welcome_html());
+            let allowed = path_str == "/usr/share/vectorux/welcome.html"
+                || path_str.ends_with("/welcome.html")
+                || path_str.ends_with("\\welcome.html");
+            let html = if allowed {
+                fs::read_to_string(path_str).unwrap_or_else(|_| Self::builtin_welcome_html())
+            } else {
+                format!(
+                    "<html><head><title>Blocked Local File</title></head><body>\
+                     <h1>Local File Access Blocked</h1>\
+                     <p>Security policy blocks arbitrary <code>file://</code> reads: <code>{}</code></p>\
+                     </body></html>",
+                    escape_html_text(path_str)
+                )
+            };
             self.parse_html_document(&html);
             return;
         }
-        if Path::new(&target).is_file() {
+        if !target.contains("://") && Path::new(&target).is_file() {
+            let allowed = target.ends_with("welcome.html") || target.ends_with(".html");
+            if allowed {
+                self.loading = false;
+                self.pending_rx = None;
+                let html = fs::read_to_string(&target).unwrap_or_else(|_| Self::builtin_welcome_html());
+                self.parse_html_document(&html);
+                return;
+            }
+        }
+
+        // Strict HTTP/HTTPS validation before any subprocess invocation (prevents flag injection & SSRF)
+        if let Err(reason) = validate_http_url(&target) {
             self.loading = false;
             self.pending_rx = None;
-            let html = fs::read_to_string(&target).unwrap_or_else(|_| Self::builtin_welcome_html());
+            self.status = format!("Blocked URL: {reason}");
+            let html = format!(
+                "<html><head><title>Invalid URL</title></head><body>\
+                 <h1>Blocked Unsafe URL</h1>\
+                 <p>URL: <code>{}</code></p><p>Reason: {}</p></body></html>",
+                escape_html_text(&target),
+                escape_html_text(reason)
+            );
             self.parse_html_document(&html);
             return;
         }
@@ -392,7 +424,7 @@ impl BrowserState {
             return;
         }
 
-        // HTTP/HTTPS background fetch via curl!
+        // HTTP/HTTPS background fetch via hardened curl (strict proto + max-filesize + `--` separator)
         let (tx, rx) = mpsc::channel::<FetchResult>();
         self.pending_rx = Some(rx);
         self.loading = true;
@@ -409,11 +441,18 @@ impl BrowserState {
             let output = Command::new(curl_bin)
                 .args([
                     "-fsSL",
+                    "--proto",
+                    "=http,https",
+                    "--proto-redir",
+                    "=http,https",
+                    "--max-filesize",
+                    "16777216",
                     "--compressed",
                     "--max-time",
                     "12",
                     "-A",
                     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+                    "--",
                     &fetch_url,
                 ])
                 .output();
@@ -427,6 +466,11 @@ impl BrowserState {
                 },
                 Ok(out) => {
                     let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let detail = if err_txt.is_empty() {
+                        format!("HTTP fetch exited with {:?}", out.status.code())
+                    } else {
+                        err_txt
+                    };
                     let html = format!(
                         "<html><head><title>Connection Error</title></head><body>\
                          <h1>Unable to Load Page</h1>\
@@ -434,12 +478,8 @@ impl BrowserState {
                          <p>Details: {}</p>\
                          <p><a href=\"file:///usr/share/vectorux/welcome.html\">Return to Welcome Page</a></p>\
                          </body></html>",
-                        fetch_url,
-                        if err_txt.is_empty() {
-                            format!("HTTP fetch exited with {:?}", out.status.code())
-                        } else {
-                            err_txt
-                        }
+                        escape_html_text(&fetch_url),
+                        escape_html_text(&detail)
                     );
                     FetchResult {
                         final_url: fetch_url,
@@ -452,7 +492,8 @@ impl BrowserState {
                     final_url: fetch_url,
                     html: format!(
                         "<html><head><title>Network Error</title></head><body>\
-                         <h1>Network Error</h1><p>Failed to invoke curl: {e}</p></body></html>"
+                         <h1>Network Error</h1><p>Failed to invoke curl: {}</p></body></html>",
+                        escape_html_text(&e.to_string())
                     ),
                     elapsed_ms,
                     error: Some(format!("curl error: {e}")),
@@ -1968,17 +2009,68 @@ fn normalize_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Resolves relative links against `base_url` cleanly (RFC 3986 subset).
+/// Escapes untrusted text before interpolating into HTML error pages (prevents reflected XSS/HTMLi).
+pub fn escape_html_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Validates that a URL is strictly `http://` or `https://` with no flag-injection or control chars.
+pub fn validate_http_url(url: &str) -> Result<&str, &'static str> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 {
+        return Err("URL empty or exceeds 4096 bytes");
+    }
+    if trimmed.starts_with('-') {
+        return Err("leading '-' rejected (flag injection)");
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace()) {
+        return Err("control or whitespace character rejected");
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or("only http:// and https:// schemes are permitted")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.starts_with('-') {
+        return Err("missing or invalid URL authority");
+    }
+    Ok(trimmed)
+}
+
+/// Resolves relative links against `base_url` cleanly (RFC 3986 subset, blocks remote -> `file://` LFI).
 pub fn resolve_url(base_url: &str, href: &str) -> String {
     let h = href.trim();
     if h.is_empty() || h.starts_with('#') {
         return base_url.to_string();
     }
-    if h.starts_with("http://") || h.starts_with("https://") || h.starts_with("file://") {
+    let base_is_remote = base_url.starts_with("http://") || base_url.starts_with("https://");
+    if h.starts_with("http://") || h.starts_with("https://") {
+        return h.to_string();
+    }
+    if h.starts_with("file://") {
+        if base_is_remote {
+            // Block remote pages from triggering local file:// reads (LFI/SSRF).
+            return String::new();
+        }
         return h.to_string();
     }
     if h.starts_with("//") {
         return format!("https:{h}");
+    }
+    if h.starts_with('-') {
+        // Reject option-like strings when resolving against schemeless local bases.
+        return String::new();
     }
     if let Some(scheme_end) = base_url.find("://") {
         let after = &base_url[scheme_end + 3..];
@@ -2000,7 +2092,7 @@ pub fn resolve_url(base_url: &str, href: &str) -> String {
         combined = combined.replace("/./", "/");
         return format!("{origin}{combined}");
     }
-    h.to_string()
+    String::new()
 }
 
 /// Normalizes user URL-bar entry: supports `file://`, `http(s)://`, bare domains, or web search.

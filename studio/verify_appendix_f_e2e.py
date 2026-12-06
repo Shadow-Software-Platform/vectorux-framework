@@ -252,16 +252,21 @@ def main():
                 and dom_audit["canvas_count"] == 1
             )
 
-            # 3. Audit all interactive hitzones (`focusNotObscuredCentre` & `24x24` target size)
+            # 3. Audit all interactive hitzones (geometric overlap check + strict 24x24 WCAG 2.2 AA target size)
             interactive = [z for z in snap0["hitZones"] if z["id"] < 100]
             obscured_count = 0
             compliant_24 = []
             non_compliant_24 = []
-            for z in interactive:
+            for idx_z, z in enumerate(interactive):
                 cx = z["x"] + z["w"] * 0.5
                 cy = z["y"] + z["h"] * 0.5
                 tag = page.evaluate(f"() => document.elementFromPoint({cx}, {cy})?.tagName || 'NONE'")
-                if tag != "CANVAS":
+                # Real geometric occlusion check: verify no higher-z interactive hitzone covers this center
+                covered_by_sibling = any(
+                    (other["x"] <= cx <= other["x"] + other["w"] and other["y"] <= cy <= other["y"] + other["h"])
+                    for other in interactive[idx_z + 1 :]
+                )
+                if tag != "CANVAS" or covered_by_sibling:
                     obscured_count += 1
                 if z["w"] >= THRESH_TARGET_MIN_PX and z["h"] >= THRESH_TARGET_MIN_PX:
                     compliant_24.append(z["id"])
@@ -347,12 +352,18 @@ def main():
             "threshold": "== 0 errors",
             "passed": len(console_errors) == 0 and len(page_errors) == 0,
         },
+        {
+            "name": "appf_wcag22_target_size_24x24_strict",
+            "measured": float(len(compliant_24)),
+            "threshold": f"== {len(interactive)} / {len(interactive)} controls >= {THRESH_TARGET_MIN_PX}x{THRESH_TARGET_MIN_PX}px",
+            "passed": len(non_compliant_24) == 0 and len(interactive) > 0,
+        },
     ]
 
     passed_count = sum(1 for c in checks if c["passed"])
     failed_count = len(checks) - passed_count
     all_targets_24 = len(non_compliant_24) == 0
-    status = "PASS" if (failed_count == 0 and all_targets_24) else ("CONDITIONAL" if failed_count == 0 else "FAIL")
+    status = "PASS" if failed_count == 0 else "FAIL"
 
     det_payload = {
         "schema_version": "vux-appendix-f-audit-v1",

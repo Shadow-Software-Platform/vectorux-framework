@@ -50,6 +50,52 @@ pub fn sdf_rounded_rect_2d(p: Vec2, half_extents: Vec2, radius: f64) -> Result<f
     Ok(outside + inside - radius)
 }
 
+/// Exact 2D rounded rectangle SDF with CSS-style per-corner radii `[tl, tr, br, bl]`
+/// that gracefully handles collapsed zero-width/zero-height animated layout boxes (`>= 0.0`).
+#[inline]
+pub fn sdf_rounded_rect_2d_per_corner_f64(
+    p: Vec2,
+    half_extents: Vec2,
+    radii: [f64; 4],
+) -> Result<f64, VuxError> {
+    p.require_finite()?;
+    half_extents.require_finite()?;
+    for r in radii {
+        require_finite(r)?;
+        if r < 0.0 {
+            return Err(VuxError::InvalidDimension);
+        }
+    }
+    if half_extents.x < 0.0 || half_extents.y < 0.0 {
+        return Err(VuxError::InvalidDimension);
+    }
+    // Collapsed 0-area box -> exact Euclidean distance to segment/point (no error during 0px animation)
+    if half_extents.x == 0.0 || half_extents.y == 0.0 {
+        let dx = (abs_f64(p.x) - half_extents.x).max(0.0);
+        let dy = (abs_f64(p.y) - half_extents.y).max(0.0);
+        return Ok(Vec2::new(dx, dy).length());
+    }
+    let min_b = if half_extents.x <= half_extents.y {
+        half_extents.x
+    } else {
+        half_extents.y
+    };
+    // Select quadrant corner radius (Y-up: +y is top, -y is bottom)
+    let r_raw = if p.x >= 0.0 {
+        if p.y >= 0.0 { radii[1] } else { radii[2] }
+    } else if p.y >= 0.0 {
+        radii[0]
+    } else {
+        radii[3]
+    };
+    let r = r_raw.min(min_b);
+    let qx = abs_f64(p.x) - (half_extents.x - r);
+    let qy = abs_f64(p.y) - (half_extents.y - r);
+    let outside = Vec2::new(qx.max(0.0), qy.max(0.0)).length();
+    let inside = qx.max(qy).min(0.0);
+    Ok(outside + inside - r)
+}
+
 /// Alias matching `VUX-SPEC-03` §3.1.4.
 #[inline]
 pub fn sdf_rounded_rect_2d_f64(p: Vec2, half_extents: Vec2, radius: f64) -> Result<f64, VuxError> {
@@ -636,6 +682,113 @@ pub fn winding_quad_bezier_2d_f64(p: Vec2, p0: Vec2, p1: Vec2, p2: Vec2) -> Resu
         }
     }
     Ok(winding_monotonic_quad_2d(p, p0, p1, p2))
+}
+
+/// Exact 2D cubic Bézier unsigned distance via deterministic adaptive De Casteljau subdivision
+/// into degree-reduced quadratic segments bounded by Wang's flatness theorem (`<= 32` pieces).
+pub fn sdf_cubic_bezier_2d_f64(
+    p: Vec2,
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    p3: Vec2,
+) -> Result<f64, VuxError> {
+    p.require_finite()?;
+    p0.require_finite()?;
+    p1.require_finite()?;
+    p2.require_finite()?;
+    p3.require_finite()?;
+
+    // Evaluate Wang-bounded subdivision count (at least 4, capped at 32 pieces for O(1) cost)
+    let dd0 = (p0 - p1 * 2.0 + p2).length();
+    let dd1 = (p1 - p2 * 2.0 + p3).length();
+    let max_dd = dd0.max(dd1);
+    let n_segs = if max_dd <= 1.0e-9 {
+        1usize
+    } else {
+        let est = crate::det_f64::sqrt_f64(0.75 * max_dd / 1.0e-4) as usize;
+        est.clamp(4, 32)
+    };
+
+    let eval_cubic = |t: f64| -> Vec2 {
+        let u = 1.0 - t;
+        let u2 = u * u;
+        let t2 = t * t;
+        p0 * (u2 * u) + p1 * (3.0 * u2 * t) + p2 * (3.0 * u * t2) + p3 * (t2 * t)
+    };
+
+    let mut min_d = f64::INFINITY;
+    let inv_n = 1.0 / (n_segs as f64);
+    for i in 0..n_segs {
+        let ta = (i as f64) * inv_n;
+        let tb = ((i + 1) as f64) * inv_n;
+        let tm = 0.5 * (ta + tb);
+        let qa = eval_cubic(ta);
+        let qm = eval_cubic(tm);
+        let qb = eval_cubic(tb);
+        // Quadratic Bézier interpolating (qa, qm at t=0.5, qb) has control point 2*qm - 0.5*(qa+qb)
+        let qc = qm * 2.0 - (qa + qb) * 0.5;
+        let d = sdf_quad_bezier_2d_f64(p, qa, qc, qb)?;
+        if d < min_d {
+            min_d = d;
+        }
+    }
+    Ok(min_d)
+}
+
+/// Exact 2D horizontal `+x` ray-crossing winding contribution for a cubic Bézier curve,
+/// using adaptive subdivision into quadratic arcs (`<= 32` segments) matching `winding_quad_bezier_2d_f64`.
+pub fn winding_cubic_bezier_2d_f64(
+    p: Vec2,
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    p3: Vec2,
+) -> Result<i32, VuxError> {
+    p.require_finite()?;
+    p0.require_finite()?;
+    p1.require_finite()?;
+    p2.require_finite()?;
+    p3.require_finite()?;
+
+    let y_min = p0.y.min(p1.y).min(p2.y).min(p3.y);
+    let y_max = p0.y.max(p1.y).max(p2.y).max(p3.y);
+    if p.y < y_min || p.y >= y_max {
+        return Ok(0);
+    }
+    let dd0 = (p0 - p1 * 2.0 + p2).length();
+    let dd1 = (p1 - p2 * 2.0 + p3).length();
+    let max_dd = dd0.max(dd1);
+    let n_segs = if max_dd <= 1.0e-9 {
+        1usize
+    } else {
+        let est = crate::det_f64::sqrt_f64(0.75 * max_dd / 1.0e-4) as usize;
+        est.clamp(4, 32)
+    };
+    let eval_cubic = |t: f64| -> Vec2 {
+        let u = 1.0 - t;
+        let u2 = u * u;
+        let t2 = t * t;
+        p0 * (u2 * u) + p1 * (3.0 * u2 * t) + p2 * (3.0 * u * t2) + p3 * (t2 * t)
+    };
+    let mut w_sum = 0i32;
+    let inv_n = 1.0 / (n_segs as f64);
+    let mut prev = p0;
+    for i in 0..n_segs {
+        let ta = (i as f64) * inv_n;
+        let tb = if i + 1 == n_segs {
+            1.0
+        } else {
+            ((i + 1) as f64) * inv_n
+        };
+        let tm = 0.5 * (ta + tb);
+        let next = if i + 1 == n_segs { p3 } else { eval_cubic(tb) };
+        let qm = eval_cubic(tm);
+        let qc = qm * 2.0 - (prev + next) * 0.5;
+        w_sum += winding_quad_bezier_2d_f64(p, prev, qc, next)?;
+        prev = next;
+    }
+    Ok(w_sum)
 }
 
 // ============================================================================

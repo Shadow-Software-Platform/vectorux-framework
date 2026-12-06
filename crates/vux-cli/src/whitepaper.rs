@@ -790,6 +790,15 @@ fn build_ledger_manifest(root: &Path, proofs: &LoadedProofs) -> Result<JsonVal, 
         None => (0, 0),
     };
 
+    // Derive security & governance booleans empirically from actual workspace files (VUX-SPEC-09 G-01)
+    let zero_unsafe_blocks = audit_zero_unsafe_blocks(root);
+    let tier0_zero_deps = audit_tier0_zero_external_deps(root);
+    let zero_banned_js = audit_studio_js_banlist(root);
+    let zero_html_css_studio = j_u64(
+        proofs.studio_e2e.as_ref().unwrap_or(&JsonVal::Null),
+        &["dom_audit", "native_widget_count"],
+    ) == 0;
+
     let mut tel = JsonVal::obj();
     tel.insert("adr_only_checks_passed".into(), JsonVal::Uint(adr_pass));
     tel.insert("adr_only_checks_total".into(), JsonVal::Uint(adr_total));
@@ -798,10 +807,10 @@ fn build_ledger_manifest(root: &Path, proofs: &LoadedProofs) -> Result<JsonVal, 
     tel.insert("cross_isa_checks_total".into(), JsonVal::Uint(thumb_t + wasm_t));
     tel.insert("studio_e2e_checks_passed".into(), JsonVal::Uint(studio_p));
     tel.insert("studio_e2e_checks_total".into(), JsonVal::Uint(studio_t));
-    tel.insert("zero_unsafe_blocks".into(), JsonVal::Bool(true));
-    tel.insert("zero_third_party_deps".into(), JsonVal::Bool(true));
-    tel.insert("zero_banned_js_tokens".into(), JsonVal::Bool(true));
-    tel.insert("zero_html_css_studio_ui".into(), JsonVal::Bool(true));
+    tel.insert("zero_unsafe_blocks".into(), JsonVal::Bool(zero_unsafe_blocks));
+    tel.insert("zero_third_party_deps".into(), JsonVal::Bool(tier0_zero_deps));
+    tel.insert("zero_banned_js_tokens".into(), JsonVal::Bool(zero_banned_js));
+    tel.insert("zero_html_css_studio_ui".into(), JsonVal::Bool(zero_html_css_studio));
 
     let mut manifest = JsonVal::obj();
     manifest.insert("schema_version".into(), JsonVal::str_val("vux-ledger-v1"));
@@ -884,6 +893,86 @@ pub fn verify_whitepaper_and_ledger(root: &Path) -> Result<String, String> {
         "VERIFIED OK: 0 whitepaper drift | {} sealed files match | root_sha256={}",
         total_files, calc_root
     ))
+}
+
+fn walk_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.file_name().is_some_and(|n| n == "target") {
+            continue;
+        }
+        if p.is_dir() {
+            walk_rs_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+fn audit_zero_unsafe_blocks(root: &Path) -> bool {
+    let mut files = Vec::new();
+    walk_rs_files(&root.join("crates"), &mut files);
+    for f in files {
+        let Ok(src) = fs::read_to_string(&f) else {
+            continue;
+        };
+        for line in src.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            let code = trimmed.split("//").next().unwrap_or("");
+            if code.contains("unsafe {") {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn audit_tier0_zero_external_deps(root: &Path) -> bool {
+    for k in ["vux-math", "vux-font", "vux-bsp", "vux-html", "vux-render", "vux-dsl"] {
+        let manifest_path = root.join("crates").join(k).join("Cargo.toml");
+        let Ok(txt) = fs::read_to_string(&manifest_path) else {
+            return false;
+        };
+        let mut in_deps = false;
+        for line in txt.lines() {
+            let s = line.trim();
+            if s.starts_with('[') {
+                in_deps = s == "[dependencies]";
+                continue;
+            }
+            if in_deps && !s.is_empty() && !s.starts_with('#') && !s.contains("path") {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn audit_studio_js_banlist(root: &Path) -> bool {
+    const BANNED: [&str; 7] = [
+        "fillText",
+        "strokeText",
+        "measureText",
+        "drawImage",
+        "putImageData",
+        "tailwindcss",
+        "<text",
+    ];
+    for name in ["index.html", "dsl_ide.html"] {
+        let Ok(html) = fs::read_to_string(root.join("studio").join(name)) else {
+            return false;
+        };
+        if BANNED.iter().any(|tok| html.contains(tok)) {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

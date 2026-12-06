@@ -48,6 +48,9 @@ pub const MAX_PUMP_ITERATIONS: usize = 4_096;
 /// Programmatic non-blocking Rust callback attached to an event on a scope or entity.
 pub type NativeEventCallback = Box<dyn FnMut(&EventEnvelope, &mut CallbackActions)>;
 
+/// Programmatic host FFI callback invoked by DSL `CallCustom` actions (e.g. `submit(id)`).
+pub type HostActionCallback = Box<dyn FnMut(&str, &[DslValue], &mut CallbackActions)>;
+
 /// Non-blocking action buffer populated by native callbacks without holding mutable world borrows.
 #[derive(Debug, Default)]
 pub struct CallbackActions {
@@ -77,6 +80,7 @@ pub struct Entity {
     pub focused: bool,
     pub active: bool,
     pub attrs: BTreeMap<String, DslValue>,
+    pub reactive_props: BTreeMap<String, crate::ast::Expr>,
     pub spring_state: Option<SpringState>,
     pub spring_target: f64,
     pub spring_elapsed_s: f64,
@@ -223,7 +227,8 @@ pub struct RuntimeWorld {
     pub last_context_menu_target: Option<u32>,
     pub active_context_menu_pos: Option<(f64, f64)>,
     pub custom_logs: Vec<String>,
-    native_listeners: Vec<(ScopeKey, String, NativeEventCallback)>,
+    native_listeners: Vec<(ScopeKey, String, bool, NativeEventCallback)>,
+    host_actions: BTreeMap<String, HostActionCallback>,
 }
 
 impl RuntimeWorld {
@@ -277,6 +282,7 @@ impl RuntimeWorld {
             active_context_menu_pos: None,
             custom_logs: Vec::new(),
             native_listeners: Vec::new(),
+            host_actions: BTreeMap::new(),
         };
 
         world.install_declared_contexts();
@@ -451,6 +457,7 @@ impl RuntimeWorld {
                 focused: false,
                 active: false,
                 attrs: bp.map(|b| b.attrs.clone()).unwrap_or_default(),
+                reactive_props: bp.map(|b| b.reactive_props.clone()).unwrap_or_default(),
                 spring_state,
                 spring_target: 0.0,
                 spring_elapsed_s: 0.0,
@@ -643,6 +650,7 @@ impl RuntimeWorld {
             focused: false,
             active: false,
             attrs,
+            reactive_props: BTreeMap::new(),
             spring_state: None,
             spring_target: 0.0,
             spring_elapsed_s: 0.0,
@@ -1011,7 +1019,7 @@ impl RuntimeWorld {
     // Non-Blocking Event Dispatch, Native Listeners & Legacy Correlation Bridge
     // ========================================================================
 
-    /// Attaches a programmatic non-blocking Rust listener to any of the 5 runtime scopes!
+    /// Attaches a programmatic non-blocking Rust listener to any of the 5 runtime scopes (AtTarget/Bubble)!
     pub fn on_scope_event(
         &mut self,
         scope: ScopeKey,
@@ -1019,7 +1027,101 @@ impl RuntimeWorld {
         callback: NativeEventCallback,
     ) {
         self.native_listeners
-            .push((scope, event_name.into(), callback));
+            .push((scope, event_name.into(), false, callback));
+    }
+
+    /// Attaches a real Capture-phase programmatic Rust listener executing BEFORE AtTarget & Bubble!
+    pub fn on_scope_event_capture(
+        &mut self,
+        scope: ScopeKey,
+        event_name: impl Into<String>,
+        callback: NativeEventCallback,
+    ) {
+        self.native_listeners
+            .push((scope, event_name.into(), true, callback));
+    }
+
+    /// Registers a real host Rust/FFI action callback invoked by DSL `CallCustom` actions.
+    pub fn register_action(
+        &mut self,
+        action_name: impl Into<String>,
+        callback: HostActionCallback,
+    ) {
+        self.host_actions.insert(action_name.into(), callback);
+    }
+
+    /// Mutates application reactive state and immediately recomputes all bound reactive entity properties!
+    pub fn set_state(&mut self, name: impl Into<String>, value: DslValue) {
+        self.scopes
+            .set_value(ScopeKey::application(), name.into(), value);
+        self.recompute_reactive_bindings();
+    }
+
+    /// Re-evaluates all retained reactive property expressions (`$var`, `"{$var}"`) against live scope state.
+    pub fn recompute_reactive_bindings(&mut self) {
+        let ids: Vec<u32> = self.entity_order.clone();
+        for id in ids {
+            let bindings = match self.entities.get(&id) {
+                Some(e) if !e.reactive_props.is_empty() => e.reactive_props.clone(),
+                _ => continue,
+            };
+            let path = self.scope_path_for_entity(id);
+            let nav_enr = self.current_nav_enrichment(&path);
+            let env = self.scopes.build_eval_env(
+                &path,
+                &self.bundle.tokens,
+                &nav_enr.to_scope_vars(),
+            );
+            for (prop, expr) in bindings {
+                if let Ok(val) = evaluate_dsl_expr(&expr, &env) {
+                    self.apply_entity_prop(id, &prop, &val);
+                }
+            }
+        }
+    }
+
+    /// Interactive widget state mutation: toggles `checked` on checkbox/switch entities and emits change.
+    pub fn toggle_entity(&mut self, id: u32) -> Option<bool> {
+        let ent = self.entities.get(&id)?;
+        if !ent.enabled || !ent.visible {
+            return None;
+        }
+        let next = !ent.attrs.get("checked").is_some_and(DslValue::as_bool);
+        self.apply_entity_prop(id, "checked", &DslValue::Bool(next));
+        Some(next)
+    }
+
+    /// Interactive widget state mutation: clamps slider `value` to `[min, max]`.
+    pub fn set_slider_value(&mut self, id: u32, raw_value: f64) -> Option<f64> {
+        if !raw_value.is_finite() {
+            return None;
+        }
+        let ent = self.entities.get(&id)?;
+        if !ent.enabled || !ent.visible {
+            return None;
+        }
+        let min = ent.attrs.get("min").and_then(DslValue::as_f64).unwrap_or(0.0);
+        let max = ent.attrs.get("max").and_then(DslValue::as_f64).unwrap_or(1.0);
+        let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+        let clamped = raw_value.clamp(lo, hi);
+        self.apply_entity_prop(id, "value", &DslValue::Number(clamped));
+        Some(clamped)
+    }
+
+    /// Interactive widget state mutation: types text strictly into enabled visible `input`/`textarea` entities.
+    pub fn type_into_input(&mut self, id: u32, text: &str) -> bool {
+        let Some(ent) = self.entities.get(&id) else {
+            return false;
+        };
+        if !ent.enabled
+            || !ent.visible
+            || !matches!(ent.kind.as_str(), "input" | "textarea" | "search")
+        {
+            return false;
+        }
+        self.apply_entity_prop(id, "text", &DslValue::Text(String::from(text)));
+        self.apply_entity_prop(id, "value", &DslValue::Text(String::from(text)));
+        true
     }
 
     /// Publishes an interaction or custom event non-blockingly and pumps until settled.
@@ -1119,18 +1221,33 @@ impl RuntimeWorld {
             .min(10_000);
         for _ in 0..max_steps {
             self.pump_all();
-            if let Some(status) = self.blocking_bridge.poll(&ticket.correlation_id.token)
-                && !matches!(status, CorrelationStatus::Pending) {
-                    return status.clone();
+            if let Some(status) = self.blocking_bridge.poll(&ticket.correlation_id.token).cloned()
+                && !matches!(status, CorrelationStatus::Pending)
+            {
+                if matches!(status, CorrelationStatus::TimedOut { .. }) {
+                    self.events.internal_blocking_stalls =
+                        self.events.internal_blocking_stalls.saturating_add(1);
                 }
+                return status;
+            }
             self.tick(dt_per_tick_s);
         }
-        self.blocking_bridge
+        let final_status = self
+            .blocking_bridge
             .poll(&ticket.correlation_id.token)
             .cloned()
             .unwrap_or(CorrelationStatus::TimedOut {
                 deadline_tick: ticket.deadline_tick,
-            })
+            });
+        // Real non-vacuous stall telemetry: record blocking stall if legacy bridge timed out/stalled!
+        if matches!(
+            final_status,
+            CorrelationStatus::TimedOut { .. } | CorrelationStatus::Pending
+        ) {
+            self.events.internal_blocking_stalls =
+                self.events.internal_blocking_stalls.saturating_add(1);
+        }
+        final_status
     }
 
     /// Drains all currently queued non-blocking events (`Capture -> AtTarget -> Bubble` across all 5 scopes).
@@ -1239,11 +1356,16 @@ impl RuntimeWorld {
                     continue;
                 }
                 for act in &h.actions {
+                    let step_env = self.scopes.build_eval_env(
+                        &env.scope_path,
+                        &self.bundle.tokens,
+                        &extra,
+                    );
                     self.execute_action_stmt(
                         act,
                         env.target_entity_id,
                         &env.scope_path,
-                        &eval_env,
+                        &step_env,
                         env.correlation_id.clone(),
                         Some(env.event_id),
                     );
@@ -1251,13 +1373,18 @@ impl RuntimeWorld {
             }
         }
 
-        // 2. Native Rust non-blocking callbacks attached to this scope
+        // 2. Native Rust non-blocking callbacks attached to this scope (supports REAL Capture, AtTarget & Bubble!)
         let mut actions = CallbackActions::default();
-        for (l_scope, l_ev, cb) in &mut self.native_listeners {
+        for (l_scope, l_ev, is_capture, cb) in &mut self.native_listeners {
             let scope_matches = *l_scope == *scope_key
                 || (l_scope.level == scope_key.level && l_scope.id == "*");
             let ev_matches = l_ev == ev_name || l_ev == "*";
-            if scope_matches && ev_matches && phase != PropagationPhase::Capture {
+            let phase_matches = if *is_capture {
+                phase == PropagationPhase::Capture || phase == PropagationPhase::AtTarget
+            } else {
+                phase != PropagationPhase::Capture
+            };
+            if scope_matches && ev_matches && phase_matches {
                 cb(env, &mut actions);
             }
         }
@@ -1352,6 +1479,7 @@ impl RuntimeWorld {
                 if let Ok(v) = evaluate_dsl_expr(value, eval_env) {
                     self.scopes
                         .set_value(ScopeKey::application(), name.clone(), v);
+                    self.recompute_reactive_bindings();
                 }
             }
             ActionStmt::SetProp {
@@ -1422,13 +1550,50 @@ impl RuntimeWorld {
                 }
             }
             ActionStmt::CallCustom { name, args, .. } => {
-                let rendered: Vec<String> = args
+                let eval_vals: Vec<DslValue> = args
                     .iter()
                     .filter_map(|a| evaluate_dsl_expr(a, eval_env).ok())
-                    .map(|v| v.to_display_string())
+                    .collect();
+                let rendered: Vec<String> = eval_vals
+                    .iter()
+                    .map(DslValue::to_display_string)
                     .collect();
                 self.custom_logs
                     .push(format!("{}({})", name, rendered.join(", ")));
+
+                // Invoke registered real host FFI callback if present!
+                if let Some(mut cb) = self.host_actions.remove(name) {
+                    let mut actions = CallbackActions::default();
+                    cb(name, &eval_vals, &mut actions);
+                    self.host_actions.insert(name.clone(), cb);
+                    for msg in actions.log {
+                        self.custom_logs.push(msg);
+                    }
+                    for (kind, payload, cid) in actions.emitted {
+                        let enr = self.current_nav_enrichment(path);
+                        self.events.publish(
+                            kind,
+                            target_entity,
+                            target_entity
+                                .and_then(|id| self.entities.get(&id).map(|e| e.dom_id.clone())),
+                            path.clone(),
+                            payload,
+                            enr,
+                            cid.or_else(|| correlation_id.clone()),
+                            causation_id,
+                        );
+                    }
+                    if let Some((tok, ok, payload)) = actions.respond_correlation {
+                        let cid = correlation_id
+                            .clone()
+                            .filter(|c| c.token == tok)
+                            .unwrap_or(CorrelationId { seq: 0, token: tok });
+                        self.send_correlated_response(cid, ok, payload, 0);
+                    }
+                    if let Some(nav_target) = actions.navigate {
+                        let _ = self.navigate(&nav_target);
+                    }
+                }
             }
         }
     }
@@ -1495,6 +1660,68 @@ impl RuntimeWorld {
                     ent.node.transform.m[1][1] = sc;
                     ent.node.transform.m[2][2] = sc;
                 }
+            }
+            "x" => {
+                if let Some(nx) = val.as_f64()
+                    && nx.is_finite()
+                {
+                    let dx = nx - ent.node.transform.m[0][3];
+                    ent.node.transform.m[0][3] = norm_zero(nx);
+                    let children = ent.children.clone();
+                    for cid in children {
+                        if let Some(ch) = self.entities.get_mut(&cid) {
+                            ch.node.transform.m[0][3] = norm_zero(ch.node.transform.m[0][3] + dx);
+                        }
+                    }
+                }
+            }
+            "y" => {
+                if let Some(ny) = val.as_f64()
+                    && ny.is_finite()
+                {
+                    let dy = ny - ent.node.transform.m[1][3];
+                    ent.node.transform.m[1][3] = norm_zero(ny);
+                    let children = ent.children.clone();
+                    for cid in children {
+                        if let Some(ch) = self.entities.get_mut(&cid) {
+                            ch.node.transform.m[1][3] = norm_zero(ch.node.transform.m[1][3] + dy);
+                        }
+                    }
+                }
+            }
+            "w" | "width" => {
+                if let Some(nw) = val.as_f64()
+                    && nw.is_finite()
+                    && nw > 0.0
+                    && let Some(PrimitiveGeom::ExtrudedRoundedRect {
+                        ref mut half_extents_xy,
+                        ..
+                    }) = ent.node.geom
+                {
+                    half_extents_xy[0] = (nw * 0.5).max(1.0);
+                }
+            }
+            "h" | "height" => {
+                if let Some(nh) = val.as_f64()
+                    && nh.is_finite()
+                    && nh > 0.0
+                    && let Some(PrimitiveGeom::ExtrudedRoundedRect {
+                        ref mut half_extents_xy,
+                        ..
+                    }) = ent.node.geom
+                {
+                    half_extents_xy[1] = (nh * 0.5).max(1.0);
+                }
+            }
+            "text_color" => {
+                if let Some(c) = val.as_color()
+                    && let Some(ref mut t) = ent.node.text
+                {
+                    t.color = c;
+                }
+            }
+            "checked" | "value" | "min" | "max" => {
+                // Persisted in `ent.attrs` above for reactive queries & vux-runtime bridge
             }
             _ => {}
         }
@@ -1762,6 +1989,10 @@ impl RuntimeWorld {
                     ent.spring_elapsed_s += dt;
                     if let Ok(st) = spring_eval_f64(&sb.params, &sb.initial, ent.spring_elapsed_s) {
                         ent.spring_state = Some(st);
+                        // Physically apply spring ODE displacement to entity world transform!
+                        ent.node.transform.m[0][3] = norm_zero(st.pos.x);
+                        ent.node.transform.m[1][3] = norm_zero(st.pos.y);
+                        ent.node.transform.m[2][3] = norm_zero(st.pos.z);
                         let pos_norm = abs_f64(st.pos.x).max(abs_f64(st.pos.y)).max(abs_f64(st.pos.z));
                         let vel_norm = abs_f64(st.vel.x).max(abs_f64(st.vel.y)).max(abs_f64(st.vel.z));
                         let settled = pos_norm <= sb.params.eps_pos && vel_norm <= sb.params.eps_vel;

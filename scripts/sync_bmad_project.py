@@ -97,6 +97,19 @@ def parse_spec04_stories() -> list[BmadStory]:
         gm = re.search(r"```gherkin\n(.*?)```", body, re.S)
         gherkin = gm.group(1).strip() if gm else ""
 
+        # Anti-theatrics governance (VUX-SPEC-09 G-01): NEVER hardcode "Done".
+        # Derive status strictly from actual empirical receipt verification on disk.
+        verified_status = "In Review"
+        first_receipt = receipt.split(",")[0].strip()
+        rp = ROOT / first_receipt
+        if rp.exists() and rp.suffix == ".json":
+            try:
+                rj = json.loads(rp.read_text(encoding="utf-8"))
+                if rj.get("status") == "PASS" and rj.get("failed_count", 1) == 0:
+                    verified_status = "Done"
+            except Exception:
+                verified_status = "In Review"
+
         stories.append(
             BmadStory(
                 story_id=sid,
@@ -104,7 +117,7 @@ def parse_spec04_stories() -> list[BmadStory]:
                 epic_code=epic_code,
                 epic_label=epic_label,
                 wave=wave,
-                status="Done",
+                status=verified_status,
                 owned_files=extract_field("Owned Files"),
                 traceability=extract_field("Traceability"),
                 verification_gate=extract_field("Verification Gate"),
@@ -468,11 +481,12 @@ def bootstrap_all_stories(org: str, repo: str) -> int:
             created_cnt += 1
             meta = json.loads(run_gh(["issue", "view", str(issue_num), "--repo", repo, "--json", "id"]))
             node_id = meta["id"]
-            if st.status == "Done":
+            # Never auto-close newly created issues without verified receipt sign-off
+            if st.status == "Done" and os.environ.get("BMAD_ALLOW_AUTOCLOSE") == "1":
                 run_gh([
                     "issue", "close", str(issue_num), "--repo", repo,
                     "--reason", "completed",
-                    "--comment", f"Verified & sealed in `v1.0.0`. Empirical proof receipt: `{st.proof_receipt}`.",
+                    "--comment", f"Verified empirically via `{st.proof_receipt}` (status=PASS, failed_count=0).",
                 ])
 
         # Sync into GitHub Project v2 + set all 5 fields

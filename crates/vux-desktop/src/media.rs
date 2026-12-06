@@ -187,7 +187,78 @@ pub fn spawn_image_vectorizer(url: String, max_polys: usize) -> Receiver<Option<
     rx
 }
 
+/// Validates media URL strictly to `http://` or `https://` with zero option injection or control chars.
+pub fn validate_media_url(url: &str) -> Result<&str, &'static str> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 {
+        return Err("URL empty or exceeds 4096 bytes");
+    }
+    if trimmed.starts_with('-') {
+        return Err("leading '-' rejected (flag injection)");
+    }
+    if trimmed
+        .bytes()
+        .any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace())
+    {
+        return Err("control or whitespace character rejected");
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or("only http:// and https:// media URLs are permitted")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.starts_with('-') {
+        return Err("invalid media URL host");
+    }
+    Ok(trimmed)
+}
+
+/// Checks strictly whether the URL authority belongs to YouTube (never substring matching!).
+pub fn is_youtube_host(url: &str) -> bool {
+    let Ok(valid) = validate_media_url(url) else {
+        return false;
+    };
+    let rest = valid
+        .strip_prefix("https://")
+        .or_else(|| valid.strip_prefix("http://"))
+        .unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or(authority)
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "youtu.be"
+    )
+}
+
+/// Creates a private non-existing temp file path inside `std::env::temp_dir()` using `O_EXCL`
+/// (`create_new(true)`), preventing `/tmp` symlink overwrite races (CWE-377).
+fn create_exclusive_tmp_path(prefix: &str, ext: &str) -> Option<std::path::PathBuf> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = next_tmp_media_id();
+        let path = base.join(format!("{prefix}_{pid}_{seq}.{ext}"));
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .is_ok()
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
 fn fetch_and_vectorize_image(url: &str, max_polys: usize) -> Option<VectorizedImage> {
+    let safe_url = validate_media_url(url).ok()?;
     #[cfg(target_os = "windows")]
     let curl_bin = "curl.exe";
     #[cfg(not(target_os = "windows"))]
@@ -196,11 +267,18 @@ fn fetch_and_vectorize_image(url: &str, max_polys: usize) -> Option<VectorizedIm
     let out = Command::new(curl_bin)
         .args([
             "-fsSL",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-filesize",
+            "8388608",
             "--max-time",
             "6",
             "-A",
             "Mozilla/5.0 (X11; Linux x86_64) VectorUX-Browser/2.2",
-            url,
+            "--",
+            safe_url,
         ])
         .output()
         .ok()?;
@@ -217,18 +295,20 @@ fn fetch_and_vectorize_image(url: &str, max_polys: usize) -> Option<VectorizedIm
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         pipe_stdin_to_cmd("pngtopnm", &[], bytes)?
     } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
-        // dwebp requires file or `-o -`
-        let tmp_in = format!(
-            "/tmp/vux_img_{}_{}.webp",
-            std::process::id(),
-            next_tmp_media_id()
-        );
-        let _ = std::fs::write(&tmp_in, bytes);
-        let dec = Command::new("dwebp")
-            .args([&tmp_in, "-ppm", "-o", "-"])
-            .output()
-            .ok();
-        let _ = std::fs::remove_file(&tmp_in);
+        // dwebp with O_EXCL private temp file (eliminates CWE-377 symlink race)
+        let tmp_path = create_exclusive_tmp_path("vux_img", "webp")?;
+        let write_ok = std::fs::write(&tmp_path, bytes).is_ok();
+        let dec = if write_ok {
+            Command::new("dwebp")
+                .arg("--")
+                .arg(&tmp_path)
+                .args(["-ppm", "-o", "-"])
+                .output()
+                .ok()
+        } else {
+            None
+        };
+        let _ = std::fs::remove_file(&tmp_path);
         dec.filter(|o| o.status.success()).map(|o| o.stdout)?
     } else if bytes.starts_with(b"GIF8") {
         pipe_stdin_to_cmd("giftopnm", &[], bytes)?
@@ -240,7 +320,7 @@ fn fetch_and_vectorize_image(url: &str, max_polys: usize) -> Option<VectorizedIm
 
     let (w, h, rgba) = parse_ppm_p6_to_rgba8(&ppm)?;
     let (sw, sh, small) = downsample_rgba8(&rgba, w, h, 80, 56);
-    VectorizedImage::from_rgba8(url.to_string(), &small, sw, sh, max_polys)
+    VectorizedImage::from_rgba8(safe_url.to_string(), &small, sw, sh, max_polys)
 }
 
 fn pipe_stdin_to_cmd(bin: &str, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
@@ -425,13 +505,26 @@ fn run_video_worker(
     stop: &Arc<AtomicBool>,
     tx: &mpsc::Sender<VideoControl>,
 ) {
-    let seq = next_tmp_media_id();
-    let tmp_vid = format!("/tmp/vux_vid_{}_{}.webm", std::process::id(), seq);
-    let tmp_aud = format!("/tmp/vux_aud_{}_{}.opus", std::process::id(), seq);
-    let _ = std::fs::remove_file(&tmp_vid);
-    let _ = std::fs::remove_file(&tmp_aud);
+    let safe_url = match validate_media_url(url) {
+        Ok(u) => u,
+        Err(reason) => {
+            let _ = tx.send(VideoControl::Status(format!("Blocked unsafe media URL: {reason}")));
+            return;
+        }
+    };
+    let Some(tmp_vid_path) = create_exclusive_tmp_path("vux_vid", "webm") else {
+        let _ = tx.send(VideoControl::Status("Failed to allocate secure temp video file".to_string()));
+        return;
+    };
+    let Some(tmp_aud_path) = create_exclusive_tmp_path("vux_aud", "opus") else {
+        let _ = std::fs::remove_file(&tmp_vid_path);
+        let _ = tx.send(VideoControl::Status("Failed to allocate secure temp audio file".to_string()));
+        return;
+    };
+    let tmp_vid = tmp_vid_path.to_string_lossy().to_string();
+    let tmp_aud = tmp_aud_path.to_string_lossy().to_string();
 
-    let is_youtube = url.contains("youtube.com") || url.contains("youtu.be");
+    let is_youtube = is_youtube_host(safe_url);
     if is_youtube {
         let _ = tx.send(VideoControl::Status("Fetching YouTube VP9 stream via yt-dlp...".to_string()));
         let ytdlp = if std::path::Path::new("/usr/local/bin/yt-dlp").exists() {
@@ -439,16 +532,20 @@ fn run_video_worker(
         } else {
             "yt-dlp"
         };
-        // Download compact 240p/144p VP9 WebM (fast ~0.6–2 MB download!)
+        // Download compact 240p/144p VP9 WebM with strict `--` separator & filesize cap
         let dl = Command::new(ytdlp)
             .args([
                 "--no-warnings",
                 "--no-playlist",
+                "--force-overwrites",
+                "--max-filesize",
+                "32M",
                 "-f",
                 "242/278/243",
                 "-o",
                 &tmp_vid,
-                url,
+                "--",
+                safe_url,
             ])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -461,54 +558,94 @@ fn run_video_worker(
                     "yt-dlp error: {}",
                     err.lines().next().unwrap_or("stream unavailable")
                 )));
+                let _ = std::fs::remove_file(&tmp_vid);
+                let _ = std::fs::remove_file(&tmp_aud);
                 return;
             }
             Err(e) => {
                 let _ = tx.send(VideoControl::Status(format!("yt-dlp unavailable: {e}")));
+                let _ = std::fs::remove_file(&tmp_vid);
+                let _ = std::fs::remove_file(&tmp_aud);
                 return;
             }
         }
 
-        // Also start background Opus audio stream via ALSA aplay if available!
-        let url_a = url.to_string();
+        // Start background Opus audio stream directly piped (ZERO shell interpolation!)
+        let url_a = safe_url.to_string();
         let stop_a = Arc::clone(stop);
         let ytdlp_s = ytdlp.to_string();
         let tmp_aud_bg = tmp_aud.clone();
         thread::spawn(move || {
             let ok = Command::new(&ytdlp_s)
-                .args(["--no-warnings", "--no-playlist", "-f", "249/250/251", "-o", &tmp_aud_bg, &url_a])
+                .args([
+                    "--no-warnings",
+                    "--no-playlist",
+                    "--force-overwrites",
+                    "--max-filesize",
+                    "16M",
+                    "-f",
+                    "249/250/251",
+                    "-o",
+                    &tmp_aud_bg,
+                    "--",
+                    &url_a,
+                ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
-            if ok && !stop_a.load(Ordering::Relaxed) {
-                let mut child = Command::new("sh")
-                    .args([
-                        "-c",
-                        &format!("opusdec --quiet '{tmp_aud_bg}' - 2>/dev/null | aplay -q 2>/dev/null"),
-                    ])
-                    .spawn();
-                if let Ok(ref mut ch) = child {
+            if ok && !stop_a.load(Ordering::Relaxed)
+                && let Ok(mut dec_ch) = Command::new("opusdec")
+                    .args(["--quiet", "--", &tmp_aud_bg, "-"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                && let Some(dec_stdout) = dec_ch.stdout.take()
+            {
+                if let Ok(mut aplay_ch) = Command::new("aplay")
+                    .arg("-q")
+                    .stdin(Stdio::from(dec_stdout))
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
                     while !stop_a.load(Ordering::Relaxed) {
-                        if let Ok(Some(_)) = ch.try_wait() {
+                        if let Ok(Some(_)) = aplay_ch.try_wait() {
                             break;
                         }
                         thread::sleep(Duration::from_millis(120));
                     }
-                    let _ = ch.kill();
+                    let _ = aplay_ch.kill();
                 }
+                let _ = dec_ch.kill();
             }
             let _ = std::fs::remove_file(&tmp_aud_bg);
         });
     } else {
+        let _ = std::fs::remove_file(&tmp_aud);
         let _ = tx.send(VideoControl::Status("Downloading HTML5 WebM video...".to_string()));
         let ok = Command::new("curl")
-            .args(["-fsSL", "--max-time", "15", "-o", &tmp_vid, url])
+            .args([
+                "-fsSL",
+                "--proto",
+                "=http,https",
+                "--proto-redir",
+                "=http,https",
+                "--max-filesize",
+                "33554432",
+                "--max-time",
+                "15",
+                "-o",
+                &tmp_vid,
+                "--",
+                safe_url,
+            ])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
         if !ok {
+            let _ = std::fs::remove_file(&tmp_vid);
             let _ = tx.send(VideoControl::Status("Failed to download HTML5 video".to_string()));
             return;
         }
@@ -521,7 +658,7 @@ fn run_video_worker(
 
     let _ = tx.send(VideoControl::Status("Decoding VP9 frames via vpxdec (Y4M)...".to_string()));
     let mut dec: Child = match Command::new("vpxdec")
-        .args(["-o", "-", &tmp_vid])
+        .args(["-o", "-", "--", &tmp_vid])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

@@ -11,8 +11,20 @@ if [ -z "$DISK" ] || [ ! -b "$DISK" ]; then
     exit 1
 fi
 
+# Pre-flight safety checks BEFORE partitioning or wiping target disk (prevents bricking drives)
+for bin in parted mkfs.ext4 blkid grub-install update-grub; do
+    if ! command -v "$bin" >/dev/null 2>&1; then
+        echo "[VECTORUX-INSTALL] ABORTED: required tool '$bin' not installed in live image." >&2
+        exit 1
+    fi
+done
+if ! ls /boot/vmlinuz-* >/dev/null 2>&1; then
+    echo "[VECTORUX-INSTALL] ABORTED: /boot kernel image missing from live image (would produce unbootable drive)." >&2
+    exit 1
+fi
+
 echo "[VECTORUX-INSTALL] WARNING: This will erase all data on $DISK."
-read -r -p "Type YES to install VectorUX OS 2.0 to $DISK: " CONFIRM
+read -r -p "Type YES to install VectorUX OS to $DISK: " CONFIRM
 if [ "$CONFIRM" != "YES" ]; then
     echo "Aborted."
     exit 1
@@ -21,7 +33,12 @@ fi
 parted -s "$DISK" mklabel msdos
 parted -s "$DISK" mkpart primary ext4 1MiB 100%
 parted -s "$DISK" set 1 boot on
-PART="${DISK}1"
+# Support both /dev/sdX1 and /dev/nvme0n1p1 / /dev/mmcblk0p1 partition naming
+if [[ "$DISK" =~ [0-9]$ ]]; then
+    PART="${DISK}p1"
+else
+    PART="${DISK}1"
+fi
 mkfs.ext4 -F -L VECTORUX_ROOT "$PART"
 
 MNT="/mnt/vux-target"

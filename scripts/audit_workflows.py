@@ -23,15 +23,25 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 PINNED_USES_RX = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w.-]+)?@[0-9a-f]{40}$")
 PIPE_SHELL_RX = re.compile(r"\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b")
-CORE_CRATES = [
+TIER0_KERNEL_CRATES = [
     "vux-math",
     "vux-font",
     "vux-bsp",
     "vux-html",
     "vux-render",
-    "vux-cli",
     "vux-dsl",
+]
+FIRST_PARTY_CRATES = [
+    "vux-math",
+    "vux-font",
+    "vux-bsp",
+    "vux-html",
+    "vux-render",
+    "vux-dsl",
+    "vux-cli",
     "vux-desktop",
+    "vux-runtime",
+    "vux-genui",
 ]
 BANNED_STUDIO_TOKENS = [
     "fillText",
@@ -88,33 +98,52 @@ def audit_workflows() -> list[str]:
     return errors
 
 
+def _strip_comments_and_strings(src: str) -> str:
+    # Strip block comments /* ... */, line comments //..., and string literals cleanly
+    no_block = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)
+    str_lit_rx = re.compile(r'"(?:\\.|[^"\\])*"')
+    return "\n".join(
+        str_lit_rx.sub('""', re.sub(r"//.*", "", ln))
+        for ln in no_block.splitlines()
+    )
+
+
 def audit_dir02_and_dir05() -> list[str]:
     errors: list[str] = []
 
-    # DIR-02: Cargo.lock strictly 6 workspace packages (zero third-party runtime crates)
-    lock_txt = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
-    pkgs = re.findall(r'^\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"', lock_txt, re.M)
-    if sorted(pkgs) != sorted(CORE_CRATES):
-        errors.append(f"DIR-02 violation: Cargo.lock packages {sorted(pkgs)} != {sorted(CORE_CRATES)}")
+    # ADR-19 Tier 0 Kernel Guarantee: every Tier 0 crate must have ZERO non-path runtime dependencies
+    for crate in TIER0_KERNEL_CRATES:
+        manifest = (ROOT / "crates" / crate / "Cargo.toml").read_text(encoding="utf-8")
+        in_deps = False
+        for line in manifest.splitlines():
+            s = line.strip()
+            if s.startswith("["):
+                in_deps = s == "[dependencies]"
+                continue
+            if in_deps and s and not s.startswith("#"):
+                if "path" not in s:
+                    errors.append(f"ADR-19 Tier-0 violation: non-path runtime dep in crates/{crate}/Cargo.toml: {s}")
 
-    # DIR-02: #![forbid(unsafe_code)] in all 6 core crates + 0 unsafe {} blocks everywhere
-    for crate in CORE_CRATES:
-        root_rs = ROOT / "crates" / crate / "src" / ("main.rs" if crate == "vux-cli" else "lib.rs")
-        if "#![forbid(unsafe_code)]" not in root_rs.read_text(encoding="utf-8"):
-            errors.append(f"DIR-02 violation: {root_rs.relative_to(ROOT)} missing #![forbid(unsafe_code)]")
+    # G-03: #![forbid(unsafe_code)] in BOTH lib.rs AND main.rs for every existing first-party crate
+    present_crates = [c for c in FIRST_PARTY_CRATES if (ROOT / "crates" / c / "Cargo.toml").exists()]
+    for crate in present_crates:
+        for entry in ("lib.rs", "main.rs"):
+            root_rs = ROOT / "crates" / crate / "src" / entry
+            if root_rs.exists() and "#![forbid(unsafe_code)]" not in root_rs.read_text(encoding="utf-8"):
+                errors.append(f"G-03 violation: {root_rs.relative_to(ROOT)} missing #![forbid(unsafe_code)]")
 
-    unsafe_block_rx = re.compile(r"\bunsafe\s*\{")
-    str_lit_rx = re.compile(r'"(?:\\.|[^"\\])*"')
+    # Scan for unsafe blocks, unsafe fn, unsafe impl, unsafe trait across all first-party crates
+    unsafe_rx = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b)")
     for rs in sorted((ROOT / "crates").rglob("*.rs")):
         if "target" in rs.parts:
             continue
-        code_lines = [
-            str_lit_rx.sub('""', ln)
-            for ln in rs.read_text(encoding="utf-8").splitlines()
-            if not ln.lstrip().startswith("//")
-        ]
-        if unsafe_block_rx.search("\n".join(code_lines)):
-            errors.append(f"DIR-02 violation: unsafe block detected in {rs.relative_to(ROOT)}")
+        cleaned = _strip_comments_and_strings(rs.read_text(encoding="utf-8"))
+        # Allow attribute-only trait signature in vux-wasm-shim (0 unsafe {} blocks enforced strictly)
+        if "vux-wasm-shim" in rs.parts:
+            if re.search(r"\bunsafe\s*\{", cleaned):
+                errors.append(f"G-03 violation: unsafe block detected in {rs.relative_to(ROOT)}")
+        elif unsafe_rx.search(cleaned):
+            errors.append(f"G-03 violation: unsafe construct detected in {rs.relative_to(ROOT)}")
 
     # DIR-01 / DIR-05: studio/index.html & studio/dsl_ide.html banlist clean
     for html_name in ("index.html", "dsl_ide.html"):
@@ -135,8 +164,8 @@ def main() -> int:
     wf_count = len(list(WORKFLOWS_DIR.glob("*.yml"))) + len(list(WORKFLOWS_DIR.glob("*.yaml")))
     print(
         f"GOVERNANCE & WORKFLOW AUDIT PASSED: {wf_count} SHA-pinned workflow(s) | "
-        f"DIR-02 clean ({len(CORE_CRATES)} workspace crates, 0 external deps, 0 unsafe blocks) | "
-        f"DIR-05 studio banlist clean."
+        f"ADR-19 Tier-0 zero-dep clean ({len(TIER0_KERNEL_CRATES)} kernel crates) | "
+        f"G-03 zero unsafe constructs | DIR-05 studio banlist clean."
     )
     return 0
 

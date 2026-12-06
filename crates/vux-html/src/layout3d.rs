@@ -846,7 +846,7 @@ impl FenwickTree {
             }
             let idx = i + 1;
             bit[idx] += h;
-            let parent = idx + idx.isolate_lowest_one();
+            let parent = idx + (idx & idx.wrapping_neg());
             if parent <= len {
                 bit[parent] += bit[idx];
             }
@@ -872,7 +872,7 @@ impl FenwickTree {
         let mut i = idx + 1;
         while i <= self.len {
             self.bit[i] += delta;
-            match i.checked_add(i.isolate_lowest_one()) {
+            match i.checked_add(i & i.wrapping_neg()) {
                 Some(next) => i = next,
                 None => break,
             }
@@ -888,7 +888,7 @@ impl FenwickTree {
         let mut acc = 0.0;
         while i > 0 {
             acc += self.bit[i];
-            i -= i.isolate_lowest_one();
+            i -= i & i.wrapping_neg();
         }
         acc
     }

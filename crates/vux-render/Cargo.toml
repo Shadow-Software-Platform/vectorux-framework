@@ -1,7 +1,14 @@
 [package]
 name = "vux-render"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUXFramework Tier-0 embedded & analytical vector display backends (Mono1Bit, BrailleTTY, HPGL-2 Plotter, SVG, Canvas2D, RGB, WebGL2)"
 
 [features]
 default = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"]
@@ -15,6 +22,6 @@ font-cjk = ["vux-font/font-cjk"]
 font-mode2 = ["vux-font/font-mode2"]
 
 [dependencies]
-vux-math = { path = "../vux-math", default-features = false }
-vux-font = { path = "../vux-font", default-features = false }
-vux-bsp = { path = "../vux-bsp", default-features = false }
+vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
+vux-font = { version = "0.2.0", path = "../vux-font", default-features = false }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", default-features = false }

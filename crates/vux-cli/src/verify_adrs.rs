@@ -5406,9 +5406,9 @@ pub fn run_adr12(out_dir: &Path) -> Result<AdrSummary, VuxError> {
         }
     } else {
         rb.note_conditional(
-            "P6 Lean 4 machine-checked build: ADVISORY_SKIP (lean/lake toolchain absent on host per PW-29 & DIR-04; static audit verified 0 sorry/admit/axiom)",
+            "P6 Lean 4 machine-checked build: UNVERIFIED_TOOLCHAIN_MISSING (lean/lake absent on host; static grep does NOT constitute machine-checked proof per VUX-SPEC-09 G-01)",
         );
-        ("ADVISORY_SKIP", true)
+        ("UNVERIFIED_TOOLCHAIN_MISSING", false)
     };
     let p6_ok = nre_peer_parity
         && lean_files == 9

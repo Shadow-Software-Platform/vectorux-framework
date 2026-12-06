@@ -14,7 +14,10 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 
-use vux_dsl::{DslSeverity, compile_dsl, complete_dsl, hover_at, signature_help};
+use vux_dsl::{
+    DslSeverity, HighlightKind, NodeDecl, Span, compile_dsl, complete_dsl, hover_at, lex_dsl,
+    parse_dsl, signature_help,
+};
 
 use crate::codec_io::JsonVal;
 
@@ -185,15 +188,30 @@ impl<'a> JsonParser<'a> {
                         _ => return Err(format!("invalid escape '\\{}'", esc as char)),
                     }
                 }
+                _ if b < 0x20 => {
+                    return Err(format!("unescaped control byte 0x{:02X} in JSON string", b));
+                }
                 _ if b < 0x80 => out.push(b as char),
                 _ => {
-                    // Multi-byte UTF-8 sequence starting at self.pos - 1
+                    // O(1) single multi-byte UTF-8 sequence decode (never scans to EOF -> eliminates O(N^2) DoS)
                     let start = self.pos - 1;
-                    let s = std::str::from_utf8(&self.bytes[start..])
+                    let width = if (b & 0xE0) == 0xC0 {
+                        2
+                    } else if (b & 0xF0) == 0xE0 {
+                        3
+                    } else if (b & 0xF8) == 0xF0 {
+                        4
+                    } else {
+                        return Err(String::from("invalid UTF-8 leading byte in JSON string"));
+                    };
+                    if start + width > self.bytes.len() {
+                        return Err(String::from("truncated UTF-8 sequence in JSON string"));
+                    }
+                    let s = std::str::from_utf8(&self.bytes[start..start + width])
                         .map_err(|_| String::from("invalid UTF-8 in JSON string"))?;
                     let ch = s.chars().next().ok_or_else(|| String::from("empty UTF-8"))?;
                     out.push(ch);
-                    self.pos = start + ch.len_utf8();
+                    self.pos = start + width;
                 }
             }
         }
@@ -226,6 +244,9 @@ impl<'a> JsonParser<'a> {
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| String::from("invalid number"))?;
         let n: f64 = s.parse().map_err(|_| format!("invalid JSON number '{}'", s))?;
+        if !n.is_finite() {
+            return Err(format!("non-finite JSON number '{}'", s));
+        }
         Ok(JVal::Num(n))
     }
 
@@ -290,7 +311,12 @@ impl<'a> JsonParser<'a> {
 
 fn parse_json(src: &str) -> Result<JVal, String> {
     let mut p = JsonParser::new(src);
-    p.parse_val()
+    let val = p.parse_val()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() {
+        return Err("trailing characters after JSON value".into());
+    }
+    Ok(val)
 }
 
 // ============================================================================
@@ -298,14 +324,24 @@ fn parse_json(src: &str) -> Result<JVal, String> {
 // ============================================================================
 
 const MAX_LSP_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LSP_HEADER_LINE_BYTES: u64 = 8 * 1024;
+const MAX_LSP_HEADER_COUNT: usize = 32;
 
 fn read_lsp_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
     let mut content_length: Option<usize> = None;
     let mut saw_any_header = false;
+    let mut header_count = 0usize;
     let mut header_line = String::new();
     loop {
         header_line.clear();
-        let n = reader.read_line(&mut header_line)?;
+        let n = io::Read::take(&mut *reader, MAX_LSP_HEADER_LINE_BYTES + 1)
+            .read_line(&mut header_line)?;
+        if n as u64 > MAX_LSP_HEADER_LINE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "LSP header line exceeds 8 KiB cap",
+            ));
+        }
         if n == 0 {
             if !saw_any_header {
                 return Ok(None);
@@ -322,6 +358,13 @@ fn read_lsp_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
             }
             break;
         }
+        header_count += 1;
+        if header_count > MAX_LSP_HEADER_COUNT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "LSP header count exceeds 32 cap",
+            ));
+        }
         saw_any_header = true;
         if let Some((k, v)) = trimmed.split_once(':')
             && k.trim().eq_ignore_ascii_case("content-length")
@@ -332,6 +375,14 @@ fn read_lsp_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
                     format!("malformed LSP Content-Length header: {:?}", v.trim()),
                 )
             })?;
+            if let Some(prev) = content_length
+                && prev != parsed
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "conflicting duplicate LSP Content-Length headers",
+                ));
+            }
             content_length = Some(parsed);
         }
     }
@@ -555,16 +606,49 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     "triggerCharacters".into(),
                     JsonVal::Arr(["(", ","].into_iter().map(JsonVal::str_val).collect()),
                 );
+                let mut sem_legend = JsonVal::obj();
+                sem_legend.insert(
+                    "tokenTypes".into(),
+                    JsonVal::Arr(
+                        [
+                            "keyword",
+                            "type",
+                            "property",
+                            "string",
+                            "number",
+                            "enumMember",
+                            "variable",
+                            "class",
+                            "comment",
+                            "operator",
+                            "event",
+                            "function",
+                        ]
+                        .into_iter()
+                        .map(JsonVal::str_val)
+                        .collect(),
+                    ),
+                );
+                sem_legend.insert("tokenModifiers".into(), JsonVal::Arr(Vec::new()));
+                let mut sem_opt = JsonVal::obj();
+                sem_opt.insert("legend".into(), JsonVal::from_obj(sem_legend));
+                sem_opt.insert("full".into(), JsonVal::Bool(true));
+
                 let mut caps = JsonVal::obj();
                 caps.insert("textDocumentSync".into(), JsonVal::Uint(1)); // Full sync
                 caps.insert("completionProvider".into(), JsonVal::from_obj(comp_opt));
                 caps.insert("signatureHelpProvider".into(), JsonVal::from_obj(sig_opt));
                 caps.insert("hoverProvider".into(), JsonVal::Bool(true));
                 caps.insert("codeActionProvider".into(), JsonVal::Bool(true));
+                caps.insert("definitionProvider".into(), JsonVal::Bool(true));
+                caps.insert("referencesProvider".into(), JsonVal::Bool(true));
+                caps.insert("documentSymbolProvider".into(), JsonVal::Bool(true));
+                caps.insert("documentFormattingProvider".into(), JsonVal::Bool(true));
+                caps.insert("semanticTokensProvider".into(), JsonVal::from_obj(sem_opt));
 
                 let mut info = JsonVal::obj();
                 info.insert("name".into(), JsonVal::str_val("vectorux-dsl-lsp"));
-                info.insert("version".into(), JsonVal::str_val("1.0.0"));
+                info.insert("version".into(), JsonVal::str_val("2.0.0"));
 
                 let mut res = JsonVal::obj();
                 res.insert("capabilities".into(), JsonVal::from_obj(caps));
@@ -820,6 +904,109 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     write_lsp_message(writer, &build_response(req_id, JsonVal::Arr(actions)))?;
                 }
             }
+            "textDocument/definition" => {
+                if let Some(req_id) = id {
+                    let result = if let Some(p) = params {
+                        let uri = p
+                            .get("textDocument")
+                            .and_then(|t| t.get("uri"))
+                            .and_then(JVal::as_str)
+                            .unwrap_or("");
+                        if let Some(src) = docs.get(uri) {
+                            let off = lsp_pos_to_offset(src, p);
+                            find_definition_location(uri, src, off)
+                                .unwrap_or(JsonVal::Null)
+                        } else {
+                            JsonVal::Null
+                        }
+                    } else {
+                        JsonVal::Null
+                    };
+                    write_lsp_message(writer, &build_response(req_id, result))?;
+                }
+            }
+            "textDocument/references" => {
+                if let Some(req_id) = id {
+                    let mut locs = Vec::new();
+                    if let Some(p) = params {
+                        let uri = p
+                            .get("textDocument")
+                            .and_then(|t| t.get("uri"))
+                            .and_then(JVal::as_str)
+                            .unwrap_or("");
+                        if let Some(src) = docs.get(uri) {
+                            let off = lsp_pos_to_offset(src, p);
+                            locs = find_reference_locations(uri, src, off);
+                        }
+                    }
+                    write_lsp_message(writer, &build_response(req_id, JsonVal::Arr(locs)))?;
+                }
+            }
+            "textDocument/documentSymbol" => {
+                if let Some(req_id) = id {
+                    let mut syms = Vec::new();
+                    if let Some(p) = params {
+                        let uri = p
+                            .get("textDocument")
+                            .and_then(|t| t.get("uri"))
+                            .and_then(JVal::as_str)
+                            .unwrap_or("");
+                        if let Some(src) = docs.get(uri) {
+                            syms = build_document_symbols(src);
+                        }
+                    }
+                    write_lsp_message(writer, &build_response(req_id, JsonVal::Arr(syms)))?;
+                }
+            }
+            "textDocument/formatting" => {
+                if let Some(req_id) = id {
+                    let mut edits = Vec::new();
+                    if let Some(p) = params {
+                        let uri = p
+                            .get("textDocument")
+                            .and_then(|t| t.get("uri"))
+                            .and_then(JVal::as_str)
+                            .unwrap_or("");
+                        if let Some(src) = docs.get(uri) {
+                            let formatted = format_vux_dsl(src);
+                            if formatted != *src {
+                                let mut edit = JsonVal::obj();
+                                edit.insert(
+                                    "range".into(),
+                                    bytes_to_lsp_range(src, 0, src.len()),
+                                );
+                                edit.insert("newText".into(), JsonVal::str_val(formatted));
+                                edits.push(JsonVal::from_obj(edit));
+                            }
+                        }
+                    }
+                    write_lsp_message(writer, &build_response(req_id, JsonVal::Arr(edits)))?;
+                }
+            }
+            "textDocument/semanticTokens/full" => {
+                if let Some(req_id) = id {
+                    let data = if let Some(p) = params {
+                        let uri = p
+                            .get("textDocument")
+                            .and_then(|t| t.get("uri"))
+                            .and_then(JVal::as_str)
+                            .unwrap_or("");
+                        if let Some(src) = docs.get(uri) {
+                            encode_semantic_tokens(src)
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    let mut res = JsonVal::obj();
+                    res.insert(
+                        "data".into(),
+                        JsonVal::Arr(data.into_iter().map(|n| JsonVal::Uint(n as u64)).collect()),
+                    );
+                    write_lsp_message(writer, &build_response(req_id, JsonVal::from_obj(res)))?;
+                }
+            }
             other => {
                 if let Some(req_id) = id {
                     write_lsp_message(
@@ -838,6 +1025,303 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
     Ok(0)
 }
 
+// ============================================================================
+// LSP 3.17 Navigation, Outline, Formatting & Semantic Tokens Engines
+// ============================================================================
+
+fn ident_under_offset(src: &str, byte_offset: usize) -> Option<String> {
+    let bytes = src.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let pos = byte_offset.min(bytes.len().saturating_sub(1));
+    let is_sym = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
+    let mut start = pos;
+    while start > 0 && is_sym(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = pos;
+    while end < bytes.len() && is_sym(bytes[end]) {
+        end += 1;
+    }
+    if start < end {
+        Some(src[start..end].trim_matches('.').to_string())
+    } else {
+        None
+    }
+}
+
+fn lsp_location(uri: &str, src: &str, span: Span) -> JsonVal {
+    let mut o = JsonVal::obj();
+    o.insert("uri".into(), JsonVal::str_val(uri));
+    o.insert(
+        "range".into(),
+        bytes_to_lsp_range(src, span.byte_start, span.byte_end),
+    );
+    JsonVal::from_obj(o)
+}
+
+fn find_node_def_span(nodes: &[NodeDecl], target: &str) -> Option<Span> {
+    for n in nodes {
+        if n.id.as_deref() == Some(target) {
+            return Some(n.span);
+        }
+        if let Some(sp) = find_node_def_span(&n.children, target) {
+            return Some(sp);
+        }
+    }
+    None
+}
+
+fn find_definition_location(uri: &str, src: &str, byte_offset: usize) -> Option<JsonVal> {
+    let raw_sym = ident_under_offset(src, byte_offset)?;
+    let sym = raw_sym.trim_start_matches(['$', '#']);
+    let short = sym.rsplit('.').next().unwrap_or(sym);
+    let parsed = parse_dsl(src);
+
+    for tb in &parsed.doc.tokens {
+        if tb.name == sym {
+            return Some(lsp_location(uri, src, tb.span));
+        }
+        for entry in &tb.entries {
+            if entry.key == sym || entry.key == short || format!("{}.{}", tb.name, entry.key) == sym
+            {
+                return Some(lsp_location(uri, src, entry.key_span));
+            }
+        }
+    }
+    for th in &parsed.doc.themes {
+        if th.name == sym {
+            return Some(lsp_location(uri, src, th.span));
+        }
+    }
+    for comp in &parsed.doc.components {
+        if comp.name == sym {
+            return Some(lsp_location(uri, src, comp.span));
+        }
+    }
+    for sc in &parsed.doc.screens {
+        if sc.id == sym {
+            return Some(lsp_location(uri, src, sc.span));
+        }
+        if let Some(sp) = find_node_def_span(&sc.children, sym) {
+            return Some(lsp_location(uri, src, sp));
+        }
+    }
+    for nav in &parsed.doc.navigations {
+        if nav.id == sym {
+            return Some(lsp_location(uri, src, nav.span));
+        }
+        for vp in &nav.viewports {
+            if vp.id == sym {
+                return Some(lsp_location(uri, src, vp.span));
+            }
+        }
+    }
+    None
+}
+
+fn find_reference_locations(uri: &str, src: &str, byte_offset: usize) -> Vec<JsonVal> {
+    let Some(raw_sym) = ident_under_offset(src, byte_offset) else {
+        return Vec::new();
+    };
+    let needle = raw_sym.trim_start_matches(['$', '#']);
+    let short = needle.rsplit('.').next().unwrap_or(needle);
+    if short.is_empty() {
+        return Vec::new();
+    }
+    let lex = lex_dsl(src);
+    let mut locs = Vec::new();
+    for tok in &lex.tokens {
+        let stripped = tok.raw.trim_start_matches(['$', '#', '.']);
+        if stripped == needle || stripped == short {
+            locs.push(lsp_location(uri, src, tok.span));
+        }
+    }
+    locs
+}
+
+fn make_doc_symbol(
+    name: &str,
+    kind: u64,
+    src: &str,
+    span: Span,
+    children: Vec<JsonVal>,
+) -> JsonVal {
+    let range = bytes_to_lsp_range(src, span.byte_start, span.byte_end);
+    let mut o = JsonVal::obj();
+    o.insert("name".into(), JsonVal::str_val(name));
+    o.insert("kind".into(), JsonVal::Uint(kind));
+    o.insert("range".into(), range.clone());
+    o.insert("selectionRange".into(), range);
+    if !children.is_empty() {
+        o.insert("children".into(), JsonVal::Arr(children));
+    }
+    JsonVal::from_obj(o)
+}
+
+fn collect_node_symbols(nodes: &[NodeDecl], src: &str) -> Vec<JsonVal> {
+    let mut out = Vec::new();
+    for n in nodes {
+        let label = match &n.id {
+            Some(id) => format!("{} #{}", n.kind, id),
+            None => n.kind.clone(),
+        };
+        let kids = collect_node_symbols(&n.children, src);
+        out.push(make_doc_symbol(&label, 13, src, n.span, kids)); // SymbolKind::Variable (13)
+    }
+    out
+}
+
+fn build_document_symbols(src: &str) -> Vec<JsonVal> {
+    let parsed = parse_dsl(src);
+    let mut syms = Vec::new();
+    for tb in &parsed.doc.tokens {
+        let kids: Vec<JsonVal> = tb
+            .entries
+            .iter()
+            .map(|e| make_doc_symbol(&e.key, 14, src, e.key_span, Vec::new())) // Constant (14)
+            .collect();
+        syms.push(make_doc_symbol(
+            &format!("tokens {}", tb.name),
+            2, // Module
+            src,
+            tb.span,
+            kids,
+        ));
+    }
+    for th in &parsed.doc.themes {
+        syms.push(make_doc_symbol(&format!("theme {}", th.name), 5, src, th.span, Vec::new()));
+    }
+    for c in &parsed.doc.components {
+        let kids = collect_node_symbols(&c.children, src);
+        syms.push(make_doc_symbol(&format!("component {}", c.name), 5, src, c.span, kids));
+    }
+    for sc in &parsed.doc.screens {
+        let kids = collect_node_symbols(&sc.children, src);
+        syms.push(make_doc_symbol(&format!("screen {}", sc.id), 5, src, sc.span, kids));
+    }
+    for nav in &parsed.doc.navigations {
+        let kids: Vec<JsonVal> = nav
+            .viewports
+            .iter()
+            .map(|vp| make_doc_symbol(&format!("viewport {}", vp.id), 10, src, vp.span, Vec::new()))
+            .collect();
+        syms.push(make_doc_symbol(&format!("navigation {}", nav.id), 3, src, nav.span, kids));
+    }
+    for j in &parsed.doc.journeys {
+        syms.push(make_doc_symbol(&format!("journey {}", j.name), 12, src, j.span, Vec::new()));
+    }
+    syms
+}
+
+/// Deterministic 2-space canonical formatter for `.vux` / `.vuxdsl` source files.
+pub fn format_vux_dsl(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut indent: usize = 0;
+    for raw_line in src.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            if !out.is_empty() && !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            continue;
+        }
+        let leading_closes = trimmed.chars().take_while(|&c| c == '}').count();
+        indent = indent.saturating_sub(leading_closes);
+        for _ in 0..indent {
+            out.push_str("  ");
+        }
+        out.push_str(trimmed);
+        out.push('\n');
+
+        // Count braces outside string literals and line comments
+        let mut in_str = false;
+        let mut esc = false;
+        let bytes = trimmed.as_bytes();
+        let mut opens = 0usize;
+        let mut closes = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                break;
+            } else if b == b'"' {
+                in_str = true;
+            } else if b == b'{' {
+                opens += 1;
+            } else if b == b'}' {
+                closes += 1;
+            }
+            i += 1;
+        }
+        let trailing_closes = closes.saturating_sub(leading_closes);
+        indent = indent.saturating_add(opens).saturating_sub(trailing_closes);
+    }
+    out
+}
+
+/// Encodes `vux_dsl::lex_dsl` highlight spans into LSP 3.17 delta-encoded semantic token arrays.
+fn encode_semantic_tokens(src: &str) -> Vec<u32> {
+    let lex = lex_dsl(src);
+    let mut out = Vec::with_capacity(lex.highlights.len() * 5);
+    let mut prev_line = 0u32;
+    let mut prev_start = 0u32;
+
+    for sp in &lex.highlights {
+        let token_type = match sp.kind {
+            HighlightKind::Keyword => 0,
+            HighlightKind::Construct => 1,
+            HighlightKind::Property => 2,
+            HighlightKind::StringLit => 3,
+            HighlightKind::NumberLit => 4,
+            HighlightKind::ColorLit => 5,
+            HighlightKind::TokenRef => 6,
+            HighlightKind::Selector => 7,
+            HighlightKind::Comment => 8,
+            HighlightKind::Operator => 9,
+            HighlightKind::EventName => 10,
+            HighlightKind::Assertion => 11,
+            HighlightKind::Plain => continue,
+        };
+        if sp.byte_end <= sp.byte_start || sp.byte_end > src.len() {
+            continue;
+        }
+        let slice = &src[sp.byte_start..sp.byte_end];
+        // LSP semantic tokens are single-line; skip multi-line spans cleanly
+        if slice.contains('\n') {
+            continue;
+        }
+        let (line, start_char) = byte_offset_to_lsp_utf16_pos(src, sp.byte_start);
+        let len_utf16 = slice.encode_utf16().count() as u32;
+        if len_utf16 == 0 {
+            continue;
+        }
+        let delta_line = line.saturating_sub(prev_line);
+        let delta_start = if delta_line == 0 {
+            start_char.saturating_sub(prev_start)
+        } else {
+            start_char
+        };
+        out.push(delta_line);
+        out.push(delta_start);
+        out.push(len_utf16);
+        out.push(token_type);
+        out.push(0); // modifiers bitmask
+        prev_line = line;
+        prev_start = start_char;
+    }
+    out
+}
+
 #[cfg(test)]
 mod adversarial_pass_lsp_tests {
     use super::*;
@@ -845,6 +1329,45 @@ mod adversarial_pass_lsp_tests {
 
     fn frame(body: &str) -> String {
         format!("Content-Length: {}\r\n\r\n{}", body.len(), body)
+    }
+
+    #[test]
+    fn v2_lsp_definition_references_symbols_formatting_semantic_tokens() {
+        let src = "tokens app {\nprimary: #3b82f6\n}\nscreen Main {\nbutton #cta \"Go\" {\nfill: $primary\n}\n}\n";
+        let open_body = format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///app.vux","languageId":"vuxdsl","version":1,"text":{}}}}}}}"#,
+            JsonVal::str_val(src).to_canonical_json().unwrap()
+        );
+        let reqs = format!(
+            "{}{}{}{}{}{}{}{}{}",
+            frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
+            frame(&open_body),
+            // Go-to-definition on `$primary` at line 5, col 8 -> jumps to line 1 (`primary: #3b82f6`)
+            frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///app.vux"},"position":{"line":5,"character":8}}}"#),
+            // Find references on `primary` -> finds both declaration & `$primary` usage
+            frame(r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///app.vux"},"position":{"line":5,"character":8}}}"#),
+            // Document symbols -> `tokens app`, `screen Main`, `button #cta`
+            frame(r#"{"jsonrpc":"2.0","id":4,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"file:///app.vux"}}}"#),
+            // Formatting -> indents unindented blocks with 2 spaces
+            frame(r#"{"jsonrpc":"2.0","id":5,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///app.vux"}}}"#),
+            // Semantic tokens -> non-empty 5-tuples
+            frame(r#"{"jsonrpc":"2.0","id":6,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":"file:///app.vux"}}}"#),
+            frame(r#"{"jsonrpc":"2.0","id":7,"method":"shutdown"}"#),
+            frame(r#"{"jsonrpc":"2.0","method":"exit"}"#),
+        );
+        let mut reader = Cursor::new(reqs.into_bytes());
+        let mut out = Vec::new();
+        let rc = run_lsp_loop(&mut reader, &mut out).expect("lsp loop");
+        assert_eq!(rc, 0);
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.contains("\"definitionProvider\":true"));
+        assert!(text.contains("\"referencesProvider\":true"));
+        assert!(text.contains("\"documentSymbolProvider\":true"));
+        assert!(text.contains("\"documentFormattingProvider\":true"));
+        assert!(text.contains("\"semanticTokensProvider\""));
+        assert!(text.contains("\"tokens app\"") && text.contains("\"screen Main\""));
+        assert!(text.contains("  primary: #3b82f6"), "formatting must indent blocks: {text}");
+        assert!(text.contains("\"data\":["), "semantic tokens must emit data array: {text}");
     }
 
     #[test]

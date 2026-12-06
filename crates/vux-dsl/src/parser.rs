@@ -1075,6 +1075,25 @@ impl<'a> Parser<'a> {
             _ => return None,
         };
         self.bump();
+        // Support natural reactive assignment syntax: `set count = $count + 1` or `set $count = $count + 1`
+        if name == "set" && !matches!(self.cur().kind, TokenKind::LParen) {
+            let var_name = match &self.cur().kind {
+                TokenKind::Ident(v) | TokenKind::DollarRef(v) => Some(v.clone()),
+                _ => None,
+            };
+            if let Some(var) = var_name {
+                self.bump();
+                if self.eat_kind(|k| matches!(k, TokenKind::Eq | TokenKind::Colon)) {
+                    let val = self.parse_expr();
+                    let end_sp = sp.merge(val.span());
+                    return Some(ActionStmt::SetVar {
+                        name: var,
+                        value: val,
+                        span: end_sp,
+                    });
+                }
+            }
+        }
         let mut args = Vec::new();
         let mut named = Vec::new();
         if matches!(self.cur().kind, TokenKind::LParen) {

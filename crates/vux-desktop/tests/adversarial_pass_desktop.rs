@@ -190,3 +190,36 @@ fn adv2_48_ui_video_embed_mismatched_cells_and_640x480_bounds() {
         );
     }
 }
+
+#[test]
+fn sec_rce_01_blocks_ytdlp_flag_injection_file_lfi_and_reflected_html_xss() {
+    use vux_desktop::browser::{escape_html_text, resolve_url, validate_http_url};
+    use vux_desktop::media::{is_youtube_host, validate_media_url};
+
+    // 1. Flag injection RCE payload (`--exec=calc#youtube.com`) MUST be rejected everywhere
+    let rce_payload = "--exec=calc#youtube.com";
+    assert!(validate_http_url(rce_payload).is_err());
+    assert!(validate_media_url(rce_payload).is_err());
+    assert!(!is_youtube_host(rce_payload));
+    assert_eq!(resolve_url("local-page", rce_payload), "");
+
+    // 2. Substring YouTube spoofing MUST fail strict authority check
+    assert!(!is_youtube_host("https://evil.example/?ref=youtube.com"));
+    assert!(!is_youtube_host("https://youtube.com.evil.example/watch?v=1"));
+    assert!(is_youtube_host("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    assert!(is_youtube_host("https://youtu.be/dQw4w9WgXcQ"));
+
+    // 3. Remote HTTP(S) page linking to file:///etc/passwd MUST be blocked (LFI/SSRF)
+    assert_eq!(
+        resolve_url("https://attacker.example/page.html", "file:///etc/passwd"),
+        ""
+    );
+    assert!(validate_http_url("file:///etc/passwd").is_err());
+    assert!(validate_media_url("file:///etc/passwd").is_err());
+    assert!(validate_http_url("gopher://127.0.0.1:6379/_INFO").is_err());
+
+    // 4. Reflected HTML injection escaping
+    let escaped = escape_html_text("<script>alert(\"x\")</script>'&");
+    assert!(!escaped.contains('<') && !escaped.contains('>'));
+    assert!(escaped.contains("&lt;script&gt;") && escaped.contains("&quot;"));
+}

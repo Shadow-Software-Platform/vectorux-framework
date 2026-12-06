@@ -1,0 +1,57 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "VectorUX DSL",
+  "scopeName": "source.vuxdsl",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#constructs" },
+    { "include": "#tokens-and-selectors" },
+    { "include": "#numbers-and-colors" },
+    { "include": "#properties" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.vuxdsl", "match": "//.*$" },
+        { "name": "comment.block.vuxdsl", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.vuxdsl",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.vuxdsl", "match": "\\\\." },
+        { "name": "variable.other.interpolated.vuxdsl", "match": "\\{\\$[A-Za-z0-9_.-]+\\}" }
+      ]
+    },
+    "keywords": {
+      "name": "keyword.control.vuxdsl",
+      "match": "\\b(tokens|mode|theme|extends|component|variant|screen|navigation|viewport|context|context_menu|item|provide|on|guard|when|state|animate|journey|test|salt|slot|set|emit|navigate|back|forward|push_modal|pop_modal|true|false|null)\\b"
+    },
+    "constructs": {
+      "name": "entity.name.type.vuxdsl",
+      "match": "\\b(frame|group|row|col|grid|hpanels|panel|stack|scroll|dialog|popover|modal|nav|header|footer|main|section|aside|form|table|card|tabs|breadcrumb|menu|button|input|textarea|checkbox|switch|slider|progress|badge|text|rect|circle|sphere|torus|capsule|path|divider)\\b"
+    },
+    "tokens-and-selectors": {
+      "patterns": [
+        { "name": "variable.other.token.vuxdsl", "match": "\\$[A-Za-z_][A-Za-z0-9_.-]*" },
+        { "name": "entity.other.attribute-name.id.vuxdsl", "match": "#[A-Za-z_][A-Za-z0-9_-]*" },
+        { "name": "entity.other.attribute-name.class.vuxdsl", "match": "\\.[A-Za-z_][A-Za-z0-9_-]*" }
+      ]
+    },
+    "numbers-and-colors": {
+      "patterns": [
+        { "name": "constant.other.color.hex.vuxdsl", "match": "#[0-9a-fA-F]{3,8}\\b" },
+        { "name": "support.function.color.vuxdsl", "match": "\\b(oklch|rgb|rgba|vec2|vec3|min|max|abs|clamp)\\b" },
+        { "name": "constant.numeric.vuxdsl", "match": "\\b-?[0-9]+(\\.[0-9]+)?(px|em|deg|s|ms|%|x)?\\b" }
+      ]
+    },
+    "properties": {
+      "name": "variable.other.property.vuxdsl",
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:)"
+    }
+  }
+}

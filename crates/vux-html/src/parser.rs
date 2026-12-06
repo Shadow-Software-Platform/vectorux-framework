@@ -336,6 +336,7 @@ pub fn parse_html_with_diagnostics(
     let mut id_index: BTreeMap<String, NodeId> = BTreeMap::new();
     let mut stylesheet_rules: Vec<CssRule> = Vec::new();
     let mut open_stack: Vec<OpenElement> = Vec::with_capacity(64);
+    let mut open_tag_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut template_depth: usize = 0;
     let mut max_depth_observed: usize = 0;
     let mut depth_cap_reported = false;
@@ -380,10 +381,16 @@ pub fn parse_html_with_diagnostics(
             }
             if end_pos.is_some()
                 && let Some(popped) = open_stack.pop()
-                && popped.ns == Namespace::Html
-                && popped.raw_tag_lower == "template"
             {
-                template_depth = template_depth.saturating_sub(1);
+                if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                    *cnt = cnt.saturating_sub(1);
+                    if *cnt == 0 {
+                        open_tag_counts.remove(&popped.raw_tag_lower);
+                    }
+                }
+                if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                    template_depth = template_depth.saturating_sub(1);
+                }
             }
             continue;
         }
@@ -447,27 +454,24 @@ pub fn parse_html_with_diagnostics(
                 }
                 pos = if cur < len { cur + 1 } else { len };
 
-                if !close_lower.is_empty() {
-                    // Unwind open_stack strictly when a matching tag exists (handles misnested <b><i></b></i> safely).
-                    // Search backwards across the stack (O(1) on well-nested tags, bounded scan on deep stacks).
-                    let search_start = open_stack.len().saturating_sub(256);
-                    let truncate_idx = if let Some(rel_idx) = open_stack[search_start..]
+                if !close_lower.is_empty() && open_tag_counts.get(&close_lower).copied().unwrap_or(0) > 0 {
+                    // O(1)-guarded unwind: only scan open_stack when close_lower is actually open
+                    // (eliminates O(N^2) CPU DoS from thousands of unmatched closing tags).
+                    if let Some(new_len) = open_stack
                         .iter()
                         .rposition(|e| e.raw_tag_lower == close_lower)
                     {
-                        Some(search_start + rel_idx)
-                    } else {
-                        open_stack[..search_start]
-                            .iter()
-                            .rposition(|e| e.raw_tag_lower == close_lower)
-                    };
-                    if let Some(new_len) = truncate_idx {
-                        let popped_templates = open_stack[new_len..]
-                            .iter()
-                            .filter(|e| e.ns == Namespace::Html && e.raw_tag_lower == "template")
-                            .count();
-                        template_depth = template_depth.saturating_sub(popped_templates);
-                        open_stack.truncate(new_len);
+                        for popped in open_stack.drain(new_len..) {
+                            if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                                *cnt = cnt.saturating_sub(1);
+                                if *cnt == 0 {
+                                    open_tag_counts.remove(&popped.raw_tag_lower);
+                                }
+                            }
+                            if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                                template_depth = template_depth.saturating_sub(1);
+                            }
+                        }
                     }
                 }
                 continue;
@@ -580,10 +584,16 @@ pub fn parse_html_with_diagnostics(
                     && top.ns == Namespace::Html
                     && should_implicitly_close(&top.raw_tag_lower, &raw_tag_lower)
                     && let Some(popped) = open_stack.pop()
-                    && popped.ns == Namespace::Html
-                    && popped.raw_tag_lower == "template"
                 {
-                    template_depth = template_depth.saturating_sub(1);
+                    if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                        *cnt = cnt.saturating_sub(1);
+                        if *cnt == 0 {
+                            open_tag_counts.remove(&popped.raw_tag_lower);
+                        }
+                    }
+                    if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                        template_depth = template_depth.saturating_sub(1);
+                    }
                 }
 
                 // Enforce MAX_DOM_DEPTH without stack overflow
@@ -634,6 +644,7 @@ pub fn parse_html_with_diagnostics(
                     if child_ns == Namespace::Html && raw_tag_lower == "template" {
                         template_depth = template_depth.saturating_add(1);
                     }
+                    *open_tag_counts.entry(raw_tag_lower.clone()).or_insert(0) += 1;
                     open_stack.push(OpenElement {
                         node_id,
                         raw_tag_lower,
@@ -674,13 +685,21 @@ pub fn parse_html_with_diagnostics(
     })
 }
 
+const MAX_DOM_NODES: usize = 65_536;
+
 fn push_node(
     nodes: &mut Vec<DomNode>,
     parent_id: NodeId,
     kind: DomNodeKind,
 ) -> Result<NodeId, VuxError> {
+    if nodes.len() >= MAX_DOM_NODES {
+        return Err(VuxError::ResourceLimitExceeded {
+            limit: MAX_DOM_NODES,
+            requested: nodes.len() + 1,
+        });
+    }
     let raw_id = u32::try_from(nodes.len()).map_err(|_| VuxError::ResourceLimitExceeded {
-        limit: u32::MAX as usize,
+        limit: MAX_DOM_NODES,
         requested: nodes.len(),
     })?;
     let id = NodeId(raw_id);
@@ -905,12 +924,14 @@ pub fn decode_html_entities(s: &str) -> String {
     let mut i = 0usize;
 
     while i < len {
-        if bytes[i] == b'&'
-            && let Some(semi_rel) = s[i + 1..].find(';')
-            && semi_rel <= 12
-        {
-            let entity = &s[i + 1..i + 1 + semi_rel];
-            if let Some(ch) = resolve_entity(entity) {
+        if bytes[i] == b'&' {
+            // Bounded O(1) scan of at most 13 bytes (eliminates O(N^2) CPU DoS on `"&".repeat(262_144)`)
+            let scan_end = (i + 1 + 13).min(len);
+            if let Some(semi_rel) = bytes[i + 1..scan_end].iter().position(|&b| b == b';')
+                && semi_rel <= 12
+                && let Ok(entity) = core::str::from_utf8(&bytes[i + 1..i + 1 + semi_rel])
+                && let Some(ch) = resolve_entity(entity)
+            {
                 out.push(ch);
                 i += semi_rel + 2;
                 continue;
@@ -1493,6 +1514,66 @@ fn apply_presentational_attrs(
     }
 }
 
+/// Matches a simple or compound CSS selector (`*`, `tag`, `#id`, `.class`, `tag.c1.c2#id`)
+/// and returns its W3C specificity tuple `(id_count, class_count, tag_count)` when matched.
+fn match_compound_selector(
+    sel: &str,
+    raw_tag: &str,
+    id_attr: Option<&str>,
+    class_attr: Option<&str>,
+) -> Option<(u16, u16, u16)> {
+    let s = sel.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s == "*" {
+        return Some((0, 0, 0));
+    }
+    if s.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~' | b'[' | b':')) {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut pos = 0usize;
+    let mut ids = 0u16;
+    let mut classes = 0u16;
+    let mut tags = 0u16;
+    while pos < bytes.len() {
+        let marker = bytes[pos];
+        let start = if marker == b'#' || marker == b'.' {
+            pos += 1;
+            pos
+        } else {
+            pos
+        };
+        while pos < bytes.len() && bytes[pos] != b'#' && bytes[pos] != b'.' {
+            pos += 1;
+        }
+        let token = &s[start..pos];
+        if token.is_empty() {
+            return None;
+        }
+        if marker == b'#' {
+            if id_attr != Some(token) {
+                return None;
+            }
+            ids = ids.saturating_add(1);
+        } else if marker == b'.' {
+            let has_cls = class_attr
+                .is_some_and(|cl| cl.split_ascii_whitespace().any(|c| c == token));
+            if !has_cls {
+                return None;
+            }
+            classes = classes.saturating_add(1);
+        } else {
+            if !token.eq_ignore_ascii_case(raw_tag) {
+                return None;
+            }
+            tags = tags.saturating_add(1);
+        }
+    }
+    Some((ids, classes, tags))
+}
+
 fn apply_matching_stylesheet_rules(
     dom: &DomTree,
     raw_tag: &str,
@@ -1507,20 +1588,27 @@ fn apply_matching_stylesheet_rules(
     let id_attr = attrs.get("id").map(String::as_str);
     let class_attr = attrs.get("class").map(String::as_str);
 
-    for rule in &dom.stylesheet_rules {
-        let sel = rule.selector.trim();
-        let matched = if sel == "*" {
-            true
-        } else if let Some(target_id) = sel.strip_prefix('#') {
-            id_attr == Some(target_id)
-        } else if let Some(target_cls) = sel.strip_prefix('.') {
-            class_attr.is_some_and(|cl| cl.split_ascii_whitespace().any(|c| c == target_cls))
-        } else {
-            sel.eq_ignore_ascii_case(raw_tag)
-        };
-        if matched {
-            apply_declarations(&rule.declarations, style, node_id, diag);
+    let mut matched_rules: Vec<((u16, u16, u16), usize, &str)> = Vec::new();
+    for (idx, rule) in dom.stylesheet_rules.iter().enumerate() {
+        let mut best_spec: Option<(u16, u16, u16)> = None;
+        for part in rule.selector.split(',') {
+            if let Some(spec) = match_compound_selector(part, raw_tag, id_attr, class_attr) {
+                best_spec = Some(match best_spec {
+                    Some(prev) => prev.max(spec),
+                    None => spec,
+                });
+            }
         }
+        if let Some(spec) = best_spec {
+            matched_rules.push((spec, idx, &rule.declarations));
+        }
+    }
+    matched_rules.sort_by_key(|&(spec, idx, _)| (spec, idx));
+    for &(_, _, decls) in &matched_rules {
+        apply_declarations_filtered(decls, style, node_id, diag, false);
+    }
+    for &(_, _, decls) in &matched_rules {
+        apply_declarations_filtered(decls, style, node_id, diag, true);
     }
 }
 
@@ -1529,6 +1617,17 @@ fn apply_declarations(
     style: &mut ComputedStyle3D,
     node_id: NodeId,
     diag: &mut Vec<VuxDiagnostic>,
+) {
+    apply_declarations_filtered(decl_list, style, node_id, diag, false);
+    apply_declarations_filtered(decl_list, style, node_id, diag, true);
+}
+
+fn apply_declarations_filtered(
+    decl_list: &str,
+    style: &mut ComputedStyle3D,
+    node_id: NodeId,
+    diag: &mut Vec<VuxDiagnostic>,
+    only_important: bool,
 ) {
     let mut transform_dirty = false;
     let mut explicit_transform: Option<Transform3D> = None;
@@ -1544,6 +1643,10 @@ fn apply_declarations(
         let prop = ascii_lowercase(trimmed[..colon].trim());
         let val = trimmed[colon + 1..].trim();
         if prop.is_empty() || val.is_empty() {
+            continue;
+        }
+        let is_important = val.ends_with("!important");
+        if is_important != only_important {
             continue;
         }
         // Strip optional `!important`
@@ -1579,7 +1682,7 @@ fn apply_declarations(
             "width" => {
                 if val.eq_ignore_ascii_case("auto") {
                     style.size[0] = None;
-                } else if let Some(v) = parse_css_length(val, style.font_size)
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
                     style.size[0] = Some(v);
@@ -1588,7 +1691,7 @@ fn apply_declarations(
             "height" => {
                 if val.eq_ignore_ascii_case("auto") {
                     style.size[1] = None;
-                } else if let Some(v) = parse_css_length(val, style.font_size)
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
                     style.size[1] = Some(v);
@@ -1603,28 +1706,28 @@ fn apply_declarations(
                 }
             }
             "min-width" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
                     style.min_size[0] = Some(v);
                 }
             }
             "max-width" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
                     style.max_size[0] = Some(v);
                 }
             }
             "min-height" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
                     style.min_size[1] = Some(v);
                 }
             }
             "max-height" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
                     style.max_size[1] = Some(v);
@@ -1947,11 +2050,21 @@ pub fn parse_finite_f64(s: &str) -> Option<f64> {
 /// Rejects non-finite literals (`NaN`, `Inf`, `1e309`) with `None`, and clamps valid finite
 /// lengths to `[-MAX_CSS_LENGTH, MAX_CSS_LENGTH]` to prevent downstream arithmetic overflow.
 pub fn parse_css_length(s: &str, font_size_px: f64) -> Option<f64> {
+    parse_css_length_with_basis(s, font_size_px, font_size_px)
+}
+
+/// Parses a CSS length resolving `%` against an explicit containing-block basis (`pct_basis_px`).
+pub fn parse_css_length_with_basis(s: &str, font_size_px: f64, pct_basis_px: f64) -> Option<f64> {
     let t = s.trim();
     let safe_fs = if font_size_px.is_finite() {
         font_size_px.clamp(0.0, MAX_CSS_LENGTH)
     } else {
         16.0
+    };
+    let safe_basis = if pct_basis_px.is_finite() && pct_basis_px > 0.0 {
+        pct_basis_px.clamp(0.0, MAX_CSS_LENGTH)
+    } else {
+        safe_fs
     };
     let raw = if let Some(n) = t.strip_suffix("px") {
         parse_finite_f64(n)?
@@ -1962,7 +2075,7 @@ pub fn parse_css_length(s: &str, font_size_px: f64) -> Option<f64> {
     } else if let Some(n) = t.strip_suffix("pt") {
         parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) * (4.0 / 3.0)
     } else if let Some(n) = t.strip_suffix('%') {
-        (parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) / 100.0) * safe_fs
+        (parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) / 100.0) * safe_basis
     } else {
         parse_finite_f64(t)?
     };

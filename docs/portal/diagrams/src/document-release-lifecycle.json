@@ -1,0 +1,160 @@
+{
+  "schema_version": 2,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Cryptographic Verification & Release Lifecycle",
+    "subtitle": "How specifications, Rust workspace builds, cross-ISA parity checks, Lean 4 proofs, and the sealed SHA-256 ledger gate every release",
+    "output": "docs/portal/diagrams/document-release-lifecycle.html",
+    "animation": "trace",
+    "visual_preset": "editorial",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Shadow-Software-Platform/vectorux-framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1c501b916ac114a252bd6b85c6e4f24774d054dc"
+    },
+    "views": [
+      {
+        "id": "release_path",
+        "label": "Release Gate",
+        "focus": ["spec_draft", "ci_verify", "cross_isa_gate", "ledger_sealed", "release_live"],
+        "note": "Nominal verification flow sealing all 135 proof gates and publishing GitHub Release & Pages."
+      },
+      {
+        "id": "remediation",
+        "label": "Drift Remediation",
+        "focus": ["cross_isa_gate", "drift_failed", "whitepaper_sync", "ci_verify"],
+        "note": "Hard failure path when any SHA-256 digest, ADR proof, or ELF budget drifts."
+      }
+    ],
+    "viewBox": [1220, 520]
+  },
+  "lanes": [
+    { "id": "main", "label": "Verification & Release" },
+    { "id": "remediation", "label": "Drift & Recovery" }
+  ],
+  "states": [
+    {
+      "id": "spec_draft",
+      "type": "start",
+      "label": "BMAD Spec & Lean 4",
+      "sublabel": "ADRs + 8 Lean files",
+      "tag": "Gate 0",
+      "step": "01",
+      "lane": "main",
+      "col": 0,
+      "sources": [
+        { "path": "formal/lean/SVGUIFormal/Geometry.lean", "line": 1, "end_line": 40, "label": "Lean 4 proofs" }
+      ]
+    },
+    {
+      "id": "ci_verify",
+      "type": "active",
+      "label": "Rust CI & Clippy",
+      "sublabel": "0 warnings · DIR-02",
+      "tag": "audit_workflows",
+      "step": "02",
+      "lane": "main",
+      "col": 1,
+      "sources": [
+        { "path": ".github/workflows/ci.yml", "line": 18, "end_line": 78, "label": "CI workflow" },
+        { "path": "scripts/audit_workflows.py", "line": 1, "end_line": 45, "label": "Governance audit" }
+      ]
+    },
+    {
+      "id": "cross_isa_gate",
+      "type": "decision",
+      "label": "Cross-ISA Parity?",
+      "sublabel": "ARMv6-M · WASM32",
+      "tag": "Bit-Exact",
+      "step": "03",
+      "lane": "main",
+      "col": 2,
+      "sources": [
+        { "path": ".github/workflows/ci.yml", "line": 79, "end_line": 165, "label": "Cross-ISA jobs" }
+      ]
+    },
+    {
+      "id": "ledger_sealed",
+      "type": "success",
+      "label": "Ledger Sealed",
+      "sublabel": "135 gates · SHA-256",
+      "tag": "whitepaper verify",
+      "step": "04",
+      "lane": "main",
+      "col": 3,
+      "sources": [
+        { "path": "crates/vux-cli/src/whitepaper.rs", "line": 1, "end_line": 60, "label": "Whitepaper ledger" },
+        { "path": "proofs/ledger_manifest.json", "line": 1, "end_line": 30, "label": "Sealed manifest" }
+      ]
+    },
+    {
+      "id": "release_live",
+      "type": "success",
+      "label": "Release v0.1.0",
+      "sublabel": "CLI · WASM · Pages",
+      "tag": "Published",
+      "step": "05",
+      "lane": "main",
+      "col": 4,
+      "sources": [
+        { "path": ".github/workflows/pages.yml", "line": 1, "end_line": 55, "label": "Pages deploy" },
+        { "path": ".github/workflows/release.yml", "line": 1, "end_line": 65, "label": "Release workflow" }
+      ]
+    },
+    {
+      "id": "drift_failed",
+      "type": "failure",
+      "label": "Hash Drift",
+      "sublabel": "Release blocked",
+      "tag": "Hard Fail",
+      "lane": "remediation",
+      "col": 2,
+      "sources": [
+        { "path": "crates/vux-cli/src/verify_adrs.rs", "line": 1, "end_line": 55, "label": "ADR verifier" }
+      ]
+    },
+    {
+      "id": "whitepaper_sync",
+      "type": "waiting",
+      "label": "Re-Verify & Sync",
+      "sublabel": "vux whitepaper sync",
+      "tag": "Remediation",
+      "lane": "remediation",
+      "col": 1,
+      "sources": [
+        { "path": "crates/vux-cli/src/whitepaper.rs", "line": 60, "end_line": 120, "label": "Ledger sync" }
+      ]
+    }
+  ],
+  "transitions": [
+    { "from": "spec_draft", "to": "ci_verify", "label": "Commit & PR", "variant": "emphasis" },
+    { "from": "ci_verify", "to": "cross_isa_gate", "label": "Tests Pass", "variant": "emphasis" },
+    { "from": "cross_isa_gate", "to": "ledger_sealed", "label": "Parity OK", "variant": "emphasis" },
+    { "from": "ledger_sealed", "to": "release_live", "label": "Tag v0.1.0", "variant": "emphasis" },
+    { "from": "cross_isa_gate", "to": "drift_failed", "label": "Digest Mismatch", "variant": "security", "route": "drop" },
+    { "from": "drift_failed", "to": "whitepaper_sync", "label": "Inspect & Fix", "variant": "dashed" },
+    { "from": "whitepaper_sync", "to": "ci_verify", "label": "Re-Run Gates", "variant": "default" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Immutable Evidence Chain",
+      "items": [
+        "Every whitepaper metric bound to proofs/ JSON",
+        "SHA-256 root hash verified in CI & Release",
+        "Zero unverified claims allowed past Gate 04"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Automated Artifacts",
+      "items": [
+        "vux-linux-x86_64 & vux-windows-x86_64.exe",
+        "vux_wasm_shim.wasm & vectorux_whitepaper.pdf",
+        "GitHub Pages 3D portal + Archify + rustdoc"
+      ]
+    }
+  ]
+}

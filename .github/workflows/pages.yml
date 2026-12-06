@@ -1,4 +1,4 @@
-name: Deploy Pure-Vector Studio & Whitepaper to GitHub Pages
+name: Deploy VectorUX Documentation Portal, Studio, Archify & Whitepaper to GitHub Pages
 
 on:
   push:
@@ -16,33 +16,52 @@ permissions:
 
 jobs:
   build:
-    name: Assemble Zero-HTML/CSS Studio & Whitepaper Portal
+    name: Build 3D Docs Portal, rustdoc API, Archify Blueprints, Studio & Whitepaper
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Stage Pure-Vector Studio, IEEEtran PDF & Sealed Ledger
+      - name: Generate workspace rustdoc Javadoc-style API documentation
         run: |
           set -euo pipefail
-          rm -rf _site
-          mkdir -p _site/whitepaper _site/proofs
-          cp studio/index.html _site/index.html
-          cp studio/vux_wasm_shim.wasm _site/vux_wasm_shim.wasm
-          cp docs/whitepaper/vectorux_whitepaper.pdf _site/whitepaper/vectorux_whitepaper.pdf
-          cp docs/whitepaper/VECTORUX_WHITEPAPER.md _site/whitepaper/VECTORUX_WHITEPAPER.md
-          cp proofs/ledger_manifest.json _site/proofs/ledger_manifest.json
-          cp proofs/whitepaper_pdf_build.json _site/proofs/whitepaper_pdf_build.json
-          touch _site/.nojekyll
+          cargo doc --workspace --no-deps
+
+      - name: Assemble GitHub Pages static portal (_site/) & verify outputs
+        run: |
+          set -euo pipefail
+          python scripts/build_docs_site.py --doc-dir target/doc --out _site
           test -f _site/index.html
-          test -f _site/vux_wasm_shim.wasm
+          test -f _site/.nojekyll
+          test -f _site/guide/index.html
+          test -f _site/examples/index.html
+          test -f _site/architecture/index.html
+          test -f _site/reference/index.html
+          test -f _site/api/index.html
+          test -f _site/api/vux_math/index.html
+          test -f _site/whitepaper/index.html
           test -f _site/whitepaper/vectorux_whitepaper.pdf
+          test -f _site/studio/index.html
+          test -f _site/studio/vux_wasm_shim.wasm
+          test -f _site/ide/index.html
+          test -f _site/ide/vux_wasm_shim.wasm
+          test -f _site/diagrams/anywhere-runtime-architecture.html
+          test -f _site/proofs/ledger_manifest.json
+          test -f _site/assets/search-index.json
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

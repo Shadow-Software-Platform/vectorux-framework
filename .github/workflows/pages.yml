@@ -50,7 +50,7 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Generate workspace rustdoc Javadoc-style API documentation
+      - name: Generate workspace rustdoc document reference API documentation
         run: |
           set -euo pipefail
           cargo doc --workspace --no-deps

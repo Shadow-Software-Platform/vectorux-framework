@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "VectorUX Anywhere Runtime Architecture",
+    "subtitle": "Zero-dependency Rust 2024 crate topology from Q16.16 / det_f64 mathematical core to bare-metal, browser, OS, and spatial targets",
+    "output": "docs/portal/diagrams/anywhere-runtime-architecture.html",
+    "animation": "trace",
+    "visual_preset": "blueprint",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Shadow-Software-Platform/vectorux-framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1c501b916ac114a252bd6b85c6e4f24774d054dc"
+    },
+    "views": [
+      {
+        "id": "overview",
+        "label": "Full Topology",
+        "focus": ["vux_math", "vux_font", "vux_bsp", "vux_html", "vux_render", "vux_dsl", "vux_cli", "vux_desktop", "target_embedded", "target_wasm", "target_os", "target_ue5"],
+        "note": "All 10 crates and 4 execution classes operating over one deterministic mathematical core."
+      },
+      {
+        "id": "tier0",
+        "label": "Tier-0 Core",
+        "focus": ["vux_math", "vux_font", "vux_bsp", "vux_html"],
+        "note": "Zero external crates, #![forbid(unsafe_code)], bit-identical Q16.16 and IEEE-754 det_f64."
+      },
+      {
+        "id": "anywhere",
+        "label": "Anywhere Targets",
+        "focus": ["vux_render", "vux_dsl", "target_embedded", "target_wasm", "target_os", "target_ue5"],
+        "note": "Identical mathematical primitives across ARMv6-M, Atari 68k, WASM32 WebGL2, Linux fbdev, and UE 5.8."
+      }
+    ],
+    "viewBox": [1140, 720]
+  },
+  "layout": {
+    "mode": "grid",
+    "origin": [58, 112],
+    "cols": 4,
+    "gapX": 58,
+    "gapY": 96,
+    "cellW": 212,
+    "cellH": 84
+  },
+  "components": [
+    {
+      "id": "vux_math",
+      "type": "backend",
+      "label": "vux-math",
+      "sublabel": "Q16.16 · det_f64 · SDF",
+      "tag": "no_std Tier-0",
+      "row": 0,
+      "col": 0,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-math/src/lib.rs", "line": 16, "end_line": 40, "label": "math exports" }
+      ]
+    },
+    {
+      "id": "vux_font",
+      "type": "backend",
+      "label": "vux-font",
+      "sublabel": "Stroke ROM · Beziers",
+      "tag": "no_std Tier-0",
+      "row": 0,
+      "col": 1,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-font/src/lib.rs", "line": 19, "end_line": 34, "label": "dual font engine" }
+      ]
+    },
+    {
+      "id": "vux_bsp",
+      "type": "database",
+      "label": "vux-bsp",
+      "sublabel": "Exact N-D BSP · VUXB",
+      "tag": "no_std Tier-0",
+      "row": 0,
+      "col": 2,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-bsp/src/lib.rs", "line": 33, "end_line": 45, "label": "BSP & VUXB" }
+      ]
+    },
+    {
+      "id": "vux_html",
+      "type": "frontend",
+      "label": "vux-html",
+      "sublabel": "199-Tag HTML -> IR",
+      "tag": "W1-W5 Layout",
+      "row": 0,
+      "col": 3,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-html/src/lib.rs", "line": 18, "end_line": 32, "label": "HTML vectorizer" }
+      ]
+    },
+    {
+      "id": "vux_render",
+      "type": "cloud",
+      "label": "vux-render",
+      "sublabel": "6 Backends · Screen SoR",
+      "tag": "Class 1-5",
+      "row": 1,
+      "col": 0,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-render/src/lib.rs", "line": 23, "end_line": 51, "label": "render backends" }
+      ]
+    },
+    {
+      "id": "vux_dsl",
+      "type": "security",
+      "label": "vux-dsl",
+      "sublabel": "Lexer · Bytecode VM",
+      "tag": "Zero-Unsafe VM",
+      "row": 1,
+      "col": 1,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-dsl/src/lib.rs", "line": 18, "end_line": 31, "label": "VUX-DSL crate" }
+      ]
+    },
+    {
+      "id": "vux_cli",
+      "type": "backend",
+      "label": "vux-cli",
+      "sublabel": "12 Commands · Ledger",
+      "tag": "vux Binary",
+      "row": 1,
+      "col": 2,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-cli/src/main.rs", "line": 38, "end_line": 101, "label": "CLI dispatch" }
+      ]
+    },
+    {
+      "id": "vux_desktop",
+      "type": "frontend",
+      "label": "vux-desktop",
+      "sublabel": "Win32 · Linux fbdev",
+      "tag": "Host Runtime",
+      "row": 1,
+      "col": 3,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-desktop/src/lib.rs", "line": 1, "end_line": 36, "label": "desktop shell" }
+      ]
+    },
+    {
+      "id": "target_embedded",
+      "type": "external",
+      "label": "MCU & Retro 68k",
+      "sublabel": "ARMv6-M · Atari 520ST",
+      "tag": "Class 1A / 1B",
+      "row": 2,
+      "col": 0,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-thumb-harness/src/main.rs", "line": 1, "end_line": 55, "label": "thumbv6m harness" }
+      ]
+    },
+    {
+      "id": "target_wasm",
+      "type": "frontend",
+      "label": "WebGL2 Studio",
+      "sublabel": "0-Import WASM32",
+      "tag": "Class 3 Web",
+      "row": 2,
+      "col": 1,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-wasm-shim/src/lib.rs", "line": 1, "end_line": 60, "label": "wasm32 shim" },
+        { "path": "studio/index.html", "line": 1, "end_line": 50, "label": "Studio shell" }
+      ]
+    },
+    {
+      "id": "target_os",
+      "type": "cloud",
+      "label": "Linux · TTY · HP-GL",
+      "sublabel": "fbdev ISO · Plotters",
+      "tag": "Class 1-4",
+      "row": 2,
+      "col": 2,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-render/src/backend.rs", "line": 1, "end_line": 60, "label": "backend trait" }
+      ]
+    },
+    {
+      "id": "target_ue5",
+      "type": "messagebus",
+      "label": "UE 5.8 & Spatial XR",
+      "sublabel": "3D Canvas · HW Sim",
+      "tag": "Class 4 Spatial",
+      "row": 2,
+      "col": 3,
+      "size": [188, 72],
+      "sources": [
+        { "path": "crates/vux-render/src/hardware_sim.rs", "line": 1, "end_line": 60, "label": "hardware sim" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "Tier-0 Core: 0 External Crates · #![forbid(unsafe_code)] · Dual Q16.16 / det_f64",
+      "wraps": ["vux_math", "vux_font", "vux_bsp", "vux_html"],
+      "pad": 22
+    },
+    {
+      "kind": "region",
+      "label": "Anywhere Runtime Execution Targets (Bit-Identical Vector Law)",
+      "wraps": ["target_embedded", "target_wasm", "target_os", "target_ue5"],
+      "pad": 22
+    }
+  ],
+  "connections": [
+    { "from": "vux_math", "to": "vux_font", "label": "Q16 / SDF", "fromSide": "right", "toSide": "left" },
+    { "from": "vux_font", "to": "vux_bsp", "label": "Glyphs", "fromSide": "right", "toSide": "left" },
+    { "from": "vux_bsp", "to": "vux_html", "label": "Scene IR", "fromSide": "right", "toSide": "left" },
+    { "from": "vux_math", "to": "vux_render", "label": "Primitives", "variant": "emphasis", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_bsp", "to": "vux_cli", "label": "VUXB", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_html", "to": "vux_desktop", "label": "Scene", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_dsl", "to": "vux_render", "label": "Reactive IR", "variant": "security", "fromSide": "left", "toSide": "right" },
+    { "from": "vux_cli", "to": "vux_dsl", "label": "DSL Eval", "fromSide": "left", "toSide": "right" },
+    { "from": "vux_render", "to": "target_embedded", "label": "1-Bit / Q16", "variant": "emphasis", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_dsl", "to": "target_wasm", "label": "WASM ABI", "variant": "security", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_cli", "to": "target_os", "label": "PNG / SVG", "fromSide": "bottom", "toSide": "top" },
+    { "from": "vux_desktop", "to": "target_ue5", "label": "3D Mesh", "variant": "dashed", "fromSide": "bottom", "toSide": "top" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "DIR-02 Zero-Dep Guarantee",
+      "items": [
+        "8 workspace crates + 2 cross-ISA shims",
+        "0 third-party Rust dependencies in Cargo.lock",
+        "0 unsafe blocks across the entire codebase"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Cross-ISA Determinism",
+      "items": [
+        "Q16.16 fixed-point on ARMv6-M & MC68000",
+        "Bit-identical SHA-256 across x86_64 & WASM32",
+        "18,840 B Flash ELF on thumbv6m-none-eabi"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "5 Display Classes",
+      "items": [
+        "1A/1B: 1-bit OLED, e-ink, Atari SM124, TTY",
+        "2/3: RGB framebuffer, SVG, WebGL2 SDF",
+        "4/5: 3D spatial UE 5.8, XR, HP-GL/2 plotters"
+      ]
+    }
+  ]
+}

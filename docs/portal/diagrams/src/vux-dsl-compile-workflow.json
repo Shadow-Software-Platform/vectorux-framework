@@ -1,0 +1,207 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "VUX-DSL Compilation & Bytecode VM Workflow",
+    "subtitle": "Deterministic lexing, static scope validation, register bytecode execution, and live IDE diagnostic recovery",
+    "output": "docs/portal/diagrams/vux-dsl-compile-workflow.html",
+    "animation": "trace",
+    "visual_preset": "signal-flow",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Shadow-Software-Platform/vectorux-framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1c501b916ac114a252bd6b85c6e4f24774d054dc"
+    },
+    "views": [
+      {
+        "id": "happy_path",
+        "label": "Compile & Run",
+        "focus": ["dsl_source", "lexer_parser", "scope_compiler", "bytecode_vm", "runtime_scene", "cross_isa_digest"],
+        "note": "Primary zero-unsafe compilation path producing identical SHA-256 digests across ISAs."
+      },
+      {
+        "id": "diagnostics",
+        "label": "Diagnostics & LSP",
+        "focus": ["lexer_parser", "scope_compiler", "bytecode_vm", "syntax_diag", "vm_trap_guard", "ide_lsp_feedback"],
+        "note": "Bounded fault handling and live span diagnostics surfaced in Studio IDE and vux dsl lsp."
+      }
+    ],
+    "viewBox": [1160, 480]
+  },
+  "lanes": [
+    { "id": "compile_vm", "label": "Compile & Execute", "variant": "normal" },
+    { "id": "diag_recovery", "label": "Diagnostics & Safety", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "phase_front", "label": "Frontend", "fromCol": 0, "toCol": 2, "variant": "default" },
+    { "id": "phase_exec", "label": "Deterministic VM & Proof", "fromCol": 3, "toCol": 5, "variant": "emphasis" }
+  ],
+  "mainPath": [
+    "dsl_source",
+    "lexer_parser",
+    "scope_compiler",
+    "bytecode_vm",
+    "runtime_scene",
+    "cross_isa_digest"
+  ],
+  "semanticChecks": {
+    "allowedRoots": ["dsl_source"],
+    "allowedTerminals": ["cross_isa_digest", "ide_lsp_feedback"],
+    "requiredPaths": [
+      { "from": "dsl_source", "to": "cross_isa_digest" },
+      { "from": "lexer_parser", "to": "ide_lsp_feedback" }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "dsl_source",
+      "lane": "compile_vm",
+      "col": 0,
+      "type": "frontend",
+      "label": ".vux Source",
+      "sublabel": "Screens & state",
+      "tag": "UTF-8",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/lib.rs", "line": 18, "end_line": 35, "label": "DSL modules" }
+      ]
+    },
+    {
+      "id": "lexer_parser",
+      "lane": "compile_vm",
+      "col": 1,
+      "type": "backend",
+      "label": "Lexer & Parser",
+      "sublabel": "Typed AST spans",
+      "tag": "lexer / parser",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/lexer.rs", "line": 1, "end_line": 55, "label": "DSL lexer" },
+        { "path": "crates/vux-dsl/src/parser.rs", "line": 1, "end_line": 55, "label": "DSL parser" }
+      ]
+    },
+    {
+      "id": "scope_compiler",
+      "lane": "compile_vm",
+      "col": 2,
+      "type": "backend",
+      "label": "Scope Compiler",
+      "sublabel": "Opcode emit",
+      "tag": "compiler.rs",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/compiler.rs", "line": 1, "end_line": 60, "label": "DSL compiler" }
+      ]
+    },
+    {
+      "id": "bytecode_vm",
+      "lane": "compile_vm",
+      "col": 3,
+      "type": "security",
+      "label": "Bounded VM",
+      "sublabel": "Fuel-limited",
+      "tag": "vm.rs",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/vm.rs", "line": 1, "end_line": 60, "label": "Bytecode VM" }
+      ]
+    },
+    {
+      "id": "runtime_scene",
+      "lane": "compile_vm",
+      "col": 4,
+      "type": "cloud",
+      "label": "Reactive Scene",
+      "sublabel": "Events + IR",
+      "tag": "runtime.rs",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/runtime.rs", "line": 1, "end_line": 60, "label": "DSL runtime" }
+      ]
+    },
+    {
+      "id": "cross_isa_digest",
+      "lane": "compile_vm",
+      "col": 5,
+      "type": "database",
+      "label": "SHA-256 Digest",
+      "sublabel": "Cross-ISA proof",
+      "tag": "Verified",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/lib.rs", "line": 93, "end_line": 145, "label": "cross-ISA digest" }
+      ]
+    },
+    {
+      "id": "syntax_diag",
+      "lane": "diag_recovery",
+      "col": 1,
+      "type": "security",
+      "label": "Syntax Error",
+      "sublabel": "Line/col spans",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/diagnostics.rs", "line": 1, "end_line": 55, "label": "diagnostics" }
+      ]
+    },
+    {
+      "id": "ide_lsp_feedback",
+      "lane": "diag_recovery",
+      "col": 2,
+      "type": "frontend",
+      "label": "IDE & LSP",
+      "sublabel": "Live squiggles",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/studio_ide.rs", "line": 1, "end_line": 55, "label": "Studio IDE" },
+        { "path": "crates/vux-cli/src/dsl_lsp.rs", "line": 1, "end_line": 55, "label": "DSL LSP server" }
+      ]
+    },
+    {
+      "id": "vm_trap_guard",
+      "lane": "diag_recovery",
+      "col": 3,
+      "type": "security",
+      "label": "Fuel Guard",
+      "sublabel": "Zero UB traps",
+      "width": 120,
+      "sources": [
+        { "path": "crates/vux-dsl/src/vm.rs", "line": 60, "end_line": 120, "label": "VM safety guards" }
+      ]
+    }
+  ],
+  "edges": [
+    { "from": "dsl_source", "to": "lexer_parser", "label": "Tokens", "role": "main", "variant": "emphasis" },
+    { "from": "lexer_parser", "to": "scope_compiler", "label": "AST", "role": "main", "variant": "emphasis" },
+    { "from": "scope_compiler", "to": "bytecode_vm", "label": "Chunk", "role": "main", "variant": "emphasis" },
+    { "from": "bytecode_vm", "to": "runtime_scene", "label": "State Diff", "role": "main", "variant": "emphasis" },
+    { "from": "runtime_scene", "to": "cross_isa_digest", "label": "Frame Hash", "role": "main", "variant": "emphasis" },
+    { "from": "lexer_parser", "to": "syntax_diag", "label": "Parse Err", "role": "error", "variant": "security" },
+    { "from": "scope_compiler", "to": "ide_lsp_feedback", "label": "Scope Err", "role": "error", "variant": "security" },
+    { "from": "bytecode_vm", "to": "vm_trap_guard", "label": "Fuel Limit", "role": "error", "variant": "security" },
+    { "from": "syntax_diag", "to": "ide_lsp_feedback", "label": "Squiggles", "role": "branch" },
+    { "from": "vm_trap_guard", "to": "ide_lsp_feedback", "label": "Trap", "role": "branch" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Deterministic Execution",
+      "items": [
+        "Fuel-bounded register VM prevents infinite loops",
+        "Same .vux script hashes identically on x86_64 & WASM32",
+        "Zero heap panics via checked arithmetic"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Live IDE & LSP",
+      "items": [
+        "Built-in IntelliSense completion & hover docs",
+        "Pure-vector WebGL2 IDE in studio/dsl_ide.html",
+        "JSON-RPC LSP exposed via vux dsl lsp"
+      ]
+    }
+  ]
+}

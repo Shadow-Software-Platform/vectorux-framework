@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Deterministic Pure-Vector Frame Execution Sequence",
+    "subtitle": "Zero-HTML/CSS DIR-05 loop across the 0-import WASM32 binary, DSL runtime, exact Render-BSP solver, and WebGL2 SDF GPU pass",
+    "output": "docs/portal/diagrams/runtime-frame-sequence.html",
+    "animation": "trace",
+    "visual_preset": "blueprint",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "repository": {
+      "url": "https://github.com/Shadow-Software-Platform/vectorux-framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1c501b916ac114a252bd6b85c6e4f24774d054dc"
+    },
+    "views": [
+      {
+        "id": "full_frame",
+        "label": "Full 120 FPS Frame",
+        "focus": ["host_shell", "wasm_shim", "dsl_runtime", "bsp_engine", "webgl2_sdf"],
+        "note": "Single frame lifecycle from user pointer/key event to verified GPU draw call."
+      },
+      {
+        "id": "state_math",
+        "label": "WASM & BSP Core",
+        "focus": ["wasm_shim", "dsl_runtime", "bsp_engine"],
+        "note": "Zero-import WebAssembly core executing pure Rust state updates and exact plane splits."
+      }
+    ],
+    "viewBox": [1040, 648]
+  },
+  "participants": [
+    {
+      "id": "host_shell",
+      "type": "frontend",
+      "label": "DIR-05 Host Shell",
+      "sublabel": "Single <canvas>",
+      "sources": [
+        { "path": "studio/index.html", "line": 1, "end_line": 60, "label": "Studio canvas host" }
+      ]
+    },
+    {
+      "id": "wasm_shim",
+      "type": "security",
+      "label": "vux-wasm-shim",
+      "sublabel": "0-Import WASM32",
+      "sources": [
+        { "path": "crates/vux-wasm-shim/src/lib.rs", "line": 1, "end_line": 65, "label": "WASM32 ABI" }
+      ]
+    },
+    {
+      "id": "dsl_runtime",
+      "type": "backend",
+      "label": "VUX-DSL Runtime",
+      "sublabel": "State & SceneIR",
+      "sources": [
+        { "path": "crates/vux-dsl/src/runtime.rs", "line": 1, "end_line": 60, "label": "Reactive runtime" }
+      ]
+    },
+    {
+      "id": "bsp_engine",
+      "type": "database",
+      "label": "Render-BSP Solver",
+      "sublabel": "Exact Visibility",
+      "sources": [
+        { "path": "crates/vux-bsp/src/render_bsp.rs", "line": 1, "end_line": 60, "label": "Render-BSP" }
+      ]
+    },
+    {
+      "id": "webgl2_sdf",
+      "type": "cloud",
+      "label": "WebGL2 SDF Pass",
+      "sublabel": "GPU Instanced Draw",
+      "sources": [
+        { "path": "crates/vux-render/src/webgl2_sdf.rs", "line": 1, "end_line": 60, "label": "WebGL2 shaders" }
+      ]
+    }
+  ],
+  "segments": [
+    { "from": 152, "to": 262, "label": "1. Input & Reactive State Dispatch" },
+    { "from": 278, "to": 414, "label": "2. Exact Visibility & Pure-Vector Tessellation" },
+    { "from": 430, "to": 546, "label": "3. GPU Shader Submission & Telemetry Proof" }
+  ],
+  "messages": [
+    { "from": "host_shell", "to": "wasm_shim", "y": 178, "label": "pointer_move / key_down(x, y, code)", "variant": "default" },
+    { "from": "wasm_shim", "to": "dsl_runtime", "y": 216, "label": "dispatch_event(Event) -> StateDelta", "variant": "security" },
+    { "from": "dsl_runtime", "to": "wasm_shim", "y": 250, "label": "dirty SceneIR primitives + glyphs", "variant": "return" },
+    { "from": "wasm_shim", "to": "bsp_engine", "y": 304, "label": "build_and_traverse(camera, planes)", "variant": "emphasis", "note": "exact plane split" },
+    { "from": "bsp_engine", "to": "webgl2_sdf", "y": 348, "label": "exact occlusion-culled SDF & wire edges", "variant": "dashed" },
+    { "from": "bsp_engine", "to": "wasm_shim", "y": 394, "label": "sorted primitive counts + tree depth", "variant": "return" },
+    { "from": "wasm_shim", "to": "webgl2_sdf", "y": 456, "label": "flat f32 instance buffer + uniform UBO", "variant": "emphasis" },
+    { "from": "webgl2_sdf", "to": "host_shell", "y": 496, "label": "gl.drawArraysInstanced() -> 120 FPS frame", "variant": "emphasis" },
+    { "from": "wasm_shim", "to": "host_shell", "y": 532, "label": "Screen SoR SHA-256 frame receipt", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "wasm_shim", "from": 174, "to": 538, "type": "security" },
+    { "participant": "dsl_runtime", "from": 212, "to": 256, "type": "backend" },
+    { "participant": "bsp_engine", "from": 300, "to": 400, "type": "database" },
+    { "participant": "webgl2_sdf", "from": 344, "to": 502, "type": "cloud" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "DIR-05 Strict Banlist",
+      "items": [
+        "0 DOM buttons, 0 CSS layout, 0 Canvas2D fillText",
+        "100% of text rendered as geometric vux-font curves",
+        "Verified automatically in studio/verify_studio_e2e.py"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Zero-Import WASM32",
+      "items": [
+        "WebAssembly.Module.imports(mod).length === 0",
+        "Self-contained deterministic linear memory heap",
+        "Identical frame hashes in Node 24 & Chromium"
+      ]
+    }
+  ]
+}

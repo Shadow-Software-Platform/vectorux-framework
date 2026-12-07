@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -121,13 +122,16 @@ def read_webgl_metrics(page, roi=None):
         }}
 
         // Optional CSS-coordinate ROI extraction (note WebGL readPixels y=0 is bottom!)
+        // Use actual canvas backing-store-to-CSS scale so HiDPI clamping (e.g. dpr capped at 2) stays exact.
         let roiData = null;
         const roi = {roi_js};
         if (roi) {{
-            const rx0 = Math.max(0, Math.floor(roi.x));
-            const ry0 = Math.max(0, Math.floor(roi.y));
-            const rx1 = Math.min(w, Math.ceil(roi.x + roi.w));
-            const ry1 = Math.min(h, Math.ceil(roi.y + roi.h));
+            const sx = w / Math.max(1, c.clientWidth || w);
+            const sy = h / Math.max(1, c.clientHeight || h);
+            const rx0 = Math.max(0, Math.floor(roi.x * sx));
+            const ry0 = Math.max(0, Math.floor(roi.y * sy));
+            const rx1 = Math.min(w, Math.ceil((roi.x + roi.w) * sx));
+            const ry1 = Math.min(h, Math.ceil((roi.y + roi.h) * sy));
             const pixels = [];
             for (let cy = ry0; cy < ry1; cy++) {{
                 const glY = h - 1 - cy;
@@ -218,7 +222,8 @@ def main():
                 s.setParam(3, 0, false);       // auto_orbit = false
                 s.setParam(4, 0.42, true);     // yaw
                 s.setParam(5, 0.24, true);     // pitch
-                s.setParam(6, 0.80, true);     // zoom
+                s.setParam(6, 0.0, true);      // anim_time (deterministic t=0)
+                s.setParam(9, 0.80, true);     // zoom
                 s.stepDeterministicFrame();
             }"""
             )
@@ -252,19 +257,20 @@ def main():
                 and dom_audit["canvas_count"] == 1
             )
 
-            # 3. Audit all interactive hitzones (geometric overlap check + strict 24x24 WCAG 2.2 AA target size)
-            interactive = [z for z in snap0["hitZones"] if z["id"] < 100]
+            # 3. Audit all interactive hitzones (geometric overlap against ALL higher-z zones + strict 24x24px)
+            all_zones = snap0["hitZones"]
+            interactive = [z for z in all_zones if z["id"] < 100]
             obscured_count = 0
             compliant_24 = []
             non_compliant_24 = []
-            for idx_z, z in enumerate(interactive):
+            for z in interactive:
                 cx = z["x"] + z["w"] * 0.5
                 cy = z["y"] + z["h"] * 0.5
                 tag = page.evaluate(f"() => document.elementFromPoint({cx}, {cy})?.tagName || 'NONE'")
-                # Real geometric occlusion check: verify no higher-z interactive hitzone covers this center
+                z_idx = all_zones.index(z)
                 covered_by_sibling = any(
                     (other["x"] <= cx <= other["x"] + other["w"] and other["y"] <= cy <= other["y"] + other["h"])
-                    for other in interactive[idx_z + 1 :]
+                    for other in all_zones[z_idx + 1 :]
                 )
                 if tag != "CANVAS" or covered_by_sibling:
                     obscured_count += 1
@@ -275,7 +281,23 @@ def main():
                         {"id": z["id"], "label": z.get("label", ""), "w": round(z["w"], 2), "h": round(z["h"], 2)}
                     )
 
-            # 4. Live state change pixel fraction & L1 perceptual signature MAD (`mode_solid -> mode_occluded`)
+            # 4a. Isolated Tab focus visibility check BEFORE changing render mode (measured in focused widget ROI!)
+            z_focus = interactive[0]
+            focus_roi = {
+                "x": max(0.0, z_focus["x"] - 4.0),
+                "y": max(0.0, z_focus["y"] - 4.0),
+                "w": z_focus["w"] + 8.0,
+                "h": z_focus["h"] + 8.0,
+            }
+            px_before_tab = read_webgl_metrics(page, roi=focus_roi)
+            page.keyboard.press("Tab")
+            page.evaluate("() => window.__VUX_STUDIO__.stepDeterministicFrame()")
+            px_after_tab = read_webgl_metrics(page, roi=focus_roi)
+            focus_changed_frac = round(
+                changed_fraction(px_before_tab["roiData"]["pixels"], px_after_tab["roiData"]["pixels"]), 6
+            )
+
+            # 4b. Live state change pixel fraction & L1 perceptual signature MAD (`mode_solid -> mode_occluded`)
             px_solid = read_webgl_metrics(page)
             z_occ = next(z for z in interactive if z["id"] == 2)
             page.mouse.click(z_occ["x"] + z_occ["w"] * 0.5, z_occ["y"] + z_occ["h"] * 0.5)
@@ -302,6 +324,7 @@ def main():
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
     min_w = round(min(z["w"] for z in interactive), 2)
     min_h = round(min(z["h"] for z in interactive), 2)
@@ -320,11 +343,11 @@ def main():
         },
         {
             "name": "appf_focus_visible_and_state_change_pixels",
-            "measured": state_changed_frac,
-            "threshold": f">= {THRESH_FOCUS_VISIBLE_FRAC} (focus) & >= {THRESH_STATE_CHANGE_FRAC} (state)",
+            "measured": focus_changed_frac,
+            "threshold": f">= {THRESH_FOCUS_VISIBLE_FRAC} (isolated Tab focus) & state_changed >= {THRESH_STATE_CHANGE_FRAC}",
             "passed": (
                 snap_occ["renderMode"] == 1
-                and state_changed_frac >= THRESH_FOCUS_VISIBLE_FRAC
+                and focus_changed_frac >= THRESH_FOCUS_VISIBLE_FRAC
                 and state_changed_frac >= THRESH_STATE_CHANGE_FRAC
             ),
         },
@@ -373,6 +396,7 @@ def main():
         "failed_count": failed_count,
         "dom_audit": dom_audit,
         "pixel_probes": {
+            "focus_changed_pixel_fraction": focus_changed_frac,
             "state_changed_pixel_fraction": state_changed_frac,
             "distinct_signature_l1_mad": l1_mad,
             "slider_track_spread_fraction": track_spread,
@@ -413,6 +437,7 @@ def main():
                 "status": status,
                 "passed_count": passed_count,
                 "failed_count": failed_count,
+                "focus_changed_frac": focus_changed_frac,
                 "state_changed_frac": state_changed_frac,
                 "l1_mad": l1_mad,
                 "track_spread": track_spread,

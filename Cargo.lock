@@ -3189,6 +3189,7 @@ dependencies = [
 name = "vux-genui"
 version = "0.2.0"
 dependencies = [
+ "accesskit",
  "serde",
  "serde_json",
  "vux-dsl",

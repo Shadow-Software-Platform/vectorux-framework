@@ -14,5 +14,6 @@ description = "VectorUX v2.0 Verified GenUI Protocol Layer: Google A2UI v1.0, Co
 vux-math = { path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
 vux-dsl = { path = "../vux-dsl", default-features = false, features = ["f64", "alloc"] }
 vux-runtime = { path = "../vux-runtime" }
+accesskit = "0.25.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

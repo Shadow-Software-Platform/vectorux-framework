@@ -745,12 +745,17 @@ int32 SVuxViewportSurface::OnPaint(
 
 			if (BoxSz.Y >= 34.0f)
 			{
+				const FLinearColor SubCol(
+					N.TextColor.Linear.R * 0.78f,
+					N.TextColor.Linear.G * 0.78f,
+					N.TextColor.Linear.B * 0.78f,
+					N.TextColor.Linear.A);
 				FSlateDrawElement::MakeText(
 					OutDrawElements, LayerId + 2,
 					AllottedGeometry.ToPaintGeometry(BoxSz, FSlateLayoutTransform(BoxTL + FVector2D(8.0f, BoxSz.Y - 16.0f))),
 					FString::Printf(TEXT("%s · Z+%.1f"), *N.ArtCraftMesh.Replace(TEXT("vux_prim_"), TEXT("")), N.ExtrudeDepth),
 					FCoreStyle::GetDefaultFontStyle("Regular", 7),
-					ESlateDrawEffect::None, N.TextColor.Linear * 0.78f);
+					ESlateDrawEffect::None, SubCol);
 			}
 		}
 		LayerId += 3;
@@ -944,14 +949,19 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 	SimTextureBrush.DrawAs = ESlateBrushDrawType::Image;
 	SimTextureBrush.ImageSize = FVector2D(512.0f, 256.0f);
 
+	TWeakPtr<SVuxStudioRoot> WeakSelf = StaticCastSharedRef<SVuxStudioRoot>(AsShared());
+
 	auto MakeDockModeBtn = [&](const FString& IconKind, const FString& SubLabel, EVuxViewportMode TargetMode) -> TSharedRef<SWidget>
 	{
 		return SNew(SButton)
 			.ButtonStyle(FCoreStyle::Get(), "NoBorder")
 			.ContentPadding(0.0f)
-			.OnClicked_Lambda([this, TargetMode]()
+			.OnClicked_Lambda([WeakSelf, TargetMode]()
 			{
-				SetViewportMode(TargetMode);
+				if (TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin())
+				{
+					P->SetViewportMode(TargetMode);
+				}
 				return FReply::Handled();
 			})
 			[
@@ -963,9 +973,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 					[
 						SNew(SBorder)
 						.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-						.BorderBackgroundColor_Lambda([this, TargetMode]()
+						.BorderBackgroundColor_Lambda([WeakSelf, TargetMode]()
 						{
-							if (ActiveMode != TargetMode) return FLinearColor(0, 0, 0, 0);
+							TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+							if (!P.IsValid() || P->ActiveMode != TargetMode) return FLinearColor(0, 0, 0, 0);
 							return (TargetMode == EVuxViewportMode::ModeHardwareSim) ? VuxCarbon::Vermilion : VuxCarbon::Copper;
 						})
 					]
@@ -976,9 +987,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 					[
 						SNew(SBorder)
 						.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-						.BorderBackgroundColor_Lambda([this, TargetMode]()
+						.BorderBackgroundColor_Lambda([WeakSelf, TargetMode]()
 						{
-							if (ActiveMode == TargetMode)
+							TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+							if (P.IsValid() && P->ActiveMode == TargetMode)
 							{
 								return (TargetMode == EVuxViewportMode::ModeHardwareSim) ? VuxCarbon::Vermilion : VuxCarbon::Copper;
 							}
@@ -988,9 +1000,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 						[
 							SNew(SBorder)
 							.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-							.BorderBackgroundColor_Lambda([this, TargetMode]()
+							.BorderBackgroundColor_Lambda([WeakSelf, TargetMode]()
 							{
-								if (ActiveMode == TargetMode)
+								TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+								if (P.IsValid() && P->ActiveMode == TargetMode)
 								{
 									return (TargetMode == EVuxViewportMode::ModeHardwareSim) ? VuxCarbon::Vermilion : VuxCarbon::CopperDim;
 								}
@@ -1004,9 +1017,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 								[
 									SNew(SVuxDockGlyph)
 									.Kind(IconKind)
-									.Tint_Lambda([this, TargetMode]()
+									.Tint_Lambda([WeakSelf, TargetMode]()
 									{
-										if (ActiveMode == TargetMode)
+										TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+										if (P.IsValid() && P->ActiveMode == TargetMode)
 										{
 											return (TargetMode == EVuxViewportMode::ModeHardwareSim) ? VuxCarbon::Cream : VuxCarbon::Copper;
 										}
@@ -1018,9 +1032,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 									SNew(STextBlock)
 									.Text(FText::FromString(SubLabel))
 									.Font(FCoreStyle::GetDefaultFontStyle("Bold", 7))
-									.ColorAndOpacity_Lambda([this, TargetMode]()
+									.ColorAndOpacity_Lambda([WeakSelf, TargetMode]()
 									{
-										if (ActiveMode == TargetMode)
+										TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+										if (P.IsValid() && P->ActiveMode == TargetMode)
 										{
 											return FSlateColor((TargetMode == EVuxViewportMode::ModeHardwareSim) ? VuxCarbon::Cream : VuxCarbon::Copper);
 										}
@@ -1047,27 +1062,30 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 		return SNew(SButton)
 			.ButtonStyle(FCoreStyle::Get(), "NoBorder")
 			.ContentPadding(0.0f)
-			.OnClicked_Lambda([this, Tab]()
+			.OnClicked_Lambda([WeakSelf, Tab]()
 			{
-				ActiveTab = Tab;
-				RebuildLibraryList();
+				if (TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin())
+				{
+					P->ActiveTab = Tab;
+					P->RebuildLibraryList();
+				}
 				return FReply::Handled();
 			})
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-				.BorderBackgroundColor_Lambda([this, Tab]() { return ActiveTab == Tab ? VuxCarbon::Copper : VuxCarbon::BorderSoft; })
+				.BorderBackgroundColor_Lambda([WeakSelf, Tab]() { auto P = WeakSelf.Pin(); return (P.IsValid() && P->ActiveTab == Tab) ? VuxCarbon::Copper : VuxCarbon::BorderSoft; })
 				.Padding(FMargin(1.0f))
 				[
 					SNew(SBorder)
 					.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-					.BorderBackgroundColor_Lambda([this, Tab]() { return ActiveTab == Tab ? VuxCarbon::CopperDim : VuxCarbon::Obs2; })
+					.BorderBackgroundColor_Lambda([WeakSelf, Tab]() { auto P = WeakSelf.Pin(); return (P.IsValid() && P->ActiveTab == Tab) ? VuxCarbon::CopperDim : VuxCarbon::Obs2; })
 					.Padding(FMargin(11.0f, 5.0f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Label))
 						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-						.ColorAndOpacity_Lambda([this, Tab]() { return FSlateColor(ActiveTab == Tab ? VuxCarbon::Copper : VuxCarbon::Ivory2); })
+						.ColorAndOpacity_Lambda([WeakSelf, Tab]() { auto P = WeakSelf.Pin(); return FSlateColor((P.IsValid() && P->ActiveTab == Tab) ? VuxCarbon::Copper : VuxCarbon::Ivory2); })
 					]
 				]
 			];
@@ -1086,33 +1104,39 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 			+ SOverlay::Slot()
 			[
 				SAssignNew(ViewportSurface, SVuxViewportSurface)
-				.OnDropLibraryItem_Lambda([this](const FVuxLibraryDragDropOp& Op, double X, double Y)
+				.OnDropLibraryItem_Lambda([WeakSelf](const FVuxLibraryDragDropOp& Op, double X, double Y)
 				{
-					DropItemAt(Op.ItemKind, Op.ItemId, X, Y);
+					if (auto P = WeakSelf.Pin()) P->DropItemAt(Op.ItemKind, Op.ItemId, X, Y);
 				})
-				.OnSelectNode_Lambda([this](int32 NodeId)
+				.OnSelectNode_Lambda([WeakSelf](int32 NodeId)
 				{
-					Document.SelectedNodeId = NodeId;
-					SyncAllViews();
-				})
-				.OnMoveOrResizeNode_Lambda([this](int32 NodeId, FVector2D NewXY, FVector2D NewWH)
-				{
-					if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == NodeId; }))
+					if (auto P = WeakSelf.Pin())
 					{
-						N->X = NewXY.X;
-						N->Y = NewXY.Y;
-						N->W = NewWH.X;
-						N->H = NewWH.Y;
-						SyncAllViews();
+						P->Document.SelectedNodeId = NodeId;
+						P->SyncAllViews();
 					}
 				})
-				.OnOrbitCamera_Lambda([this](float DYaw, float DPitch)
+				.OnMoveOrResizeNode_Lambda([WeakSelf](int32 NodeId, FVector2D NewXY, FVector2D NewWH)
 				{
-					if (StageActor.IsValid()) StageActor->AddCameraOrbit(DYaw, DPitch);
+					if (auto P = WeakSelf.Pin())
+					{
+						if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == NodeId; }))
+						{
+							N->X = NewXY.X;
+							N->Y = NewXY.Y;
+							N->W = NewWH.X;
+							N->H = NewWH.Y;
+							P->SyncAllViews();
+						}
+					}
 				})
-				.OnZoomCamera_Lambda([this](float DZoom)
+				.OnOrbitCamera_Lambda([WeakSelf](float DYaw, float DPitch)
 				{
-					if (StageActor.IsValid()) StageActor->AddCameraZoom(DZoom);
+					if (auto P = WeakSelf.Pin(); P.IsValid() && P->StageActor.IsValid()) P->StageActor->AddCameraOrbit(DYaw, DPitch);
+				})
+				.OnZoomCamera_Lambda([WeakSelf](float DZoom)
+				{
+					if (auto P = WeakSelf.Pin(); P.IsValid() && P->StageActor.IsValid()) P->StageActor->AddCameraZoom(DZoom);
 				})
 			]
 
@@ -1124,9 +1148,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 				.BorderBackgroundColor(VuxCarbon::SRGB(14, 12, 10, 0.86f))
 				.HAlign(HAlign_Center)
 				.VAlign(VAlign_Center)
-				.Visibility_Lambda([this]()
+				.Visibility_Lambda([WeakSelf]()
 				{
-					return (ActiveMode == EVuxViewportMode::ModeHardwareSim && !bSimShow3DChassis)
+					auto P = WeakSelf.Pin();
+					return (P.IsValid() && P->ActiveMode == EVuxViewportMode::ModeHardwareSim && !P->bSimShow3DChassis)
 						? EVisibility::Visible
 						: EVisibility::Collapsed;
 				})
@@ -1185,8 +1210,8 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 								SNew(SBox).HeightOverride(1.0f) [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(VuxCarbon::BorderSoft) ]
 							]
 
-							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("UNDO"), FOnClicked::CreateLambda([this]() { Undo(); return FReply::Handled(); })) ]
-							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("REDO"), FOnClicked::CreateLambda([this]() { Redo(); return FReply::Handled(); })) ]
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("UNDO"), FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->Undo(); return FReply::Handled(); })) ]
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("REDO"), FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->Redo(); return FReply::Handled(); })) ]
 							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("THEME"), FOnClicked::CreateSP(this, &SVuxStudioRoot::OnCycleThemeClicked)) ]
 							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f) [ MakeDockUtilBtn(TEXT("TARGET"), FOnClicked::CreateSP(this, &SVuxStudioRoot::OnCycleHardwareClicked)) ]
 
@@ -1362,10 +1387,13 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 									[
 										SNew(SEditableTextBox)
 										.HintText(FText::FromString(TEXT("Search 14 UI specs, Flipper, VR, LCARS...")))
-										.OnTextChanged_Lambda([this](const FText& NewText)
+										.OnTextChanged_Lambda([WeakSelf](const FText& NewText)
 										{
-											SearchFilter = NewText.ToString();
-											RebuildLibraryList();
+											if (auto P = WeakSelf.Pin())
+											{
+												P->SearchFilter = NewText.ToString();
+												P->RebuildLibraryList();
+											}
 										})
 									]
 								]
@@ -1396,6 +1424,10 @@ void SVuxStudioRoot::Construct(const FArguments& InArgs)
 
 SVuxStudioRoot::~SVuxStudioRoot()
 {
+	if (ViewportSurface.IsValid())
+	{
+		ViewportSurface->SetDocumentState(nullptr, ActiveMode);
+	}
 	SimTextureStrong.Reset();
 }
 
@@ -1739,6 +1771,7 @@ void SVuxStudioRoot::RebuildLibraryList()
 {
 	if (!LibraryScrollBox.IsValid()) return;
 	LibraryScrollBox->ClearChildren();
+	TWeakPtr<SVuxStudioRoot> WeakSelf = StaticCastSharedRef<SVuxStudioRoot>(AsShared());
 
 	const FString FilterLower = SearchFilter.ToLower();
 	auto Matches = [&](const FString& A, const FString& B, const FString& C) -> bool
@@ -1788,7 +1821,7 @@ void SVuxStudioRoot::RebuildLibraryList()
 				.AccentColor(Th ? Th->Accent.Linear : VuxCarbon::Vermilion)
 				.SurfaceColor(Th ? Th->Surface.Linear : VuxCarbon::Obs2)
 				.BgColor(Th ? Th->Bg.Linear : VuxCarbon::Obs0)
-				.OnQuickInsert_Lambda([this, Id = T.Id]() { LoadTemplateAndRefresh(Id); })
+				.OnQuickInsert_Lambda([WeakSelf, Id = T.Id]() { if (auto P = WeakSelf.Pin()) P->LoadTemplateAndRefresh(Id); })
 			];
 		}
 	}
@@ -1807,7 +1840,7 @@ void SVuxStudioRoot::RebuildLibraryList()
 				.PrimaryColor(A.bSupportsFlipper ? VuxCarbon::Copper : VuxCarbon::Steel)
 				.AccentColor(VuxCarbon::Vermilion)
 				.SurfaceColor(VuxCarbon::Obs2).BgColor(VuxCarbon::Obs0)
-				.OnQuickInsert_Lambda([this, Id = A.Id]() { DropItemAt(TEXT("atomic"), Id, 0.0, 0.0); })
+				.OnQuickInsert_Lambda([WeakSelf, Id = A.Id]() { if (auto P = WeakSelf.Pin()) P->DropItemAt(TEXT("atomic"), Id, 0.0, 0.0); })
 			];
 		}
 	}
@@ -1825,7 +1858,7 @@ void SVuxStudioRoot::RebuildLibraryList()
 				.MeshId(A.ArtCraftMesh).ShaderId(A.ShaderPreset)
 				.PrimaryColor(VuxCarbon::Copper).AccentColor(VuxCarbon::Jade)
 				.SurfaceColor(VuxCarbon::Obs2).BgColor(VuxCarbon::Obs0)
-				.OnQuickInsert_Lambda([this, Id = A.Id]() { DropItemAt(TEXT("artifact"), Id, 0.0, 0.0); })
+				.OnQuickInsert_Lambda([WeakSelf, Id = A.Id]() { if (auto P = WeakSelf.Pin()) P->DropItemAt(TEXT("artifact"), Id, 0.0, 0.0); })
 			];
 		}
 	}
@@ -1843,7 +1876,7 @@ void SVuxStudioRoot::RebuildLibraryList()
 				.MeshId(T.ArtCraftMaterial).ShaderId(T.ShaderPreset)
 				.PrimaryColor(T.Primary.Linear).AccentColor(T.Accent.Linear)
 				.SurfaceColor(T.Surface.Linear).BgColor(T.Bg.Linear)
-				.OnQuickInsert_Lambda([this, Id = T.Id]() { ApplyTheme(Id); })
+				.OnQuickInsert_Lambda([WeakSelf, Id = T.Id]() { if (auto P = WeakSelf.Pin()) P->ApplyTheme(Id); })
 			];
 		}
 	}
@@ -1868,19 +1901,39 @@ void SVuxStudioRoot::RebuildLibraryList()
 				.PrimaryColor(bIsMesh ? VuxCarbon::Copper : VuxCarbon::Vermilion)
 				.AccentColor(VuxCarbon::Steel)
 				.SurfaceColor(VuxCarbon::Obs2).BgColor(VuxCarbon::Obs0)
-				.OnQuickInsert_Lambda([this, bIsMesh, Id = bIsMesh ? A.Id : A.ShaderPreset]()
+				.OnQuickInsert_Lambda([WeakSelf, bIsMesh, Id = bIsMesh ? A.Id : A.ShaderPreset]()
 				{
-					DropItemAt(bIsMesh ? TEXT("artcraft_mesh") : TEXT("artcraft_shader"), Id, 0.0, 0.0);
+					if (auto P = WeakSelf.Pin()) P->DropItemAt(bIsMesh ? TEXT("artcraft_mesh") : TEXT("artcraft_shader"), Id, 0.0, 0.0);
 				})
 			];
 		}
 	}
 }
 
+void SVuxStudioRoot::RequestDeferredSync()
+{
+	if (bDeferredSyncScheduled)
+	{
+		return;
+	}
+	bDeferredSyncScheduled = true;
+	TWeakPtr<SVuxStudioRoot> WeakSelf = StaticCastSharedRef<SVuxStudioRoot>(AsShared());
+	RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float)
+	{
+		if (TSharedPtr<SVuxStudioRoot> Pinned = WeakSelf.Pin())
+		{
+			Pinned->bDeferredSyncScheduled = false;
+			Pinned->SyncAllViews();
+		}
+		return EActiveTimerReturnType::Stop;
+	}));
+}
+
 void SVuxStudioRoot::RebuildSimPanel()
 {
 	if (!SimOverlayBox.IsValid()) return;
 	SimOverlayBox->ClearChildren();
+	TWeakPtr<SVuxStudioRoot> WeakSelf = StaticCastSharedRef<SVuxStudioRoot>(AsShared());
 
 	const FVuxHardwareProfileEntry* Hw = Catalog.FindHardware(Document.ActiveHardwareId);
 	const bool bLightShell = (Document.ActiveHardwareId == TEXT("flipper-zero") || Document.ActiveHardwareId == TEXT("eink-slate"));
@@ -1903,7 +1956,21 @@ void SVuxStudioRoot::RebuildSimPanel()
 				bAct ? VuxCarbon::Obs0 : VuxCarbon::Ivory1,
 				bAct ? VuxCarbon::Ivory0 : VuxCarbon::BorderSoft,
 				7, FMargin(8.0f, 4.0f),
-				FOnClicked::CreateLambda([this, Id = P.Id]() { SetHardwareProfile(Id); return FReply::Handled(); }))
+				FOnClicked::CreateLambda([WeakSelf, Id = P.Id]()
+				{
+					if (TSharedPtr<SVuxStudioRoot> Pinned = WeakSelf.Pin())
+					{
+						Pinned->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf, Id](double, float)
+						{
+							if (auto Deferred = WeakSelf.Pin())
+							{
+								Deferred->SetHardwareProfile(Id);
+							}
+							return EActiveTimerReturnType::Stop;
+						}));
+					}
+					return FReply::Handled();
+				}))
 		];
 	}
 
@@ -1920,7 +1987,21 @@ void SVuxStudioRoot::RebuildSimPanel()
 				bAct ? VuxCarbon::Obs0 : VuxCarbon::Ivory1,
 				bAct ? VuxCarbon::Ivory0 : VuxCarbon::BorderSoft,
 				7, FMargin(8.0f, 4.0f),
-				FOnClicked::CreateLambda([this, Id = P.Id]() { SetHardwareProfile(Id); return FReply::Handled(); }))
+				FOnClicked::CreateLambda([WeakSelf, Id = P.Id]()
+				{
+					if (TSharedPtr<SVuxStudioRoot> Pinned = WeakSelf.Pin())
+					{
+						Pinned->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf, Id](double, float)
+						{
+							if (auto Deferred = WeakSelf.Pin())
+							{
+								Deferred->SetHardwareProfile(Id);
+							}
+							return EActiveTimerReturnType::Stop;
+						}));
+					}
+					return FReply::Handled();
+				}))
 		];
 	}
 
@@ -2002,7 +2083,7 @@ void SVuxStudioRoot::RebuildSimPanel()
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 3.0f)
 					[
 						VuxCarbon::MakeStudioBtn(TEXT("  UP  "), KeyBg, KeyFg, ShellEdge, 8, FMargin(9.0f, 5.0f),
-							FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("UP")); return FReply::Handled(); }))
+							FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("UP")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 					]
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)
 					[
@@ -2010,17 +2091,17 @@ void SVuxStudioRoot::RebuildSimPanel()
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
 							VuxCarbon::MakeStudioBtn(TEXT("LEFT"), KeyBg, KeyFg, ShellEdge, 8, FMargin(9.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("LEFT")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("LEFT")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
 							VuxCarbon::MakeStudioBtn(TEXT(" OK "), VuxCarbon::Vermilion, VuxCarbon::Cream, VuxCarbon::Obs0, 9, FMargin(11.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("OK")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("OK")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
 							VuxCarbon::MakeStudioBtn(TEXT("RIGHT"), KeyBg, KeyFg, ShellEdge, 8, FMargin(9.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("RIGHT")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("RIGHT")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 					]
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f, 0.0f, 8.0f)
@@ -2029,12 +2110,12 @@ void SVuxStudioRoot::RebuildSimPanel()
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
 							VuxCarbon::MakeStudioBtn(TEXT("DOWN"), KeyBg, KeyFg, ShellEdge, 8, FMargin(9.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("DOWN")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("DOWN")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
 							VuxCarbon::MakeStudioBtn(TEXT("BACK"), KeyBg, KeyFg, ShellEdge, 8, FMargin(8.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("BACK")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("BACK")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 						[
@@ -2043,7 +2124,7 @@ void SVuxStudioRoot::RebuildSimPanel()
 								bSimWireframe ? VuxCarbon::Steel : KeyBg,
 								bSimWireframe ? VuxCarbon::Obs0 : KeyFg,
 								ShellEdge, 8, FMargin(7.0f, 5.0f),
-								FOnClicked::CreateLambda([this]() { HandleSimKey(TEXT("WIRE")); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]() { if (auto P = WeakSelf.Pin()) P->RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([WeakSelf](double, float) { if (auto D = WeakSelf.Pin()) D->HandleSimKey(TEXT("WIRE")); return EActiveTimerReturnType::Stop; })); return FReply::Handled(); }))
 						]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
@@ -2051,10 +2132,13 @@ void SVuxStudioRoot::RebuildSimPanel()
 						VuxCarbon::MakeStudioBtn(
 							TEXT("MOUNT ON 3D ARTCRAFT CHASSIS"),
 							VuxCarbon::Copper, VuxCarbon::Obs0, VuxCarbon::Obs0, 8, FMargin(10.0f, 6.0f),
-							FOnClicked::CreateLambda([this]()
+							FOnClicked::CreateLambda([WeakSelf]()
 							{
-								bSimShow3DChassis = !bSimShow3DChassis;
-								SyncAllViews();
+								if (auto P = WeakSelf.Pin())
+								{
+									P->bSimShow3DChassis = !P->bSimShow3DChassis;
+									P->RequestDeferredSync();
+								}
 								return FReply::Handled();
 							}))
 					]
@@ -2111,6 +2195,7 @@ void SVuxStudioRoot::RebuildInspector()
 {
 	if (!InspectorScrollBox.IsValid()) return;
 	InspectorScrollBox->ClearChildren();
+	TWeakPtr<SVuxStudioRoot> WeakSelf = StaticCastSharedRef<SVuxStudioRoot>(AsShared());
 
 	// 1. Hardware Simulator Return button if viewing live 3D SolidCraft Chassis
 	if (ActiveMode == EVuxViewportMode::ModeHardwareSim && bSimShow3DChassis)
@@ -2120,7 +2205,15 @@ void SVuxStudioRoot::RebuildInspector()
 			VuxCarbon::MakeStudioBtn(
 				TEXT("RETURN TO 2D DEVICE CONTROLS"),
 				VuxCarbon::Vermilion, VuxCarbon::Cream, VuxCarbon::Ivory0, 8, FMargin(8.0f, 6.0f),
-				FOnClicked::CreateLambda([this]() { bSimShow3DChassis = false; SyncAllViews(); return FReply::Handled(); }))
+				FOnClicked::CreateLambda([WeakSelf]()
+				{
+					if (auto P = WeakSelf.Pin())
+					{
+						P->bSimShow3DChassis = false;
+						P->RequestDeferredSync();
+					}
+					return FReply::Handled();
+				}))
 		];
 	}
 
@@ -2141,11 +2234,13 @@ void SVuxStudioRoot::RebuildInspector()
 				SNew(SButton)
 				.ButtonStyle(FCoreStyle::Get(), "NoBorder")
 				.ContentPadding(0.0f)
-				.OnClicked_Lambda([this, SelId, SwCol]()
+				.OnClicked_Lambda([WeakSelf, SelId, SwCol]()
 				{
-					if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+					TSharedPtr<SVuxStudioRoot> P = WeakSelf.Pin();
+					if (!P.IsValid()) return FReply::Handled();
+					if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
 					{
-						PushUndoSnapshot();
+						P->PushUndoSnapshot();
 						N->Fill.Linear = SwCol;
 						// Convert linear sRGB swatch -> exact Ottosson OKLab/OKLCH so save/export/hardware-sim persists the edit!
 						const double l_c = 0.4122214708 * SwCol.R + 0.5363325363 * SwCol.G + 0.0514459929 * SwCol.B;
@@ -2163,7 +2258,7 @@ void SVuxStudioRoot::RebuildInspector()
 						if (hRad < 0.0) hRad += 2.0 * PI;
 						N->Fill.H = hRad;
 						N->Fill.Alpha = SwCol.A;
-						SyncAllViews();
+						P->RequestDeferredSync();
 					}
 					return FReply::Handled();
 				})
@@ -2205,19 +2300,19 @@ void SVuxStudioRoot::RebuildInspector()
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							SNew(STextBlock)
-							.Text_Lambda([FillCol = Sel->Fill.Linear, BgCol = Document.Background.Linear]()
+							.Text_Lambda([TextCol = Sel->TextColor.Linear, FillCol = Sel->Fill.Linear]()
 							{
-								const double L1 = 0.2126 * FMath::Max(0.0f, FillCol.R) + 0.7152 * FMath::Max(0.0f, FillCol.G) + 0.0722 * FMath::Max(0.0f, FillCol.B);
-								const double L2 = 0.2126 * FMath::Max(0.0f, BgCol.R) + 0.7152 * FMath::Max(0.0f, BgCol.G) + 0.0722 * FMath::Max(0.0f, BgCol.B);
+								const double L1 = 0.2126 * FMath::Max(0.0f, TextCol.R) + 0.7152 * FMath::Max(0.0f, TextCol.G) + 0.0722 * FMath::Max(0.0f, TextCol.B);
+								const double L2 = 0.2126 * FMath::Max(0.0f, FillCol.R) + 0.7152 * FMath::Max(0.0f, FillCol.G) + 0.0722 * FMath::Max(0.0f, FillCol.B);
 								const double cr = (FMath::Max(L1, L2) + 0.05) / (FMath::Min(L1, L2) + 0.05);
 								const TCHAR* tier = (cr >= 7.0) ? TEXT("WCAG AAA") : ((cr >= 4.5) ? TEXT("WCAG AA") : TEXT("FAIL WCAG"));
 								return FText::FromString(FString::Printf(TEXT("%s %.1f:1"), tier, cr));
 							})
 							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-							.ColorAndOpacity_Lambda([FillCol = Sel->Fill.Linear, BgCol = Document.Background.Linear]() -> FSlateColor
+							.ColorAndOpacity_Lambda([TextCol = Sel->TextColor.Linear, FillCol = Sel->Fill.Linear]() -> FSlateColor
 							{
-								const double L1 = 0.2126 * FMath::Max(0.0f, FillCol.R) + 0.7152 * FMath::Max(0.0f, FillCol.G) + 0.0722 * FMath::Max(0.0f, FillCol.B);
-								const double L2 = 0.2126 * FMath::Max(0.0f, BgCol.R) + 0.7152 * FMath::Max(0.0f, BgCol.G) + 0.0722 * FMath::Max(0.0f, BgCol.B);
+								const double L1 = 0.2126 * FMath::Max(0.0f, TextCol.R) + 0.7152 * FMath::Max(0.0f, TextCol.G) + 0.0722 * FMath::Max(0.0f, TextCol.B);
+								const double L2 = 0.2126 * FMath::Max(0.0f, FillCol.R) + 0.7152 * FMath::Max(0.0f, FillCol.G) + 0.0722 * FMath::Max(0.0f, FillCol.B);
 								const double cr = (FMath::Max(L1, L2) + 0.05) / (FMath::Min(L1, L2) + 0.05);
 								return (cr >= 4.5) ? FSlateColor(VuxCarbon::Jade) : FSlateColor(VuxCarbon::Copper);
 							})
@@ -2241,13 +2336,16 @@ void SVuxStudioRoot::RebuildInspector()
 					[
 						SNew(SEditableTextBox)
 						.Text(FText::FromString(Sel->Label))
-						.OnTextCommitted_Lambda([this, SelId](const FText& NewTxt, ETextCommit::Type)
+						.OnTextCommitted_Lambda([WeakSelf, SelId](const FText& NewTxt, ETextCommit::Type)
 						{
-							if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+							if (auto P = WeakSelf.Pin())
 							{
-								PushUndoSnapshot();
-								N->Label = NewTxt.ToString();
-								SyncAllViews();
+								if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+								{
+									P->PushUndoSnapshot();
+									N->Label = NewTxt.ToString();
+									P->RequestDeferredSync();
+								}
 							}
 						})
 					]
@@ -2257,24 +2355,30 @@ void SVuxStudioRoot::RebuildInspector()
 						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 4.0f, 0.0f)
 						[
 							SNew(SSpinBox<double>).Value(Sel->X).MinValue(-40.0).MaxValue(40.0)
-							.OnValueChanged_Lambda([this, SelId](double V)
+							.OnValueChanged_Lambda([WeakSelf, SelId](double V)
 							{
-								if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+								if (auto P = WeakSelf.Pin())
 								{
-									N->X = V;
-									if (StageActor.IsValid()) StageActor->SyncFromDocument(Document, ActiveMode, Catalog);
+									if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+									{
+										N->X = V;
+										if (P->StageActor.IsValid()) P->StageActor->SyncFromDocument(P->Document, P->ActiveMode, P->Catalog);
+									}
 								}
 							})
 						]
 						+ SHorizontalBox::Slot().FillWidth(1.0f)
 						[
 							SNew(SSpinBox<double>).Value(Sel->Y).MinValue(-24.0).MaxValue(24.0)
-							.OnValueChanged_Lambda([this, SelId](double V)
+							.OnValueChanged_Lambda([WeakSelf, SelId](double V)
 							{
-								if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+								if (auto P = WeakSelf.Pin())
 								{
-									N->Y = V;
-									if (StageActor.IsValid()) StageActor->SyncFromDocument(Document, ActiveMode, Catalog);
+									if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+									{
+										N->Y = V;
+										if (P->StageActor.IsValid()) P->StageActor->SyncFromDocument(P->Document, P->ActiveMode, P->Catalog);
+									}
 								}
 							})
 						]
@@ -2285,19 +2389,36 @@ void SVuxStudioRoot::RebuildInspector()
 						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 4.0f, 0.0f)
 						[
 							SNew(SSpinBox<double>).Value(Sel->ExtrudeDepth).MinValue(0.1).MaxValue(12.0)
-							.OnValueChanged_Lambda([this, SelId](double V)
+							.OnValueChanged_Lambda([WeakSelf, SelId](double V)
 							{
-								if (FVuxCanvasNode* N = Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+								if (auto P = WeakSelf.Pin())
 								{
-									N->ExtrudeDepth = V;
-									if (StageActor.IsValid()) StageActor->SyncFromDocument(Document, ActiveMode, Catalog);
+									if (FVuxCanvasNode* N = P->Document.Nodes.FindByPredicate([&](const FVuxCanvasNode& X) { return X.Id == SelId; }))
+									{
+										N->ExtrudeDepth = V;
+										if (P->StageActor.IsValid()) P->StageActor->SyncFromDocument(P->Document, P->ActiveMode, P->Catalog);
+									}
 								}
 							})
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							VuxCarbon::MakeStudioBtn(TEXT("DEL"), VuxCarbon::Vermilion, VuxCarbon::Cream, VuxCarbon::Obs0, 8, FMargin(8.0f, 3.0f),
-								FOnClicked::CreateLambda([this]() { DeleteSelectedNode(); return FReply::Handled(); }))
+								FOnClicked::CreateLambda([WeakSelf]()
+								{
+									if (auto P = WeakSelf.Pin())
+									{
+										if (P->Document.SelectedNodeId >= 0)
+										{
+											P->PushUndoSnapshot();
+											P->Document.Nodes.RemoveAll([&](const FVuxCanvasNode& N) { return N.Id == P->Document.SelectedNodeId; });
+											P->Document.SelectedNodeId = P->Document.Nodes.Num() > 0 ? P->Document.Nodes[0].Id : -1;
+											P->StatusBanner = TEXT("DELETED SELECTED NODE");
+											P->RequestDeferredSync();
+										}
+									}
+									return FReply::Handled();
+								}))
 						]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 0.0f) [ SwatchBar ]
@@ -2351,7 +2472,15 @@ void SVuxStudioRoot::RebuildInspector()
 			SNew(SButton)
 			.ButtonStyle(FCoreStyle::Get(), "NoBorder")
 			.ContentPadding(0.0f)
-			.OnClicked_Lambda([this, Id = N.Id]() { Document.SelectedNodeId = Id; SyncAllViews(); return FReply::Handled(); })
+			.OnClicked_Lambda([WeakSelf, Id = N.Id]()
+			{
+				if (auto P = WeakSelf.Pin())
+				{
+					P->Document.SelectedNodeId = Id;
+					P->RequestDeferredSync();
+				}
+				return FReply::Handled();
+			})
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -2409,11 +2538,43 @@ FReply SVuxStudioRoot::OnValidateClicked()
 	return FReply::Handled();
 }
 
+static FString SanitizeExportDocumentId(const FString& RawId)
+{
+	FString Out;
+	Out.Reserve(FMath::Min(64, RawId.Len()));
+	for (TCHAR Ch : RawId)
+	{
+		if ((Ch >= TEXT('a') && Ch <= TEXT('z'))
+			|| (Ch >= TEXT('A') && Ch <= TEXT('Z'))
+			|| (Ch >= TEXT('0') && Ch <= TEXT('9'))
+			|| Ch == TEXT('_') || Ch == TEXT('-'))
+		{
+			if (Out.IsEmpty() && Ch == TEXT('-'))
+			{
+				continue;
+			}
+			Out.AppendChar(Ch);
+			if (Out.Len() >= 64)
+			{
+				break;
+			}
+		}
+	}
+	return Out.IsEmpty() ? TEXT("vux_scene") : Out;
+}
+
 FReply SVuxStudioRoot::OnExportVuxClicked()
 {
-	const FString ExportDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("VuxExports"));
+	const FString ExportDir = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("VuxExports")));
 	IFileManager::Get().MakeDirectory(*ExportDir, true);
-	const FString OutPath = FPaths::Combine(ExportDir, FString::Printf(TEXT("%s.vux"), *Document.Id));
+	const FString SafeId = SanitizeExportDocumentId(Document.Id);
+	const FString OutPath = FPaths::ConvertRelativePathToFull(FPaths::Combine(ExportDir, FString::Printf(TEXT("%s.vux"), *SafeId)));
+	if (!FPaths::IsUnderDirectory(OutPath, ExportDir))
+	{
+		StatusBanner = TEXT("EXPORT BLOCKED: path escapes VuxExports directory");
+		SyncAllViews();
+		return FReply::Handled();
+	}
 	FFileHelper::SaveStringToFile(FVuxCatalogLoader::SerializeDocumentToVuxJson(Document), *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	FString Sha, Err;
 	if (FVuxCliBridge::ValidateVuxFile(OutPath, Sha, Err))
@@ -2431,10 +2592,19 @@ FReply SVuxStudioRoot::OnExportVuxClicked()
 
 FReply SVuxStudioRoot::OnExportFlipperCClicked()
 {
+	const FString ExportDir = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("VuxExports")));
+	IFileManager::Get().MakeDirectory(*ExportDir, true);
+	const FString SafeId = SanitizeExportDocumentId(Document.Id);
 	const FString VuxFile = WriteWorkingVuxFile();
-	const FString OutC = FPaths::Combine(FPaths::ProjectSavedDir(), FString::Printf(TEXT("VuxExports/%s_flipper.c"), *Document.Id));
+	const FString OutC = FPaths::ConvertRelativePathToFull(FPaths::Combine(ExportDir, FString::Printf(TEXT("%s_flipper.c"), *SafeId)));
+	if (!FPaths::IsUnderDirectory(OutC, ExportDir))
+	{
+		StatusBanner = TEXT("FLIPPER EXPORT BLOCKED: path escapes VuxExports directory");
+		SyncAllViews();
+		return FReply::Handled();
+	}
 	FString Err;
-	if (FVuxCliBridge::ExportFlipperC(VuxFile, Document.Id, OutC, Err))
+	if (FVuxCliBridge::ExportFlipperC(VuxFile, SafeId, OutC, Err))
 	{
 		StatusBanner = FString::Printf(TEXT("EXPORTED FLIPPER ZERO CLASS 1A C -> %s"), *FPaths::GetCleanFilename(OutC));
 	}
@@ -2459,7 +2629,7 @@ FReply SVuxStudioRoot::OnExportAllBackendsClicked()
 	{
 		StatusBanner = FString::Printf(TEXT("7-BACKEND RENDER ERROR: %s"), *Err);
 	}
-	SyncAllViews();
+	RequestDeferredSync();
 	return FReply::Handled();
 }
 
@@ -2488,6 +2658,6 @@ FReply SVuxStudioRoot::OnResetCameraClicked()
 		StageActor->ResetCamera();
 	}
 	StatusBanner = TEXT("3D CAMERA ORBIT RESET");
-	SyncAllViews();
+	RequestDeferredSync();
 	return FReply::Handled();
 }

@@ -405,12 +405,32 @@ impl VectorUxTestVm {
                 format!("No entity matches selector `{}`.", selector),
             );
         };
+        let Some(ent) = self.world.entities.get(&eid) else {
+            return self.record(
+                "type_text",
+                format!("type_text({}, \"{}\")", selector, text),
+                false,
+                format!("Entity `{}` not found.", eid),
+            );
+        };
+        if !ent.visible || !ent.enabled || !matches!(ent.kind.as_str(), "input" | "textarea" | "search") {
+            return self.record(
+                "type_text",
+                format!("type_text({}, \"{}\")", selector, text),
+                false,
+                format!(
+                    "Cannot type into `{}` (kind={}, visible={}, enabled={}).",
+                    selector, ent.kind, ent.visible, ent.enabled
+                ),
+            );
+        }
         self.world
             .apply_entity_prop(eid, "value", &DslValue::Text(String::from(text)));
         self.world
             .apply_entity_prop(eid, "text", &DslValue::Text(String::from(text)));
         let mut payload = BTreeMap::new();
         payload.insert(String::from("value"), DslValue::Text(String::from(text)));
+        payload.insert(String::from("text"), DslValue::Text(String::from(text)));
         self.world
             .dispatch_event(EventKind::TextInput, Some(eid), payload.clone());
         self.world
@@ -1458,8 +1478,9 @@ impl VectorUxTestVm {
     }
 
     /// Real Tier-2 `vux_bsp::RenderBsp3D` front-to-back visibility occlusion check!
-    /// Builds an actual `RenderBsp3D` over all visible world entities and verifies `selector`
-    /// is NOT occluded by any strictly nearer opaque entity overlapping its 2D footprint.
+    /// Builds an actual `RenderBsp3D` over all visible world entities, derives the camera eye
+    /// dynamically from viewport + scene `max_z`, skips descendants of `target`, and verifies
+    /// NO strictly nearer (or coplanar later-painted) opaque SDF covers `target`'s center!
     pub fn assert_bsp_unoccluded(&mut self, selector: &str) -> bool {
         let matched = self.world.select(selector).ids().to_vec();
         if matched.is_empty() {
@@ -1471,20 +1492,64 @@ impl VectorUxTestVm {
             );
         }
         let target_id = matched[0];
+        let Some(target_ent) = self.world.entities.get(&target_id) else {
+            return self.record(
+                "assert_bsp_unoccluded",
+                format!("bsp_unoccluded({selector})"),
+                false,
+                format!("Target entity `{target_id}` disappeared."),
+            );
+        };
+        if !target_ent.visible {
+            return self.record(
+                "assert_bsp_unoccluded",
+                format!("bsp_unoccluded({selector})"),
+                false,
+                format!("Target `{selector}` is hidden (`visible == false`)."),
+            );
+        }
+
         let segs = self.world.contour_segs();
+        let target_aabb = target_ent.aabb_3d(segs);
+        let t_cx = (target_aabb.min.x + target_aabb.max.x) * 0.5;
+        let t_cy = (target_aabb.min.y + target_aabb.max.y) * 0.5;
+        let t_order = self
+            .world
+            .entity_order
+            .iter()
+            .position(|&id| id == target_id)
+            .unwrap_or(0);
+
         let mut prims: Vec<vux_math::RenderPrimitive> = Vec::new();
         let mut prim_to_ent: Vec<u32> = Vec::new();
+        let mut max_z = target_aabb.max.z;
         for &eid in &self.world.entity_order {
             if let Some(ent) = self.world.entities.get(&eid)
                 && ent.visible
-                && let Some(geom) = ent.node.geom
             {
+                // Build exact world-space RoundedBox proxies from `ent.aabb_3d(segs)` with
+                // `Transform3D::IDENTITY` for ALL visible entities (including `geom == None`
+                // and non-identity transforms) so BSP splitting planes match world-space AABBs & `eye`!
                 let aabb = ent.aabb_3d(segs);
+                if aabb.max.z > max_z {
+                    max_z = aabb.max.z;
+                }
+                let center = (aabb.min + aabb.max) * 0.5;
+                let he = (aabb.max - aabb.min) * 0.5;
+                let proxy_he = vux_math::Vec3::new(
+                    he.x.max(1.0e-3),
+                    he.y.max(1.0e-3),
+                    he.z.max(1.0e-3),
+                );
                 prims.push(vux_math::RenderPrimitive {
                     id: eid,
                     dom_node_id: eid,
-                    geom,
-                    transform: ent.node.transform,
+                    geom: vux_math::PrimitiveGeom::RoundedBox {
+                        center,
+                        half_extents: proxy_he,
+                        radius: 0.0,
+                    },
+                    transform: vux_math::Transform3D::IDENTITY,
                     aabb,
                     material: ent.node.material,
                     portal_id: 0,
@@ -1503,7 +1568,18 @@ impl VectorUxTestVm {
                 );
             }
         };
-        let eye = vux_math::Vec3::new(320.0, 260.0, 1000.0);
+
+        let (vp_w, vp_h) = self
+            .world
+            .active_compiled_screen()
+            .map(|s| {
+                (
+                    s.graph.design_viewport.width as f64,
+                    s.graph.design_viewport.height as f64,
+                )
+            })
+            .unwrap_or((1280.0, 720.0));
+        let eye = vux_math::Vec3::new(vp_w * 0.5, vp_h * 0.5, max_z + 1000.0);
         let mut ftb_order: Vec<u32> = Vec::new();
         bsp.as_slice()
             .traverse_f64_with_stats(eye, vux_bsp::BspTraverseOrder::FrontToBack, |pidx| {
@@ -1512,34 +1588,39 @@ impl VectorUxTestVm {
                 }
             });
 
-        let target_rect = self
-            .world
-            .entities
-            .get(&target_id)
-            .map(|e| e.rect_2d(segs))
-            .unwrap_or((0.0, 0.0, 0.0, 0.0));
-        let (tx, ty, tw, th) = target_rect;
-        let t_cx = tx + tw * 0.5;
-        let t_cy = ty + th * 0.5;
-
+        // Evaluate all BSP FTB candidates (never early-break on a split fragment of target!)
+        let mut seen_eids = alloc::collections::BTreeSet::new();
         let mut occluder: Option<String> = None;
         for eid in ftb_order {
-            if eid == target_id {
-                break;
+            if !seen_eids.insert(eid) {
+                continue;
+            }
+            if eid == target_id || self.world.is_descendant(eid, target_id) {
+                continue;
             }
             if let Some(ent) = self.world.entities.get(&eid)
+                && ent.visible
                 && ent.node.material.opaque
             {
-                let (ox, oy, ow, oh) = ent.rect_2d(segs);
-                if t_cx >= ox && t_cx <= ox + ow && t_cy >= oy && t_cy <= oy + oh {
-                    let tz = self
-                        .world
-                        .entities
-                        .get(&target_id)
-                        .map(|e| e.center_3d(segs).z)
-                        .unwrap_or(0.0);
-                    let oz = ent.center_3d(segs).z;
-                    if oz > tz + 1.0e-3 {
+                let o_aabb = ent.aabb_3d(segs);
+                let covers_xy = t_cx >= o_aabb.min.x
+                    && t_cx <= o_aabb.max.x
+                    && t_cy >= o_aabb.min.y
+                    && t_cy <= o_aabb.max.y;
+                if !covers_xy {
+                    continue;
+                }
+                let o_order = self
+                    .world
+                    .entity_order
+                    .iter()
+                    .position(|&id| id == eid)
+                    .unwrap_or(0);
+                let in_front = o_aabb.max.z > target_aabb.max.z + 1.0e-6
+                    || (abs_f64(o_aabb.max.z - target_aabb.max.z) <= 1.0e-6 && o_order > t_order);
+                if in_front {
+                    let z_mid = (o_aabb.min.z + o_aabb.max.z) * 0.5;
+                    if ent.evaluate_sdf_world(Vec3::new(t_cx, t_cy, z_mid), segs) <= 0.5 {
                         occluder = Some(ent.dom_id.clone());
                         break;
                     }
@@ -1553,7 +1634,9 @@ impl VectorUxTestVm {
             ok,
             match occluder {
                 None => format!("RenderBsp3D FTB verified `{selector}` unobstructed."),
-                Some(occ) => format!("RenderBsp3D FTB detected occluder `#{occ}` covering `{selector}`."),
+                Some(occ) => {
+                    format!("RenderBsp3D FTB detected occluder `#{occ}` covering `{selector}`.")
+                }
             },
         )
     }
@@ -1796,6 +1879,9 @@ impl VectorUxTestVm {
             }
             "assert_not_occluded" => {
                 self.assert_not_occluded(&s(0));
+            }
+            "assert_bsp_unoccluded" => {
+                self.assert_bsp_unoccluded(&s(0));
             }
             "assert_min_target_size" => {
                 self.assert_min_target_size(&s(0), f(1, 24.0), f(2, 24.0));

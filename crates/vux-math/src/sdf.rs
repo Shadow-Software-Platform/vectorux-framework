@@ -50,8 +50,9 @@ pub fn sdf_rounded_rect_2d(p: Vec2, half_extents: Vec2, radius: f64) -> Result<f
     Ok(outside + inside - radius)
 }
 
-/// Exact 2D rounded rectangle SDF with CSS-style per-corner radii `[tl, tr, br, bl]`
-/// that gracefully handles collapsed zero-width/zero-height animated layout boxes (`>= 0.0`).
+/// Exact 2D rounded rectangle SDF with CSS Backgrounds & Borders §4.5 per-corner radii
+/// `[tl, tr, br, bl]` (proportionally scaled so adjacent corner radii never overlap, and
+/// supporting collapsed zero-width/zero-height animated layout boxes `>= 0.0`).
 #[inline]
 pub fn sdf_rounded_rect_2d_per_corner_f64(
     p: Vec2,
@@ -69,31 +70,157 @@ pub fn sdf_rounded_rect_2d_per_corner_f64(
     if half_extents.x < 0.0 || half_extents.y < 0.0 {
         return Err(VuxError::InvalidDimension);
     }
+    let hx = half_extents.x;
+    let hy = half_extents.y;
     // Collapsed 0-area box -> exact Euclidean distance to segment/point (no error during 0px animation)
-    if half_extents.x == 0.0 || half_extents.y == 0.0 {
-        let dx = (abs_f64(p.x) - half_extents.x).max(0.0);
-        let dy = (abs_f64(p.y) - half_extents.y).max(0.0);
+    if hx == 0.0 || hy == 0.0 {
+        let dx = (abs_f64(p.x) - hx).max(0.0);
+        let dy = (abs_f64(p.y) - hy).max(0.0);
         return Ok(Vec2::new(dx, dy).length());
     }
-    let min_b = if half_extents.x <= half_extents.y {
-        half_extents.x
-    } else {
-        half_extents.y
+
+    // CSS Backgrounds & Borders Level 3 §4.5 proportional corner-radius scaling
+    // computed via half-sums to prevent +inf overflow when radii approach 1e308:
+    // f = min(1, hx/((r_tl+r_tr)/2), hx/((r_bl+r_br)/2), hy/((r_tl+r_bl)/2), hy/((r_tr+r_br)/2))
+    let mut f = 1.0_f64;
+    let half_top = 0.5 * radii[0] + 0.5 * radii[1];
+    let half_bot = 0.5 * radii[3] + 0.5 * radii[2];
+    let half_left = 0.5 * radii[0] + 0.5 * radii[3];
+    let half_right = 0.5 * radii[1] + 0.5 * radii[2];
+    if half_top > hx {
+        f = f.min(hx / half_top);
+    }
+    if half_bot > hx {
+        f = f.min(hx / half_bot);
+    }
+    if half_left > hy {
+        f = f.min(hy / half_left);
+    }
+    if half_right > hy {
+        f = f.min(hy / half_right);
+    }
+    let rtl = radii[0] * f;
+    let rtr = radii[1] * f;
+    let rbr = radii[2] * f;
+    let rbl = radii[3] * f;
+
+    // Global scale normalization by direct division `/ scale` (NEVER `1.0 / scale`) so all
+    // coordinates live in `[-1, 1]`, eliminating both `1e308` overflow and `1e-40`/subnormal underflow!
+    let scale = abs_f64(p.x)
+        .max(abs_f64(p.y))
+        .max(hx)
+        .max(hy)
+        .max(rtl)
+        .max(rtr)
+        .max(rbr)
+        .max(rbl);
+    let sp = Vec2::new(p.x / scale, p.y / scale);
+    let shx = hx / scale;
+    let shy = hy / scale;
+    let srtl = rtl / scale;
+    let srtr = rtr / scale;
+    let srbr = rbr / scale;
+    let srbl = rbl / scale;
+
+    // Exact interior test (Y-up: +y top, -y bottom).
+    // Independent `if` checks are required because opposite diagonal corner boxes
+    // (e.g. CSS leaf shape `[20, 0, 20, 0]` on `20x20`) overlap whenever `rtl + rbr > max(2*hx, 2*hy)`.
+    let mut inside = abs_f64(p.x) <= hx && abs_f64(p.y) <= hy;
+    if inside && srtl > 0.0 && sp.x < -shx + srtl && sp.y > shy - srtl {
+        let d = Vec2::new(sp.x - (-shx + srtl), sp.y - (shy - srtl)).length();
+        if d > srtl {
+            inside = false;
+        }
+    }
+    if inside && srtr > 0.0 && sp.x > shx - srtr && sp.y > shy - srtr {
+        let d = Vec2::new(sp.x - (shx - srtr), sp.y - (shy - srtr)).length();
+        if d > srtr {
+            inside = false;
+        }
+    }
+    if inside && srbr > 0.0 && sp.x > shx - srbr && sp.y < -shy + srbr {
+        let d = Vec2::new(sp.x - (shx - srbr), sp.y - (-shy + srbr)).length();
+        if d > srbr {
+            inside = false;
+        }
+    }
+    if inside && srbl > 0.0 && sp.x < -shx + srbl && sp.y < -shy + srbl {
+        let d = Vec2::new(sp.x - (-shx + srbl), sp.y - (-shy + srbl)).length();
+        if d > srbl {
+            inside = false;
+        }
+    }
+
+    // Overflow- & NaN-free exact Euclidean distance to the 4 straight edge segments
+    // (computes `proj = pa · u` in O(1) normalized coordinates and guards `proj <= 0` / `proj >= denom`
+    // before dividing, so `1e300` query vs `1e-20` box never forms `Inf * 0.0 = NaN`!)
+    let seg_dist = |a: Vec2, b: Vec2| -> f64 {
+        let ab = Vec2::new(b.x - a.x, b.y - a.y);
+        let pa = Vec2::new(sp.x - a.x, sp.y - a.y);
+        let ab_scale = abs_f64(ab.x).max(abs_f64(ab.y));
+        let t = if ab_scale == 0.0 {
+            0.0
+        } else {
+            let u = Vec2::new(ab.x / ab_scale, ab.y / ab_scale);
+            let proj = pa.dot(u);
+            let denom = ab_scale * u.length_sq();
+            if proj <= 0.0 {
+                0.0
+            } else if proj >= denom {
+                1.0
+            } else {
+                proj / denom
+            }
+        };
+        let dx = pa.x - ab.x * t;
+        let dy = pa.y - ab.y * t;
+        Vec2::new(dx, dy).length()
     };
-    // Select quadrant corner radius (Y-up: +y is top, -y is bottom)
-    let r_raw = if p.x >= 0.0 {
-        if p.y >= 0.0 { radii[1] } else { radii[2] }
-    } else if p.y >= 0.0 {
-        radii[0]
-    } else {
-        radii[3]
+
+    let mut min_d = seg_dist(Vec2::new(-shx + srtl, shy), Vec2::new(shx - srtr, shy));
+    min_d = min_d.min(seg_dist(Vec2::new(shx, shy - srtr), Vec2::new(shx, -shy + srbr)));
+    min_d = min_d.min(seg_dist(Vec2::new(shx - srbr, -shy), Vec2::new(-shx + srbl, -shy)));
+    min_d = min_d.min(seg_dist(Vec2::new(-shx, -shy + srbl), Vec2::new(-shx, shy - srtl)));
+
+    // Scale-invariant quarter-arc exact distances (no hardcoded 1e-30 threshold!)
+    let arc_dist = |center: Vec2, r: f64, sx: f64, sy: f64| -> f64 {
+        let v = Vec2::new(sp.x - center.x, sp.y - center.y);
+        if r <= 0.0 {
+            return v.length();
+        }
+        let qx = if v.x * sx >= 0.0 { v.x } else { 0.0 };
+        let qy = if v.y * sy >= 0.0 { v.y } else { 0.0 };
+        let q_scale = abs_f64(qx).max(abs_f64(qy));
+        if q_scale > 0.0 {
+            let ux = qx / q_scale;
+            let uy = qy / q_scale;
+            let ulen = Vec2::new(ux, uy).length();
+            let cx = (ux / ulen) * r;
+            let cy = (uy / ulen) * r;
+            Vec2::new(v.x - cx, v.y - cy).length()
+        } else {
+            let d1 = Vec2::new(v.x - sx * r, v.y).length();
+            let d2 = Vec2::new(v.x, v.y - sy * r).length();
+            d1.min(d2)
+        }
     };
-    let r = r_raw.min(min_b);
-    let qx = abs_f64(p.x) - (half_extents.x - r);
-    let qy = abs_f64(p.y) - (half_extents.y - r);
-    let outside = Vec2::new(qx.max(0.0), qy.max(0.0)).length();
-    let inside = qx.max(qy).min(0.0);
-    Ok(outside + inside - r)
+
+    if srtl > 0.0 {
+        min_d = min_d.min(arc_dist(Vec2::new(-shx + srtl, shy - srtl), srtl, -1.0, 1.0));
+    }
+    if srtr > 0.0 {
+        min_d = min_d.min(arc_dist(Vec2::new(shx - srtr, shy - srtr), srtr, 1.0, 1.0));
+    }
+    if srbr > 0.0 {
+        min_d = min_d.min(arc_dist(Vec2::new(shx - srbr, -shy + srbr), srbr, 1.0, -1.0));
+    }
+    if srbl > 0.0 {
+        min_d = min_d.min(arc_dist(Vec2::new(-shx + srbl, -shy + srbl), srbl, -1.0, -1.0));
+    }
+
+    let signed = (if inside { -min_d } else { min_d }) * scale;
+    require_finite(signed)?;
+    Ok(signed)
 }
 
 /// Alias matching `VUX-SPEC-03` §3.1.4.
@@ -684,8 +811,9 @@ pub fn winding_quad_bezier_2d_f64(p: Vec2, p0: Vec2, p1: Vec2, p2: Vec2) -> Resu
     Ok(winding_monotonic_quad_2d(p, p0, p1, p2))
 }
 
-/// Exact 2D cubic Bézier unsigned distance via deterministic adaptive De Casteljau subdivision
-/// into degree-reduced quadratic segments bounded by Wang's flatness theorem (`<= 32` pieces).
+/// Exact 2D cubic Bézier unsigned distance via origin-shifted, scale-normalized multi-seed
+/// safeguarded Newton-Raphson minimization directly on `E'(t) = B(t) · B'(t) = 0`.
+/// Overflow-safe up to `1e308` and accurate to `< 1e-13` relative error at all scales.
 pub fn sdf_cubic_bezier_2d_f64(
     p: Vec2,
     p0: Vec2,
@@ -699,45 +827,195 @@ pub fn sdf_cubic_bezier_2d_f64(
     p2.require_finite()?;
     p3.require_finite()?;
 
-    // Evaluate Wang-bounded subdivision count (at least 4, capped at 32 pieces for O(1) cost)
-    let dd0 = (p0 - p1 * 2.0 + p2).length();
-    let dd1 = (p1 - p2 * 2.0 + p3).length();
-    let max_dd = dd0.max(dd1);
-    let n_segs = if max_dd <= 1.0e-9 {
-        1usize
-    } else {
-        let est = crate::det_f64::sqrt_f64(0.75 * max_dd / 1.0e-4) as usize;
-        est.clamp(4, 32)
-    };
-
-    let eval_cubic = |t: f64| -> Vec2 {
-        let u = 1.0 - t;
-        let u2 = u * u;
-        let t2 = t * t;
-        p0 * (u2 * u) + p1 * (3.0 * u2 * t) + p2 * (3.0 * u * t2) + p3 * (t2 * t)
-    };
-
-    let mut min_d = f64::INFINITY;
-    let inv_n = 1.0 / (n_segs as f64);
-    for i in 0..n_segs {
-        let ta = (i as f64) * inv_n;
-        let tb = ((i + 1) as f64) * inv_n;
-        let tm = 0.5 * (ta + tb);
-        let qa = eval_cubic(ta);
-        let qm = eval_cubic(tm);
-        let qb = eval_cubic(tb);
-        // Quadratic Bézier interpolating (qa, qm at t=0.5, qb) has control point 2*qm - 0.5*(qa+qb)
-        let qc = qm * 2.0 - (qa + qb) * 0.5;
-        let d = sdf_quad_bezier_2d_f64(p, qa, qc, qb)?;
-        if d < min_d {
-            min_d = d;
-        }
+    // Origin-shift via half-differences to prevent `(p_i - p)` overflow at `±1e308`
+    let half_shift = |v: Vec2| Vec2::new(0.5 * v.x - 0.5 * p.x, 0.5 * v.y - 0.5 * p.y);
+    let h0 = half_shift(p0);
+    let h1 = half_shift(p1);
+    let h2 = half_shift(p2);
+    let h3 = half_shift(p3);
+    let max_coord = abs_f64(h0.x)
+        .max(abs_f64(h0.y))
+        .max(abs_f64(h1.x))
+        .max(abs_f64(h1.y))
+        .max(abs_f64(h2.x))
+        .max(abs_f64(h2.y))
+        .max(abs_f64(h3.x))
+        .max(abs_f64(h3.y));
+    if max_coord == 0.0 {
+        return Ok(0.0);
     }
-    Ok(min_d)
+    // Direct division `/ max_coord` avoids `1.0 / max_coord` overflow on subnormal scales (< 5.56e-309)!
+    let q0 = Vec2::new(h0.x / max_coord, h0.y / max_coord);
+    let q1 = Vec2::new(h1.x / max_coord, h1.y / max_coord);
+    let q2 = Vec2::new(h2.x / max_coord, h2.y / max_coord);
+    let q3 = Vec2::new(h3.x / max_coord, h3.y / max_coord);
+
+    // Cubic B(t) = ((a*t + b)*t + c)*t + d (origin at query point `p`)
+    let a = q3 - q2 * 3.0 + q1 * 3.0 - q0;
+    let b = (q2 - q1 * 2.0 + q0) * 3.0;
+    let c = (q1 - q0) * 3.0;
+    let d = q0;
+
+    let eval_b = |t: f64| -> Vec2 { ((a * t + b) * t + c) * t + d };
+    let eval_bp = |t: f64| -> Vec2 { (a * (3.0 * t) + b * 2.0) * t + c };
+    let eval_bpp = |t: f64| -> Vec2 { a * (6.0 * t) + b * 2.0 };
+
+    // Exact Bernstein-basis root isolation of the degree-5 derivative polynomial
+    // E'(t) = B(t) · B'(t) = c0 + c1*t + c2*t^2 + c3*t^3 + c4*t^4 + c5*t^5 on [0, 1].
+    // By the Variation Diminishing Property, zero sign changes in Bernstein control
+    // coefficients proves zero roots on (lo, hi), guaranteeing every global minimum is found!
+    let p_a = a * 3.0;
+    let p_b = b * 2.0;
+    let p_c = c;
+    let c0 = d.dot(p_c);
+    let c1 = d.dot(p_b) + c.dot(p_c);
+    let c2 = d.dot(p_a) + c.dot(p_b) + b.dot(p_c);
+    let c3 = c.dot(p_a) + b.dot(p_b) + a.dot(p_c);
+    let c4 = b.dot(p_a) + a.dot(p_b);
+    let c5 = a.dot(p_a);
+
+    // Exact power -> degree-5 Bernstein basis conversion on [0, 1]
+    let init_bern = [
+        c0,
+        c0 + 0.2 * c1,
+        c0 + 0.4 * c1 + 0.1 * c2,
+        c0 + 0.6 * c1 + 0.3 * c2 + 0.1 * c3,
+        c0 + 0.8 * c1 + 0.6 * c2 + 0.4 * c3 + 0.2 * c4,
+        c0 + c1 + c2 + c3 + c4 + c5,
+    ];
+
+    let mut best_sq = q0.length_sq().min(q3.length_sq());
+    let polish_bracket = |mut lo: f64, mut hi: f64, best_sq: &mut f64| {
+        let mut flo = eval_b(lo).dot(eval_bp(lo));
+        let fhi = eval_b(hi).dot(eval_bp(hi));
+        // Require STRICT opposite signs so `flo == 0.0` (e.g. `p0 == p1` cusp) never discards `[lo, mid]`!
+        let bracketed = (flo < 0.0 && fhi > 0.0) || (flo > 0.0 && fhi < 0.0);
+        let mut t = 0.5 * (lo + hi);
+        for _ in 0..56 {
+            let p_t = eval_b(t);
+            let p1_t = eval_bp(t);
+            let p2_t = eval_bpp(t);
+            let f = p_t.dot(p1_t);
+            let fp = p1_t.length_sq() + p_t.dot(p2_t);
+            let tsq = p_t.length_sq();
+            if tsq < *best_sq {
+                *best_sq = tsq;
+            }
+            // Scale-invariant cosine-orthogonality tolerance so interior cusps & triple control
+            // points with tiny `||B'(t)||` NEVER trigger premature iteration-0 early exit!
+            let f_tol = 1.0e-15 * crate::det_f64::sqrt_f64(tsq) * p1_t.length();
+            if f == 0.0 || abs_f64(f) <= f_tol || (hi - lo) <= 1.0e-15 {
+                break;
+            }
+            if bracketed {
+                if (flo < 0.0 && f < 0.0) || (flo > 0.0 && f > 0.0) {
+                    lo = t;
+                    flo = f;
+                } else {
+                    hi = t;
+                }
+            }
+            let next = if abs_f64(fp) > 1.0e-300 {
+                t - f / fp
+            } else {
+                0.5 * (lo + hi)
+            };
+            if next > lo && next < hi {
+                t = next;
+            } else if bracketed {
+                t = 0.5 * (lo + hi);
+            } else {
+                break;
+            }
+        }
+        let fsq = eval_b(t.clamp(0.0, 1.0)).length_sq();
+        if fsq < *best_sq {
+            *best_sq = fsq;
+        }
+    };
+
+    // Fixed-capacity no_std stack for Bernstein de Casteljau subdivision
+    let mut stack = [(0.0_f64, 0.0_f64, [0.0_f64; 6], 0u8); 96];
+    let mut sp = 1usize;
+    stack[0] = (0.0, 1.0, init_bern, 0);
+
+    while sp > 0 {
+        sp -= 1;
+        let (lo, hi, bc, depth) = stack[sp];
+        // Count sign changes in Bernstein control polygon (ignoring exact zeros).
+        // By Bernstein positivity B_{k,5}(t) > 0 on (0, 1), `sign_changes == 0` proves
+        // EITHER zero interior roots on (lo, hi) OR `f(t) == 0` identically (all endpoints/mids
+        // already evaluated), so we MUST prune immediately without subdividing!
+        let mut sign_changes = 0usize;
+        let mut prev_sign = 0i8;
+        for &v in &bc {
+            if v > 0.0 {
+                if prev_sign < 0 {
+                    sign_changes += 1;
+                }
+                prev_sign = 1;
+            } else if v < 0.0 {
+                if prev_sign > 0 {
+                    sign_changes += 1;
+                }
+                prev_sign = -1;
+            }
+        }
+        if sign_changes == 0 {
+            continue;
+        }
+        let mid = 0.5 * (lo + hi);
+        let mid_sq = eval_b(mid).length_sq();
+        if mid_sq < best_sq {
+            best_sq = mid_sq;
+        }
+        // Only early-polish `sign_changes == 1` when BOTH Bernstein endpoints AND exact Horner
+        // endpoint evaluations strictly straddle 0 WITH SAME SIGN AGREEMENT (defeats cancellation
+        // noise at `p2 == p3` cusps AND inverted-sign brackets on near-zero sub-interval endpoints!)
+        let strict_single_root = if sign_changes == 1
+            && ((bc[0] < 0.0 && bc[5] > 0.0) || (bc[0] > 0.0 && bc[5] < 0.0))
+        {
+            let h_lo = eval_b(lo).dot(eval_bp(lo));
+            let h_hi = eval_b(hi).dot(eval_bp(hi));
+            (bc[0] < 0.0 && bc[5] > 0.0 && h_lo < 0.0 && h_hi > 0.0)
+                || (bc[0] > 0.0 && bc[5] < 0.0 && h_lo > 0.0 && h_hi < 0.0)
+        } else {
+            false
+        };
+        if strict_single_root || (hi - lo) <= 1.0e-10 || depth >= 42 || sp + 2 > stack.len() {
+            polish_bracket(lo, hi, &mut best_sq);
+            continue;
+        }
+        // De Casteljau midpoint split of degree-5 Bernstein polynomial
+        let mut t = bc;
+        let mut left = [0.0_f64; 6];
+        let mut right = [0.0_f64; 6];
+        left[0] = t[0];
+        right[5] = t[5];
+        for r in 1..6 {
+            for k in 0..(6 - r) {
+                t[k] = 0.5 * (t[k] + t[k + 1]);
+            }
+            left[r] = t[0];
+            right[5 - r] = t[5 - r];
+        }
+        stack[sp] = (mid, hi, right, depth + 1);
+        stack[sp + 1] = (lo, mid, left, depth + 1);
+        sp += 2;
+    }
+
+    if best_sq == 0.0 {
+        return Ok(0.0);
+    }
+    let dist = (crate::det_f64::sqrt_f64(best_sq) * max_coord) * 2.0;
+    require_finite(dist)?;
+    Ok(dist)
 }
 
 /// Exact 2D horizontal `+x` ray-crossing winding contribution for a cubic Bézier curve,
-/// using adaptive subdivision into quadratic arcs (`<= 32` segments) matching `winding_quad_bezier_2d_f64`.
+/// partitioning `[0, 1]` at the exact `<= 2` `y`-extrema (`B'_y(t) = 0`) into `<= 3` strictly
+/// `y`-monotonic sub-cubics and solving `B_y(t) = p.y` to machine precision via safeguarded
+/// Newton + bisection. Overflow-safe up to `1e308` and exact across extreme aspect ratios.
 pub fn winding_cubic_bezier_2d_f64(
     p: Vec2,
     p0: Vec2,
@@ -753,40 +1031,148 @@ pub fn winding_cubic_bezier_2d_f64(
 
     let y_min = p0.y.min(p1.y).min(p2.y).min(p3.y);
     let y_max = p0.y.max(p1.y).max(p2.y).max(p3.y);
-    if p.y < y_min || p.y >= y_max {
+    if p.y < y_min || p.y > y_max {
         return Ok(0);
     }
-    let dd0 = (p0 - p1 * 2.0 + p2).length();
-    let dd1 = (p1 - p2 * 2.0 + p3).length();
-    let max_dd = dd0.max(dd1);
-    let n_segs = if max_dd <= 1.0e-9 {
-        1usize
-    } else {
-        let est = crate::det_f64::sqrt_f64(0.75 * max_dd / 1.0e-4) as usize;
-        est.clamp(4, 32)
-    };
-    let eval_cubic = |t: f64| -> Vec2 {
-        let u = 1.0 - t;
-        let u2 = u * u;
-        let t2 = t * t;
-        p0 * (u2 * u) + p1 * (3.0 * u2 * t) + p2 * (3.0 * u * t2) + p3 * (t2 * t)
-    };
+
+    // Independently normalize X and Y relative to query point `p` so extreme aspect ratios
+    // (e.g. X ~ 1e16, Y ~ 1.0) NEVER shrink Y below machine epsilon!
+    let half_shift = |v: Vec2| Vec2::new(0.5 * v.x - 0.5 * p.x, 0.5 * v.y - 0.5 * p.y);
+    let h0 = half_shift(p0);
+    let h1 = half_shift(p1);
+    let h2 = half_shift(p2);
+    let h3 = half_shift(p3);
+    let max_y = abs_f64(h0.y)
+        .max(abs_f64(h1.y))
+        .max(abs_f64(h2.y))
+        .max(abs_f64(h3.y));
+    if max_y == 0.0 {
+        return Ok(0);
+    }
+    let max_x = abs_f64(h0.x)
+        .max(abs_f64(h1.x))
+        .max(abs_f64(h2.x))
+        .max(abs_f64(h3.x));
+    let div_x = |v: f64| if max_x > 0.0 { v / max_x } else { 0.0 };
+    let q0 = Vec2::new(div_x(h0.x), h0.y / max_y);
+    let q1 = Vec2::new(div_x(h1.x), h1.y / max_y);
+    let q2 = Vec2::new(div_x(h2.x), h2.y / max_y);
+    let q3 = Vec2::new(div_x(h3.x), h3.y / max_y);
+
+    // Cubic B(t) = ((a*t + b)*t + c)*t + d relative to query point p
+    let ax = q3.x - 3.0 * q2.x + 3.0 * q1.x - q0.x;
+    let bx = 3.0 * (q2.x - 2.0 * q1.x + q0.x);
+    let cx = 3.0 * (q1.x - q0.x);
+    let dx = q0.x;
+
+    let ay = q3.y - 3.0 * q2.y + 3.0 * q1.y - q0.y;
+    let by = 3.0 * (q2.y - 2.0 * q1.y + q0.y);
+    let cy = 3.0 * (q1.y - q0.y);
+    let dy = q0.y;
+
+    let eval_x = |t: f64| ((ax * t + bx) * t + cx) * t + dx;
+    let eval_y = |t: f64| ((ay * t + by) * t + cy) * t + dy;
+    let eval_yp = |t: f64| (3.0 * ay * t + 2.0 * by) * t + cy;
+
+    // Split [0, 1] at exact y-extrema roots of 3*ay*t^2 + 2*by*t + cy = 0
+    // using cancellation-free Citardauq quadratic formula.
+    let mut splits = [0.0_f64; 4];
+    let mut n_splits = 1usize;
+    splits[0] = 0.0;
+
+    let qa = 3.0 * ay;
+    let qb = 2.0 * by;
+    let qc = cy;
+    let mut roots = [0.0_f64; 2];
+    let mut n_roots = 0usize;
+    if abs_f64(qa) > 1.0e-15 {
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc >= 0.0 {
+            let sd = crate::det_f64::sqrt_f64(disc);
+            let q = -0.5 * (qb + if qb >= 0.0 { sd } else { -sd });
+            let r1 = q / qa;
+            if r1 > 0.0 && r1 < 1.0 {
+                roots[n_roots] = r1;
+                n_roots += 1;
+            }
+            if abs_f64(q) > 1.0e-30 {
+                let r2 = qc / q;
+                if r2 > 0.0 && r2 < 1.0 && (n_roots == 0 || abs_f64(r2 - roots[0]) > 1.0e-14) {
+                    roots[n_roots] = r2;
+                    n_roots += 1;
+                }
+            }
+        }
+    } else if abs_f64(qb) > 1.0e-15 {
+        let r = -qc / qb;
+        if r > 0.0 && r < 1.0 {
+            roots[0] = r;
+            n_roots = 1;
+        }
+    }
+    if n_roots == 2 && roots[0] > roots[1] {
+        roots.swap(0, 1);
+    }
+    for &r in &roots[..n_roots] {
+        splits[n_splits] = r;
+        n_splits += 1;
+    }
+    splits[n_splits] = 1.0;
+    n_splits += 1;
+
     let mut w_sum = 0i32;
-    let inv_n = 1.0 / (n_segs as f64);
-    let mut prev = p0;
-    for i in 0..n_segs {
-        let ta = (i as f64) * inv_n;
-        let tb = if i + 1 == n_segs {
-            1.0
+    for seg in 0..(n_splits - 1) {
+        let ta = splits[seg];
+        let tb = splits[seg + 1];
+        let ya = if seg == 0 { q0.y } else { eval_y(ta) };
+        let yb = if seg + 1 == n_splits - 1 { q3.y } else { eval_y(tb) };
+
+        // Standard half-open Jordan crossing rule on strictly y-monotonic sub-interval:
+        // Upward: ya <= 0 < yb (+1); Downward: ya > 0 >= yb (-1).
+        let dir = if ya <= 0.0 && yb > 0.0 {
+            1i32
+        } else if ya > 0.0 && yb <= 0.0 {
+            -1i32
         } else {
-            ((i + 1) as f64) * inv_n
+            continue;
         };
-        let tm = 0.5 * (ta + tb);
-        let next = if i + 1 == n_segs { p3 } else { eval_cubic(tb) };
-        let qm = eval_cubic(tm);
-        let qc = qm * 2.0 - (prev + next) * 0.5;
-        w_sum += winding_quad_bezier_2d_f64(p, prev, qc, next)?;
-        prev = next;
+
+        // Exact monotone root solve for eval_y(t) = 0 on [ta, tb]
+        let mut lo = ta;
+        let mut hi = tb;
+        let mut ylo = ya;
+        let mut t = if abs_f64(yb - ya) > 1.0e-30 {
+            ta + (tb - ta) * (-ya / (yb - ya))
+        } else {
+            0.5 * (ta + tb)
+        };
+        t = t.clamp(lo, hi);
+        for _ in 0..56 {
+            let yt = eval_y(t);
+            if abs_f64(yt) <= 1.0e-15 || (hi - lo) <= 1.0e-15 {
+                break;
+            }
+            if (ylo <= 0.0 && yt <= 0.0) || (ylo > 0.0 && yt > 0.0) {
+                lo = t;
+                ylo = yt;
+            } else {
+                hi = t;
+            }
+            let yp = eval_yp(t);
+            let next = if abs_f64(yp) > 1.0e-15 {
+                t - yt / yp
+            } else {
+                0.5 * (lo + hi)
+            };
+            if next > lo && next < hi {
+                t = next;
+            } else {
+                t = 0.5 * (lo + hi);
+            }
+        }
+        if eval_x(t) > 0.0 {
+            w_sum += dir;
+        }
     }
     Ok(w_sum)
 }
@@ -937,4 +1323,173 @@ where
     let v0 = f0(p - c_alpha + c0)?;
     let v1 = f1(p - c_alpha + c1)?;
     Ok((1.0 - a) * v0 + a * v1)
+}
+
+#[cfg(test)]
+mod round3_sdf_tests {
+    use super::*;
+
+    #[test]
+    fn cubic_bezier_cusp_flo_zero_does_not_discard_interior_minimum() {
+        // Exact Round 3 counterexample: p0 == p1 => E'(0) == 0.0, sign_changes == 1.
+        // True minimum distance is ~0.44515091 at t ~ 0.2338 (NOT endpoint distance 1.0!).
+        let d = sdf_cubic_bezier_2d_f64(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(-2.0, -5.0),
+            Vec2::new(-10.0, 0.0),
+        )
+        .expect("cubic bezier sdf");
+        assert!(
+            (d - 0.44515091).abs() < 1.0e-5,
+            "Expected interior minimum ~0.44515091, got {d}"
+        );
+    }
+
+    #[test]
+    fn cubic_bezier_degenerate_zero_bernstein_terminates_immediately() {
+        // Constant cubic (p0==p1==p2==p3) produces init_bern = [0; 6] (`sign_changes == 0`).
+        // Must prune immediately without exponential 2^42 subdivision!
+        let d_pt = sdf_cubic_bezier_2d_f64(
+            Vec2::new(3.0, 4.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 0.0),
+        )
+        .expect("degenerate point cubic bezier sdf");
+        assert!((d_pt - 5.0).abs() < 1.0e-12, "Expected distance 5.0, got {d_pt}");
+
+        // Endpoint orthogonal tangent (`bc[0] == 0.0`, all remaining `bc[k] > 0.0`):
+        let d_orth = sdf_cubic_bezier_2d_f64(
+            Vec2::new(0.0, 5.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(3.0, 0.0),
+        )
+        .expect("orthogonal tangent cubic bezier sdf");
+        assert!((d_orth - 5.0).abs() < 1.0e-12, "Expected distance 5.0, got {d_orth}");
+    }
+
+    #[test]
+    fn per_corner_rounded_rect_near_1e308_arc_dist_does_not_overflow() {
+        // Exact Round 3 counterexample: 1e308 coordinates must not overflow arc_dist to +Inf!
+        let d = sdf_rounded_rect_2d_per_corner_f64(
+            Vec2::new(0.7e308, 0.7e308),
+            Vec2::new(0.9e308, 0.9e308),
+            [0.0, 1.75e308, 0.0, 0.0],
+        )
+        .expect("per-corner rounded rect sdf");
+        assert!(d.is_finite() && d > 0.0, "expected finite positive outside distance, got {d}");
+        // True distance = (sqrt((0.7 - (-0.85))^2 + (0.7 - (-0.85))^2) - 1.75) * 1e308 ≈ 4.420310e307
+        let expected = (1.55_f64 * core::f64::consts::SQRT_2 - 1.75) * 1.0e308;
+        let rel_err = abs_f64(d - expected) / expected;
+        assert!(
+            rel_err < 1.0e-12,
+            "Expected ~{expected:.6e}, got {d:.6e} (rel_err={rel_err:.3e})"
+        );
+    }
+
+    #[test]
+    fn round4_sdf_extreme_scales_subnormals_and_cusp_precision() {
+        // DEF-R4-01a: 1e300 query vs 1e-20 box must NOT return NaN!
+        let d_big = sdf_rounded_rect_2d_per_corner_f64(
+            Vec2::new(1.0e300, 1.0e300),
+            Vec2::new(1.0e-20, 1.0e-20),
+            [0.0; 4],
+        )
+        .expect("1e300 vs 1e-20 sdf");
+        let exp_big = core::f64::consts::SQRT_2 * 1.0e300;
+        assert!(d_big.is_finite() && abs_f64(d_big - exp_big) / exp_big < 1.0e-12, "got {d_big}");
+
+        // DEF-R4-01b: 1e-40 scale invariance (no 1e-30 cutoff distortion!)
+        let d_tiny = sdf_rounded_rect_2d_per_corner_f64(
+            Vec2::ZERO,
+            Vec2::new(1.0e-40, 1.0e-40),
+            [0.0; 4],
+        )
+        .expect("1e-40 center sdf");
+        assert!(abs_f64(d_tiny - (-1.0e-40)) < 1.0e-52, "Expected -1e-40, got {d_tiny:.6e}");
+
+        let d_tiny_arc = sdf_rounded_rect_2d_per_corner_f64(
+            Vec2::new(0.8e-40, 0.8e-40),
+            Vec2::new(1.0e-40, 1.0e-40),
+            [1.0e-40; 4],
+        )
+        .expect("1e-40 rounded sdf");
+        let exp_arc = (0.8 * core::f64::consts::SQRT_2 - 1.0) * 1.0e-40;
+        assert!(abs_f64(d_tiny_arc - exp_arc) / exp_arc < 1.0e-12, "Expected {exp_arc:.6e}, got {d_tiny_arc:.6e}");
+
+        // DEF-R4-02: Subnormal (< 5.56e-309) cubic Bezier SDF & winding must NOT overflow 1.0/s to NaN!
+        let d_sub = sdf_cubic_bezier_2d_f64(
+            Vec2::ZERO,
+            Vec2::new(1.0e-310, 0.0),
+            Vec2::new(1.0e-310, 1.0e-310),
+            Vec2::new(2.0e-310, 1.0e-310),
+            Vec2::new(2.0e-310, 0.0),
+        )
+        .expect("subnormal cubic sdf");
+        assert!(abs_f64(d_sub - 1.0e-310) / 1.0e-310 < 1.0e-10, "Expected 1e-310, got {d_sub:.6e}");
+        let w_sub = winding_cubic_bezier_2d_f64(
+            Vec2::new(0.5e-310, 0.5e-310),
+            Vec2::new(1.0e-310, 0.0),
+            Vec2::new(1.0e-310, 0.3e-310),
+            Vec2::new(1.0e-310, 0.7e-310),
+            Vec2::new(1.0e-310, 1.0e-310),
+        )
+        .expect("subnormal cubic winding");
+        assert_eq!(w_sub, 1, "Expected winding 1 for subnormal curve");
+
+        // DEF-R4-03: Interior semicubical cusp & triple control point converge to machine precision!
+        let d_cusp = sdf_cubic_bezier_2d_f64(
+            Vec2::new(0.0, 1.0e-10),
+            Vec2::new(-1.0, 1.0),
+            Vec2::new(1.0, -1.0 / 3.0),
+            Vec2::new(-1.0, -1.0 / 3.0),
+            Vec2::new(1.0, 1.0),
+        )
+        .expect("cusp sdf");
+        assert!(d_cusp < 2.0e-15, "Interior semicubical cusp distance must be ~1e-15, got {d_cusp:.6e}");
+
+        let d_triple = sdf_cubic_bezier_2d_f64(
+            Vec2::new(1.0, 0.0),
+            Vec2::ZERO,
+            Vec2::ZERO,
+            Vec2::ZERO,
+            Vec2::new(1.0e11, 0.0),
+        )
+        .expect("triple control point sdf");
+        assert!(d_triple < 1.0e-4, "Point on triple-control-point curve must have ~0 dist, got {d_triple:.6e}");
+
+        // DEF-R5-A2-01: p2 == p3 endpoint cusp with power-basis cancellation noise in init_bern[5]
+        let d_end_cusp = sdf_cubic_bezier_2d_f64(
+            Vec2::ZERO,
+            Vec2::new(3.0, 3.0),
+            Vec2::new(-3.0, -3.0),
+            Vec2::new(1.0, -5.0),
+            Vec2::new(1.0, -5.0),
+        )
+        .expect("p2==p3 endpoint cusp sdf");
+        assert!(
+            abs_f64(d_end_cusp - 0.492031) < 1.0e-4,
+            "p2==p3 endpoint cusp must find interior minimum ~0.492031, got {d_end_cusp}"
+        );
+
+        // Round 6: Inverted Bernstein vs Horner endpoint signs at sub-interval [0.5, 1.0] must NOT
+        // early-polish with flipped sign bracket!
+        let d_inv_sign = sdf_cubic_bezier_2d_f64(
+            Vec2::new(-1.25591342401853, -2.1375425025651085),
+            Vec2::new(3.151662182781294, 9.87594307566945),
+            Vec2::new(-1.0265528166983895, -9.293310794308745),
+            Vec2::new(-0.9769109976778836, -1.5213267509598722),
+            Vec2::new(-0.9769109976778836, -1.5213267509598722),
+        )
+        .expect("inverted sign cusp sdf");
+        assert!(
+            abs_f64(d_inv_sign - 0.30301890) < 1.0e-5,
+            "Inverted Bernstein/Horner sign bracket must subdivide to true minimum ~0.30301890, got {d_inv_sign:.8}"
+        );
+    }
 }

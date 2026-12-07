@@ -12,7 +12,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -21,7 +20,10 @@ use vux_html::{
     decode_html_entities, parse_css_color, parse_html,
 };
 
-use crate::media::{LiveVideoPlayer, VectorizedImage, spawn_image_vectorizer};
+use crate::media::{
+    LiveVideoPlayer, VectorizedImage, extract_url_scheme, fetch_http_ssrf_safe, is_youtube_host,
+    remove_dot_segments, spawn_image_vectorizer, validate_media_url,
+};
 use crate::theme::Rgba8;
 
 /// Styled inline run inside a paragraph, heading, list item, or table cell.
@@ -269,7 +271,8 @@ impl BrowserState {
             self.loading = false;
             self.current_url = res.final_url.clone();
             self.url_input = res.final_url;
-            self.parse_html_document(&res.html);
+            // Bypass YouTube `yt-dlp` player path on failed/SSRF-blocked fetches so error HTML renders safely!
+            self.parse_html_document_inner(&res.html, res.error.is_none());
             if let Some(err) = res.error {
                 self.status = err;
             } else {
@@ -356,13 +359,11 @@ impl BrowserState {
             self.history_pos = self.history.len().saturating_sub(1);
         }
 
-        // Local file:// only permitted for explicitly allowlisted system welcome page (prevents LFI)
+        // Local file:// strictly limited to the canonical allowlisted welcome page (prevents LFI & `..` traversal)
         if let Some(path_str) = target.strip_prefix("file://") {
             self.loading = false;
             self.pending_rx = None;
-            let allowed = path_str == "/usr/share/vectorux/welcome.html"
-                || path_str.ends_with("/welcome.html")
-                || path_str.ends_with("\\welcome.html");
+            let allowed = is_allowlisted_welcome_path(path_str);
             let html = if allowed {
                 fs::read_to_string(path_str).unwrap_or_else(|_| Self::builtin_welcome_html())
             } else {
@@ -376,16 +377,6 @@ impl BrowserState {
             };
             self.parse_html_document(&html);
             return;
-        }
-        if !target.contains("://") && Path::new(&target).is_file() {
-            let allowed = target.ends_with("welcome.html") || target.ends_with(".html");
-            if allowed {
-                self.loading = false;
-                self.pending_rx = None;
-                let html = fs::read_to_string(&target).unwrap_or_else(|_| Self::builtin_welcome_html());
-                self.parse_html_document(&html);
-                return;
-            }
         }
 
         // Strict HTTP/HTTPS validation before any subprocess invocation (prevents flag injection & SSRF)
@@ -424,7 +415,7 @@ impl BrowserState {
             return;
         }
 
-        // HTTP/HTTPS background fetch via hardened curl (strict proto + max-filesize + `--` separator)
+        // HTTP/HTTPS background fetch via SSRF-hardened per-hop redirect fetcher (no blind `-L`, IP-pinned)
         let (tx, rx) = mpsc::channel::<FetchResult>();
         self.pending_rx = Some(rx);
         self.loading = true;
@@ -433,44 +424,22 @@ impl BrowserState {
 
         thread::spawn(move || {
             let t0 = std::time::Instant::now();
-            #[cfg(target_os = "windows")]
-            let curl_bin = "curl.exe";
-            #[cfg(not(target_os = "windows"))]
-            let curl_bin = "curl";
-
-            let output = Command::new(curl_bin)
-                .args([
-                    "-fsSL",
-                    "--proto",
-                    "=http,https",
-                    "--proto-redir",
-                    "=http,https",
-                    "--max-filesize",
-                    "16777216",
-                    "--compressed",
-                    "--max-time",
-                    "12",
-                    "-A",
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-                    "--",
-                    &fetch_url,
-                ])
-                .output();
+            let fetched = fetch_http_ssrf_safe(
+                &fetch_url,
+                16_777_216,
+                12,
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+                true,
+            );
             let elapsed_ms = t0.elapsed().as_millis() as u64;
-            let result = match output {
-                Ok(out) if out.status.success() => FetchResult {
-                    final_url: fetch_url,
-                    html: String::from_utf8_lossy(&out.stdout).to_string(),
+            let result = match fetched {
+                Ok((final_url, body)) => FetchResult {
+                    final_url,
+                    html: String::from_utf8_lossy(&body).to_string(),
                     elapsed_ms,
                     error: None,
                 },
-                Ok(out) => {
-                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    let detail = if err_txt.is_empty() {
-                        format!("HTTP fetch exited with {:?}", out.status.code())
-                    } else {
-                        err_txt
-                    };
+                Err(detail) => {
                     let html = format!(
                         "<html><head><title>Connection Error</title></head><body>\
                          <h1>Unable to Load Page</h1>\
@@ -488,16 +457,6 @@ impl BrowserState {
                         error: Some(format!("Fetch failed ({elapsed_ms} ms)")),
                     }
                 }
-                Err(e) => FetchResult {
-                    final_url: fetch_url,
-                    html: format!(
-                        "<html><head><title>Network Error</title></head><body>\
-                         <h1>Network Error</h1><p>Failed to invoke curl: {}</p></body></html>",
-                        escape_html_text(&e.to_string())
-                    ),
-                    elapsed_ms,
-                    error: Some(format!("curl error: {e}")),
-                },
             };
             let _ = tx.send(result);
         });
@@ -551,15 +510,20 @@ impl BrowserState {
         let Some(f) = self.form_inputs.get(idx).cloned() else {
             return;
         };
-        let encoded = url_encode(&f.value);
+        let encoded_name = url_encode(&f.input_name);
+        let encoded_val = url_encode(&f.value);
         let base_action = resolve_url(&self.current_url, &f.action);
         let sep = if base_action.contains('?') { '&' } else { '?' };
-        let url = format!("{base_action}{sep}{}={encoded}", f.input_name);
+        let url = format!("{base_action}{sep}{encoded_name}={encoded_val}");
         self.navigate(&url, true);
     }
 
     /// Parses HTML5, YouTube `ytInitialData`, CSS styles, tables, forms, SVG, and media embeds.
     pub fn parse_html_document(&mut self, html: &str) {
+        self.parse_html_document_inner(html, true);
+    }
+
+    fn parse_html_document_inner(&mut self, html: &str, allow_youtube_player: bool) {
         self.elements.clear();
         self.form_inputs.clear();
         self.pending_images.clear();
@@ -568,7 +532,7 @@ impl BrowserState {
             html.contains("text-align:center") || html.contains("text-align: center");
 
         // 1. Native YouTube Handler (youtube.com / youtu.be) — parses ytInitialData & launches live VP9 player!
-        if is_youtube_url(&self.current_url) {
+        if allow_youtube_player && is_youtube_url(&self.current_url) {
             self.parse_youtube_page(html);
             return;
         }
@@ -825,11 +789,7 @@ pub fn normalize_typography(s: &str) -> String {
 // ============================================================================
 
 pub fn is_youtube_url(url: &str) -> bool {
-    let low = url.to_ascii_lowercase();
-    low.contains("://www.youtube.com")
-        || low.contains("://youtube.com")
-        || low.contains("://m.youtube.com")
-        || low.contains("://youtu.be")
+    is_youtube_host(url)
 }
 
 pub fn extract_youtube_video_id(url: &str) -> Option<String> {
@@ -891,6 +851,9 @@ pub fn extract_youtube_cards_from_html(html: &str) -> Vec<YouTubeVideoCard> {
 
         if let Some(vid) = extract_json_str(chunk, "\"videoId\":\"")
             && vid.len() == 11
+            && vid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             && !seen_ids.contains(&vid)
         {
             let title = extract_nested_text(chunk, "\"title\":")
@@ -2025,45 +1988,68 @@ pub fn escape_html_text(s: &str) -> String {
     out
 }
 
-/// Validates that a URL is strictly `http://` or `https://` with no flag-injection or control chars.
+/// Strictly checks whether a `file://` path refers to the system welcome document (no `..`,
+/// no arbitrary files, and rejects symlink swaps at `/usr/share/vectorux/welcome.html`).
+pub fn is_allowlisted_welcome_path(path_str: &str) -> bool {
+    if path_str.contains("..") || path_str.contains('\0') {
+        return false;
+    }
+    let normalized = path_str.replace('\\', "/");
+    if normalized != "/usr/share/vectorux/welcome.html" {
+        return false;
+    }
+    let p = Path::new("/usr/share/vectorux/welcome.html");
+    match fs::symlink_metadata(p) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return false;
+            }
+            fs::canonicalize(p)
+                .map(|c| c == p)
+                .unwrap_or(false)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+/// Validates that a URL is strictly `http://` or `https://` with SSRF & flag-injection guards.
 pub fn validate_http_url(url: &str) -> Result<&str, &'static str> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.len() > 4096 {
-        return Err("URL empty or exceeds 4096 bytes");
-    }
-    if trimmed.starts_with('-') {
-        return Err("leading '-' rejected (flag injection)");
-    }
-    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace()) {
-        return Err("control or whitespace character rejected");
-    }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .ok_or("only http:// and https:// schemes are permitted")?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() || host.starts_with('-') {
-        return Err("missing or invalid URL authority");
-    }
-    Ok(trimmed)
+    validate_media_url(url)
 }
 
 /// Resolves relative links against `base_url` cleanly (RFC 3986 subset, blocks remote -> `file://` LFI).
 pub fn resolve_url(base_url: &str, href: &str) -> String {
     let h = href.trim();
-    if h.is_empty() || h.starts_with('#') {
+    if h.is_empty() {
         return base_url.to_string();
     }
-    let base_is_remote = base_url.starts_with("http://") || base_url.starts_with("https://");
-    if h.starts_with("http://") || h.starts_with("https://") {
-        return h.to_string();
-    }
-    if h.starts_with("file://") {
-        if base_is_remote {
-            // Block remote pages from triggering local file:// reads (LFI/SSRF).
+    let base_is_remote = base_url
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || base_url
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    if let Some(scheme) = extract_url_scheme(h) {
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            let rest = &h[scheme.len()..];
+            if rest.starts_with("://") {
+                return format!("{}{}", scheme.to_ascii_lowercase(), rest);
+            }
             return String::new();
         }
-        return h.to_string();
+        if scheme.eq_ignore_ascii_case("file") {
+            if base_is_remote {
+                // Block remote pages from triggering local file:// reads (LFI/SSRF).
+                return String::new();
+            }
+            let rest = &h[scheme.len()..];
+            if rest.starts_with("://") {
+                return format!("file{rest}");
+            }
+        }
+        // Reject unsupported schemes (`mailto:`, `ftp:`, `javascript:`, `data:`, etc.)
+        return String::new();
     }
     if h.starts_with("//") {
         return format!("https:{h}");
@@ -2075,22 +2061,34 @@ pub fn resolve_url(base_url: &str, href: &str) -> String {
     if let Some(scheme_end) = base_url.find("://") {
         let after = &base_url[scheme_end + 3..];
         let origin_end = after
-            .find('/')
+            .find(['/', '?', '#'])
             .map(|i| scheme_end + 3 + i)
             .unwrap_or(base_url.len());
         let origin = &base_url[..origin_end];
-        if h.starts_with('/') {
-            return format!("{origin}{h}");
+        if h.starts_with('?') {
+            let base_no_qf = base_url.split(['?', '#']).next().unwrap_or(base_url);
+            return format!("{base_no_qf}{h}");
         }
-        let path_part = &base_url[origin_end..];
-        let path_clean = path_part.split(['?', '#']).next().unwrap_or(path_part);
-        let dir = match path_clean.rfind('/') {
-            Some(slash) => &path_clean[..=slash],
-            None => "/",
+        if h.starts_with('#') {
+            let base_no_frag = base_url.split('#').next().unwrap_or(base_url);
+            return format!("{base_no_frag}{h}");
+        }
+        let (h_path, h_suffix) = match h.find(['?', '#']) {
+            Some(idx) => (&h[..idx], &h[idx..]),
+            None => (h, ""),
         };
-        let mut combined = format!("{dir}{h}");
-        combined = combined.replace("/./", "/");
-        return format!("{origin}{combined}");
+        let merged_path = if h_path.starts_with('/') {
+            remove_dot_segments(h_path)
+        } else {
+            let path_part = &base_url[origin_end..];
+            let path_clean = path_part.split(['?', '#']).next().unwrap_or(path_part);
+            let dir = match path_clean.rfind('/') {
+                Some(slash) => &path_clean[..=slash],
+                None => "/",
+            };
+            remove_dot_segments(&format!("{dir}{h_path}"))
+        };
+        return format!("{origin}{merged_path}{h_suffix}");
     }
     String::new()
 }
@@ -2100,9 +2098,6 @@ pub fn normalize_url_or_search(raw: &str, base_url: &str) -> String {
     let t = raw.trim();
     if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("file://") {
         return t.to_string();
-    }
-    if Path::new(t).is_file() {
-        return format!("file://{t}");
     }
     if t.starts_with('/') || t.starts_with("./") {
         return resolve_url(base_url, t);
@@ -2128,4 +2123,78 @@ fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod browser_security_tests {
+    use super::*;
+
+    #[test]
+    fn adv_round1_browser_lfi_youtube_injection_and_form_encoding() {
+        // 1. Only exact canonical /usr/share/vectorux/welcome.html is allowlisted
+        assert!(is_allowlisted_welcome_path("/usr/share/vectorux/welcome.html"));
+        assert!(!is_allowlisted_welcome_path("/tmp/welcome.html"));
+        assert!(!is_allowlisted_welcome_path("/usr/share/vectorux/../etc/welcome.html"));
+        assert!(!is_allowlisted_welcome_path("C:\\evil\\welcome.html"));
+
+        // 2. YouTube URL check must NOT match query-string spoofing
+        assert!(is_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(!is_youtube_url("https://evil.example/?x=://www.youtube.com"));
+
+        // 3. Malicious videoId containing path/query chars rejected from ytInitialData
+        let bad_html = r#"{"videoRenderer":{"videoId":"../../x?a=1","title":{"simpleText":"Evil"}}}"#;
+        assert!(
+            extract_youtube_cards_from_html(bad_html).is_empty(),
+            "Non-alphanumeric videoId MUST be rejected"
+        );
+        let good_html = r#"{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"simpleText":"Good"}}}"#;
+        assert_eq!(extract_youtube_cards_from_html(good_html).len(), 1);
+
+        // 4. Form name encoding prevents query parameter smuggling
+        assert_eq!(url_encode("q&admin=1"), "q%26admin%3D1");
+
+        // 5. Round 2: resolve_url handles base URL with ?query/#frag without trailing '/'
+        assert_eq!(
+            resolve_url("https://example.com?foo=1", "/bar"),
+            "https://example.com/bar"
+        );
+        assert_eq!(
+            resolve_url("https://example.com#sec", "next.html"),
+            "https://example.com/next.html"
+        );
+        // 6. Round 3: query-only and fragment-only links preserve final path segment per RFC 3986
+        assert_eq!(
+            resolve_url("https://example.com/app/search?q=old", "?q=new"),
+            "https://example.com/app/search?q=new"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/app/doc?a=1#old", "#section2"),
+            "https://example.com/app/doc?a=1#section2"
+        );
+        // 7. Round 4: RFC 3986 dot-segment normalization preserves query strings & rejects unsupported schemes
+        assert_eq!(
+            resolve_url("https://example.com/app/", "view?file=/./a.txt"),
+            "https://example.com/app/view?file=/./a.txt"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b/page", "././next"),
+            "https://example.com/a/b/next"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b/c", ".."),
+            "https://example.com/a/"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b/c", "../d"),
+            "https://example.com/a/d"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "HTTPS://other.example/c"),
+            "https://other.example/c"
+        );
+        assert_eq!(
+            resolve_url("https://example.com/docs/index.html", "mailto:ops@example.com"),
+            ""
+        );
+    }
 }

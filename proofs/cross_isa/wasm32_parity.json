@@ -17,8 +17,8 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 4603577,
-    "sha256": "227ab5ee0cd39235a949e06d941011115f1834b491df77539277afebfbe11b92",
+    "size_bytes": 4775543,
+    "sha256": "f70543c018b359a8ad9b3b7bce883c33d75ef443c7ecfed35315981bb46e2fa2",
     "import_count": 0,
     "exports": [
       "memory:memory",
@@ -72,7 +72,7 @@
       "wasm_studio_vs_ptr:function",
       "wasm_studio_wheel:function"
     ],
-    "arena_peak_bytes": 3639408
+    "arena_peak_bytes": 2508144
   },
   "telemetry": {
     "tier1_glyph_count": 486,
@@ -112,9 +112,9 @@
     },
     {
       "workload": "html_render",
-      "x86_64_debug_O0_sha256": "d7cbaac162d6cf5e09326f0f8ef36b3907938cbac1e47b42e3caa01085848b8b",
-      "x86_64_release_O3_sha256": "d7cbaac162d6cf5e09326f0f8ef36b3907938cbac1e47b42e3caa01085848b8b",
-      "wasm32_release_O3_sha256": "d7cbaac162d6cf5e09326f0f8ef36b3907938cbac1e47b42e3caa01085848b8b",
+      "x86_64_debug_O0_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
+      "x86_64_release_O3_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
+      "wasm32_release_O3_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
       "bit_exact_match": true
     }
   ],
@@ -193,10 +193,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "bd96fce88bcdcd5b845b1b589560de8c1d9d0ebd82d88905c56dc9e290e31611",
+  "deterministic_payload_sha256": "7a9c5bf70699cc2d01d3f2321a013ae77c42e73e5450b8793a1ab89da21fb3ab",
   "run_metadata": {
-    "timestamp_utc": "2026-12-06T19:29:26Z",
-    "wasm_run1_ms": 1870.14,
-    "wall_clock_ms": 107183.28
+    "timestamp_utc": "2026-12-07T02:58:52Z",
+    "wasm_run1_ms": 8850.64,
+    "wall_clock_ms": 101304.81
   }
 }

@@ -29,7 +29,9 @@ use crate::codec_io::JsonVal;
 enum JVal {
     Null,
     Bool(bool),
-    Num(f64),
+    Int(i64),
+    Uint(u64),
+    Float(f64),
     Str(String),
     Arr(Vec<JVal>),
     Obj(BTreeMap<String, JVal>),
@@ -43,9 +45,18 @@ impl JVal {
         }
     }
 
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            JVal::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
     fn as_u64(&self) -> Option<u64> {
         match self {
-            JVal::Num(n) if n.is_finite() && *n >= 0.0 => Some(*n as u64),
+            JVal::Uint(n) => Some(*n),
+            JVal::Int(n) if *n >= 0 => Some(*n as u64),
+            JVal::Float(n) if n.is_finite() && *n >= 0.0 => Some(*n as u64),
             _ => None,
         }
     }
@@ -55,6 +66,10 @@ impl JVal {
             JVal::Arr(a) => Some(a.as_slice()),
             _ => None,
         }
+    }
+
+    fn is_obj(&self) -> bool {
+        matches!(self, JVal::Obj(_))
     }
 
     fn get(&self, key: &str) -> Option<&JVal> {
@@ -68,7 +83,9 @@ impl JVal {
         match self {
             JVal::Null => JsonVal::Null,
             JVal::Bool(b) => JsonVal::Bool(*b),
-            JVal::Num(n) => {
+            JVal::Int(n) => JsonVal::Int(*n),
+            JVal::Uint(n) => JsonVal::Uint(*n),
+            JVal::Float(n) => {
                 if n.fract() == 0.0 && *n >= (i64::MIN as f64) && *n <= (i64::MAX as f64) {
                     JsonVal::Int(*n as i64)
                 } else {
@@ -168,19 +185,22 @@ impl<'a> JsonParser<'a> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let code = self.parse_hex4()?;
-                            if (0xD800..=0xDBFF).contains(&code)
-                                && self.bytes[self.pos..].starts_with(b"\\u")
-                            {
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                if !self.bytes[self.pos..].starts_with(b"\\u") {
+                                    return Err("unpaired high UTF-16 surrogate in JSON string".into());
+                                }
                                 self.pos += 2;
                                 let low = self.parse_hex4()?;
-                                if (0xDC00..=0xDFFF).contains(&low) {
-                                    let cp = 0x10000
-                                        + (((code as u32 - 0xD800) << 10)
-                                            | (low as u32 - 0xDC00));
-                                    if let Some(ch) = char::from_u32(cp) {
-                                        out.push(ch);
-                                    }
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err("invalid low UTF-16 surrogate in JSON string".into());
                                 }
+                                let cp = 0x10000
+                                    + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                let ch = char::from_u32(cp)
+                                    .ok_or_else(|| String::from("invalid surrogate codepoint"))?;
+                                out.push(ch);
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err("unpaired low UTF-16 surrogate in JSON string".into());
                             } else if let Some(ch) = char::from_u32(code as u32) {
                                 out.push(ch);
                             }
@@ -230,24 +250,61 @@ impl<'a> JsonParser<'a> {
 
     fn parse_num(&mut self) -> Result<JVal, String> {
         let start = self.pos;
-        if self.bytes.get(self.pos) == Some(&b'-') {
+        let neg = if self.bytes.get(self.pos) == Some(&b'-') {
+            self.pos += 1;
+            true
+        } else {
+            false
+        };
+        let int_start = self.pos;
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
             self.pos += 1;
         }
-        while self.pos < self.bytes.len()
-            && matches!(
-                self.bytes[self.pos],
-                b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
-            )
-        {
+        if self.pos == int_start {
+            return Err("invalid JSON number (missing digits)".into());
+        }
+        let mut is_float = false;
+        if self.bytes.get(self.pos) == Some(&b'.') {
+            is_float = true;
             self.pos += 1;
+            let frac_start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return Err("invalid JSON number (trailing decimal point)".into());
+            }
+        }
+        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err("invalid JSON number (missing exponent digits)".into());
+            }
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| String::from("invalid number"))?;
+        if !is_float {
+            if neg {
+                if let Ok(v) = s.parse::<i64>() {
+                    return Ok(JVal::Int(v));
+                }
+            } else if let Ok(v) = s.parse::<u64>() {
+                return Ok(JVal::Uint(v));
+            }
+        }
         let n: f64 = s.parse().map_err(|_| format!("invalid JSON number '{}'", s))?;
         if !n.is_finite() {
             return Err(format!("non-finite JSON number '{}'", s));
         }
-        Ok(JVal::Num(n))
+        Ok(JVal::Float(n))
     }
 
     fn parse_arr(&mut self) -> Result<JVal, String> {
@@ -420,80 +477,108 @@ fn write_lsp_message<W: Write>(writer: &mut W, val: &JsonVal) -> Result<(), Stri
         .map_err(|e| format!("stdout write error: {}", e))
 }
 
-/// Converts a UTF-8 byte offset in `src` to 0-based LSP `(line, utf16_character)` per LSP 3.17.
-fn byte_offset_to_lsp_utf16_pos(src: &str, byte_offset: usize) -> (u32, u32) {
-    let clamped = byte_offset.min(src.len());
-    let mut line = 0u32;
-    let mut utf16_col = 0u32;
-    for (idx, ch) in src.char_indices() {
-        if idx >= clamped {
-            break;
-        }
-        if ch == '\n' {
-            line = line.saturating_add(1);
-            utf16_col = 0;
-        } else {
-            utf16_col = utf16_col.saturating_add(ch.len_utf16() as u32);
-        }
-    }
-    (line, utf16_col)
+/// O(N) precomputed line start byte offsets enabling O(log L + line_len) byte <-> LSP UTF-16 conversion.
+struct LineIndex {
+    line_starts: Vec<usize>,
 }
 
-/// Converts 0-based LSP `(line, utf16_character)` to exact UTF-8 byte offset in `src`.
-fn lsp_utf16_pos_to_byte_offset(src: &str, target_line0: u32, target_utf16_col: u32) -> usize {
-    let mut line = 0u32;
-    let mut utf16_col = 0u32;
-    for (idx, ch) in src.char_indices() {
-        if line == target_line0 && utf16_col >= target_utf16_col {
-            return idx;
-        }
-        if line > target_line0 {
-            return idx;
-        }
-        if ch == '\n' {
-            if line == target_line0 {
-                return idx;
+impl LineIndex {
+    fn new(src: &str) -> Self {
+        let mut line_starts = Vec::with_capacity(64);
+        line_starts.push(0);
+        for (i, b) in src.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(i + 1);
             }
-            line = line.saturating_add(1);
-            utf16_col = 0;
-        } else {
+        }
+        Self { line_starts }
+    }
+
+    fn byte_to_utf16_pos(&self, src: &str, byte_offset: usize) -> (u32, u32) {
+        let mut clamped = byte_offset.min(src.len());
+        while clamped > 0 && !src.is_char_boundary(clamped) {
+            clamped -= 1;
+        }
+        let line_idx = self
+            .line_starts
+            .partition_point(|&start| start <= clamped)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_idx];
+        let mut utf16_col = 0u32;
+        for ch in src[line_start..clamped].chars() {
+            if ch != '\r' && ch != '\n' {
+                utf16_col = utf16_col.saturating_add(ch.len_utf16() as u32);
+            }
+        }
+        (line_idx as u32, utf16_col)
+    }
+
+    fn utf16_pos_to_byte(&self, src: &str, target_line0: u32, target_utf16_col: u32) -> usize {
+        let Some(&line_start) = self.line_starts.get(target_line0 as usize) else {
+            return src.len();
+        };
+        let line_end = self
+            .line_starts
+            .get(target_line0 as usize + 1)
+            .copied()
+            .unwrap_or(src.len());
+        let mut utf16_col = 0u32;
+        for (rel, ch) in src[line_start..line_end].char_indices() {
+            if utf16_col >= target_utf16_col || ch == '\r' || ch == '\n' {
+                return line_start + rel;
+            }
             utf16_col = utf16_col.saturating_add(ch.len_utf16() as u32);
         }
+        line_end
     }
-    src.len()
+
+    fn bytes_to_lsp_range(&self, src: &str, byte_start: usize, byte_end: usize) -> JsonVal {
+        let (sl, sc) = self.byte_to_utf16_pos(src, byte_start);
+        let (el, ec) = self.byte_to_utf16_pos(src, byte_end.max(byte_start));
+        let mut start_o = JsonVal::obj();
+        start_o.insert("line".into(), JsonVal::Uint(sl as u64));
+        start_o.insert("character".into(), JsonVal::Uint(sc as u64));
+        let mut end_o = JsonVal::obj();
+        end_o.insert("line".into(), JsonVal::Uint(el as u64));
+        end_o.insert("character".into(), JsonVal::Uint(ec as u64));
+        let mut r = JsonVal::obj();
+        r.insert("start".into(), JsonVal::from_obj(start_o));
+        r.insert("end".into(), JsonVal::from_obj(end_o));
+        JsonVal::from_obj(r)
+    }
+
+    fn lsp_pos_to_offset(&self, src: &str, params: &JVal) -> usize {
+        let line0 = params
+            .get("position")
+            .and_then(|p| p.get("line"))
+            .and_then(JVal::as_u64)
+            .unwrap_or(0) as u32;
+        let char0 = params
+            .get("position")
+            .and_then(|p| p.get("character"))
+            .and_then(JVal::as_u64)
+            .unwrap_or(0) as u32;
+        self.utf16_pos_to_byte(src, line0, char0)
+    }
 }
 
-fn bytes_to_lsp_range(src: &str, byte_start: usize, byte_end: usize) -> JsonVal {
-    let (sl, sc) = byte_offset_to_lsp_utf16_pos(src, byte_start);
-    let (el, ec) = byte_offset_to_lsp_utf16_pos(src, byte_end.max(byte_start));
-    let mut start_o = JsonVal::obj();
-    start_o.insert("line".into(), JsonVal::Uint(sl as u64));
-    start_o.insert("character".into(), JsonVal::Uint(sc as u64));
-    let mut end_o = JsonVal::obj();
-    end_o.insert("line".into(), JsonVal::Uint(el as u64));
-    end_o.insert("character".into(), JsonVal::Uint(ec as u64));
-    let mut r = JsonVal::obj();
-    r.insert("start".into(), JsonVal::from_obj(start_o));
-    r.insert("end".into(), JsonVal::from_obj(end_o));
-    JsonVal::from_obj(r)
-}
-
-fn lsp_pos_to_offset(src: &str, params: &JVal) -> usize {
-    let line0 = params
-        .get("position")
-        .and_then(|p| p.get("line"))
-        .and_then(JVal::as_u64)
-        .unwrap_or(0) as u32;
-    let char0 = params
-        .get("position")
-        .and_then(|p| p.get("character"))
-        .and_then(JVal::as_u64)
-        .unwrap_or(0) as u32;
-    lsp_utf16_pos_to_byte_offset(src, line0, char0)
+fn build_empty_diagnostics_notification(uri: &str) -> JsonVal {
+    let mut params = JsonVal::obj();
+    params.insert("uri".into(), JsonVal::str_val(uri));
+    params.insert("diagnostics".into(), JsonVal::Arr(Vec::new()));
+    let mut notif = JsonVal::obj();
+    notif.insert("jsonrpc".into(), JsonVal::str_val("2.0"));
+    notif.insert(
+        "method".into(),
+        JsonVal::str_val("textDocument/publishDiagnostics"),
+    );
+    notif.insert("params".into(), JsonVal::from_obj(params));
+    JsonVal::from_obj(notif)
 }
 
 fn build_diagnostics_notification(uri: &str, src: &str) -> JsonVal {
     let bundle = compile_dsl(src);
+    let idx = LineIndex::new(src);
     let mut diags = Vec::with_capacity(bundle.diagnostics.len());
     for d in &bundle.diagnostics {
         let sev = match d.severity {
@@ -509,7 +594,7 @@ fn build_diagnostics_notification(uri: &str, src: &str) -> JsonVal {
         let mut obj = JsonVal::obj();
         obj.insert(
             "range".into(),
-            bytes_to_lsp_range(src, d.span.byte_start, d.span.byte_end),
+            idx.bytes_to_lsp_range(src, d.span.byte_start, d.span.byte_end),
         );
         obj.insert("severity".into(), JsonVal::Uint(sev));
         obj.insert("code".into(), JsonVal::str_val(&d.code));
@@ -566,12 +651,36 @@ pub fn run_stdio_lsp() -> Result<u8, String> {
     run_lsp_loop(&mut reader, &mut writer)
 }
 
+const MAX_OPEN_DOCS: usize = 128;
+const MAX_TOTAL_DOC_BYTES: usize = 32 * 1024 * 1024;
+
+fn store_open_doc(
+    docs: &mut BTreeMap<String, String>,
+    lru: &mut Vec<String>,
+    uri: String,
+    text: String,
+) {
+    docs.insert(uri.clone(), text);
+    lru.retain(|u| u != &uri);
+    lru.push(uri);
+
+    let mut total_bytes: usize = docs.values().map(String::len).sum();
+    while (docs.len() > MAX_OPEN_DOCS || total_bytes > MAX_TOTAL_DOC_BYTES) && lru.len() > 1 {
+        let victim = lru.remove(0);
+        if let Some(old) = docs.remove(&victim) {
+            total_bytes = total_bytes.saturating_sub(old.len());
+        }
+    }
+}
+
 /// Generic testable LSP loop operating on arbitrary `BufRead` / `Write` streams.
 pub fn run_lsp_loop<R: BufRead, W: Write>(
     reader: &mut R,
     writer: &mut W,
 ) -> Result<u8, String> {
     let mut docs: BTreeMap<String, String> = BTreeMap::new();
+    let mut doc_lru: Vec<String> = Vec::new();
+    let mut initialized = false;
     let mut shutdown_requested = false;
 
     while let Some(raw) = read_lsp_message(reader).map_err(|e| format!("LSP read error: {}", e))? {
@@ -585,12 +694,58 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                 continue;
             }
         };
-        let method = msg.get("method").and_then(JVal::as_str).unwrap_or("");
+        if !msg.is_obj() {
+            write_lsp_message(
+                writer,
+                &build_error_response(None, -32600, "Invalid Request: top-level JSON must be an object"),
+            )?;
+            continue;
+        }
+        let method = match msg.get("method").and_then(JVal::as_str) {
+            Some(m) => m,
+            None => {
+                if let Some(req_id) = msg.get("id") {
+                    write_lsp_message(
+                        writer,
+                        &build_error_response(Some(req_id), -32600, "Invalid Request: missing string method"),
+                    )?;
+                }
+                continue;
+            }
+        };
         let id = msg.get("id");
         let params = msg.get("params");
 
+        // LSP 3.17 §3.1 lifecycle enforcement
+        if method == "exit" {
+            return Ok(if shutdown_requested { 0 } else { 1 });
+        }
+        if shutdown_requested {
+            if let Some(req_id) = id {
+                write_lsp_message(
+                    writer,
+                    &build_error_response(Some(req_id), -32600, "Invalid Request: server has been shut down"),
+                )?;
+            }
+            continue;
+        }
+        if !initialized && method != "initialize" {
+            if let Some(req_id) = id {
+                write_lsp_message(
+                    writer,
+                    &build_error_response(
+                        Some(req_id),
+                        -32002,
+                        "ServerNotInitialized: send `initialize` request first",
+                    ),
+                )?;
+            }
+            continue;
+        }
+
         match method {
             "initialize" => {
+                initialized = true;
                 let mut comp_opt = JsonVal::obj();
                 comp_opt.insert(
                     "triggerCharacters".into(),
@@ -665,9 +820,6 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     write_lsp_message(writer, &build_response(req_id, JsonVal::Null))?;
                 }
             }
-            "exit" => {
-                return Ok(if shutdown_requested { 0 } else { 1 });
-            }
             "textDocument/didOpen" => {
                 if let Some(td) = params.and_then(|p| p.get("textDocument"))
                     && let (Some(uri), Some(text)) = (
@@ -675,7 +827,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                         td.get("text").and_then(JVal::as_str),
                     )
                 {
-                    docs.insert(uri.to_string(), text.to_string());
+                    store_open_doc(&mut docs, &mut doc_lru, uri.to_string(), text.to_string());
                     let notif = build_diagnostics_notification(uri, text);
                     write_lsp_message(writer, &notif)?;
                 }
@@ -690,7 +842,12 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     && let Some(last_text) =
                         changes.last().and_then(|c| c.get("text")).and_then(JVal::as_str)
                 {
-                    docs.insert(uri.to_string(), last_text.to_string());
+                    store_open_doc(
+                        &mut docs,
+                        &mut doc_lru,
+                        uri.to_string(),
+                        last_text.to_string(),
+                    );
                     let notif = build_diagnostics_notification(uri, last_text);
                     write_lsp_message(writer, &notif)?;
                 }
@@ -702,6 +859,8 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     .and_then(JVal::as_str)
                 {
                     docs.remove(uri);
+                    doc_lru.retain(|u| u != uri);
+                    write_lsp_message(writer, &build_empty_diagnostics_notification(uri))?;
                 }
             }
             "textDocument/completion" => {
@@ -714,11 +873,12 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(JVal::as_str)
                         && let Some(src) = docs.get(uri)
                     {
-                        let offset = lsp_pos_to_offset(src, p);
+                        let idx = LineIndex::new(src);
+                        let offset = idx.lsp_pos_to_offset(src, p);
                         let res = complete_dsl(src, offset);
                         let replace_range =
-                            bytes_to_lsp_range(src, res.replace_start, res.replace_end);
-                        for (idx, it) in res.items.iter().enumerate() {
+                            idx.bytes_to_lsp_range(src, res.replace_start, res.replace_end);
+                        for (i, it) in res.items.iter().enumerate() {
                             let mut doc_obj = JsonVal::obj();
                             doc_obj.insert("kind".into(), JsonVal::str_val("markdown"));
                             doc_obj.insert(
@@ -745,7 +905,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             );
                             item.insert(
                                 "sortText".into(),
-                                JsonVal::str_val(format!("{:04}_{}", idx, it.label)),
+                                JsonVal::str_val(format!("{:04}_{}", i, it.label)),
                             );
                             item.insert("textEdit".into(), JsonVal::from_obj(te));
                             items_arr.push(JsonVal::from_obj(item));
@@ -766,7 +926,8 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(JVal::as_str)
                         && let Some(src) = docs.get(uri)
                     {
-                        let offset = lsp_pos_to_offset(src, p);
+                        let idx = LineIndex::new(src);
+                        let offset = idx.lsp_pos_to_offset(src, p);
                         if let Some(sh) = signature_help(src, offset) {
                             let param_arr: Vec<JsonVal> = sh
                                 .parameters
@@ -821,7 +982,8 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(JVal::as_str)
                         && let Some(src) = docs.get(uri)
                     {
-                        let offset = lsp_pos_to_offset(src, p);
+                        let idx = LineIndex::new(src);
+                        let offset = idx.lsp_pos_to_offset(src, p);
                         if let Some(hv) = hover_at(src, offset) {
                             let mut contents = JsonVal::obj();
                             contents.insert("kind".into(), JsonVal::str_val("markdown"));
@@ -854,11 +1016,18 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(JVal::as_str)
                         && let Some(src) = docs.get(uri)
                     {
+                        let idx = LineIndex::new(src);
                         let bundle = compile_dsl(src);
                         let req_start_line = p
                             .get("range")
                             .and_then(|r| r.get("start"))
                             .and_then(|s| s.get("line"))
+                            .and_then(JVal::as_u64)
+                            .unwrap_or(0) as u32;
+                        let req_start_char = p
+                            .get("range")
+                            .and_then(|r| r.get("start"))
+                            .and_then(|s| s.get("character"))
                             .and_then(JVal::as_u64)
                             .unwrap_or(0) as u32;
                         let req_end_line = p
@@ -867,10 +1036,20 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(|s| s.get("line"))
                             .and_then(JVal::as_u64)
                             .unwrap_or(u32::MAX as u64) as u32;
+                        let req_end_char = p
+                            .get("range")
+                            .and_then(|r| r.get("end"))
+                            .and_then(|s| s.get("character"))
+                            .and_then(JVal::as_u64)
+                            .unwrap_or(u32::MAX as u64) as u32;
+                        let req_start = (req_start_line, req_start_char);
+                        let req_end = (req_end_line, req_end_char);
 
                         for d in &bundle.diagnostics {
-                            let (d_line0, _) = byte_offset_to_lsp_utf16_pos(src, d.span.byte_start);
-                            if d_line0 < req_start_line || d_line0 > req_end_line {
+                            let d_start = idx.byte_to_utf16_pos(src, d.span.byte_start);
+                            let d_end =
+                                idx.byte_to_utf16_pos(src, d.span.byte_end.max(d.span.byte_start));
+                            if d_end < req_start || d_start > req_end {
                                 continue;
                             }
                             if let Some(ref fix) = d.suggested_fix {
@@ -881,7 +1060,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                                         let mut eo = JsonVal::obj();
                                         eo.insert(
                                             "range".into(),
-                                            bytes_to_lsp_range(src, e.byte_start, e.byte_end),
+                                            idx.bytes_to_lsp_range(src, e.byte_start, e.byte_end),
                                         );
                                         eo.insert("newText".into(), JsonVal::str_val(&e.replacement));
                                         JsonVal::from_obj(eo)
@@ -913,8 +1092,10 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(JVal::as_str)
                             .unwrap_or("");
                         if let Some(src) = docs.get(uri) {
-                            let off = lsp_pos_to_offset(src, p);
-                            find_definition_location(uri, src, off)
+                            let idx = LineIndex::new(src);
+                            let off = idx.lsp_pos_to_offset(src, p);
+                            find_definition_location(uri, src, &idx, off)
+                                .map(|(_, loc)| loc)
                                 .unwrap_or(JsonVal::Null)
                         } else {
                             JsonVal::Null
@@ -934,9 +1115,15 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(|t| t.get("uri"))
                             .and_then(JVal::as_str)
                             .unwrap_or("");
+                        let include_decl = p
+                            .get("context")
+                            .and_then(|c| c.get("includeDeclaration"))
+                            .and_then(JVal::as_bool)
+                            .unwrap_or(true);
                         if let Some(src) = docs.get(uri) {
-                            let off = lsp_pos_to_offset(src, p);
-                            locs = find_reference_locations(uri, src, off);
+                            let idx = LineIndex::new(src);
+                            let off = idx.lsp_pos_to_offset(src, p);
+                            locs = find_reference_locations(uri, src, &idx, off, include_decl);
                         }
                     }
                     write_lsp_message(writer, &build_response(req_id, JsonVal::Arr(locs)))?;
@@ -967,13 +1154,25 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                             .and_then(|t| t.get("uri"))
                             .and_then(JVal::as_str)
                             .unwrap_or("");
+                        let tab_size = p
+                            .get("options")
+                            .and_then(|o| o.get("tabSize"))
+                            .and_then(JVal::as_u64)
+                            .unwrap_or(2)
+                            .clamp(1, 16) as usize;
+                        let insert_spaces = p
+                            .get("options")
+                            .and_then(|o| o.get("insertSpaces"))
+                            .and_then(JVal::as_bool)
+                            .unwrap_or(true);
                         if let Some(src) = docs.get(uri) {
-                            let formatted = format_vux_dsl(src);
+                            let formatted = format_vux_dsl_with_options(src, tab_size, insert_spaces);
                             if formatted != *src {
+                                let idx = LineIndex::new(src);
                                 let mut edit = JsonVal::obj();
                                 edit.insert(
                                     "range".into(),
-                                    bytes_to_lsp_range(src, 0, src.len()),
+                                    idx.bytes_to_lsp_range(src, 0, src.len()),
                                 );
                                 edit.insert("newText".into(), JsonVal::str_val(formatted));
                                 edits.push(JsonVal::from_obj(edit));
@@ -1029,34 +1228,47 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
 // LSP 3.17 Navigation, Outline, Formatting & Semantic Tokens Engines
 // ============================================================================
 
-fn ident_under_offset(src: &str, byte_offset: usize) -> Option<String> {
-    let bytes = src.as_bytes();
-    if bytes.is_empty() {
-        return None;
+/// Returns `(optional_sigil, symbol_name)` using the exact DSL lexer so compound selectors
+/// like `#cta.active` separate `#cta` vs `.active` cleanly without byte-scan bleed.
+fn sym_under_offset(src: &str, byte_offset: usize) -> Option<(Option<char>, String)> {
+    let lex = lex_dsl(src);
+    let tok = lex
+        .tokens
+        .iter()
+        .find(|t| t.span.byte_start <= byte_offset && byte_offset < t.span.byte_end)
+        .or_else(|| {
+            lex.tokens
+                .iter()
+                .rev()
+                .find(|t| t.span.byte_end == byte_offset)
+        })?;
+    let raw = tok.raw.as_str();
+    if let Some(rest) = raw.strip_prefix('$') {
+        let name = rest.trim_matches('.');
+        return (!name.is_empty()).then(|| (Some('$'), name.to_string()));
     }
-    let pos = byte_offset.min(bytes.len().saturating_sub(1));
-    let is_sym = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
-    let mut start = pos;
-    while start > 0 && is_sym(bytes[start - 1]) {
-        start -= 1;
+    if let Some(rest) = raw.strip_prefix('#') {
+        return (!rest.is_empty()).then(|| (Some('#'), rest.to_string()));
     }
-    let mut end = pos;
-    while end < bytes.len() && is_sym(bytes[end]) {
-        end += 1;
+    if let Some(rest) = raw.strip_prefix('.') {
+        return (!rest.is_empty()).then(|| (Some('.'), rest.to_string()));
     }
-    if start < end {
-        Some(src[start..end].trim_matches('.').to_string())
-    } else {
-        None
+    if !raw.is_empty()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Some((None, raw.to_string()));
     }
+    None
 }
 
-fn lsp_location(uri: &str, src: &str, span: Span) -> JsonVal {
+fn lsp_location(uri: &str, src: &str, idx: &LineIndex, span: Span) -> JsonVal {
     let mut o = JsonVal::obj();
     o.insert("uri".into(), JsonVal::str_val(uri));
     o.insert(
         "range".into(),
-        bytes_to_lsp_range(src, span.byte_start, span.byte_end),
+        idx.bytes_to_lsp_range(src, span.byte_start, span.byte_end),
     );
     JsonVal::from_obj(o)
 }
@@ -1073,70 +1285,182 @@ fn find_node_def_span(nodes: &[NodeDecl], target: &str) -> Option<Span> {
     None
 }
 
-fn find_definition_location(uri: &str, src: &str, byte_offset: usize) -> Option<JsonVal> {
-    let raw_sym = ident_under_offset(src, byte_offset)?;
-    let sym = raw_sym.trim_start_matches(['$', '#']);
-    let short = sym.rsplit('.').next().unwrap_or(sym);
+fn find_definition_location(
+    uri: &str,
+    src: &str,
+    idx: &LineIndex,
+    byte_offset: usize,
+) -> Option<(Span, JsonVal)> {
+    let (sigil, sym) = sym_under_offset(src, byte_offset)?;
+    let short = sym.rsplit('.').next().unwrap_or(sym.as_str());
     let parsed = parse_dsl(src);
+
+    // `$token` resolves strictly within token declarations!
+    if sigil == Some('$') {
+        let is_qualified = sym.contains('.');
+        for tb in &parsed.doc.tokens {
+            if !is_qualified && tb.name == sym {
+                return Some((tb.span, lsp_location(uri, src, idx, tb.span)));
+            }
+            for entry in &tb.entries {
+                if is_qualified {
+                    if format!("{}.{}", tb.name, entry.key) == sym {
+                        return Some((entry.key_span, lsp_location(uri, src, idx, entry.key_span)));
+                    }
+                } else if entry.key == sym {
+                    return Some((entry.key_span, lsp_location(uri, src, idx, entry.key_span)));
+                }
+            }
+        }
+        return None;
+    }
+
+    // `#id` resolves strictly within DOM node IDs across screens and components!
+    if sigil == Some('#') {
+        for sc in &parsed.doc.screens {
+            if let Some(sp) = find_node_def_span(&sc.children, short) {
+                return Some((sp, lsp_location(uri, src, idx, sp)));
+            }
+        }
+        for comp in &parsed.doc.components {
+            if let Some(sp) = find_node_def_span(&comp.children, short) {
+                return Some((sp, lsp_location(uri, src, idx, sp)));
+            }
+        }
+        return None;
+    }
+
+    // `.class` does not alias screens/tokens/node IDs
+    if sigil == Some('.') {
+        return None;
+    }
 
     for tb in &parsed.doc.tokens {
         if tb.name == sym {
-            return Some(lsp_location(uri, src, tb.span));
+            return Some((tb.span, lsp_location(uri, src, idx, tb.span)));
         }
         for entry in &tb.entries {
-            if entry.key == sym || entry.key == short || format!("{}.{}", tb.name, entry.key) == sym
-            {
-                return Some(lsp_location(uri, src, entry.key_span));
+            if entry.key == sym || format!("{}.{}", tb.name, entry.key) == sym {
+                return Some((entry.key_span, lsp_location(uri, src, idx, entry.key_span)));
             }
         }
     }
     for th in &parsed.doc.themes {
         if th.name == sym {
-            return Some(lsp_location(uri, src, th.span));
+            return Some((th.span, lsp_location(uri, src, idx, th.span)));
         }
     }
     for comp in &parsed.doc.components {
         if comp.name == sym {
-            return Some(lsp_location(uri, src, comp.span));
+            return Some((comp.span, lsp_location(uri, src, idx, comp.span)));
         }
     }
     for sc in &parsed.doc.screens {
         if sc.id == sym {
-            return Some(lsp_location(uri, src, sc.span));
+            return Some((sc.span, lsp_location(uri, src, idx, sc.span)));
         }
-        if let Some(sp) = find_node_def_span(&sc.children, sym) {
-            return Some(lsp_location(uri, src, sp));
+        if let Some(sp) = find_node_def_span(&sc.children, sym.as_str()) {
+            return Some((sp, lsp_location(uri, src, idx, sp)));
         }
     }
     for nav in &parsed.doc.navigations {
         if nav.id == sym {
-            return Some(lsp_location(uri, src, nav.span));
+            return Some((nav.span, lsp_location(uri, src, idx, nav.span)));
         }
         for vp in &nav.viewports {
             if vp.id == sym {
-                return Some(lsp_location(uri, src, vp.span));
+                return Some((vp.span, lsp_location(uri, src, idx, vp.span)));
             }
         }
     }
     None
 }
 
-fn find_reference_locations(uri: &str, src: &str, byte_offset: usize) -> Vec<JsonVal> {
-    let Some(raw_sym) = ident_under_offset(src, byte_offset) else {
-        return Vec::new();
+fn find_reference_locations(
+    uri: &str,
+    src: &str,
+    idx: &LineIndex,
+    byte_offset: usize,
+    include_declaration: bool,
+) -> Vec<JsonVal> {
+    let parsed = parse_dsl(src);
+    let lex = lex_dsl(src);
+
+    // If cursor is on a `tokens <ns> { <key>: ... }` declaration, treat it as a `$ns.key` token query!
+    let mut token_decl_hit: Option<(String, Span)> = None;
+    for tb in &parsed.doc.tokens {
+        for entry in &tb.entries {
+            if entry.key_span.byte_start <= byte_offset && byte_offset <= entry.key_span.byte_end {
+                token_decl_hit = Some((format!("{}.{}", tb.name, entry.key), entry.key_span));
+                break;
+            }
+        }
+        if token_decl_hit.is_some() {
+            break;
+        }
+    }
+
+    let (sigil, needle, explicit_decl_tok) = if let Some((qual, ksp)) = token_decl_hit {
+        (Some('$'), qual, Some(ksp))
+    } else {
+        let Some((s, n)) = sym_under_offset(src, byte_offset) else {
+            return Vec::new();
+        };
+        (s, n, None)
     };
-    let needle = raw_sym.trim_start_matches(['$', '#']);
-    let short = needle.rsplit('.').next().unwrap_or(needle);
+    let short = needle.rsplit('.').next().unwrap_or(needle.as_str());
     if short.is_empty() {
         return Vec::new();
     }
-    let lex = lex_dsl(src);
+
+    // Narrow the declaration span to the single identifier token span (never an entire screen/node body!)
+    let decl_tok_span = explicit_decl_tok.or_else(|| {
+        let decl_block = find_definition_location(uri, src, idx, byte_offset).map(|(sp, _)| sp)?;
+        lex.tokens
+            .iter()
+            .find(|t| {
+                if t.span.byte_start < decl_block.byte_start
+                    || t.span.byte_end > decl_block.byte_end
+                {
+                    return false;
+                }
+                let t_sig = t.raw.chars().next().filter(|&c| matches!(c, '$' | '#' | '.'));
+                let t_stripped = t.raw.trim_start_matches(['$', '#', '.']);
+                match sigil {
+                    Some('$') => t_sig.is_none() && t_stripped == short,
+                    Some('#') => t_sig == Some('#') && t_stripped == short,
+                    Some('.') => t_sig == Some('.') && t_stripped == short,
+                    None => t_sig.is_none() && (t_stripped == needle || t_stripped == short),
+                    _ => false,
+                }
+            })
+            .map(|t| t.span)
+    });
+
     let mut locs = Vec::new();
     for tok in &lex.tokens {
+        let tok_sigil = tok.raw.chars().next().filter(|&c| matches!(c, '$' | '#' | '.'));
         let stripped = tok.raw.trim_start_matches(['$', '#', '.']);
-        if stripped == needle || stripped == short {
-            locs.push(lsp_location(uri, src, tok.span));
+        let is_decl_tok = decl_tok_span.is_some_and(|d| {
+            tok.span.byte_start == d.byte_start && tok.span.byte_end == d.byte_end
+        });
+        let matches_sym = match sigil {
+            Some('$') => {
+                // Match `$foo` / `$ns.foo` usages AND the declaration token span itself
+                (tok_sigil == Some('$') && (stripped == needle || stripped == short)) || is_decl_tok
+            }
+            Some('#') => tok_sigil == Some('#') && stripped == short,
+            Some('.') => tok_sigil == Some('.') && stripped == short,
+            None => tok_sigil.is_none() && (stripped == needle || stripped == short),
+            _ => false,
+        };
+        if !matches_sym {
+            continue;
         }
+        if !include_declaration && is_decl_tok {
+            continue;
+        }
+        locs.push(lsp_location(uri, src, idx, tok.span));
     }
     locs
 }
@@ -1145,10 +1469,11 @@ fn make_doc_symbol(
     name: &str,
     kind: u64,
     src: &str,
+    idx: &LineIndex,
     span: Span,
     children: Vec<JsonVal>,
 ) -> JsonVal {
-    let range = bytes_to_lsp_range(src, span.byte_start, span.byte_end);
+    let range = idx.bytes_to_lsp_range(src, span.byte_start, span.byte_end);
     let mut o = JsonVal::obj();
     o.insert("name".into(), JsonVal::str_val(name));
     o.insert("kind".into(), JsonVal::Uint(kind));
@@ -1160,91 +1485,224 @@ fn make_doc_symbol(
     JsonVal::from_obj(o)
 }
 
-fn collect_node_symbols(nodes: &[NodeDecl], src: &str) -> Vec<JsonVal> {
+fn collect_node_symbols(nodes: &[NodeDecl], src: &str, idx: &LineIndex) -> Vec<JsonVal> {
     let mut out = Vec::new();
     for n in nodes {
         let label = match &n.id {
             Some(id) => format!("{} #{}", n.kind, id),
             None => n.kind.clone(),
         };
-        let kids = collect_node_symbols(&n.children, src);
-        out.push(make_doc_symbol(&label, 13, src, n.span, kids)); // SymbolKind::Variable (13)
+        let kids = collect_node_symbols(&n.children, src, idx);
+        out.push(make_doc_symbol(&label, 13, src, idx, n.span, kids)); // SymbolKind::Variable (13)
     }
     out
 }
 
 fn build_document_symbols(src: &str) -> Vec<JsonVal> {
     let parsed = parse_dsl(src);
+    let idx = LineIndex::new(src);
     let mut syms = Vec::new();
     for tb in &parsed.doc.tokens {
         let kids: Vec<JsonVal> = tb
             .entries
             .iter()
-            .map(|e| make_doc_symbol(&e.key, 14, src, e.key_span, Vec::new())) // Constant (14)
+            .map(|e| make_doc_symbol(&e.key, 14, src, &idx, e.key_span, Vec::new())) // Constant (14)
             .collect();
         syms.push(make_doc_symbol(
             &format!("tokens {}", tb.name),
             2, // Module
             src,
+            &idx,
             tb.span,
             kids,
         ));
     }
     for th in &parsed.doc.themes {
-        syms.push(make_doc_symbol(&format!("theme {}", th.name), 5, src, th.span, Vec::new()));
+        syms.push(make_doc_symbol(
+            &format!("theme {}", th.name),
+            5,
+            src,
+            &idx,
+            th.span,
+            Vec::new(),
+        ));
     }
     for c in &parsed.doc.components {
-        let kids = collect_node_symbols(&c.children, src);
-        syms.push(make_doc_symbol(&format!("component {}", c.name), 5, src, c.span, kids));
+        let kids = collect_node_symbols(&c.children, src, &idx);
+        syms.push(make_doc_symbol(
+            &format!("component {}", c.name),
+            5,
+            src,
+            &idx,
+            c.span,
+            kids,
+        ));
     }
     for sc in &parsed.doc.screens {
-        let kids = collect_node_symbols(&sc.children, src);
-        syms.push(make_doc_symbol(&format!("screen {}", sc.id), 5, src, sc.span, kids));
+        let kids = collect_node_symbols(&sc.children, src, &idx);
+        syms.push(make_doc_symbol(
+            &format!("screen {}", sc.id),
+            5,
+            src,
+            &idx,
+            sc.span,
+            kids,
+        ));
     }
     for nav in &parsed.doc.navigations {
         let kids: Vec<JsonVal> = nav
             .viewports
             .iter()
-            .map(|vp| make_doc_symbol(&format!("viewport {}", vp.id), 10, src, vp.span, Vec::new()))
+            .map(|vp| {
+                make_doc_symbol(
+                    &format!("viewport {}", vp.id),
+                    10,
+                    src,
+                    &idx,
+                    vp.span,
+                    Vec::new(),
+                )
+            })
             .collect();
-        syms.push(make_doc_symbol(&format!("navigation {}", nav.id), 3, src, nav.span, kids));
+        syms.push(make_doc_symbol(
+            &format!("navigation {}", nav.id),
+            3,
+            src,
+            &idx,
+            nav.span,
+            kids,
+        ));
     }
     for j in &parsed.doc.journeys {
-        syms.push(make_doc_symbol(&format!("journey {}", j.name), 12, src, j.span, Vec::new()));
+        syms.push(make_doc_symbol(
+            &format!("journey {}", j.name),
+            12,
+            src,
+            &idx,
+            j.span,
+            Vec::new(),
+        ));
     }
     syms
 }
 
-/// Deterministic 2-space canonical formatter for `.vux` / `.vuxdsl` source files.
-pub fn format_vux_dsl(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
+/// Comment-aware, multi-line-string-safe, CRLF-preserving canonical formatter for `.vux` / `.vuxdsl`.
+pub fn format_vux_dsl_with_options(src: &str, tab_size: usize, insert_spaces: bool) -> String {
+    let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
+    let unit = if insert_spaces {
+        " ".repeat(tab_size.clamp(1, 16))
+    } else {
+        "\t".to_string()
+    };
+
+    let mut out = String::with_capacity(src.len() + 32);
     let mut indent: usize = 0;
+    let mut in_block_comment = false;
+    let mut in_str = false;
+    let mut blank_run = 0usize;
+
     for raw_line in src.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            if !out.is_empty() && !out.ends_with("\n\n") {
-                out.push('\n');
+        let clean_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        // Never re-indent or trim continuation lines inside a multi-line string literal.
+        if in_str {
+            out.push_str(clean_line);
+            out.push_str(eol);
+            blank_run = 0;
+            let bytes = clean_line.as_bytes();
+            let mut esc = false;
+            let mut i = 0usize;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                    // Continue scanning remainder of line after closing quote!
+                    i += 1;
+                    let mut opens = 0usize;
+                    let mut closes = 0usize;
+                    while i < bytes.len() {
+                        let c = bytes[i];
+                        if in_block_comment {
+                            if c == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                                in_block_comment = false;
+                                i += 2;
+                                continue;
+                            }
+                        } else if in_str {
+                            if esc {
+                                esc = false;
+                            } else if c == b'\\' {
+                                esc = true;
+                            } else if c == b'"' {
+                                in_str = false;
+                            }
+                        } else if c == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                            break;
+                        } else if c == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                            in_block_comment = true;
+                            i += 2;
+                            continue;
+                        } else if c == b'"' {
+                            in_str = true;
+                        } else if c == b'{' {
+                            opens += 1;
+                        } else if c == b'}' {
+                            closes += 1;
+                        }
+                        i += 1;
+                    }
+                    indent = indent.saturating_add(opens).saturating_sub(closes);
+                    break;
+                }
+                i += 1;
+            }
+            // Only carry multi-line string state across EOL if the line ended with an unescaped `\`.
+            if in_str && !esc {
+                in_str = false;
             }
             continue;
         }
-        let leading_closes = trimmed.chars().take_while(|&c| c == '}').count();
+
+        let trimmed = clean_line.trim();
+        if trimmed.is_empty() {
+            if !out.is_empty() && blank_run == 0 {
+                out.push_str(eol);
+                blank_run = 1;
+            }
+            continue;
+        }
+        blank_run = 0;
+
+        let leading_closes = if in_block_comment {
+            0
+        } else {
+            trimmed.chars().take_while(|&c| c == '}').count()
+        };
         indent = indent.saturating_sub(leading_closes);
         for _ in 0..indent {
-            out.push_str("  ");
+            out.push_str(&unit);
         }
         out.push_str(trimmed);
-        out.push('\n');
+        out.push_str(eol);
 
-        // Count braces outside string literals and line comments
-        let mut in_str = false;
-        let mut esc = false;
+        // Count braces strictly outside strings, line comments, and /* ... */ block comments.
         let bytes = trimmed.as_bytes();
         let mut opens = 0usize;
         let mut closes = 0usize;
+        let mut esc = false;
         let mut i = 0usize;
         while i < bytes.len() {
             let b = bytes[i];
-            if in_str {
+            if in_block_comment {
+                if b == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                    continue;
+                }
+            } else if in_str {
                 if esc {
                     esc = false;
                 } else if b == b'\\' {
@@ -1254,6 +1712,10 @@ pub fn format_vux_dsl(src: &str) -> String {
                 }
             } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
                 break;
+            } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                in_block_comment = true;
+                i += 2;
+                continue;
             } else if b == b'"' {
                 in_str = true;
             } else if b == b'{' {
@@ -1263,15 +1725,21 @@ pub fn format_vux_dsl(src: &str) -> String {
             }
             i += 1;
         }
+        // Only carry multi-line string state across EOL if the line ended with an unescaped `\`.
+        // Prevents an unclosed string while typing from corrupting indentation for the rest of the file!
+        if in_str && !esc {
+            in_str = false;
+        }
         let trailing_closes = closes.saturating_sub(leading_closes);
         indent = indent.saturating_add(opens).saturating_sub(trailing_closes);
     }
     out
 }
 
-/// Encodes `vux_dsl::lex_dsl` highlight spans into LSP 3.17 delta-encoded semantic token arrays.
+/// Encodes `vux_dsl::lex_dsl` highlight spans into LSP 3.17 delta-encoded semantic token arrays in O(N).
 fn encode_semantic_tokens(src: &str) -> Vec<u32> {
     let lex = lex_dsl(src);
+    let idx = LineIndex::new(src);
     let mut out = Vec::with_capacity(lex.highlights.len() * 5);
     let mut prev_line = 0u32;
     let mut prev_start = 0u32;
@@ -1295,12 +1763,12 @@ fn encode_semantic_tokens(src: &str) -> Vec<u32> {
         if sp.byte_end <= sp.byte_start || sp.byte_end > src.len() {
             continue;
         }
-        let slice = &src[sp.byte_start..sp.byte_end];
+        let slice = src[sp.byte_start..sp.byte_end].trim_end_matches('\r');
         // LSP semantic tokens are single-line; skip multi-line spans cleanly
-        if slice.contains('\n') {
+        if slice.is_empty() || slice.contains('\n') || slice.contains('\r') {
             continue;
         }
-        let (line, start_char) = byte_offset_to_lsp_utf16_pos(src, sp.byte_start);
+        let (line, start_char) = idx.byte_to_utf16_pos(src, sp.byte_start);
         let len_utf16 = slice.encode_utf16().count() as u32;
         if len_utf16 == 0 {
             continue;
@@ -1373,7 +1841,8 @@ mod adversarial_pass_lsp_tests {
     #[test]
     fn adv2_50_lsp_unknown_method_minus32601_and_parse_error_minus32700() {
         let reqs = format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
+            frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
             frame("{not valid json"),
             frame(r#"{"jsonrpc":"2.0","id":7,"method":"vectorux/nonexistent"}"#),
             frame(r#"{"jsonrpc":"2.0","id":8,"method":"shutdown"}"#),
@@ -1408,5 +1877,97 @@ mod adversarial_pass_lsp_tests {
                 "malformed/missing Content-Length `{bad:?}` must return Err, got {res:?}"
             );
         }
+    }
+
+    #[test]
+    fn adv_round1_lsp_lifecycle_surrogates_sigils_formatter_and_exact_int_ids() {
+        // 1. Unpaired UTF-16 surrogates MUST fail JSON parsing
+        assert!(parse_json(r#"{"s":"\uD800"}"#).is_err());
+        assert!(parse_json(r#"{"s":"\uDC00"}"#).is_err());
+        assert!(parse_json(r#"{"s":"\uD83D\uDE80"}"#).is_ok());
+
+        // 2. Lifecycle: request before initialize -> -32002; after shutdown -> -32600; didClose clears diags;
+        //    64-bit integer ID 9007199254740993 preserved without f64 precision loss!
+        let src = "tokens app {\n  primary: #3b82f6\n}\nscreen Main {\n  button #primary \"Go\" {\n    fill: $primary\n  }\n}\n";
+        let open_body = format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///s.vux","languageId":"vuxdsl","version":1,"text":{}}}}}}}"#,
+            JsonVal::str_val(src).to_canonical_json().unwrap()
+        );
+        let reqs = format!(
+            "{}{}{}{}{}{}{}{}{}",
+            frame(r#"{"jsonrpc":"2.0","id":10,"method":"textDocument/hover","params":{}}"#),
+            frame(r#"{"jsonrpc":"2.0","id":9007199254740993,"method":"initialize","params":{}}"#),
+            frame(&open_body),
+            // Definition on `#primary` (line 4, col 11) must resolve to button (line 4), NOT token (line 1)
+            frame(r#"{"jsonrpc":"2.0","id":20,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///s.vux"},"position":{"line":4,"character":11}}}"#),
+            // References on `$primary` with includeDeclaration: false must exclude declaration on line 1
+            frame(r#"{"jsonrpc":"2.0","id":21,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///s.vux"},"position":{"line":5,"character":11},"context":{"includeDeclaration":false}}}"#),
+            frame(r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///s.vux"}}}"#),
+            frame(r#"{"jsonrpc":"2.0","id":30,"method":"shutdown"}"#),
+            frame(r#"{"jsonrpc":"2.0","id":31,"method":"textDocument/hover","params":{}}"#),
+            frame(r#"{"jsonrpc":"2.0","method":"exit"}"#),
+        );
+        let mut reader = Cursor::new(reqs.into_bytes());
+        let mut out = Vec::new();
+        let rc = run_lsp_loop(&mut reader, &mut out).expect("lsp loop");
+        assert_eq!(rc, 0);
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.contains("-32002"), "Pre-init request must return -32002: {text}");
+        assert!(
+            text.contains("\"id\":9007199254740993"),
+            "64-bit integer request ID must not lose precision: {text}"
+        );
+        assert!(
+            text.contains("\"id\":20") && text.contains("\"line\":4"),
+            "Sigil #primary must jump to DOM node on line 4: {text}"
+        );
+        assert!(
+            text.contains("\"diagnostics\":[]"),
+            "didClose must publish empty diagnostics array: {text}"
+        );
+        assert!(text.contains("-32600"), "Post-shutdown request must return -32600: {text}");
+
+        // 3. Formatter handles multi-line /* } */ block comments, CRLF preservation, and tab options
+        let messy = "screen S {\r\n/* comment with } brace\r\nstill comment } */\r\npanel #p {\r\nx: 10\r\n}\r\n}\r\n";
+        let fmt = format_vux_dsl_with_options(messy, 4, true);
+        assert!(fmt.contains("\r\n"), "CRLF must be preserved");
+        assert!(
+            fmt.contains("    panel #p {\r\n        x: 10\r\n    }\r\n}"),
+            "Braces inside /* ... */ must NOT corrupt indent: {fmt:?}"
+        );
+    }
+
+    #[test]
+    fn adv_round2_lsp_crlf_utf16_token_decl_refs_compound_selector_and_unclosed_str() {
+        // 1. CRLF LineIndex & semantic token lengths never include `\r`
+        let crlf_src = "tokens app {\r\n  primary: #3b82f6 // hi\r\n}\r\nscreen Main {\r\n  button #cta.active \"Go\" {\r\n    fill: $primary\r\n  }\r\n}\r\n";
+        let idx = LineIndex::new(crlf_src);
+        let cr_off = crlf_src.find("\r\n").unwrap();
+        assert_eq!(idx.byte_to_utf16_pos(crlf_src, cr_off), (0, 12));
+        assert_eq!(idx.byte_to_utf16_pos(crlf_src, cr_off + 1), (0, 12));
+        assert_eq!(idx.utf16_pos_to_byte(crlf_src, 0, 99), cr_off);
+        let sem = encode_semantic_tokens(crlf_src);
+        assert!(!sem.is_empty() && sem.len().is_multiple_of(5));
+
+        // 2. Compound `#cta.active` resolves `#cta` and `.active` separately
+        let cta_off = crlf_src.find("#cta").unwrap() + 1;
+        let act_off = crlf_src.find(".active").unwrap() + 1;
+        assert_eq!(sym_under_offset(crlf_src, cta_off), Some((Some('#'), "cta".into())));
+        assert_eq!(sym_under_offset(crlf_src, act_off), Some((Some('.'), "active".into())));
+
+        // 3. Find References directly from token declaration `primary:` finds `$primary` usage
+        let decl_off = crlf_src.find("primary:").unwrap();
+        let refs_all = find_reference_locations("file:///t.vux", crlf_src, &idx, decl_off, true);
+        let refs_no_decl = find_reference_locations("file:///t.vux", crlf_src, &idx, decl_off, false);
+        assert_eq!(refs_all.len(), 2, "must include decl + $primary usage");
+        assert_eq!(refs_no_decl.len(), 1, "includeDeclaration:false must exclude only decl");
+
+        // 4. Formatter does NOT let an unclosed string while typing corrupt later blocks
+        let unclosed = "screen S {\n  text \"oops\n  panel #p {\n  x: 10\n  }\n}\n";
+        let fmt = format_vux_dsl_with_options(unclosed, 2, true);
+        assert!(
+            fmt.contains("  panel #p {\n    x: 10\n  }\n}"),
+            "Unclosed string must not corrupt indentation of subsequent blocks: {fmt:?}"
+        );
     }
 }

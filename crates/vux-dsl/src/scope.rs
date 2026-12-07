@@ -150,6 +150,12 @@ impl ScopeStore {
         self.ensure_scope(key).values.insert(name.into(), value);
     }
 
+    pub fn has_value(&self, key: &ScopeKey, name: &str) -> bool {
+        self.bindings
+            .get(key)
+            .is_some_and(|b| b.values.contains_key(name))
+    }
+
     pub fn add_menu_item(&mut self, key: ScopeKey, item: ContextMenuItemDef) {
         self.ensure_scope(key).menu_items.push(item);
     }
@@ -166,10 +172,11 @@ impl ScopeStore {
         self.bindings.remove(key);
     }
 
-    /// Removes all Element and Group scopes (called cleanly when unmounting a screen).
+    /// Removes per-entity Element and Group scopes (preserving declared `*` wildcard tier contexts)
+    /// when unmounting/switching a screen so revisiting a screen never duplicates entity handlers/menus.
     pub fn clear_entity_scopes(&mut self) {
         self.bindings
-            .retain(|k, _| !matches!(k.level, ScopeLevel::Element | ScopeLevel::Group));
+            .retain(|k, _| k.id == "*" || !matches!(k.level, ScopeLevel::Element | ScopeLevel::Group));
     }
 
     /// Clears dynamic handlers and menu items on `key` while preserving scope values.
@@ -181,38 +188,64 @@ impl ScopeStore {
     }
 
     /// Resolves `var_name` walking innermost -> outermost along `path` (supports shadowing).
+    /// Applies wildcard `ScopeKey(level, "*")` strictly ONCE per `ScopeLevel` tier (outermost entry of
+    /// that tier run) so nested `Group` containers never let `Group("*")` shadow an explicit outer `Group`!
     pub fn resolve_value(&self, path: &ScopePath, var_name: &str) -> Option<&DslValue> {
-        for key in path.chain.iter().rev() {
-            if let Some(b) = self.bindings.get(key)
-                && let Some(v) = b.values.get(var_name) {
+        let len = path.chain.len();
+        for rev_i in (0..len).rev() {
+            let key = &path.chain[rev_i];
+            if key.id != "*"
+                && let Some(b) = self.bindings.get(key)
+                && let Some(v) = b.values.get(var_name)
+            {
+                return Some(v);
+            }
+            let is_outermost_of_tier = rev_i == 0 || path.chain[rev_i - 1].level != key.level;
+            if is_outermost_of_tier {
+                let wild = ScopeKey::new(key.level, "*");
+                if let Some(b) = self.bindings.get(&wild)
+                    && let Some(v) = b.values.get(var_name)
+                {
                     return Some(v);
                 }
-            // Also check wildcard level binding (e.g. `context group { ... }` without specific target)
-            let wild = ScopeKey::new(key.level, "*");
-            if let Some(b) = self.bindings.get(&wild)
-                && let Some(v) = b.values.get(var_name) {
-                    return Some(v);
-                }
+            }
         }
         None
     }
 
-    /// Returns all bindings for `var_name` across the hierarchy (innermost first) for auditing.
+    /// Returns all bindings for `var_name` across the hierarchy (innermost first, including tier wildcards once per tier).
     pub fn inspect_provenance(&self, path: &ScopePath, var_name: &str) -> Vec<ScopeProvenance> {
         let mut out = Vec::new();
-        for key in path.chain.iter().rev() {
-            if let Some(b) = self.bindings.get(key)
-                && let Some(v) = b.values.get(var_name) {
+        let len = path.chain.len();
+        for rev_i in (0..len).rev() {
+            let key = &path.chain[rev_i];
+            if key.id != "*"
+                && let Some(b) = self.bindings.get(key)
+                && let Some(v) = b.values.get(var_name)
+            {
+                out.push(ScopeProvenance {
+                    scope: key.clone(),
+                    value: v.clone(),
+                });
+            }
+            let is_outermost_of_tier = rev_i == 0 || path.chain[rev_i - 1].level != key.level;
+            if is_outermost_of_tier {
+                let wild = ScopeKey::new(key.level, "*");
+                if let Some(b) = self.bindings.get(&wild)
+                    && let Some(v) = b.values.get(var_name)
+                {
                     out.push(ScopeProvenance {
-                        scope: key.clone(),
+                        scope: wild,
                         value: v.clone(),
                     });
                 }
+            }
         }
         out
     }
 
     /// Compiles a merged `DslEvalEnv` by layering outermost -> innermost so inner scopes shadow outer ones.
+    /// Applies tier wildcard `ScopeKey(level, "*")` strictly ONCE when entering each `ScopeLevel` tier.
     pub fn build_eval_env(
         &self,
         path: &ScopePath,
@@ -223,14 +256,20 @@ impl ScopeStore {
             tokens: base_tokens.clone(),
             vars: BTreeMap::new(),
         };
+        let mut prev_level: Option<ScopeLevel> = None;
         for key in &path.chain {
-            let wild = ScopeKey::new(key.level, "*");
-            if let Some(b) = self.bindings.get(&wild) {
-                for (k, v) in &b.values {
-                    env.vars.insert(k.clone(), v.clone());
+            if prev_level != Some(key.level) {
+                let wild = ScopeKey::new(key.level, "*");
+                if let Some(b) = self.bindings.get(&wild) {
+                    for (k, v) in &b.values {
+                        env.vars.insert(k.clone(), v.clone());
+                    }
                 }
+                prev_level = Some(key.level);
             }
-            if let Some(b) = self.bindings.get(key) {
+            if key.id != "*"
+                && let Some(b) = self.bindings.get(key)
+            {
                 for (k, v) in &b.values {
                     env.vars.insert(k.clone(), v.clone());
                 }
@@ -254,9 +293,18 @@ impl ScopeStore {
         let mut items = Vec::new();
         let mut seen_ids = Vec::new();
 
-        // Walk innermost (`Element`) -> outermost (`Runtime`) so most-specific actions appear first
-        for key in path.chain.iter().rev() {
-            let candidates = [key.clone(), ScopeKey::new(key.level, "*")];
+        // Walk innermost (`Element`) -> outermost (`Runtime`) with tier wildcards strictly at tier boundary
+        let len = path.chain.len();
+        for rev_i in (0..len).rev() {
+            let key = &path.chain[rev_i];
+            let is_outermost_of_tier = rev_i == 0 || path.chain[rev_i - 1].level != key.level;
+            let mut candidates: Vec<ScopeKey> = Vec::with_capacity(2);
+            if key.id != "*" {
+                candidates.push(key.clone());
+            }
+            if is_outermost_of_tier {
+                candidates.push(ScopeKey::new(key.level, "*"));
+            }
             for cand in &candidates {
                 if let Some(binding) = self.bindings.get(cand) {
                     for def in &binding.menu_items {
@@ -277,7 +325,7 @@ impl ScopeStore {
                                 icon: def.icon.clone(),
                                 shortcut: def.shortcut.clone(),
                                 origin_scope: key.level,
-                                origin_id: key.id.clone(),
+                                origin_id: cand.id.clone(),
                                 action: def.action.clone(),
                             });
                         }

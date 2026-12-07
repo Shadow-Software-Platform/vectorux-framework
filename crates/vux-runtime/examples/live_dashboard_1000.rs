@@ -128,6 +128,12 @@ fn main() {
         let t0 = Instant::now();
         let layout = engine.compute(&tree, 1280.0, 740.0);
         let layout_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let audit = layout.audit_ux_equations(&tree);
+        assert!(
+            audit.passed,
+            "live_dashboard_1000 UX equation audit failed: {:?}",
+            audit.violations
+        );
 
         let mut renderer = VelloVectorRenderer::new();
         let frame = renderer.render(&tree, &layout, 1280, 740);

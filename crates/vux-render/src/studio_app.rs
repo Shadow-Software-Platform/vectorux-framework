@@ -314,6 +314,7 @@ pub struct StudioState {
     pub fps: f32,
     pub frame_count: u32,
     pub hover_id: u32,
+    pub focused_id: u32,
     pub active_slider: u32,
     pub dragging_orbit: bool,
     pub last_mx: f32,
@@ -366,6 +367,7 @@ impl Default for StudioState {
             fps: 60.0,
             frame_count: 0,
             hover_id: WIDGET_NONE,
+            focused_id: WIDGET_NONE,
             active_slider: WIDGET_NONE,
             dragging_orbit: false,
             last_mx: 0.0,
@@ -425,7 +427,7 @@ impl StudioState {
             self.anim_time.to_bits(),
             self.fps.to_bits(),
             self.frame_count,
-            self.hover_id,
+            (self.hover_id & 0xFFFF) | ((self.focused_id & 0xFFFF) << 16),
             self.active_slider,
             u32::from(self.dragging_orbit),
             self.last_mx.to_bits(),
@@ -477,7 +479,8 @@ impl StudioState {
             anim_time: clamp_finite_f32(f32::from_bits(w[11]), -10000.0, 10000.0, 0.0),
             fps: clamp_finite_f32(f32::from_bits(w[12]), 1.0, 240.0, 60.0),
             frame_count: w[13],
-            hover_id: w[14],
+            hover_id: w[14] & 0xFFFF,
+            focused_id: (w[14] >> 16) & 0xFFFF,
             active_slider: w[15],
             dragging_orbit: w[16] != 0,
             last_mx: clamp_finite_f32(f32::from_bits(w[17]), -10000.0, 10000.0, 0.0),
@@ -1476,7 +1479,7 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
     let in_builder = state.builder_active || state.scene_index == 5;
 
     if !in_builder {
-        let mut cy = dock_y + 25.0;
+        let mut cy = dock_y + 21.0;
         for id in [
             WIDGET_SCENE_0,
             WIDGET_SCENE_1,
@@ -1485,15 +1488,15 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             WIDGET_SCENE_4,
             WIDGET_SCENE_5,
         ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-            cy += 23.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 26.0;
         }
-        cy += 18.0;
+        cy += 17.0;
         for id in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-            cy += 23.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 26.0;
         }
-        cy += 18.0;
+        cy += 17.0;
         for id in [
             WIDGET_SHADER_0,
             WIDGET_SHADER_1,
@@ -1501,10 +1504,10 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             WIDGET_SHADER_3,
             WIDGET_SHADER_4,
         ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-            cy += 23.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 26.0;
         }
-        cy += 18.0;
+        cy += 17.0;
         for id in [
             WIDGET_TOG_FLATTEN,
             WIDGET_TOG_ALLTRIS,
@@ -1512,25 +1515,29 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             WIDGET_TOG_ORBIT,
             WIDGET_TOG_ARIA,
         ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-            cy += 23.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 26.0;
         }
     } else {
         let mut cy = dock_y + 25.0;
-        for id in [
+        let col_w = (lw - 8.0) * 0.5;
+        for (i, id) in [
             WIDGET_PRESET_0,
             WIDGET_PRESET_1,
             WIDGET_PRESET_2,
             WIDGET_PRESET_3,
-        ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-            cy += 22.0;
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+            let ry = cy + ((i / 2) as f64) * 26.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
         }
-        cy += 20.0;
-        let col_w = (lw - 8.0) * 0.5;
+        cy += 52.0 + 20.0;
         match state.builder_mode % 3 {
             0 => {
-                // Play Mode: Stamps + SnapBlocks + OKLCH Swatches + Next Target
+                // Play Mode: Stamps + SnapBlocks + OKLCH Swatches + Next Target (all >= 24px WCAG 2.2)
                 let stamps = [
                     WIDGET_STAMP_0,
                     WIDGET_STAMP_1,
@@ -1542,7 +1549,7 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 for (i, id) in stamps.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
                 cy += 78.0 + 20.0;
                 let snaps = [
@@ -1556,7 +1563,7 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 for (i, id) in snaps.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
                 cy += 78.0 + 20.0;
                 let swatches = [
@@ -1570,13 +1577,13 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 for (i, id) in swatches.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 23.0);
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
                 cy += 78.0 + 12.0;
                 push_btn_zone(&mut zones, WIDGET_NEXT_TARGET, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
             }
             1 => {
-                // Craft Mode: Preview Targets + Layout Rules + Swatches + StateFlip + Node list
+                // Craft Mode: Preview Targets + Layout Rules + Swatches + StateFlip + Node list (all >= 24px WCAG 2.2)
                 let targets = [
                     WIDGET_TARGET_0,
                     WIDGET_TARGET_1,
@@ -1587,16 +1594,16 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 ];
                 for (i, id) in targets.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
-                cy += 75.0 + 20.0;
+                cy += 78.0 + 20.0;
                 let lw3 = (lw - 8.0) / 3.0;
                 for (i, id) in [WIDGET_LAYOUT_0, WIDGET_LAYOUT_1, WIDGET_LAYOUT_2]
                     .into_iter()
                     .enumerate()
                 {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 22.0);
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 24.0);
                 }
                 cy += 26.0 + 20.0;
                 let swatches = [
@@ -1609,11 +1616,11 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 ];
                 for (i, id) in swatches.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
-                cy += 75.0 + 10.0;
-                push_btn_zone(&mut zones, WIDGET_STATE_FLIP, HIT_KIND_BUTTON, lx, cy, lw, 22.0);
+                cy += 78.0 + 10.0;
+                push_btn_zone(&mut zones, WIDGET_STATE_FLIP, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
                 cy += 26.0 + 18.0;
                 for id in [
                     WIDGET_NODE_0,
@@ -1623,12 +1630,12 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                     WIDGET_NODE_4,
                     WIDGET_NODE_5,
                 ] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-                    cy += 22.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                    cy += 26.0;
                 }
             }
             _ => {
-                // Engineer Mode: Preview Targets + Shaders + Toggles + Export + Back
+                // Engineer Mode: Preview Targets + Shaders + Toggles + Export (all >= 24px WCAG 2.2)
                 let targets = [
                     WIDGET_TARGET_0,
                     WIDGET_TARGET_1,
@@ -1639,10 +1646,10 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 ];
                 for (i, id) in targets.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 22.0);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                 }
-                cy += 75.0 + 20.0;
+                cy += 78.0 + 20.0;
                 for id in [
                     WIDGET_SHADER_0,
                     WIDGET_SHADER_1,
@@ -1650,16 +1657,16 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                     WIDGET_SHADER_3,
                     WIDGET_SHADER_4,
                 ] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-                    cy += 22.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                    cy += 26.0;
                 }
                 cy += 18.0;
                 for id in [WIDGET_TOG_FLATTEN, WIDGET_TOG_ALLTRIS, WIDGET_TOG_BSP] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 20.0);
-                    cy += 22.0;
+                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                    cy += 26.0;
                 }
                 cy += 8.0;
-                push_btn_zone(&mut zones, WIDGET_EXPORT_VUX, HIT_KIND_BUTTON, lx, cy, lw, 22.0);
+                push_btn_zone(&mut zones, WIDGET_EXPORT_VUX, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
             }
         }
     }
@@ -1684,26 +1691,26 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
             ry += 32.0;
         }
-        push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 23.0);
+        push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 24.0);
     } else {
         match state.builder_mode % 3 {
             0 => {
                 push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
                 ry += 34.0;
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 23.0);
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
             1 => {
                 push_slider_zone(&mut zones, WIDGET_SL_EXPLODE, rx, ry, rw, 0.15, 3.0);
                 ry += 32.0;
                 push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
                 ry += 32.0;
-                push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, rx, ry, rw, 21.0);
-                ry += 26.0;
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 23.0);
-                ry += 27.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+                push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                ry += 28.0;
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                ry += 28.0;
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
             _ => {
                 let sliders = [
@@ -1716,9 +1723,10 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                     push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
                     ry += 32.0;
                 }
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 22.0);
+                ry += 2.0;
+                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 22.0);
+                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
         }
     }
@@ -1775,6 +1783,212 @@ pub fn studio_pointer_down(state: &mut StudioState, mx: f32, my: f32) -> u32 {
     studio_pointer_down_with_builder(state, mx, my, None)
 }
 
+fn activate_widget_id(
+    state: &mut StudioState,
+    widget_id: u32,
+    mut builder: Option<&mut ScreenBuilderSession>,
+) {
+    match widget_id {
+        WIDGET_MODE_0 => state.render_mode = 0,
+        WIDGET_MODE_1 => state.render_mode = 1,
+        WIDGET_MODE_2 => state.render_mode = 2,
+        WIDGET_SCENE_0 => {
+            state.scene_index = 0;
+            state.builder_active = false;
+        }
+        WIDGET_SCENE_1 => {
+            state.scene_index = 1;
+            state.builder_active = false;
+        }
+        WIDGET_SCENE_2 => {
+            state.scene_index = 2;
+            state.builder_active = false;
+        }
+        WIDGET_SCENE_3 => {
+            state.scene_index = 3;
+            state.builder_active = false;
+        }
+        WIDGET_SCENE_4 => {
+            state.scene_index = 4;
+            state.builder_active = false;
+        }
+        WIDGET_SCENE_5 => {
+            state.scene_index = 5;
+            state.builder_active = true;
+        }
+        WIDGET_BUILDER_PLAY => {
+            state.builder_mode = 0;
+            state.builder_active = true;
+            state.scene_index = 5;
+        }
+        WIDGET_BUILDER_CRAFT => {
+            state.builder_mode = 1;
+            state.builder_active = true;
+            state.scene_index = 5;
+        }
+        WIDGET_BUILDER_ENG => {
+            state.builder_mode = 2;
+            state.builder_active = true;
+            state.scene_index = 5;
+        }
+        WIDGET_PRESET_0..=WIDGET_PRESET_3 => {
+            let pidx = widget_id - WIDGET_PRESET_0;
+            let next_sess = ScreenBuilderSession::apply_preset(state, pidx);
+            if let Some(sess) = builder.as_deref_mut() {
+                *sess = next_sess;
+            }
+        }
+        WIDGET_STAMP_0..=WIDGET_STAMP_5 => {
+            let sk = (widget_id - WIDGET_STAMP_0) as u8;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.create_centered_stamp(state, sk);
+            }
+        }
+        WIDGET_SNAP_0..=WIDGET_SNAP_5 => {
+            let sk = (widget_id - WIDGET_SNAP_0) as u8;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.apply_snap_block(state, sk);
+            }
+        }
+        WIDGET_SWATCH_0..=WIDGET_SWATCH_5 => {
+            let sw = (widget_id - WIDGET_SWATCH_0) as u8;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.apply_oklch_swatch(state, sw);
+            }
+        }
+        WIDGET_TARGET_0..=WIDGET_TARGET_5 => {
+            state.preview_target = widget_id - WIDGET_TARGET_0;
+            state.builder_active = true;
+            state.scene_index = 5;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.refresh_diagnostics(state);
+            }
+        }
+        WIDGET_NEXT_TARGET => {
+            state.preview_target = (state.preview_target + 1) % 6;
+            state.builder_active = true;
+            state.scene_index = 5;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.refresh_diagnostics(state);
+            }
+        }
+        WIDGET_LAYOUT_0..=WIDGET_LAYOUT_2 => {
+            let li = (widget_id - WIDGET_LAYOUT_0) as u8;
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.apply_layout_rule(state, li);
+            }
+        }
+        WIDGET_STATE_FLIP => {
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.flip_state(state);
+            }
+        }
+        WIDGET_EXPORT_VUX => {
+            if let Some(sess) = builder.as_deref_mut() {
+                sess.sor_dirty = true;
+                sess.refresh_diagnostics(state);
+            }
+        }
+        WIDGET_NODE_0..=WIDGET_NODE_5 => {
+            let idx = (widget_id - WIDGET_NODE_0) as usize;
+            if let Some(sess) = builder.as_deref()
+                && let Some(node) = sess.graph.nodes.get(idx)
+            {
+                state.selected_node_id = node.id;
+            }
+        }
+        WIDGET_BTN_FLATTEN | WIDGET_TOG_FLATTEN => state.flatten_2d = !state.flatten_2d,
+        WIDGET_FONT_0 => state.font_style = 0,
+        WIDGET_FONT_1 => state.font_style = 1,
+        WIDGET_FONT_2 => state.font_style = 2,
+        WIDGET_FONT_3 => state.font_style = 3,
+        WIDGET_SHADER_0 => state.shader_preset = 0,
+        WIDGET_SHADER_1 => state.shader_preset = 1,
+        WIDGET_SHADER_2 => state.shader_preset = 2,
+        WIDGET_SHADER_3 => state.shader_preset = 3,
+        WIDGET_SHADER_4 => state.shader_preset = 4,
+        WIDGET_TOG_ALLTRIS => state.wire_all_tris = !state.wire_all_tris,
+        WIDGET_TOG_BSP => state.show_bsp_planes = !state.show_bsp_planes,
+        WIDGET_TOG_ORBIT => state.auto_orbit = !state.auto_orbit,
+        WIDGET_TOG_ARIA => state.show_aria = !state.show_aria,
+        WIDGET_BTN_RESET => {
+            state.yaw = 0.36;
+            state.pitch = 0.22;
+            state.zoom = 1.0;
+            state.stiefel_t = 0.45;
+            state.z_explode = 1.35;
+            if state.builder_active && state.flatten_2d {
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+            }
+        }
+        sid @ (WIDGET_SL_TESS | WIDGET_SL_EXPLODE | WIDGET_SL_ZOOM | WIDGET_SL_STIEFEL | WIDGET_SL_WIRE_W) => {
+            step_slider_widget(state, sid, 1.0, true);
+        }
+        _ => {}
+    }
+}
+
+/// Keyboard adjustment for focused slider widgets (WCAG 2.1 SC 2.1.1 Keyboard).
+fn step_slider_widget(state: &mut StudioState, id: u32, dir: f32, wrap_at_max: bool) -> bool {
+    match id {
+        WIDGET_SL_TESS => {
+            if dir > 0.0 {
+                state.tess_level = if state.tess_level >= 4 {
+                    if wrap_at_max { 1 } else { 4 }
+                } else {
+                    state.tess_level + 1
+                };
+            } else {
+                state.tess_level = state.tess_level.saturating_sub(1).max(1);
+            }
+            true
+        }
+        WIDGET_SL_EXPLODE => {
+            let cur = clamp_finite_f32(state.z_explode, 0.15, 3.0, 1.35);
+            let next = cur + dir * 0.25;
+            state.z_explode = if wrap_at_max && next > 3.0 + 1.0e-3 {
+                0.15
+            } else {
+                next.clamp(0.15, 3.0)
+            };
+            state.flatten_2d = false;
+            true
+        }
+        WIDGET_SL_ZOOM => {
+            let cur = clamp_finite_f32(state.zoom, 0.5, 6.0, 1.0);
+            let next = cur + dir * 0.25;
+            state.zoom = if wrap_at_max && next > 6.0 + 1.0e-3 {
+                0.5
+            } else {
+                next.clamp(0.5, 6.0)
+            };
+            true
+        }
+        WIDGET_SL_STIEFEL => {
+            let cur = clamp_finite_f32(state.stiefel_t, 0.0, core::f32::consts::TAU, 0.45);
+            let next = cur + dir * 0.25;
+            state.stiefel_t = if wrap_at_max && next > core::f32::consts::TAU + 1.0e-3 {
+                0.0
+            } else {
+                next.clamp(0.0, core::f32::consts::TAU)
+            };
+            true
+        }
+        WIDGET_SL_WIRE_W => {
+            let cur = clamp_finite_f32(state.wire_width, 0.8, 2.6, 1.25);
+            let next = cur + dir * 0.15;
+            state.wire_width = if wrap_at_max && next > 2.6 + 1.0e-3 {
+                0.8
+            } else {
+                next.clamp(0.8, 2.6)
+            };
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Pure-Rust pointer down handler with optional `ScreenBuilderSession` SoR controller.
 pub fn studio_pointer_down_with_builder(
     state: &mut StudioState,
@@ -1802,142 +2016,7 @@ pub fn studio_pointer_down_with_builder(
             || hit.kind == HIT_KIND_BUILDER_CRAFT
             || hit.kind == HIT_KIND_BUILDER_ENGINEER
         {
-            match hit.id {
-                WIDGET_MODE_0 => state.render_mode = 0,
-                WIDGET_MODE_1 => state.render_mode = 1,
-                WIDGET_MODE_2 => state.render_mode = 2,
-                WIDGET_SCENE_0 => {
-                    state.scene_index = 0;
-                    state.builder_active = false;
-                }
-                WIDGET_SCENE_1 => {
-                    state.scene_index = 1;
-                    state.builder_active = false;
-                }
-                WIDGET_SCENE_2 => {
-                    state.scene_index = 2;
-                    state.builder_active = false;
-                }
-                WIDGET_SCENE_3 => {
-                    state.scene_index = 3;
-                    state.builder_active = false;
-                }
-                WIDGET_SCENE_4 => {
-                    state.scene_index = 4;
-                    state.builder_active = false;
-                }
-                WIDGET_SCENE_5 => {
-                    state.scene_index = 5;
-                    state.builder_active = true;
-                }
-                WIDGET_BUILDER_PLAY => {
-                    state.builder_mode = 0;
-                    state.builder_active = true;
-                    state.scene_index = 5;
-                }
-                WIDGET_BUILDER_CRAFT => {
-                    state.builder_mode = 1;
-                    state.builder_active = true;
-                    state.scene_index = 5;
-                }
-                WIDGET_BUILDER_ENG => {
-                    state.builder_mode = 2;
-                    state.builder_active = true;
-                    state.scene_index = 5;
-                }
-                WIDGET_PRESET_0..=WIDGET_PRESET_3 => {
-                    let pidx = hit.id - WIDGET_PRESET_0;
-                    let next_sess = ScreenBuilderSession::apply_preset(state, pidx);
-                    if let Some(sess) = builder.as_deref_mut() {
-                        *sess = next_sess;
-                    }
-                }
-                WIDGET_STAMP_0..=WIDGET_STAMP_5 => {
-                    let sk = (hit.id - WIDGET_STAMP_0) as u8;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.create_centered_stamp(state, sk);
-                    }
-                }
-                WIDGET_SNAP_0..=WIDGET_SNAP_5 => {
-                    let sk = (hit.id - WIDGET_SNAP_0) as u8;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.apply_snap_block(state, sk);
-                    }
-                }
-                WIDGET_SWATCH_0..=WIDGET_SWATCH_5 => {
-                    let sw = (hit.id - WIDGET_SWATCH_0) as u8;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.apply_oklch_swatch(state, sw);
-                    }
-                }
-                WIDGET_TARGET_0..=WIDGET_TARGET_5 => {
-                    state.preview_target = hit.id - WIDGET_TARGET_0;
-                    state.builder_active = true;
-                    state.scene_index = 5;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.refresh_diagnostics(state);
-                    }
-                }
-                WIDGET_NEXT_TARGET => {
-                    state.preview_target = (state.preview_target + 1) % 6;
-                    state.builder_active = true;
-                    state.scene_index = 5;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.refresh_diagnostics(state);
-                    }
-                }
-                WIDGET_LAYOUT_0..=WIDGET_LAYOUT_2 => {
-                    let li = (hit.id - WIDGET_LAYOUT_0) as u8;
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.apply_layout_rule(state, li);
-                    }
-                }
-                WIDGET_STATE_FLIP => {
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.flip_state(state);
-                    }
-                }
-                WIDGET_EXPORT_VUX => {
-                    if let Some(sess) = builder.as_deref_mut() {
-                        sess.sor_dirty = true;
-                        sess.refresh_diagnostics(state);
-                    }
-                }
-                WIDGET_NODE_0..=WIDGET_NODE_5 => {
-                    let idx = (hit.id - WIDGET_NODE_0) as usize;
-                    if let Some(sess) = builder.as_deref()
-                        && let Some(node) = sess.graph.nodes.get(idx)
-                    {
-                        state.selected_node_id = node.id;
-                    }
-                }
-                WIDGET_BTN_FLATTEN | WIDGET_TOG_FLATTEN => state.flatten_2d = !state.flatten_2d,
-                WIDGET_FONT_0 => state.font_style = 0,
-                WIDGET_FONT_1 => state.font_style = 1,
-                WIDGET_FONT_2 => state.font_style = 2,
-                WIDGET_FONT_3 => state.font_style = 3,
-                WIDGET_SHADER_0 => state.shader_preset = 0,
-                WIDGET_SHADER_1 => state.shader_preset = 1,
-                WIDGET_SHADER_2 => state.shader_preset = 2,
-                WIDGET_SHADER_3 => state.shader_preset = 3,
-                WIDGET_SHADER_4 => state.shader_preset = 4,
-                WIDGET_TOG_ALLTRIS => state.wire_all_tris = !state.wire_all_tris,
-                WIDGET_TOG_BSP => state.show_bsp_planes = !state.show_bsp_planes,
-                WIDGET_TOG_ORBIT => state.auto_orbit = !state.auto_orbit,
-                WIDGET_TOG_ARIA => state.show_aria = !state.show_aria,
-                WIDGET_BTN_RESET => {
-                    state.yaw = 0.36;
-                    state.pitch = 0.22;
-                    state.zoom = 1.0;
-                    state.stiefel_t = 0.45;
-                    state.z_explode = 1.35;
-                    if state.builder_active && state.flatten_2d {
-                        state.yaw = 0.0;
-                        state.pitch = 0.0;
-                    }
-                }
-                _ => {}
-            }
+            activate_widget_id(state, hit.id, builder.as_deref_mut());
             return 1;
         }
         if hit.kind == HIT_KIND_SLIDER {
@@ -2102,6 +2181,35 @@ pub fn studio_key_down_with_builder(
         return;
     }
     match ascii as u8 {
+        b'\t' | 0x19 => {
+            let reverse = ascii as u8 == 0x19;
+            let zones = compute_ui_layout_for_state(state, state.viewport_w as f64, state.viewport_h as f64);
+            let interactive_ids: Vec<u32> = zones
+                .iter()
+                .filter(|z| z.id != WIDGET_NONE && z.id < 100)
+                .map(|z| z.id)
+                .collect();
+            if !interactive_ids.is_empty() {
+                let len = interactive_ids.len();
+                let next_idx = interactive_ids
+                    .iter()
+                    .position(|&id| id == state.focused_id)
+                    .map(|idx| if reverse { (idx + len - 1) % len } else { (idx + 1) % len })
+                    .unwrap_or(if reverse { len - 1 } else { 0 });
+                state.focused_id = interactive_ids[next_idx];
+            }
+        }
+        b'\r' | b'\n' => {
+            if state.focused_id != WIDGET_NONE {
+                activate_widget_id(state, state.focused_id, builder.as_deref_mut());
+            }
+        }
+        b'+' | b'=' | b']' | 0x1D => {
+            let _ = step_slider_widget(state, state.focused_id, 1.0, false);
+        }
+        b'-' | b'_' | b'[' | 0x1C => {
+            let _ = step_slider_widget(state, state.focused_id, -1.0, false);
+        }
         b'w' | b'W' => state.render_mode = (state.render_mode + 1) % 3,
         b'f' | b'F' => state.flatten_2d = !state.flatten_2d,
         b's' | b'S' => state.shader_preset = (state.shader_preset + 1) % SHADER_PRESET_COUNT,
@@ -3596,9 +3704,9 @@ pub fn studio_render_frame_with_builder(
     let lw = left_w - 20.0;
 
     if !in_builder {
-        let mut cy = dock_y + 10.0;
+        let mut cy = dock_y + 8.0;
         glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 15.0;
+        cy += 13.0;
 
         let scene_defs = [
             (WIDGET_SCENE_0, 0u32, "01 3D UI + SDF"),
@@ -3609,26 +3717,26 @@ pub fn studio_render_frame_with_builder(
             (WIDGET_SCENE_5, 5u32, "06 SCREEN BUILDER"),
         ];
         for (id, idx, lbl) in scene_defs {
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, lbl, state.scene_index == idx, pal.btn_active, true);
-            cy += 23.0;
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
+            cy += 26.0;
         }
 
-        cy += 3.0;
+        cy += 2.0;
         emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 5.0;
+        cy += 4.0;
         glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 10.0;
+        cy += 11.0;
         for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
             let m = VectorFontMaster::from_id(i as u32);
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
-            cy += 23.0;
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+            cy += 26.0;
         }
 
-        cy += 3.0;
+        cy += 2.0;
         emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 5.0;
+        cy += 4.0;
         glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 10.0;
+        cy += 11.0;
         for (i, id) in [
             WIDGET_SHADER_0,
             WIDGET_SHADER_1,
@@ -3640,25 +3748,25 @@ pub fn studio_render_frame_with_builder(
         .enumerate()
         {
             let sh = ShaderPreset::from_u32(i as u32);
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
-            cy += 23.0;
+            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+            cy += 26.0;
         }
 
-        cy += 3.0;
+        cy += 2.0;
         emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 5.0;
+        cy += 4.0;
         glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 10.0;
+        cy += 11.0;
 
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 20.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
-        cy += 23.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 20.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
-        cy += 23.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 20.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
-        cy += 23.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 20.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
-        cy += 23.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 20.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
+        cy += 26.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
+        cy += 26.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
+        cy += 26.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
+        cy += 26.0;
+        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
     } else {
         let sess_ref = builder
             .as_deref()
@@ -3667,21 +3775,23 @@ pub fn studio_render_frame_with_builder(
         let mut cy = dock_y + 10.0;
         glyphs.emit_text_2d(&mut ui, "EMBLEMATIC PRESETS", lx + 2.0, cy, 7.6, pal.text_muted);
         cy += 15.0;
+        let col_w = (lw - 8.0) * 0.5;
         let presets = [
-            (WIDGET_PRESET_0, 0u32, "01 APP INSPECTOR"),
-            (WIDGET_PRESET_1, 1u32, "02 MECH VISOR HUD"),
-            (WIDGET_PRESET_2, 2u32, "03 CINEMA PULSE"),
-            (WIDGET_PRESET_3, 3u32, "04 PHYSICAL GAUGE"),
+            (WIDGET_PRESET_0, 0u32, "01 APP"),
+            (WIDGET_PRESET_1, 1u32, "02 MECH"),
+            (WIDGET_PRESET_2, 2u32, "03 CINEMA"),
+            (WIDGET_PRESET_3, 3u32, "04 GAUGE"),
         ];
-        for (id, pidx, lbl) in presets {
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, lbl, state.active_preset == pidx, pal.btn_active, true);
-            cy += 22.0;
+        for (i, (id, pidx, lbl)) in presets.into_iter().enumerate() {
+            let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+            let ry = cy + ((i / 2) as f64) * 26.0;
+            draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.active_preset == pidx, pal.btn_active, true);
         }
+        cy += 52.0;
 
         cy += 4.0;
         emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
         cy += 6.0;
-        let col_w = (lw - 8.0) * 0.5;
         let swatch_cols = [
             oklch_deg_to_lin_f32(0.58, 0.14, 250.0, 1.0),
             oklch_deg_to_lin_f32(0.64, 0.14, 155.0, 1.0),
@@ -3706,7 +3816,7 @@ pub fn studio_render_frame_with_builder(
                 for (i, (id, lbl)) in stamp_defs.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 23.0, lbl, state.active_stamp == i as u8, pal.btn_active_flat, true);
+                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.active_stamp == i as u8, pal.btn_active_flat, true);
                 }
                 cy += 78.0 + 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
@@ -3724,7 +3834,7 @@ pub fn studio_render_frame_with_builder(
                 for (i, (id, lbl)) in snap_defs.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 23.0, lbl, state.active_snap == i as u8, pal.btn_active_font, true);
+                    draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.active_snap == i as u8, pal.btn_active_font, true);
                 }
                 cy += 78.0 + 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
@@ -3735,7 +3845,7 @@ pub fn studio_render_frame_with_builder(
                 for i in 0..6usize {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
                     let ry = cy + ((i / 2) as f64) * 26.0;
-                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 23.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 24.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
                 }
                 cy += 78.0 + 12.0;
                 draw_btn(&mut ui, &mut glyphs, WIDGET_NEXT_TARGET, lx, cy, lw, 24.0, "NEXT PREVIEW [T]", false, pal.btn_active, true);
@@ -3746,17 +3856,17 @@ pub fn studio_render_frame_with_builder(
                 let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
                 for (i, lbl) in t_names.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 22.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 24.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
                 }
-                cy += 75.0 + 4.0;
+                cy += 78.0 + 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 cy += 6.0;
                 glyphs.emit_text_2d(&mut ui, "LAYOUT EQUATION", lx + 2.0, cy, 7.5, pal.text_muted);
                 cy += 10.0;
                 let lw3 = (lw - 8.0) / 3.0;
                 for (i, lbl) in ["FIXED", "HUG", "FILL"].into_iter().enumerate() {
-                    draw_btn(&mut ui, &mut glyphs, WIDGET_LAYOUT_0 + i as u32, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 22.0, lbl, state.active_layout == i as u8, pal.btn_active_flat, true);
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_LAYOUT_0 + i as u32, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 24.0, lbl, state.active_layout == i as u8, pal.btn_active_flat, true);
                 }
                 cy += 26.0 + 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
@@ -3766,23 +3876,23 @@ pub fn studio_render_frame_with_builder(
                 let sw_names = ["COBALT", "MINT", "AMBER", "CORAL", "VIOLET", "CYAN"];
                 for i in 0..6usize {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 22.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_SWATCH_0 + i as u32, cx, ry, col_w, 24.0, sw_names[i], state.active_swatch == i as u8, swatch_cols[i], true);
                 }
-                cy += 75.0 + 10.0;
+                cy += 78.0 + 10.0;
                 let st_lbl = format!("STATE FLIP (S{})", state.active_state_id);
-                draw_btn(&mut ui, &mut glyphs, WIDGET_STATE_FLIP, lx, cy, lw, 22.0, &st_lbl, state.active_state_id > 0, pal.btn_active_font, true);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_STATE_FLIP, lx, cy, lw, 24.0, &st_lbl, state.active_state_id > 0, pal.btn_active_font, true);
                 cy += 26.0 + 4.0;
                 glyphs.emit_text_2d(&mut ui, "SCREEN NODES (SOR)", lx + 2.0, cy, 7.5, pal.text_muted);
                 cy += 14.0;
                 for i in 0..6usize {
                     if let Some(node) = sess_ref.graph.nodes.get(i) {
                         let nl = format!("#{} {}", node.id, node.name.to_uppercase());
-                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 20.0, &nl, state.selected_node_id == node.id, pal.btn_active, false);
+                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 24.0, &nl, state.selected_node_id == node.id, pal.btn_active, false);
                     } else {
-                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 20.0, "-- EMPTY --", false, pal.btn_idle, true);
+                        draw_btn(&mut ui, &mut glyphs, WIDGET_NODE_0 + i as u32, lx, cy, lw, 24.0, "-- EMPTY --", false, pal.btn_idle, true);
                     }
-                    cy += 22.0;
+                    cy += 26.0;
                 }
             }
             _ => {
@@ -3791,10 +3901,10 @@ pub fn studio_render_frame_with_builder(
                 let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
                 for (i, lbl) in t_names.into_iter().enumerate() {
                     let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 25.0;
-                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 22.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
+                    let ry = cy + ((i / 2) as f64) * 26.0;
+                    draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 24.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
                 }
-                cy += 75.0 + 4.0;
+                cy += 78.0 + 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 cy += 6.0;
                 glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.5, pal.text_muted);
@@ -3810,21 +3920,21 @@ pub fn studio_render_frame_with_builder(
                 .enumerate()
                 {
                     let sh = ShaderPreset::from_u32(i as u32);
-                    draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 20.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
-                    cy += 22.0;
+                    draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+                    cy += 26.0;
                 }
                 cy += 4.0;
                 emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 cy += 6.0;
                 glyphs.emit_text_2d(&mut ui, "BSP & WIRE CONTROLS", lx + 2.0, cy, 7.5, pal.text_muted);
                 cy += 8.0;
-                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 20.0, "2D FLATTEN", state.flatten_2d, pal.btn_active_flat);
-                cy += 22.0;
-                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 20.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
-                cy += 22.0;
-                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 20.0, "BSP PLANES", state.show_bsp_planes, pal.toggle_on);
-                cy += 22.0 + 8.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_EXPORT_VUX, lx, cy, lw, 22.0, "EXPORT .VUX SOR", false, pal.btn_active_flat, true);
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN", state.flatten_2d, pal.btn_active_flat);
+                cy += 26.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
+                cy += 26.0;
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP PLANES", state.show_bsp_planes, pal.toggle_on);
+                cy += 26.0 + 8.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_EXPORT_VUX, lx, cy, lw, 24.0, "EXPORT .VUX SOR", false, pal.btn_active_flat, true);
             }
         }
     }
@@ -3870,8 +3980,8 @@ pub fn studio_render_frame_with_builder(
         let s_wire = format!("{:.2}PX", state.wire_width);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
         ry += 34.0;
-        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET CAMERA", false, pal.btn_active, true);
-        ry += 31.0;
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET CAMERA", false, pal.btn_active, true);
+        ry += 32.0;
         emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
         ry += 10.0;
         glyphs.emit_text_2d(&mut ui, "LIVE DIR-05 + PERF AUDIT", rx + 2.0, ry, 7.8, pal.text_emerald);
@@ -3920,9 +4030,9 @@ pub fn studio_render_frame_with_builder(
                 let s_zoom = format!("{:.2}X", state.zoom);
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CANVAS ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
                 ry += 34.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET VIEW", false, pal.btn_active, true);
                 ry += 28.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 32.0;
                 emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 ry += 12.0;
@@ -3951,11 +4061,11 @@ pub fn studio_render_frame_with_builder(
                 let s_zoom = format!("{:.2}X", state.zoom);
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
                 ry += 32.0;
-                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, rx, ry, rw, 21.0, "2D FLATTEN UI", state.flatten_2d, pal.btn_active_flat);
-                ry += 26.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 23.0, "[R] RESET VIEW", false, pal.btn_active, true);
-                ry += 27.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, rx, ry, rw, 24.0, "2D FLATTEN UI", state.flatten_2d, pal.btn_active_flat);
+                ry += 28.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                ry += 28.0;
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 30.0;
                 emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 ry += 12.0;
@@ -3993,9 +4103,9 @@ pub fn studio_render_frame_with_builder(
                 let s_wire = format!("{:.2}PX", state.wire_width);
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
                 ry += 34.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 22.0, "[R] RESET VIEW", false, pal.btn_active, true);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET VIEW", false, pal.btn_active, true);
                 ry += 28.0;
-                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 22.0, "<- 3D SCENES", false, pal.btn_idle, true);
+                draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 28.0;
                 emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
                 ry += 10.0;
@@ -4081,10 +4191,31 @@ pub fn studio_render_frame_with_builder(
                     emit_line_2d(&mut ui, cx0, cy1, cx0, cy0, 1.5, gcol, LAYER_BSP_ACCENT);
                     emit_rounded_rect_2d(&mut ui, cx1 - 6.0, cy1 - 6.0, 12.0, 12.0, 2.0, gcol, true, LAYER_BSP_ACCENT, 2);
                     push_btn_zone(&mut hit_zones, WIDGET_CANVAS_HANDLE_MOVE, HIT_KIND_BUTTON, cx0, cy0, cx1 - cx0, cy1 - cy0);
-                    push_btn_zone(&mut hit_zones, WIDGET_CANVAS_HANDLE_RESIZE, HIT_KIND_BUTTON, cx1 - 8.0, cy1 - 8.0, 16.0, 16.0);
+                    push_btn_zone(&mut hit_zones, WIDGET_CANVAS_HANDLE_RESIZE, HIT_KIND_BUTTON, cx1 - 12.0, cy1 - 12.0, 24.0, 24.0);
                 }
             }
         }
+    }
+
+    // Keyboard Tab focus ring overlay (WCAG 2.2 Focus Appearance / Appendix F visible indicator)
+    if state.focused_id != WIDGET_NONE
+        && let Some(fz) = hit_zones.iter().find(|z| z.id == state.focused_id)
+    {
+        let fx0 = (fz.x as f64 - 2.0).max(1.0);
+        let fy0 = (fz.y as f64 - 2.0).max(1.0);
+        let fx1 = (fz.x as f64 + fz.w as f64 + 2.0).min(w - 1.0);
+        let fy1 = (fz.y as f64 + fz.h as f64 + 2.0).min(h - 1.0);
+        // WCAG 2.2 SC 1.4.11/2.4.13 >= 3.0:1 focus contrast: deep cobalt #1d4ed8 (6.70:1 on white)
+        // in light `05 WEB UI` mode, bright gold (14.4:1 on dark panels) in dark themes!
+        let fcol = if web_mode {
+            hex_lin(29, 78, 216, 1.0)
+        } else {
+            [1.0f32, 0.86, 0.12, 1.0]
+        };
+        emit_line_2d(&mut ui, fx0, fy0, fx1, fy0, 3.0, fcol, LAYER_BSP_ACCENT);
+        emit_line_2d(&mut ui, fx1, fy0, fx1, fy1, 3.0, fcol, LAYER_BSP_ACCENT);
+        emit_line_2d(&mut ui, fx1, fy1, fx0, fy1, 3.0, fcol, LAYER_BSP_ACCENT);
+        emit_line_2d(&mut ui, fx0, fy1, fx0, fy0, 3.0, fcol, LAYER_BSP_ACCENT);
     }
 
     // D. BOTTOM SHORTCUT PILL
@@ -4224,5 +4355,35 @@ mod tests {
         let words = st.to_words();
         let restored = StudioState::from_words(&words);
         assert_eq!(st, restored);
+    }
+
+    #[test]
+    fn studio_tab_cycles_focused_widget_and_emits_visible_focus_ring() {
+        let mut st = StudioState {
+            auto_orbit: false,
+            ..StudioState::default()
+        };
+        let f0 = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+        assert_eq!(st.focused_id, WIDGET_NONE);
+
+        studio_key_down(&mut st, b'\t' as u32);
+        assert_ne!(st.focused_id, WIDGET_NONE);
+        let first_focus = st.focused_id;
+
+        // Focus persists across to_words/from_words serialization
+        let words = st.to_words();
+        assert_eq!(StudioState::from_words(&words).focused_id, first_focus);
+
+        let f1 = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+        assert!(
+            f1.ui.tri_count > f0.ui.tri_count,
+            "Tab focus ring must emit extra UI triangles ({} vs {})",
+            f1.ui.tri_count,
+            f0.ui.tri_count
+        );
+        assert_ne!(f1.frame_sha256, f0.frame_sha256);
+
+        studio_key_down(&mut st, b'\t' as u32);
+        assert_ne!(st.focused_id, first_focus, "second Tab must advance focus");
     }
 }

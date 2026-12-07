@@ -20,14 +20,16 @@ pub mod scene;
 #[cfg(feature = "native-window")]
 pub mod window;
 
-pub use a11y::{build_accesskit_tree_update, node_id_to_accesskit};
+pub use a11y::{
+    build_accesskit_tree_update, build_accesskit_tree_update_scaled, node_id_to_accesskit,
+};
 pub use layout::{
     ComputedLayout, LayoutRect, TaffyLayoutEngine, UxAuditReport, UxViolation, UxViolationKind,
 };
 pub use renderer::{RenderFrame, VelloVectorRenderer};
 pub use scene::{
     A11yProps, AlignMode, Direction, GradientPaint, JustifyMode, LayoutStyle, PaintSpec,
-    SizeLength, TextAlignMode, TextStyle, UiEvent, UiNode, UiNodeKind, UiTree,
+    SizeLength, TextAlignMode, TextStyle, UiEvent, UiNode, UiNodeId, UiNodeKind, UiTree,
     oklch_to_srgb_u8,
 };
 #[cfg(feature = "native-window")]

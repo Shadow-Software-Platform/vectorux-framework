@@ -391,6 +391,9 @@ fn sec_dos_01_lsp_linear_utf8_json_and_oversized_header_rejection() {
         big_utf8
     );
     let mut payload = Vec::new();
+    payload.extend_from_slice(&lsp_frame(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#,
+    ));
     payload.extend_from_slice(&lsp_frame(&body));
     payload.extend_from_slice(&lsp_frame(
         r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#,

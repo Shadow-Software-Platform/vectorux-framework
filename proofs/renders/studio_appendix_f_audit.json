@@ -1,8 +1,8 @@
 {
   "schema_version": "vux-appendix-f-audit-v1",
   "conformance_tier": "certified",
-  "status": "CONDITIONAL",
-  "passed_count": 7,
+  "status": "PASS",
+  "passed_count": 8,
   "failed_count": 0,
   "dom_audit": {
     "native_widget_count": 0,
@@ -14,8 +14,9 @@
     "canvas_count": 1
   },
   "pixel_probes": {
-    "state_changed_pixel_fraction": 0.618837,
-    "distinct_signature_l1_mad": 18.1591,
+    "focus_changed_pixel_fraction": 0.318519,
+    "state_changed_pixel_fraction": 0.534462,
+    "distinct_signature_l1_mad": 13.1472,
     "slider_track_spread_fraction": 0.9957,
     "settle_reads": 1,
     "render_mode_before": 0,
@@ -23,140 +24,13 @@
   },
   "target_size_24x24_audit": {
     "interactive_hitzone_count": 33,
-    "compliant_ge_24x24_count": 12,
-    "below_24x24_count": 21,
+    "compliant_ge_24x24_count": 33,
+    "below_24x24_count": 0,
     "min_width_px": 52,
-    "min_height_px": 20,
-    "strict_24x24_all_pass": false,
-    "advisory_finding": "DIR-04 honest audit: 21/33 compact left-dock/reset controls in studio_app.rs are 20-23px tall (<24px App F strict threshold); all 7 top-bar buttons and 5 right-dock sliders are 28px tall.",
-    "below_24_hitzones": [
-      {
-        "id": 4,
-        "label": "scene_01_sdf",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 5,
-        "label": "scene_02_stiefel",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 6,
-        "label": "scene_03_font",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 7,
-        "label": "scene_04_occlusion",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 16,
-        "label": "scene_05_live_html",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 30,
-        "label": "scene_06_screen_builder",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 19,
-        "label": "font_neo_geometric",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 20,
-        "label": "font_eurostile",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 21,
-        "label": "font_didone_serif",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 22,
-        "label": "font_tech_mono",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 23,
-        "label": "shader_pbr_aniso",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 24,
-        "label": "shader_holo_glass",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 25,
-        "label": "shader_cyber_crt",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 26,
-        "label": "shader_toon_cad",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 27,
-        "label": "shader_web_ui",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 18,
-        "label": "toggle_flatten_2d",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 8,
-        "label": "toggle_all_tris",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 9,
-        "label": "toggle_bsp_planes",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 10,
-        "label": "toggle_auto_orbit",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 29,
-        "label": "toggle_aria_bounds",
-        "w": 216,
-        "h": 20
-      },
-      {
-        "id": 15,
-        "label": "reset_camera",
-        "w": 222,
-        "h": 23
-      }
-    ]
+    "min_height_px": 24,
+    "strict_24x24_all_pass": true,
+    "advisory_finding": null,
+    "below_24_hitzones": []
   },
   "checks": [
     {
@@ -173,13 +47,13 @@
     },
     {
       "name": "appf_focus_visible_and_state_change_pixels",
-      "measured": 0.618837,
-      "threshold": ">= 0.02 (focus) & >= 0.005 (state)",
+      "measured": 0.318519,
+      "threshold": ">= 0.02 (isolated Tab focus) & state_changed >= 0.005",
       "passed": true
     },
     {
       "name": "appf_distinct_signature_l1_mad",
-      "measured": 18.1591,
+      "measured": 13.1472,
       "threshold": ">= 6.0 mean L1 luma across 32x32 grid",
       "passed": true
     },
@@ -200,12 +74,18 @@
       "measured": 0.0,
       "threshold": "== 0 errors",
       "passed": true
+    },
+    {
+      "name": "appf_wcag22_target_size_24x24_strict",
+      "measured": 33.0,
+      "threshold": "== 33 / 33 controls >= 24.0x24.0px",
+      "passed": true
     }
   ],
-  "deterministic_payload_sha256": "77ce607b316baac12a6ab1672d918c6e8424afa9dd0fe334d3b1859a6c9416d9",
+  "deterministic_payload_sha256": "7a1b30f667d502080646ba773a354d8e9ae0228c164f7d715cb6257fa1360be5",
   "run_metadata": {
-    "timestamp_utc": "2026-12-01T21:43:57.435638+00:00",
-    "wall_clock_ms": 3211.04,
+    "timestamp_utc": "2026-12-07T03:02:28.775470+00:00",
+    "wall_clock_ms": 4985.88,
     "viewport": [
       1280,
       720

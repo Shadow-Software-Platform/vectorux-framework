@@ -2,10 +2,10 @@
 
 use core::panic::PanicInfo;
 use vux_bsp::{INVALID_NODE_U16, Plane3DQ30, RenderBspNodeQ30, RenderBspSliceQ30};
-use vux_font::{StrokeCmd, glyph_commands, lookup_glyph_mode1};
+use vux_font::{flatten_glyph_mode1_q16, lookup_glyph_mode1};
 use vux_math::{
-    CameraQ30, Mat3Q30, MaterialStyleQ16, PrimitiveGeomQ16, Q16, Q16_ONE, Q16_ZERO, Q30, Q30_ONE,
-    Q30_ZERO, RenderInputQ16, RenderPrimitiveQ16, Transform3DQ30, Vec3Q16, ViewportQ16,
+    CameraQ30, Mat3Q30, MaterialStyleQ16, PrimitiveGeomQ16, Q16, Q16_ONE, Q16_ZERO, Q30, Q30_ZERO,
+    RenderInputQ16, RenderPrimitiveQ16, Transform3DQ30, Vec2Q16, Vec3Q16, ViewportQ16,
 };
 use vux_render::{Mono1BitBackend, NoStdBackend};
 
@@ -68,35 +68,27 @@ fn rot_yx_q30(yaw_step: i32, pitch_step: i32) -> Mat3Q30 {
 }
 
 /// Draws a single vector glyph directly from `vux_font`'s Mode 1 vector stroke ROM
-/// (zero raster bitmap fonts, 100% ASCII + Latin-1 + J/Q/Z coverage, DIR-01 compliant).
+/// using `flatten_glyph_mode1_q16` (handles Line, Quad, Arc, and Composite strokes in pure Q16).
 fn draw_vux_font_glyph(vram: &mut [u8], x0: i32, y0: i32, ch: char, cell_w: i32, cell_h: i32, on: bool) -> u32 {
-    let (_, meta, _) = lookup_glyph_mode1(ch as u32);
-    let cmds = glyph_commands(meta);
+    let (idx, _meta, _) = lookup_glyph_mode1(ch as u32);
     let mut segs = 0u32;
-    let map_x = |gx: i8| x0 + ((gx as i32) * cell_w) / 48;
-    let map_y = |gy: i8| y0 + cell_h - ((gy as i32) * cell_h) / 64;
-    for cmd in cmds {
-        match *cmd {
-            StrokeCmd::Line { x0: ax, y0: ay, x1: bx, y1: by } => {
-                draw_line(vram, map_x(ax), map_y(ay), map_x(bx), map_y(by), on);
-                segs += 1;
-            }
-            StrokeCmd::Quad { x0: ax, y0: ay, cx, cy, x1: bx, y1: by } => {
-                let mx = (ax as i32 + 2 * (cx as i32) + bx as i32) >> 2;
-                let my = (ay as i32 + 2 * (cy as i32) + by as i32) >> 2;
-                let (px0, py0) = (map_x(ax), map_y(ay));
-                let (pmx, pmy) = (x0 + (mx * cell_w) / 48, y0 + cell_h - (my * cell_h) / 64);
-                let (px1, py1) = (map_x(bx), map_y(by));
-                draw_line(vram, px0, py0, pmx, pmy, on);
-                draw_line(vram, pmx, pmy, px1, py1, on);
-                segs += 2;
-            }
-            StrokeCmd::Dot { x, y } => {
-                set_px(vram, map_x(x), map_y(y), on);
-                segs += 1;
-            }
-        }
-    }
+    // Cap-height in Mode 1 stroke ROM is ~46/64 em (0.71875 em) and baseline is y = 0.
+    // Map cap-height into `eff_h = cell_h - 1` so baseline (`y = 0`) lands on row `y0 + cell_h - 1`
+    // (e.g. row 63 for `y0 = 59, cell_h = 5`, avoiding out-of-bounds clipping at row 64).
+    let eff_h = cell_h.max(2) - 1;
+    let eff_w = cell_w.max(2) - 1;
+    let scale_q16 = Q16(((((eff_h as i64) * 64) << 16) / 46) as i32);
+    // Normalize horizontal advance against nominal 0.75 em glyph width into `0..=eff_w`.
+    let x_denom = ((scale_q16.0 as i64) * 3).max(1);
+    let tol_q16 = Q16(8192); // 0.125 px flattening tolerance
+    flatten_glyph_mode1_q16(idx, Vec2Q16::new(Q16_ZERO, Q16_ZERO), scale_q16, tol_q16, |p0, p1| {
+        let ax = x0 + ((p0.x.0 as i64 * (eff_w as i64) * 4) / x_denom) as i32;
+        let ay = y0 + eff_h - ((p0.y.0 + 32768) >> 16);
+        let bx = x0 + ((p1.x.0 as i64 * (eff_w as i64) * 4) / x_denom) as i32;
+        let by = y0 + eff_h - ((p1.y.0 + 32768) >> 16);
+        draw_line(vram, ax, ay, bx, by, on);
+        segs += 1;
+    });
     segs
 }
 
@@ -491,9 +483,12 @@ pub extern "C" fn vux_flipper_render_frame(
         }
     };
 
+    // Rotate separating plane normal with `xform.rot` so Scene 0 BSP occlusion remains exact
+    // throughout the full 360-degree orbit (including back half `rot_step in 9..24`).
+    let rot_z_normal = [xform.linear.rows[0][2], xform.linear.rows[1][2], xform.linear.rows[2][2]];
     let bsp_nodes = [
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16_ZERO),
+            Plane3DQ30::new(rot_z_normal, Q16_ZERO),
             1,
             2,
             0,
@@ -501,7 +496,7 @@ pub extern "C" fn vux_flipper_render_frame(
             0,
         ),
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16::from_int(-1)),
+            Plane3DQ30::new(rot_z_normal, Q16::from_int(-1)),
             INVALID_NODE_U16,
             INVALID_NODE_U16,
             0,
@@ -509,7 +504,7 @@ pub extern "C" fn vux_flipper_render_frame(
             1,
         ),
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16::from_int(1)),
+            Plane3DQ30::new(rot_z_normal, Q16::from_int(1)),
             INVALID_NODE_U16,
             INVALID_NODE_U16,
             1,
@@ -551,9 +546,9 @@ pub extern "C" fn vux_flipper_render_frame(
         fill_rect(vram, 0, 57, 128, 7, false);
         draw_line(vram, 0, 57, 127, 57, true);
         draw_str(vram, 2, 59, b"ZBUF:0B", true);
-        draw_str(vram, 58, 59, b"CYC:", true);
-        draw_u32(vram, 74, 59, cycles / 1000, true);
-        draw_str(vram, 90, 59, b"K", true);
+        draw_str(vram, 52, 59, b"CYC:", true);
+        draw_u32(vram, 73, 59, cycles / 1000, true);
+        draw_str(vram, 96, 59, b"K", true);
     }
 
     cycles

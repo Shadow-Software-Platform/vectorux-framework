@@ -41,16 +41,92 @@ bool FVuxCliBridge::RunVuxProcess(const FString& Args, int32& OutExitCode, FStri
 	return bLaunched && OutExitCode == 0;
 }
 
+static bool IsSafeVuxToken(const FString& Token)
+{
+	if (Token.IsEmpty() || Token.Len() > 64 || Token[0] == TEXT('-'))
+	{
+		return false;
+	}
+	for (TCHAR Ch : Token)
+	{
+		const bool bOk = (Ch >= TEXT('a') && Ch <= TEXT('z'))
+			|| (Ch >= TEXT('A') && Ch <= TEXT('Z'))
+			|| (Ch >= TEXT('0') && Ch <= TEXT('9'))
+			|| Ch == TEXT('_') || Ch == TEXT('-');
+		if (!bOk)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+static FString QuoteWindowsArg(const FString& Raw)
+{
+	// Exact Microsoft CommandLineToArgvW quoting rules:
+	// - Double backslashes immediately before `"` and before the closing `"`.
+	// - Strip CR/LF/NUL control characters.
+	FString Out;
+	Out.Reserve(Raw.Len() + 8);
+	Out.AppendChar(TEXT('"'));
+	int32 NumBackslashes = 0;
+	for (TCHAR Ch : Raw)
+	{
+		if (Ch == TEXT('\r') || Ch == TEXT('\n') || Ch == TEXT('\0'))
+		{
+			continue;
+		}
+		if (Ch == TEXT('\\'))
+		{
+			++NumBackslashes;
+		}
+		else if (Ch == TEXT('"'))
+		{
+			for (int32 i = 0; i < NumBackslashes * 2 + 1; ++i)
+			{
+				Out.AppendChar(TEXT('\\'));
+			}
+			Out.AppendChar(TEXT('"'));
+			NumBackslashes = 0;
+		}
+		else
+		{
+			for (int32 i = 0; i < NumBackslashes; ++i)
+			{
+				Out.AppendChar(TEXT('\\'));
+			}
+			NumBackslashes = 0;
+			Out.AppendChar(Ch);
+		}
+	}
+	for (int32 i = 0; i < NumBackslashes * 2; ++i)
+	{
+		Out.AppendChar(TEXT('\\'));
+	}
+	Out.AppendChar(TEXT('"'));
+	return Out;
+}
+
 bool FVuxCliBridge::FetchTemplateVuxJson(
 	const FString& TemplateId,
 	const FString& ThemeId,
 	FString& OutJson,
 	FString& OutError)
 {
-	FString Args = FString::Printf(TEXT("library template %s"), *TemplateId);
+	if (!IsSafeVuxToken(TemplateId))
+	{
+		OutError = FString::Printf(TEXT("Rejected invalid template identifier: %s"), *TemplateId);
+		return false;
+	}
+	FString Args = FString::Printf(TEXT("library template %s"), *QuoteWindowsArg(TemplateId));
 	if (!ThemeId.IsEmpty())
 	{
-		Args += FString::Printf(TEXT(" --theme %s"), *ThemeId);
+		if (!IsSafeVuxToken(ThemeId))
+		{
+			OutError = FString::Printf(TEXT("Rejected invalid theme identifier: %s"), *ThemeId);
+			return false;
+		}
+		Args += FString::Printf(TEXT(" --theme %s"), *QuoteWindowsArg(ThemeId));
 	}
 	int32 ExitCode = -1;
 	FString StdErr;
@@ -64,7 +140,7 @@ bool FVuxCliBridge::FetchTemplateVuxJson(
 
 bool FVuxCliBridge::ValidateVuxFile(const FString& VuxFilePath, FString& OutSha256, FString& OutError)
 {
-	const FString Args = FString::Printf(TEXT("screen validate --file \"%s\""), *VuxFilePath);
+	const FString Args = FString::Printf(TEXT("screen validate --file %s"), *QuoteWindowsArg(VuxFilePath));
 	int32 ExitCode = -1;
 	FString StdOut, StdErr;
 	if (!RunVuxProcess(Args, ExitCode, StdOut, StdErr))
@@ -93,9 +169,15 @@ bool FVuxCliBridge::RunHardwareSimulation(
 	FVuxSimReceipt& OutReceipt)
 {
 	OutReceipt = FVuxSimReceipt();
+	if (!IsSafeVuxToken(HardwareId))
+	{
+		OutReceipt.bSuccess = false;
+		OutReceipt.ErrorMessage = FString::Printf(TEXT("Rejected invalid hardware identifier: %s"), *HardwareId);
+		return false;
+	}
 	FString Args = FString::Printf(
-		TEXT("sim run --hardware %s --file \"%s\" --state %d --focus %d --out-dir \"%s\""),
-		*HardwareId, *VuxFilePath, FMath::Max(0, StateId), FMath::Max(0, FocusIndex), *OutDir);
+		TEXT("sim run --hardware %s --file %s --state %d --focus %d --out-dir %s"),
+		*QuoteWindowsArg(HardwareId), *QuoteWindowsArg(VuxFilePath), FMath::Max(0, StateId), FMath::Max(0, FocusIndex), *QuoteWindowsArg(OutDir));
 	if (bWireframe)
 	{
 		Args += TEXT(" --wireframe");
@@ -174,9 +256,14 @@ bool FVuxCliBridge::ExportFlipperC(
 	const FString& OutCPath,
 	FString& OutError)
 {
+	if (!IsSafeVuxToken(AppIdent))
+	{
+		OutError = FString::Printf(TEXT("Rejected invalid Flipper app identifier: %s"), *AppIdent);
+		return false;
+	}
 	const FString Args = FString::Printf(
-		TEXT("sim export-flipper --file \"%s\" --app %s -o \"%s\""),
-		*VuxFilePath, *AppIdent, *OutCPath);
+		TEXT("sim export-flipper --file %s --app %s -o %s"),
+		*QuoteWindowsArg(VuxFilePath), *QuoteWindowsArg(AppIdent), *QuoteWindowsArg(OutCPath));
 	int32 ExitCode = -1;
 	FString StdOut, StdErr;
 	if (!RunVuxProcess(Args, ExitCode, StdOut, StdErr))
@@ -190,8 +277,8 @@ bool FVuxCliBridge::ExportFlipperC(
 bool FVuxCliBridge::ExportAll7Backends(const FString& VuxFilePath, const FString& OutDir, FString& OutError)
 {
 	const FString Args = FString::Printf(
-		TEXT("screen render --file \"%s\" --backend all --out-dir \"%s\""),
-		*VuxFilePath, *OutDir);
+		TEXT("screen render --file %s --backend all --out-dir %s"),
+		*QuoteWindowsArg(VuxFilePath), *QuoteWindowsArg(OutDir));
 	int32 ExitCode = -1;
 	FString StdOut, StdErr;
 	if (!RunVuxProcess(Args, ExitCode, StdOut, StdErr))
@@ -224,6 +311,16 @@ UTexture2D* FVuxCliBridge::LoadPngToTexture2D(const FString& PngFilePath, bool b
 
 	const int32 W = Wrapper->GetWidth();
 	const int32 H = Wrapper->GetHeight();
+	if (W <= 0 || H <= 0 || W > 8192 || H > 8192)
+	{
+		return nullptr;
+	}
+	const int64 ExpectedBytes = static_cast<int64>(W) * static_cast<int64>(H) * 4;
+	if (RawBGRA.Num() != ExpectedBytes)
+	{
+		return nullptr;
+	}
+
 	UTexture2D* Tex = UTexture2D::CreateTransient(W, H, PF_B8G8R8A8);
 	if (!Tex || !Tex->GetPlatformData() || Tex->GetPlatformData()->Mips.Num() == 0)
 	{
@@ -232,9 +329,18 @@ UTexture2D* FVuxCliBridge::LoadPngToTexture2D(const FString& PngFilePath, bool b
 
 	Tex->SRGB = true;
 	Tex->Filter = bNearestFilter ? TF_Nearest : TF_Bilinear;
-	void* MipData = Tex->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE);
-	FMemory::Memcpy(MipData, RawBGRA.GetData(), RawBGRA.Num());
-	Tex->GetPlatformData()->Mips[0].BulkData.Unlock();
+	FTexture2DMipMap& Mip = Tex->GetPlatformData()->Mips[0];
+	const int64 BulkBytes = Mip.BulkData.GetBulkDataSize();
+	if (BulkBytes < ExpectedBytes)
+	{
+		return nullptr;
+	}
+	void* MipData = Mip.BulkData.Lock(LOCK_READ_WRITE);
+	if (MipData)
+	{
+		FMemory::Memcpy(MipData, RawBGRA.GetData(), static_cast<SIZE_T>(ExpectedBytes));
+	}
+	Mip.BulkData.Unlock();
 	Tex->UpdateResource();
 	return Tex;
 }

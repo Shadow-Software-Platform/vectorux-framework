@@ -4,22 +4,69 @@ set -euo pipefail
 # VectorUX OS 2.0 Hard-Disk / VirtualBox VDI Installer
 # Usage: sudo vux-install /dev/sda
 
+if [ "$(id -u)" -ne 0 ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: must be run as root (use sudo vux-install /dev/sdX)." >&2
+    exit 1
+fi
+
 DISK="${1:-}"
 if [ -z "$DISK" ] || [ ! -b "$DISK" ]; then
     echo "Usage: sudo vux-install /dev/sdX   (target block device, e.g. /dev/sda)"
     lsblk -d -o NAME,SIZE,MODEL
     exit 1
 fi
+DISK="$(readlink -f -- "$DISK")"
+if [ -z "$DISK" ] || [ ! -b "$DISK" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: failed to canonicalize target block device." >&2
+    exit 1
+fi
+
+# Verify target is a whole unmounted disk (not a partition, loop, mounted live medium, or active swap)
+DISK_TYPE="$(lsblk -dn -o TYPE "$DISK" 2>/dev/null || true)"
+if [ "$DISK_TYPE" != "disk" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: '$DISK' is type '${DISK_TYPE:-unknown}', expected whole 'disk'." >&2
+    exit 1
+fi
+MOUNTED_DEPS="$(lsblk -nr -o MOUNTPOINT "$DISK" 2>/dev/null | grep -v '^$' || true)"
+if [ -n "$MOUNTED_DEPS" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: '$DISK' has mounted partition(s): $MOUNTED_DEPS" >&2
+    exit 1
+fi
+if command -v swapon >/dev/null 2>&1; then
+    while IFS= read -r sw_dev; do
+        [ -z "$sw_dev" ] && continue
+        sw_real="$(readlink -f -- "$sw_dev" 2>/dev/null || echo "$sw_dev")"
+        case "$sw_real" in
+            "$DISK"|"$DISK"[0-9]*|"$DISK"p[0-9]*)
+                echo "[VECTORUX-INSTALL] ABORTED: '$DISK' has active swap device: $sw_real" >&2
+                exit 1
+                ;;
+        esac
+    done < <(swapon --show=NAME --noheadings 2>/dev/null || true)
+fi
 
 # Pre-flight safety checks BEFORE partitioning or wiping target disk (prevents bricking drives)
-for bin in parted mkfs.ext4 blkid grub-install update-grub; do
+for bin in parted partprobe udevadm mkfs.ext4 blkid rsync extlinux dd; do
     if ! command -v "$bin" >/dev/null 2>&1; then
         echo "[VECTORUX-INSTALL] ABORTED: required tool '$bin' not installed in live image." >&2
         exit 1
     fi
 done
-if ! ls /boot/vmlinuz-* >/dev/null 2>&1; then
-    echo "[VECTORUX-INSTALL] ABORTED: /boot kernel image missing from live image (would produce unbootable drive)." >&2
+MBR_BIN=""
+for cand in /usr/lib/EXTLINUX/mbr.bin /usr/lib/syslinux/mbr/mbr.bin; do
+    if [ -f "$cand" ]; then
+        MBR_BIN="$cand"
+        break
+    fi
+done
+if [ -z "$MBR_BIN" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: syslinux mbr.bin missing from live image." >&2
+    exit 1
+fi
+KERNEL_IMG="$(ls -1v /boot/vmlinuz-* 2>/dev/null | tail -n 1 || true)"
+INITRD_IMG="$(ls -1v /boot/initrd.img-* 2>/dev/null | tail -n 1 || true)"
+if [ -z "$KERNEL_IMG" ] || [ -z "$INITRD_IMG" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: /boot kernel/initrd missing from live image (would produce unbootable drive)." >&2
     exit 1
 fi
 
@@ -30,35 +77,85 @@ if [ "$CONFIRM" != "YES" ]; then
     exit 1
 fi
 
+MNT="$(mktemp -d /mnt/vux-target.XXXXXX)"
+cleanup() {
+    set +e
+    sync
+    for sub in "$MNT/sys" "$MNT/proc" "$MNT/dev" "$MNT"; do
+        if mountpoint -q "$sub" 2>/dev/null; then
+            umount "$sub"
+        fi
+    done
+    rmdir "$MNT" 2>/dev/null || true
+}
+trap cleanup EXIT
+
 parted -s "$DISK" mklabel msdos
 parted -s "$DISK" mkpart primary ext4 1MiB 100%
 parted -s "$DISK" set 1 boot on
+partprobe "$DISK"
+udevadm settle
+
 # Support both /dev/sdX1 and /dev/nvme0n1p1 / /dev/mmcblk0p1 partition naming
 if [[ "$DISK" =~ [0-9]$ ]]; then
     PART="${DISK}p1"
 else
     PART="${DISK}1"
 fi
+if [ ! -b "$PART" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: expected partition node '$PART' did not appear after udevadm settle." >&2
+    exit 1
+fi
+
 mkfs.ext4 -F -L VECTORUX_ROOT "$PART"
 
-MNT="/mnt/vux-target"
 mkdir -p "$MNT"
 mount "$PART" "$MNT"
 
 echo "[VECTORUX-INSTALL] Copying live VectorUX OS 2.0 filesystem to $PART..."
-cp -ax / "$MNT/" 2>/dev/null || rsync -aAX --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' / "$MNT/"
+rsync -aAXx \
+    --exclude='/dev/*' \
+    --exclude='/proc/*' \
+    --exclude='/sys/*' \
+    --exclude='/tmp/*' \
+    --exclude='/run/*' \
+    --exclude='/mnt/*' \
+    --exclude='/media/*' \
+    --exclude='/lib/live/*' \
+    --exclude='/usr/lib/live/*' \
+    --exclude='/lost+found' \
+    / "$MNT/"
 mkdir -p "$MNT"/{dev,proc,sys,tmp,run,mnt}
+chmod 1777 "$MNT/tmp"
 
 UUID="$(blkid -s UUID -o value "$PART")"
+if [ -z "$UUID" ]; then
+    echo "[VECTORUX-INSTALL] ABORTED: failed to resolve filesystem UUID for $PART." >&2
+    exit 1
+fi
 cat > "$MNT/etc/fstab" <<EOF
 UUID=$UUID / ext4 errors=remount-ro 0 1
 EOF
 
-mount --bind /dev "$MNT/dev"
-mount -t proc proc "$MNT/proc"
-mount -t sysfs sysfs "$MNT/sys"
-chroot "$MNT" grub-install --target=i386-pc "$DISK"
-chroot "$MNT" update-grub
-umount -lf "$MNT/sys" "$MNT/proc" "$MNT/dev" "$MNT"
+# Install zero-FreeType EXTLINUX bootloader + MBR onto target disk
+mkdir -p "$MNT/boot/extlinux"
+KERNEL_BASE="$(basename "$KERNEL_IMG")"
+INITRD_BASE="$(basename "$INITRD_IMG")"
+cat > "$MNT/boot/extlinux/extlinux.conf" <<EOF
+DEFAULT vectorux
+PROMPT 0
+TIMEOUT 10
+
+LABEL vectorux
+    MENU LABEL VectorUX OS 2.0 (Pure-Vector Analytical Desktop)
+    LINUX /boot/$KERNEL_BASE
+    INITRD /boot/$INITRD_BASE
+    APPEND root=UUID=$UUID ro quiet
+EOF
+extlinux --install "$MNT/boot/extlinux"
+dd if="$MBR_BIN" of="$DISK" bs=440 count=1 conv=notrunc status=none
+
+sync
+umount "$MNT"
 
 echo "[VECTORUX-INSTALL] Installation complete! Remove the ISO and reboot."

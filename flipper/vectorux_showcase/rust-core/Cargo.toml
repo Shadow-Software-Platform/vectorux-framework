@@ -11,7 +11,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 vux-math = { path = "../../../crates/vux-math", default-features = false }
-vux-font = { path = "../../../crates/vux-font", default-features = false }
+vux-font = { path = "../../../crates/vux-font", default-features = false, features = ["font-core-ascii-ui"] }
 vux-bsp = { path = "../../../crates/vux-bsp", default-features = false }
 vux-render = { path = "../../../crates/vux-render", default-features = false }
 

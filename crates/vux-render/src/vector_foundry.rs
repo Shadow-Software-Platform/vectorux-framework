@@ -157,7 +157,7 @@ impl GlyphMeshCache {
     /// using authentic x-height (`0.72`), ascender (`0.94`), and descender (`-0.20`) metrics.
     pub fn get_ascii(&mut self, ch: char) -> &CachedGlyphMesh {
         let code = ch as u32;
-        let idx = if (32..128).contains(&code) {
+        let idx = if (32..=126).contains(&code) {
             (code - 32) as usize
         } else {
             0
@@ -188,6 +188,9 @@ impl GlyphMeshCache {
         let mut x = 0.0;
         let x_scale = self.master.x_scale;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 x += size * 0.34 * x_scale;
             } else if ch.is_ascii() {
@@ -218,6 +221,9 @@ impl GlyphMeshCache {
         let y_base = (y_top + size) as f32;
 
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;
@@ -260,6 +266,9 @@ impl GlyphMeshCache {
         let mut cx = x;
         let x_scale = self.master.x_scale;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;
@@ -301,6 +310,9 @@ impl GlyphMeshCache {
         let sz = size as f32;
         let yb = y_base as f32;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;

@@ -97,7 +97,8 @@ static void vux_draw_callback(Canvas* canvas, void* ctx) {
 
 static void vux_input_callback(InputEvent* input_event, void* ctx) {
     FuriMessageQueue* queue = (FuriMessageQueue*)ctx;
-    furi_message_queue_put(queue, input_event, FuriWaitForever);
+    // Non-blocking put (timeout 0) prevents Flipper GUI thread deadlock during shutdown or burst input
+    furi_message_queue_put(queue, input_event, 0);
 }
 
 int32_t vectorux_showcase_app(void* p) {
@@ -121,11 +122,22 @@ int32_t vectorux_showcase_app(void* p) {
     st->maze_ang = 0;
     st->maze_map = 1;
     st->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+    if(!st->mutex) {
+        free(st);
+        return -1;
+    }
 
     vux_render_current(st);
 
     FuriMessageQueue* event_queue = furi_message_queue_alloc(8, sizeof(InputEvent));
     ViewPort* view_port = view_port_alloc();
+    if(!event_queue || !view_port) {
+        if(view_port) view_port_free(view_port);
+        if(event_queue) furi_message_queue_free(event_queue);
+        furi_mutex_free(st->mutex);
+        free(st);
+        return -1;
+    }
     view_port_draw_callback_set(view_port, vux_draw_callback, st);
     view_port_input_callback_set(view_port, vux_input_callback, event_queue);
 
@@ -232,6 +244,7 @@ int32_t vectorux_showcase_app(void* p) {
         view_port_update(view_port);
     }
 
+    view_port_enabled_set(view_port, false);
     gui_remove_view_port(gui, view_port);
     furi_record_close(RECORD_GUI);
     view_port_free(view_port);

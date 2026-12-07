@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,14 +49,22 @@ class BmadStory:
 
 
 EPIC_MAP: dict[str, tuple[str, str, str]] = {
-    "E1": ("E1: Math Kernel", "Wave 0", "proofs/adr/adr01_stack_parity.json, adr02, adr03"),
+    "E1": (
+        "E1: Math Kernel",
+        "Wave 0",
+        "proofs/adr/adr01_stack_parity.json, proofs/adr/adr02_dual_ir.json, proofs/adr/adr03_q16_vs_softfloat.json",
+    ),
     "E2": ("E2: Vector Font", "Wave 1A", "proofs/adr/adr06_font_modes.json"),
-    "E3": ("E3: Two-Tier BSP", "Wave 1B", "proofs/adr/adr04_bsp_families.json, adr05, adr07"),
+    "E3": (
+        "E3: Two-Tier BSP",
+        "Wave 1B",
+        "proofs/adr/adr04_bsp_families.json, proofs/adr/adr05_two_tier_bsp.json, proofs/adr/adr07_vuxb_codec.json",
+    ),
     "E4": ("E4: 199-Spec HTML Compiler", "Wave 2A", "proofs/adr/adr08_canvas_media.json, junit.xml"),
     "E5": ("E5: 7-Backend Renderer", "Wave 2B", "proofs/renders/manifest.json"),
     "E6": ("E6: Cross-ISA & CLI Proofs", "Wave 3A", "proofs/cross_isa/thumbv6m_elf_audit.json, wasm32_parity.json"),
     "E7": ("E7: Studio Prototype & Accessibility", "Wave 4A", "proofs/renders/studio_wasm32_webgl2_e2e.json"),
-    "E8": ("E8: Scientific Whitepaper", "Wave 4A", "docs/whitepaper/VECTORUX_WHITEPAPER.md, whitepaper_pdf_build.json"),
+    "E8": ("E8: Scientific Whitepaper", "Wave 4A", "proofs/whitepaper_pdf_build.json"),
     "E9": ("E9: Production Studio & IEEE PDF", "Wave 5 (v1.0)", "proofs/renders/studio_wasm32_webgl2_e2e.json, whitepaper_pdf_build.json"),
     "E10": ("E10: Visual Builder & Hardware Bring-Up", "Wave 6 (Next)", "docs/specs/05_VISUAL_BUILDER_AND_SOR_ARCHITECTURE.md"),
 }
@@ -72,6 +81,164 @@ WAVE_OPTIONS = [
     "Wave 5 (v1.0)",
     "Wave 6 (Next)",
 ]
+
+
+def _is_int_not_bool(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _derive_receipt_status(receipt_spec: str) -> str:
+    """Verify ALL comma-separated proof receipts on disk (fails closed on any failure/missing/non-receipt file)."""
+    parts = [p.strip() for p in receipt_spec.split(",") if p.strip()]
+    if not parts:
+        return "Todo"
+    verified_any = False
+    for raw in parts:
+        rp = ROOT / raw
+        if not rp.is_file():
+            # Allow short filename fallback under proofs/cross_isa/ or proofs/
+            for candidate in (ROOT / "proofs" / raw, ROOT / "proofs" / "cross_isa" / raw):
+                if candidate.is_file():
+                    rp = candidate
+                    break
+        if not rp.is_file():
+            return "In Progress"
+        suffix = rp.suffix.lower()
+        if suffix == ".json":
+            try:
+                rj = json.loads(rp.read_text(encoding="utf-8"))
+                if not isinstance(rj, dict):
+                    return "In Progress"
+                # Strict allowlist on top-level `status` / `verdict` if present
+                allowed_pass = ("PASS", "PASSED", "OK", "ACCEPTED")
+                status_val = str(rj.get("status", "")).upper()
+                verdict_val = str(rj.get("verdict", "")).upper()
+                if "status" in rj and status_val not in allowed_pass:
+                    return "In Progress"
+                if "verdict" in rj and verdict_val not in allowed_pass:
+                    return "In Progress"
+                if "all_passed" in rj and rj["all_passed"] is not True:
+                    return "In Progress"
+                for fail_key in ("failed_count", "failures", "errors"):
+                    if fail_key in rj:
+                        fv = rj[fail_key]
+                        if fv is None or fv is False:
+                            pass
+                        elif _is_int_not_bool(fv):
+                            if fv != 0:
+                                return "In Progress"
+                        elif isinstance(fv, (list, dict)):
+                            if len(fv) != 0:
+                                return "In Progress"
+                        else:
+                            return "In Progress"
+                if "checks" in rj:
+                    checks = rj["checks"]
+                    if not isinstance(checks, list) or len(checks) == 0:
+                        return "In Progress"
+                    for chk in checks:
+                        if not isinstance(chk, dict):
+                            return "In Progress"
+                        has_passed = "passed" in chk
+                        has_status = "status" in chk
+                        if not (has_passed or has_status):
+                            return "In Progress"
+                        if has_passed and chk["passed"] is not True:
+                            return "In Progress"
+                        if has_status and str(chk["status"]).upper() not in allowed_pass:
+                            return "In Progress"
+                # Verify nested ledger `audit_telemetry` strictly (non-empty + strict non-bool int counts)
+                tel = rj.get("audit_telemetry")
+                telemetry_ok = False
+                if isinstance(tel, dict) and len(tel) > 0:
+                    verified_tel_keys = 0
+                    for tk, tv in tel.items():
+                        if tk.startswith("zero_"):
+                            if tv is not True:
+                                return "In Progress"
+                            verified_tel_keys += 1
+                        elif tk.endswith("_passed"):
+                            if not _is_int_not_bool(tv):
+                                return "In Progress"
+                            total_k = tk[:-len("_passed")] + "_total"
+                            if total_k in tel:
+                                tot = tel[total_k]
+                                if not _is_int_not_bool(tot) or tot <= 0 or tv < tot:
+                                    return "In Progress"
+                            elif tv <= 0:
+                                return "In Progress"
+                            verified_tel_keys += 1
+                    telemetry_ok = verified_tel_keys > 0
+                # Verify nested `backends` entries strictly (`js_banlist_clean`, non-bool `z_buffer_bytes == 0`, `bytes > 0`)
+                backends = rj.get("backends")
+                backends_ok = False
+                if isinstance(backends, list) and len(backends) > 0:
+                    backends_ok = True
+                    for b in backends:
+                        if not isinstance(b, dict):
+                            return "In Progress"
+                        zb = b.get("z_buffer_bytes")
+                        by = b.get("bytes")
+                        if (
+                            b.get("js_banlist_clean") is not True
+                            or not (_is_int_not_bool(zb) and zb == 0)
+                            or not (_is_int_not_bool(by) and by > 0)
+                        ):
+                            return "In Progress"
+                ok = (
+                    rj.get("all_passed") is True
+                    or status_val in allowed_pass
+                    or verdict_val in allowed_pass
+                    or (bool(rj.get("deterministic_ledger_root_sha256")) and telemetry_ok)
+                    or backends_ok
+                )
+                if not ok:
+                    return "In Progress"
+                verified_any = True
+            except Exception:
+                return "In Progress"
+        elif suffix == ".xml":
+            try:
+                tree = ET.parse(rp)
+                root = tree.getroot()
+                if root.tag not in ("testsuite", "testsuites"):
+                    return "In Progress"
+                if root.tag == "testsuites":
+                    if (
+                        int(root.attrib.get("failures", "0")) != 0
+                        or int(root.attrib.get("errors", "0")) != 0
+                        or int(root.attrib.get("skipped", "0")) != 0
+                        or int(root.attrib.get("disabled", "0")) != 0
+                    ):
+                        return "In Progress"
+                suites = [root] if root.tag == "testsuite" else list(root.findall(".//testsuite"))
+                if not suites:
+                    return "In Progress"
+                total_tests = 0
+                for s in suites:
+                    t_cnt = int(s.attrib.get("tests", "0"))
+                    f_cnt = int(s.attrib.get("failures", "0"))
+                    e_cnt = int(s.attrib.get("errors", "0"))
+                    sk_cnt = int(s.attrib.get("skipped", "0"))
+                    dis_cnt = int(s.attrib.get("disabled", "0"))
+                    if t_cnt < 0 or f_cnt != 0 or e_cnt != 0 or sk_cnt != 0 or dis_cnt != 0:
+                        return "In Progress"
+                    total_tests += t_cnt
+                if total_tests <= 0:
+                    return "In Progress"
+                if (
+                    root.find(".//failure") is not None
+                    or root.find(".//error") is not None
+                    or root.find(".//skipped") is not None
+                ):
+                    return "In Progress"
+                verified_any = True
+            except Exception:
+                return "In Progress"
+        else:
+            # Fail-closed on any non-machine-verified file type (.md, .toml, arbitrary paths)
+            return "In Progress"
+    return "Done" if verified_any else "In Progress"
 
 
 def parse_spec04_stories() -> list[BmadStory]:
@@ -98,17 +265,8 @@ def parse_spec04_stories() -> list[BmadStory]:
         gherkin = gm.group(1).strip() if gm else ""
 
         # Anti-theatrics governance (VUX-SPEC-09 G-01): NEVER hardcode "Done".
-        # Derive status strictly from actual empirical receipt verification on disk.
-        verified_status = "In Review"
-        first_receipt = receipt.split(",")[0].strip()
-        rp = ROOT / first_receipt
-        if rp.exists() and rp.suffix == ".json":
-            try:
-                rj = json.loads(rp.read_text(encoding="utf-8"))
-                if rj.get("status") == "PASS" and rj.get("failed_count", 1) == 0:
-                    verified_status = "Done"
-            except Exception:
-                verified_status = "In Review"
+        # Derive status strictly by verifying ALL comma-separated proof receipts on disk.
+        verified_status = _derive_receipt_status(receipt)
 
         stories.append(
             BmadStory(
@@ -134,7 +292,7 @@ def parse_spec04_stories() -> list[BmadStory]:
             epic_code="E9",
             epic_label=EPIC_MAP["E9"][0],
             wave="Wave 5 (v1.0)",
-            status="Done",
+            status=_derive_receipt_status("proofs/renders/studio_wasm32_webgl2_e2e.json"),
             owned_files="`crates/vux-render/src/tessellator.rs`, `studio_app.rs`, `crates/vux-wasm-shim/src/lib.rs`, `studio/index.html`",
             traceability="`DIR-01`, `DIR-02`, `DIR-05`, `ADR-09`",
             verification_gate="`python studio/verify_studio_e2e.py` (13/13 Playwright Chromium E2E checks PASS)",
@@ -153,7 +311,7 @@ def parse_spec04_stories() -> list[BmadStory]:
             epic_code="E9",
             epic_label=EPIC_MAP["E9"][0],
             wave="Wave 5 (v1.0)",
-            status="Done",
+            status=_derive_receipt_status("proofs/ledger_manifest.json"),
             owned_files="`.numberone/whitepaper.json`, `crates/vux-cli/src/whitepaper.rs`, `proofs/ledger_manifest.json`",
             traceability="`DIR-04`, `DIR-06`, `ADR-10`",
             verification_gate="`n1 whitepaper verify` && `vux whitepaper verify` (bit-identical root SHA-256 across 51 sealed files)",
@@ -171,7 +329,7 @@ def parse_spec04_stories() -> list[BmadStory]:
             epic_code="E9",
             epic_label=EPIC_MAP["E9"][0],
             wave="Wave 5 (v1.0)",
-            status="Done",
+            status=_derive_receipt_status("proofs/renders/studio_wasm32_webgl2_e2e.json, wasm32_parity.json"),
             owned_files="`crates/vux-cli/src/serve.rs`, `crates/vux-render/src/vector_foundry.rs`, `tessellator.rs`, `studio_app.rs`",
             traceability="`DIR-01`, `DIR-02`, `DIR-05`, `ADR-11`",
             verification_gate="`cargo test --workspace --release` + `python studio/verify_studio_e2e.py` (13/13) + `verify_wasm32_parity.mjs` (9/9)",
@@ -189,7 +347,7 @@ def parse_spec04_stories() -> list[BmadStory]:
             epic_code="E9",
             epic_label=EPIC_MAP["E9"][0],
             wave="Wave 5 (v1.0)",
-            status="Done",
+            status=_derive_receipt_status("proofs/whitepaper_pdf_build.json"),
             owned_files="`docs/whitepaper/build_ieee_whitepaper.py`, `vectorux_whitepaper.tex`, `vectorux_whitepaper.pdf`, `references.bib`, `proofs/whitepaper_pdf_build.json`",
             traceability="`DIR-04`, `DIR-06`, `ADR-12`",
             verification_gate="`python docs/whitepaper/build_ieee_whitepaper.py --verify` (8/8 checks PASS, bit-exact PDF SHA-256)",
@@ -466,7 +624,7 @@ def bootstrap_all_stories(org: str, repo: str) -> int:
             iss = existing_by_sid[st.story_id]
             issue_num = int(iss["number"])
             node_id = iss["id"]
-            if st.status == "Done" and iss["state"] != "CLOSED":
+            if st.status == "Done" and iss["state"] != "CLOSED" and os.environ.get("BMAD_ALLOW_AUTOCLOSE") == "1":
                 run_gh(["issue", "close", str(issue_num), "--repo", repo, "--reason", "completed"])
         else:
             cmd = [

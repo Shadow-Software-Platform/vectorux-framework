@@ -110,68 +110,469 @@ impl RgbRasterBackend {
         let mut fb: Vec<LinearRgba> = vec![bg; pixel_count];
 
         let light = self.light_dir.normalized_or(Vec3::new(0.0, 0.7, 0.7));
-        let (order, max_depth) = collect_bsp_order(input, BspTraverseOrder::BackToFront);
         let mut primitives_drawn = 0u32;
         let mut glyphs_drawn = 0u32;
 
-        // Z-interleaved Back-to-Front draw list (primitives + glyph runs sorted by camera depth,
-        // breaking ties with primitives before glyph runs) so foreground panels & modal scrims
-        // cleanly occlude background text instead of text bleeding through foreground cards!
-        enum DrawItem {
-            Prim { idx: usize, order_rank: usize, depth_cam: f64 },
-            GlyphRun { idx: usize, depth_cam: f64 },
-        }
-        let mut items: Vec<DrawItem> = Vec::with_capacity(order.len() + input.glyph_runs.len());
-        for (rank, prim_idx) in order.into_iter().enumerate() {
-            let prim = &input.primitives[prim_idx];
-            let center_w = prim.transform.transform_point(prim.aabb.center());
-            let depth_cam = (center_w - rig.eye).dot(rig.forward);
-            items.push(DrawItem::Prim {
-                idx: prim_idx,
-                order_rank: rank,
-                depth_cam,
-            });
-        }
-        for (ridx, run) in input.glyph_runs.iter().enumerate() {
-            let origin_w = run.transform.transform_point(Vec3::ZERO);
-            let depth_cam = (origin_w - rig.eye).dot(rig.forward);
-            items.push(DrawItem::GlyphRun {
-                idx: ridx,
-                depth_cam,
-            });
-        }
-        // Sort descending by camera depth (farthest first); within 1e-4 tolerance preserve BSP rank
-        // and paint primitives before coplanar glyph runs.
-        items.sort_by(|a, b| {
-            let (da, ka, ra) = match *a {
-                DrawItem::Prim { depth_cam, order_rank, .. } => (depth_cam, 0u8, order_rank),
-                DrawItem::GlyphRun { depth_cam, idx } => (depth_cam, 1u8, idx),
-            };
-            let (db, kb, rb) = match *b {
-                DrawItem::Prim { depth_cam, order_rank, .. } => (depth_cam, 0u8, order_rank),
-                DrawItem::GlyphRun { depth_cam, idx } => (depth_cam, 1u8, idx),
-            };
-            if abs_f64(da - db) > 1.0e-4 {
-                db.total_cmp(&da)
-            } else {
-                ka.cmp(&kb).then_with(|| ra.cmp(&rb))
-            }
-        });
+        // Compute world-space centroid & camera depth for every glyph run once.
+        let run_meta: Vec<(Vec3, f64, usize)> = input
+            .glyph_runs
+            .iter()
+            .enumerate()
+            .map(|(ridx, run)| {
+                let start = run.start as usize;
+                let end = start
+                    .saturating_add(run.len as usize)
+                    .min(input.positioned_glyphs.len());
+                let sample_w = if start < end {
+                    let mut sum = Vec3::ZERO;
+                    let cnt = (end - start) as f64;
+                    for g in &input.positioned_glyphs[start..end] {
+                        sum = sum
+                            + run
+                                .transform
+                                .transform_point(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
+                    }
+                    Vec3::new(sum.x / cnt, sum.y / cnt, sum.z / cnt)
+                } else {
+                    run.transform.transform_point(Vec3::ZERO)
+                };
+                let depth_cam = (sample_w - rig.eye).dot(rig.forward);
+                (sample_w, depth_cam, ridx)
+            })
+            .collect();
 
-        for item in items {
-            match item {
-                DrawItem::Prim { idx, .. } => {
-                    let prim = &input.primitives[idx];
-                    self.rasterize_primitive(&mut fb, w, h, &rig, prim, input, light)?;
-                    primitives_drawn = primitives_drawn.saturating_add(1);
+        // When a 3D Tier-2 BSP is provided, classify normal `dynamic_slabs` and glyph runs directly
+        // into the BSP's coplanar and empty-child leaf slots, deduplicate straddling primitives in
+        // BTF order (keeping only the LAST occurrence — matching `backend.rs:1433`), and emit
+        // `is_top_layer` dynamic slabs strictly last in ascending `(layer_order, prim_index)` order!
+        let max_depth = if let Some(bsp) = input.bsp
+            && !bsp.nodes.is_empty()
+            && bsp.root != vux_bsp::INVALID_NODE_IDX
+            && (bsp.root as usize) < bsp.nodes.len()
+        {
+            let node_count = bsp.nodes.len();
+            let mut neg_leaf_runs: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+            let mut pos_leaf_runs: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+            let mut coplanar_runs: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+            let mut neg_leaf_dyns: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+            let mut pos_leaf_dyns: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+            let mut coplanar_dyns: Vec<Vec<(f64, usize)>> = vec![Vec::new(); node_count];
+
+            let mut top_dyn: Vec<(u32, usize, u32, vux_math::Aabb3)> = Vec::new();
+            for d in input.dynamic_slabs {
+                if !d.aabb.min.is_finite() || !d.aabb.max.is_finite() {
+                    continue;
                 }
-                DrawItem::GlyphRun { idx, .. } => {
-                    glyphs_drawn = glyphs_drawn.saturating_add(
-                        self.rasterize_single_glyph_run(&mut fb, w, &rig, input, &input.glyph_runs[idx])?,
-                    );
+                let pidx = d.prim_index as usize;
+                if pidx >= input.primitives.len() {
+                    continue;
+                }
+                if d.is_top_layer {
+                    top_dyn.push((
+                        d.layer_order,
+                        pidx,
+                        input.primitives[pidx].dom_node_id,
+                        d.aabb,
+                    ));
+                    continue;
+                }
+                let center = d.aabb.center();
+                let depth_cam = (center - rig.eye).dot(rig.forward);
+                let mut desc_stack: Vec<(usize, vux_math::Aabb3, u8)> = Vec::with_capacity(16);
+                desc_stack.push((bsp.root as usize, d.aabb, 0));
+                let mut split_count = 0u8;
+                while let Some((ni, cur_aabb, depth)) = desc_stack.pop() {
+                    if ni >= node_count || (depth as usize) >= vux_bsp::MAX_RENDER_BSP_DEPTH {
+                        continue;
+                    }
+                    let node = &bsp.nodes[ni];
+                    let eps = 1.0e-6 * (1.0 + vux_math::abs_f64(node.plane.dist));
+                    let corners = [
+                        Vec3::new(cur_aabb.min.x, cur_aabb.min.y, cur_aabb.min.z),
+                        Vec3::new(cur_aabb.max.x, cur_aabb.min.y, cur_aabb.min.z),
+                        Vec3::new(cur_aabb.min.x, cur_aabb.max.y, cur_aabb.min.z),
+                        Vec3::new(cur_aabb.max.x, cur_aabb.max.y, cur_aabb.min.z),
+                        Vec3::new(cur_aabb.min.x, cur_aabb.min.y, cur_aabb.max.z),
+                        Vec3::new(cur_aabb.max.x, cur_aabb.min.y, cur_aabb.max.z),
+                        Vec3::new(cur_aabb.min.x, cur_aabb.max.y, cur_aabb.max.z),
+                        Vec3::new(cur_aabb.max.x, cur_aabb.max.y, cur_aabb.max.z),
+                    ];
+                    let mut s_min = f64::INFINITY;
+                    let mut s_max = f64::NEG_INFINITY;
+                    for c in corners {
+                        let sd = node.plane.signed_distance(c);
+                        if sd < s_min {
+                            s_min = sd;
+                        }
+                        if sd > s_max {
+                            s_max = sd;
+                        }
+                    }
+                    if s_max <= eps && s_min >= -eps {
+                        coplanar_dyns[ni].push((depth_cam, pidx));
+                    } else if s_max <= eps {
+                        let next = node.neg_child;
+                        if next != vux_bsp::INVALID_NODE_IDX && (next as usize) < node_count {
+                            desc_stack.push((next as usize, cur_aabb, depth + 1));
+                        } else {
+                            neg_leaf_dyns[ni].push((depth_cam, pidx));
+                        }
+                    } else if s_min >= -eps {
+                        let next = node.pos_child;
+                        if next != vux_bsp::INVALID_NODE_IDX && (next as usize) < node_count {
+                            desc_stack.push((next as usize, cur_aabb, depth + 1));
+                        } else {
+                            pos_leaf_dyns[ni].push((depth_cam, pidx));
+                        }
+                    } else if split_count < 4 {
+                        // Clip straddling AABB to each half-space (matching `RenderBsp3D::traverse_two_level`)
+                        // so subsequent center fallbacks at `split_count == 4` use the clipped cell center!
+                        split_count += 1;
+                        let (naabb, paabb) = Self::clip_aabb_by_plane(&cur_aabb, &node.plane, eps);
+                        let n_next = node.neg_child;
+                        if n_next != vux_bsp::INVALID_NODE_IDX && (n_next as usize) < node_count {
+                            desc_stack.push((n_next as usize, naabb, depth + 1));
+                        } else {
+                            neg_leaf_dyns[ni].push((depth_cam, pidx));
+                        }
+                        let p_next = node.pos_child;
+                        if p_next != vux_bsp::INVALID_NODE_IDX && (p_next as usize) < node_count {
+                            desc_stack.push((p_next as usize, paabb, depth + 1));
+                        } else {
+                            pos_leaf_dyns[ni].push((depth_cam, pidx));
+                        }
+                    } else {
+                        let sc = node.plane.signed_distance(cur_aabb.center());
+                        if sc < 0.0 {
+                            let next = node.neg_child;
+                            if next != vux_bsp::INVALID_NODE_IDX && (next as usize) < node_count {
+                                desc_stack.push((next as usize, cur_aabb, depth + 1));
+                            } else {
+                                neg_leaf_dyns[ni].push((depth_cam, pidx));
+                            }
+                        } else {
+                            let next = node.pos_child;
+                            if next != vux_bsp::INVALID_NODE_IDX && (next as usize) < node_count {
+                                desc_stack.push((next as usize, cur_aabb, depth + 1));
+                            } else {
+                                pos_leaf_dyns[ni].push((depth_cam, pidx));
+                            }
+                        }
+                    }
                 }
             }
-        }
+            top_dyn.sort_by_key(|&(lo, pidx, _, _)| (lo, pidx));
+
+            // Partition top-layer glyph runs (dialog/popover labels) so they emit AFTER their
+            // top-layer dialog slab instead of being overpainted by `top_dyn`!
+            let mut top_runs: Vec<(u32, f64, usize)> = Vec::new();
+            for &(sample_w, depth_cam, ridx) in &run_meta {
+                let run_dom = input.glyph_runs[ridx].dom_node_id;
+                // Match same-DOM dialog text to highest `layer_order` (card over backdrop scrim).
+                // For spatial fallback (child elements with distinct `dom_node_id`), match strictly
+                // by front-face Z proximity (`aabb.max.z`) picking minimum `|sample_w.z - aabb.max.z|`
+                // (ties broken by highest `layer_order`) so stacked modals never bleed child text!
+                let top_match = top_dyn
+                    .iter()
+                    .rev()
+                    .find(|&&(_, _, dom_id, _)| run_dom != 0 && dom_id == run_dom)
+                    .map(|&(lo, _, _, _)| lo)
+                    .or_else(|| {
+                        let mut best: Option<(f64, u32)> = None;
+                        for &(lo, _, _, aabb) in &top_dyn {
+                            if sample_w.x >= aabb.min.x - 1.0e-3
+                                && sample_w.x <= aabb.max.x + 1.0e-3
+                                && sample_w.y >= aabb.min.y - 1.0e-3
+                                && sample_w.y <= aabb.max.y + 1.0e-3
+                                && sample_w.z >= aabb.max.z - 1.0e-3
+                                && sample_w.z <= aabb.max.z + 0.25
+                            {
+                                let dz = vux_math::abs_f64(sample_w.z - aabb.max.z);
+                                let replace = match best {
+                                    None => true,
+                                    Some((best_dz, best_lo)) => {
+                                        dz + 1.0e-6 < best_dz
+                                            || (vux_math::abs_f64(dz - best_dz) <= 1.0e-6
+                                                && lo >= best_lo)
+                                    }
+                                };
+                                if replace {
+                                    best = Some((dz, lo));
+                                }
+                            }
+                        }
+                        best.map(|(_, lo)| lo)
+                    });
+                if let Some(lo) = top_match {
+                    top_runs.push((lo, depth_cam, ridx));
+                    continue;
+                }
+                let mut cur = bsp.root as usize;
+                let mut steps = 0usize;
+                while cur < node_count && steps < node_count {
+                    steps += 1;
+                    let node = &bsp.nodes[cur];
+                    let sd = node.plane.signed_distance(sample_w);
+                    if vux_math::abs_f64(sd) <= 1.0e-5 {
+                        coplanar_runs[cur].push((depth_cam, ridx));
+                        break;
+                    } else if sd < 0.0 {
+                        let next = node.neg_child;
+                        if next == vux_bsp::INVALID_NODE_IDX || (next as usize) >= node_count {
+                            neg_leaf_runs[cur].push((depth_cam, ridx));
+                            break;
+                        }
+                        cur = next as usize;
+                    } else {
+                        let next = node.pos_child;
+                        if next == vux_bsp::INVALID_NODE_IDX || (next as usize) >= node_count {
+                            pos_leaf_runs[cur].push((depth_cam, ridx));
+                            break;
+                        }
+                        cur = next as usize;
+                    }
+                }
+            }
+            let sort_desc = |v: &mut Vec<(f64, usize)>| {
+                v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            };
+            for v in &mut neg_leaf_runs {
+                sort_desc(v);
+            }
+            for v in &mut pos_leaf_runs {
+                sort_desc(v);
+            }
+            for v in &mut coplanar_runs {
+                sort_desc(v);
+            }
+            for v in &mut neg_leaf_dyns {
+                sort_desc(v);
+            }
+            for v in &mut pos_leaf_dyns {
+                sort_desc(v);
+            }
+            for v in &mut coplanar_dyns {
+                sort_desc(v);
+            }
+
+            // Iterative BTF BSP traversal collecting draw operations before BTF last-occurrence dedup
+            #[derive(Clone, Copy)]
+            enum DrawOp {
+                Prim(usize),
+                GlyphRun(usize),
+            }
+            enum BspStep {
+                Visit(usize),
+                Coplanar(usize),
+                LeafSlot(usize, bool), // (node_idx, is_pos_side)
+            }
+            let mut raw_ops: Vec<DrawOp> = Vec::with_capacity(
+                input.primitives.len().saturating_add(input.glyph_runs.len()).saturating_add(16),
+            );
+            let mut stack: Vec<BspStep> = Vec::with_capacity(node_count.min(64) * 3 + 4);
+            let mut visited_nodes = vec![false; node_count];
+            stack.push(BspStep::Visit(bsp.root as usize));
+
+            while let Some(step) = stack.pop() {
+                match step {
+                    BspStep::Visit(ni) => {
+                        if ni >= node_count || visited_nodes[ni] {
+                            continue;
+                        }
+                        visited_nodes[ni] = true;
+                        let node = &bsp.nodes[ni];
+                        let eye_pos_side = node.plane.signed_distance(rig.eye) >= 0.0;
+                        // BTF: far side first, then coplanar (prims then runs), then near side.
+                        // Push in reverse order onto LIFO stack: near -> coplanar -> far.
+                        let (far_child, far_is_pos, near_child, near_is_pos) = if eye_pos_side {
+                            (node.neg_child, false, node.pos_child, true)
+                        } else {
+                            (node.pos_child, true, node.neg_child, false)
+                        };
+                        if near_child != vux_bsp::INVALID_NODE_IDX
+                            && (near_child as usize) < node_count
+                        {
+                            stack.push(BspStep::Visit(near_child as usize));
+                        } else {
+                            stack.push(BspStep::LeafSlot(ni, near_is_pos));
+                        }
+                        stack.push(BspStep::Coplanar(ni));
+                        if far_child != vux_bsp::INVALID_NODE_IDX
+                            && (far_child as usize) < node_count
+                        {
+                            stack.push(BspStep::Visit(far_child as usize));
+                        } else {
+                            stack.push(BspStep::LeafSlot(ni, far_is_pos));
+                        }
+                    }
+                    BspStep::Coplanar(ni) => {
+                        let node = &bsp.nodes[ni];
+                        let start = node.coplanar_start as usize;
+                        let end = start
+                            .saturating_add(node.coplanar_count as usize)
+                            .min(bsp.coplanar_prim_refs.len());
+                        for &raw_idx in &bsp.coplanar_prim_refs[start..end] {
+                            let pidx = raw_idx as usize;
+                            if pidx < input.primitives.len() {
+                                raw_ops.push(DrawOp::Prim(pidx));
+                            }
+                        }
+                        for &(_, pidx) in &coplanar_dyns[ni] {
+                            raw_ops.push(DrawOp::Prim(pidx));
+                        }
+                        for &(_, ridx) in &coplanar_runs[ni] {
+                            raw_ops.push(DrawOp::GlyphRun(ridx));
+                        }
+                    }
+                    BspStep::LeafSlot(ni, is_pos) => {
+                        let dyns = if is_pos {
+                            &pos_leaf_dyns[ni]
+                        } else {
+                            &neg_leaf_dyns[ni]
+                        };
+                        let runs = if is_pos {
+                            &pos_leaf_runs[ni]
+                        } else {
+                            &neg_leaf_runs[ni]
+                        };
+                        let mut di = 0usize;
+                        let mut ri = 0usize;
+                        while di < dyns.len() || ri < runs.len() {
+                            let emit_run = match (dyns.get(di), runs.get(ri)) {
+                                (Some(&(dd, _)), Some(&(rd, _))) => rd > dd + 1.0e-6,
+                                (None, Some(_)) => true,
+                                _ => false,
+                            };
+                            if emit_run {
+                                raw_ops.push(DrawOp::GlyphRun(runs[ri].1));
+                                ri += 1;
+                            } else {
+                                raw_ops.push(DrawOp::Prim(dyns[di].1));
+                                di += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            top_runs.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.total_cmp(&a.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            // Emit top-layer slabs & their associated top-layer glyph runs interleaved by `layer_order`
+            let mut td_i = 0usize;
+            let mut tr_i = 0usize;
+            while td_i < top_dyn.len() || tr_i < top_runs.len() {
+                let next_lo = match (top_dyn.get(td_i), top_runs.get(tr_i)) {
+                    (Some(d), Some(r)) => d.0.min(r.0),
+                    (Some(d), None) => d.0,
+                    (None, Some(r)) => r.0,
+                    (None, None) => break,
+                };
+                while td_i < top_dyn.len() && top_dyn[td_i].0 == next_lo {
+                    raw_ops.push(DrawOp::Prim(top_dyn[td_i].1));
+                    td_i += 1;
+                }
+                while tr_i < top_runs.len() && top_runs[tr_i].0 == next_lo {
+                    raw_ops.push(DrawOp::GlyphRun(top_runs[tr_i].2));
+                    tr_i += 1;
+                }
+            }
+
+            // BTF last-occurrence deduplication (prevents double Porter-Duff alpha blending & inflated counts!)
+            let mut seen_prim = vec![false; input.primitives.len()];
+            let mut seen_run = vec![false; input.glyph_runs.len()];
+            let mut dedup_rev: Vec<DrawOp> = Vec::with_capacity(raw_ops.len());
+            for &op in raw_ops.iter().rev() {
+                match op {
+                    DrawOp::Prim(pidx) => {
+                        if pidx < seen_prim.len() && !seen_prim[pidx] {
+                            seen_prim[pidx] = true;
+                            dedup_rev.push(op);
+                        }
+                    }
+                    DrawOp::GlyphRun(ridx) => {
+                        if ridx < seen_run.len() && !seen_run[ridx] {
+                            seen_run[ridx] = true;
+                            dedup_rev.push(op);
+                        }
+                    }
+                }
+            }
+            dedup_rev.reverse();
+
+            for op in dedup_rev {
+                match op {
+                    DrawOp::Prim(pidx) => {
+                        self.rasterize_primitive(
+                            &mut fb,
+                            w,
+                            h,
+                            &rig,
+                            &input.primitives[pidx],
+                            input,
+                            light,
+                        )?;
+                        primitives_drawn = primitives_drawn.saturating_add(1);
+                    }
+                    DrawOp::GlyphRun(ridx) => {
+                        glyphs_drawn = glyphs_drawn.saturating_add(
+                            self.rasterize_single_glyph_run(
+                                &mut fb,
+                                w,
+                                &rig,
+                                input,
+                                &input.glyph_runs[ridx],
+                            )?,
+                        );
+                    }
+                }
+            }
+            bsp.max_depth
+        } else {
+            let (order, md) = collect_bsp_order(input, BspTraverseOrder::BackToFront);
+            let mut sorted_runs: Vec<(f64, usize)> =
+                run_meta.iter().map(|&(_, d, ridx)| (d, ridx)).collect();
+            sorted_runs.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+            let mut run_cursor = 0usize;
+            for prim_idx in order {
+                let prim = &input.primitives[prim_idx];
+                let prim_depth_cam =
+                    (prim.transform.transform_point(prim.aabb.center()) - rig.eye).dot(rig.forward);
+                while run_cursor < sorted_runs.len()
+                    && sorted_runs[run_cursor].0 > prim_depth_cam + 1.0e-6
+                {
+                    let ridx = sorted_runs[run_cursor].1;
+                    glyphs_drawn = glyphs_drawn.saturating_add(
+                        self.rasterize_single_glyph_run(
+                            &mut fb,
+                            w,
+                            &rig,
+                            input,
+                            &input.glyph_runs[ridx],
+                        )?,
+                    );
+                    run_cursor += 1;
+                }
+                self.rasterize_primitive(&mut fb, w, h, &rig, prim, input, light)?;
+                primitives_drawn = primitives_drawn.saturating_add(1);
+            }
+            while run_cursor < sorted_runs.len() {
+                let ridx = sorted_runs[run_cursor].1;
+                glyphs_drawn = glyphs_drawn.saturating_add(
+                    self.rasterize_single_glyph_run(
+                        &mut fb,
+                        w,
+                        &rig,
+                        input,
+                        &input.glyph_runs[ridx],
+                    )?,
+                );
+                run_cursor += 1;
+            }
+            md
+        };
 
         let byte_len = pixel_count.checked_mul(4).ok_or(VuxError::DomainOverflow)?;
         let mut rgba = Vec::with_capacity(byte_len);
@@ -183,6 +584,86 @@ impl RgbRasterBackend {
             rgba.push(s.a);
         }
         Ok((rgba, primitives_drawn, glyphs_drawn, max_depth))
+    }
+
+    /// Clips an AABB cleanly against a splitting plane into `(neg_aabb, pos_aabb)` using the 8 corners
+    /// and 12 edge-plane intersection points so straddling dynamic slabs retain exact cell bounds.
+    fn clip_aabb_by_plane(
+        aabb: &vux_math::Aabb3,
+        plane: &vux_math::Plane3D,
+        eps: f64,
+    ) -> (vux_math::Aabb3, vux_math::Aabb3) {
+        let c = [
+            Vec3::new(aabb.min.x, aabb.min.y, aabb.min.z),
+            Vec3::new(aabb.max.x, aabb.min.y, aabb.min.z),
+            Vec3::new(aabb.min.x, aabb.max.y, aabb.min.z),
+            Vec3::new(aabb.max.x, aabb.max.y, aabb.min.z),
+            Vec3::new(aabb.min.x, aabb.min.y, aabb.max.z),
+            Vec3::new(aabb.max.x, aabb.min.y, aabb.max.z),
+            Vec3::new(aabb.min.x, aabb.max.y, aabb.max.z),
+            Vec3::new(aabb.max.x, aabb.max.y, aabb.max.z),
+        ];
+        let sd = [
+            plane.signed_distance(c[0]),
+            plane.signed_distance(c[1]),
+            plane.signed_distance(c[2]),
+            plane.signed_distance(c[3]),
+            plane.signed_distance(c[4]),
+            plane.signed_distance(c[5]),
+            plane.signed_distance(c[6]),
+            plane.signed_distance(c[7]),
+        ];
+        const EDGES: [(usize, usize); 12] = [
+            (0, 1), (2, 3), (4, 5), (6, 7),
+            (0, 2), (1, 3), (4, 6), (5, 7),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        ];
+        let mut n_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut n_max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut p_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut p_max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut has_n = false;
+        let mut has_p = false;
+        for i in 0..8 {
+            if sd[i] <= eps {
+                n_min = n_min.min(c[i]);
+                n_max = n_max.max(c[i]);
+                has_n = true;
+            }
+            if sd[i] >= -eps {
+                p_min = p_min.min(c[i]);
+                p_max = p_max.max(c[i]);
+                has_p = true;
+            }
+        }
+        for (u, v) in EDGES {
+            let su = sd[u];
+            let sv = sd[v];
+            if (su < -eps && sv > eps) || (su > eps && sv < -eps) {
+                let denom = su - sv;
+                if vux_math::abs_f64(denom) > 1.0e-15 {
+                    let t = (su / denom).clamp(0.0, 1.0);
+                    let pt = c[u] + (c[v] - c[u]) * t;
+                    n_min = n_min.min(pt);
+                    n_max = n_max.max(pt);
+                    p_min = p_min.min(pt);
+                    p_max = p_max.max(pt);
+                    has_n = true;
+                    has_p = true;
+                }
+            }
+        }
+        let naabb = if has_n {
+            vux_math::Aabb3::new(n_min, n_max).unwrap_or(*aabb)
+        } else {
+            *aabb
+        };
+        let paabb = if has_p {
+            vux_math::Aabb3::new(p_min, p_max).unwrap_or(*aabb)
+        } else {
+            *aabb
+        };
+        (naabb, paabb)
     }
 
     /// Applies Lambert diffuse + Blinn-Phong specular lighting to a base linear sRGB color.
@@ -1491,5 +1972,584 @@ impl DisplayBackend for RgbRasterBackend {
             max_depth,
             None,
         ))
+    }
+}
+
+#[cfg(test)]
+mod round2_bsp_glyph_order_tests {
+    use super::*;
+    use vux_bsp::RenderBsp3D;
+    use vux_font::{FontStyle, GlyphRunSpan, PositionedGlyph, lookup_glyph_mode1};
+    use vux_math::{Camera3D, MaterialStyle, PaintStyle, Viewport};
+
+    #[test]
+    fn bsp_traversal_preserves_glyph_run_above_its_own_card_on_x_split() {
+        // Two cards side-by-side along X so the BSP splits on X, with Card A closer to camera than Card B.
+        // Card A has a bright white glyph run at its front surface (`z = 0.06`).
+        // Exact BSP cell classification & emission must keep the white text visible above Card A!
+        let dark_mat = MaterialStyle {
+            fill: PaintStyle::Solid(OklchColor::new(0.18, 0.04, 4.5, 1.0)),
+            stroke: PaintStyle::Solid(OklchColor::new(0.0, 0.0, 0.0, 0.0)),
+            stroke_width: 0.0,
+            bevel_radius: 0.0,
+            sdf_feather: 0.0,
+            clip_id: None,
+            mask_id: None,
+            opaque: true,
+            zero_thickness_cull: false,
+        };
+        let red_mat = MaterialStyle {
+            fill: PaintStyle::Solid(OklchColor::new(0.45, 0.16, 0.5, 1.0)),
+            ..dark_mat
+        };
+        let card_a = RenderPrimitive {
+            id: 1,
+            dom_node_id: 1,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(-1.0, 0.0, 0.0),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.05,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-1.8, -0.8, -0.05), Vec3::new(-0.2, 0.8, 0.05)).expect("aabb"),
+            material: dark_mat,
+            portal_id: 0,
+        };
+        let card_b = RenderPrimitive {
+            id: 2,
+            dom_node_id: 2,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(1.0, 0.0, 0.0),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.05,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(0.2, -0.8, -0.05), Vec3::new(1.8, 0.8, 0.05)).expect("aabb"),
+            material: red_mat,
+            portal_id: 0,
+        };
+        let prims = [card_a, card_b];
+        let bsp = RenderBsp3D::build_static(&prims, 4.0).expect("bsp build");
+        let (h_idx, _, _) = lookup_glyph_mode1('H' as u32);
+        let (i_idx, _, _) = lookup_glyph_mode1('I' as u32);
+        let positioned = [
+            PositionedGlyph {
+                codepoint: 'H' as u32,
+                glyph_idx: h_idx,
+                pen_x: -1.4,
+                pen_y: -0.2,
+                pen_z: 0.06,
+                scale: 0.6,
+                weight: 700,
+                slant_rad: 0.0,
+                is_combining: false,
+            },
+            PositionedGlyph {
+                codepoint: 'I' as u32,
+                glyph_idx: i_idx,
+                pen_x: -0.85,
+                pen_y: -0.2,
+                pen_z: 0.06,
+                scale: 0.6,
+                weight: 700,
+                slant_rad: 0.0,
+                is_combining: false,
+            },
+        ];
+        let glyph_runs = [GlyphRunSpan {
+            start: 0,
+            len: 2,
+            style: FontStyle {
+                size_em: 0.6,
+                weight: 700,
+                ..FontStyle::default()
+            },
+            transform: Transform3D::IDENTITY,
+            color: OklchColor::new(0.98, 0.0, 0.0, 1.0),
+            dom_node_id: 1,
+        }];
+        let camera = Camera3D {
+            eye: Vec3::new(-0.8, 0.0, 3.2),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fov_y_rad: 0.85,
+            z_near: 0.1,
+            z_far: 50.0,
+            zoom: 1.0,
+            orthographic: false,
+        };
+        let mut input = RenderInput::new(
+            &prims,
+            &positioned,
+            &glyph_runs,
+            camera,
+            Viewport::new(128, 128, 1.0, 24),
+        );
+        input.bsp = Some(&bsp);
+        let backend = RgbRasterBackend::raw_rgba8();
+        let (rgba, _p, g_drawn, _) = backend.render_rgba8(&input).expect("render");
+        assert!(g_drawn > 0, "glyphs must be drawn");
+        let mut bright_px = 0usize;
+        for py in 0..128 {
+            for px in 0..64 {
+                let o = (py * 128 + px) * 4;
+                if rgba[o] > 180 && rgba[o + 1] > 180 && rgba[o + 2] > 180 {
+                    bright_px += 1;
+                }
+            }
+        }
+        assert!(
+            bright_px >= 10,
+            "BSP glyph run on Card A must remain visible above Card A, found only {bright_px} bright pixels"
+        );
+    }
+
+    #[test]
+    fn round3_bsp_draws_dynamic_top_layer_dedups_straddlers_and_transforms_fallback() {
+        let mk_mat = |col: OklchColor, opaque: bool| MaterialStyle {
+            fill: PaintStyle::Solid(col),
+            stroke: PaintStyle::Solid(OklchColor::new(0.0, 0.0, 0.0, 0.0)),
+            stroke_width: 0.0,
+            bevel_radius: 0.0,
+            sdf_feather: 0.0,
+            clip_id: None,
+            mask_id: None,
+            opaque,
+            zero_thickness_cull: false,
+        };
+        // 1. Static BSP with straddling translucent primitive + top-layer dynamic slab:
+        //    - Top-layer dynamic slab MUST be drawn (primitives_drawn includes it!)
+        //    - Straddling translucent primitive MUST be drawn EXACTLY ONCE (no double alpha blend!)
+        let splitter = RenderPrimitive {
+            id: 1,
+            dom_node_id: 1,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, 0.0),
+                half_extents_xy: [0.05, 1.5],
+                corner_radius: 0.01,
+                half_depth_z: 0.5,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.05, -1.5, -0.5), Vec3::new(0.05, 1.5, 0.5)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.25, 0.05, 4.0, 1.0), true),
+            portal_id: 0,
+        };
+        let straddler = RenderPrimitive {
+            id: 2,
+            dom_node_id: 2,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -0.8),
+                half_extents_xy: [1.2, 1.2],
+                corner_radius: 0.05,
+                half_depth_z: 0.04,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-1.2, -1.2, -0.84), Vec3::new(1.2, 1.2, -0.76)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.70, 0.15, 2.0, 0.5), false),
+            portal_id: 0,
+        };
+        let top_dialog = RenderPrimitive {
+            id: 3,
+            dom_node_id: 3,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -2.0),
+                half_extents_xy: [0.4, 0.4],
+                corner_radius: 0.05,
+                half_depth_z: 0.04,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.4, -0.4, -2.04), Vec3::new(0.4, 0.4, -1.96)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.95, 0.0, 0.0, 1.0), true),
+            portal_id: 0,
+        };
+        let static_prims = [splitter, straddler];
+        let bsp = RenderBsp3D::build_static(&static_prims, 4.0).expect("bsp");
+        let all_prims = [splitter, straddler, top_dialog];
+        let dyn_slabs = [vux_bsp::DynamicSlab {
+            prim_index: 2,
+            aabb: top_dialog.aabb,
+            is_top_layer: true,
+            layer_order: 1,
+        }];
+        let camera = Camera3D {
+            eye: Vec3::new(0.0, 0.0, 4.0),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fov_y_rad: 0.85,
+            z_near: 0.1,
+            z_far: 50.0,
+            zoom: 1.0,
+            orthographic: false,
+        };
+        let mut input = RenderInput::new(&all_prims, &[], &[], camera, Viewport::new(64, 64, 1.0, 24));
+        input.bsp = Some(&bsp);
+        input.dynamic_slabs = &dyn_slabs;
+        let backend = RgbRasterBackend::raw_rgba8();
+        let (rgba, p_drawn, _, _) = backend.render_rgba8(&input).expect("render");
+        assert_eq!(
+            p_drawn, 3,
+            "BSP must deduplicate straddling primitives AND draw top-layer dynamic_slabs (expected 3, got {p_drawn})"
+        );
+        // Center pixel MUST be bright white from `top_dialog` despite its deeper z=-2.0!
+        let center_o = (32 * 64 + 32) * 4;
+        assert!(
+            rgba[center_o] > 200 && rgba[center_o + 1] > 200 && rgba[center_o + 2] > 200,
+            "Top-layer dynamic slab must paint on top at center, got RGB=({},{},{})",
+            rgba[center_o],
+            rgba[center_o + 1],
+            rgba[center_o + 2]
+        );
+
+        // 2. Non-BSP fallback MUST apply `prim.transform` when computing `prim_depth_cam`!
+        let card = RenderPrimitive {
+            id: 10,
+            dom_node_id: 10,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::ZERO,
+                half_extents_xy: [1.2, 1.0],
+                corner_radius: 0.05,
+                half_depth_z: 0.04,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::translation(Vec3::new(0.0, 0.0, -2.0)).expect("tx"),
+            aabb: Aabb3D::new(Vec3::new(-1.2, -1.0, -0.04), Vec3::new(1.2, 1.0, 0.04)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.15, 0.02, 4.0, 1.0), true),
+            portal_id: 0,
+        };
+        let (h_idx, _, _) = vux_font::lookup_glyph_mode1('H' as u32);
+        let pos = [PositionedGlyph {
+            codepoint: 'H' as u32,
+            glyph_idx: h_idx,
+            pen_x: -0.3,
+            pen_y: -0.3,
+            pen_z: -1.94,
+            scale: 1.0,
+            weight: 700,
+            slant_rad: 0.0,
+            is_combining: false,
+        }];
+        let runs = [GlyphRunSpan {
+            start: 0,
+            len: 1,
+            style: FontStyle {
+                size_em: 1.0,
+                weight: 700,
+                ..FontStyle::default()
+            },
+            transform: Transform3D::IDENTITY,
+            color: OklchColor::new(0.98, 0.0, 0.0, 1.0),
+            dom_node_id: 10,
+        }];
+        let card_arr = [card];
+        let fb_input = RenderInput::new(&card_arr, &pos, &runs, camera, Viewport::new(64, 64, 1.0, 24));
+        let (fb_rgba, _, g_drawn, _) = backend.render_rgba8(&fb_input).expect("fallback render");
+        assert_eq!(g_drawn, 1);
+        let bright: usize = fb_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 180 && px[1] > 180 && px[2] > 180)
+            .count();
+        assert!(
+            bright >= 6,
+            "Transformed non-BSP card at z=-2.0 must NOT erase glyph at z=-1.94 (bright={bright})"
+        );
+
+        // 3. Round 4: Top-layer dialog glyph run MUST draw AFTER its white top-layer dialog slab!
+        let dlg_pos = [PositionedGlyph {
+            codepoint: 'H' as u32,
+            glyph_idx: h_idx,
+            pen_x: -0.18,
+            pen_y: -0.18,
+            pen_z: -1.94,
+            scale: 0.7,
+            weight: 700,
+            slant_rad: 0.0,
+            is_combining: false,
+        }];
+        let dlg_runs = [GlyphRunSpan {
+            start: 0,
+            len: 1,
+            style: FontStyle {
+                size_em: 0.7,
+                weight: 700,
+                ..FontStyle::default()
+            },
+            transform: Transform3D::IDENTITY,
+            color: OklchColor::new(0.05, 0.0, 0.0, 1.0),
+            dom_node_id: 3,
+        }];
+        let mut dlg_input = RenderInput::new(
+            &all_prims,
+            &dlg_pos,
+            &dlg_runs,
+            camera,
+            Viewport::new(64, 64, 1.0, 24),
+        );
+        dlg_input.bsp = Some(&bsp);
+        dlg_input.dynamic_slabs = &dyn_slabs;
+        let (dlg_rgba, _, dlg_g_drawn, _) = backend.render_rgba8(&dlg_input).expect("top dialog text");
+        assert_eq!(dlg_g_drawn, 1);
+        // Count dark glyph pixels strictly inside the central dialog region (rows 26..38, cols 26..38)
+        let mut dark_on_dialog = 0usize;
+        for y in 26..38 {
+            for x in 26..38 {
+                let o = (y * 64 + x) * 4;
+                if dlg_rgba[o] < 80 && dlg_rgba[o + 1] < 80 && dlg_rgba[o + 2] < 80 {
+                    dark_on_dialog += 1;
+                }
+            }
+        }
+        assert!(
+            dark_on_dialog >= 4,
+            "Dark glyph on top-layer white dialog must NOT be overpainted by top_dyn (dark={dark_on_dialog})"
+        );
+
+        // 4. Round 4: `clip_aabb_by_plane` preserves exact clipped half-space bounds!
+        let slab = Aabb3D::new(Vec3::new(-1.0, -1.0, -10.0), Vec3::new(1.0, 1.0, 5.0)).unwrap();
+        let pl = vux_math::Plane3D::new(Vec3::Z, 3.0).unwrap();
+        let (neg_a, pos_a) = RgbRasterBackend::clip_aabb_by_plane(&slab, &pl, 1.0e-6);
+        assert!((neg_a.max.z - 3.0).abs() < 1.0e-6 && (pos_a.min.z - 3.0).abs() < 1.0e-6);
+        assert!((pos_a.center().z - 4.0).abs() < 1.0e-6);
+
+        // 5. Round 5: Top-layer dialog scrim (`lo=0`) + card (`lo=1`) sharing `dom_node_id=3`:
+        //    dialog text MUST bind to highest matching `layer_order=1` (NOT scrim `lo=0`)!
+        let top_scrim = RenderPrimitive {
+            id: 4,
+            dom_node_id: 3,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -2.1),
+                half_extents_xy: [1.5, 1.5],
+                corner_radius: 0.01,
+                half_depth_z: 0.02,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-1.5, -1.5, -2.12), Vec3::new(1.5, 1.5, -2.08)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.10, 0.0, 0.0, 0.5), false),
+            portal_id: 0,
+        };
+        let scrim_prims = [splitter, straddler, top_scrim, top_dialog];
+        let scrim_slabs = [
+            vux_bsp::DynamicSlab {
+                prim_index: 2,
+                aabb: top_scrim.aabb,
+                is_top_layer: true,
+                layer_order: 0,
+            },
+            vux_bsp::DynamicSlab {
+                prim_index: 3,
+                aabb: top_dialog.aabb,
+                is_top_layer: true,
+                layer_order: 1,
+            },
+        ];
+        let mut scrim_input = RenderInput::new(
+            &scrim_prims,
+            &dlg_pos,
+            &dlg_runs,
+            camera,
+            Viewport::new(64, 64, 1.0, 24),
+        );
+        scrim_input.bsp = Some(&bsp);
+        scrim_input.dynamic_slabs = &scrim_slabs;
+        let (scrim_rgba, _, scrim_g, _) = backend.render_rgba8(&scrim_input).expect("scrim+card text");
+        assert_eq!(scrim_g, 1);
+        let mut dark_over_scrim_card = 0usize;
+        for y in 26..38 {
+            for x in 26..38 {
+                let o = (y * 64 + x) * 4;
+                if scrim_rgba[o] < 80 && scrim_rgba[o + 1] < 80 && scrim_rgba[o + 2] < 80 {
+                    dark_over_scrim_card += 1;
+                }
+            }
+        }
+        assert!(
+            dark_over_scrim_card >= 4,
+            "Dialog glyph must render above topmost lo=1 card (not buried under card at lo=0 scrim; dark={dark_over_scrim_card})"
+        );
+
+        // 6. Round 6: Stacked top-layer modals — child glyph (`dom_node_id=11`) on lower modal
+        //    (`lo=0`, front `z=-1.0`) must be OCCLUDED by opaque foreground modal (`lo=1`, `z=[-1.5..-0.5]`)!
+        let stacked_d1 = RenderPrimitive {
+            id: 10,
+            dom_node_id: 10,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -1.5),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.5,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.8, -0.8, -2.0), Vec3::new(0.8, 0.8, -1.0)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.90, 0.0, 0.0, 1.0), true),
+            portal_id: 0,
+        };
+        let stacked_d2 = RenderPrimitive {
+            id: 20,
+            dom_node_id: 20,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -1.0),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.5,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.8, -0.8, -1.5), Vec3::new(0.8, 0.8, -0.5)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.95, 0.0, 0.0, 1.0), true),
+            portal_id: 0,
+        };
+        let d1_child_pos = [PositionedGlyph {
+            codepoint: 'H' as u32,
+            glyph_idx: h_idx,
+            pen_x: -0.18,
+            pen_y: -0.18,
+            pen_z: -0.95,
+            scale: 0.7,
+            weight: 700,
+            slant_rad: 0.0,
+            is_combining: false,
+        }];
+        let d1_child_runs = [GlyphRunSpan {
+            start: 0,
+            len: 1,
+            style: FontStyle {
+                size_em: 0.7,
+                weight: 700,
+                ..FontStyle::default()
+            },
+            transform: Transform3D::IDENTITY,
+            color: OklchColor::new(0.05, 0.0, 0.0, 1.0),
+            dom_node_id: 11, // distinct child DOM ID
+        }];
+        let stacked_prims = [splitter, straddler, stacked_d1, stacked_d2];
+        let stacked_slabs = [
+            vux_bsp::DynamicSlab {
+                prim_index: 2,
+                aabb: stacked_d1.aabb,
+                is_top_layer: true,
+                layer_order: 0,
+            },
+            vux_bsp::DynamicSlab {
+                prim_index: 3,
+                aabb: stacked_d2.aabb,
+                is_top_layer: true,
+                layer_order: 1,
+            },
+        ];
+        let mut stacked_input = RenderInput::new(
+            &stacked_prims,
+            &d1_child_pos,
+            &d1_child_runs,
+            camera,
+            Viewport::new(64, 64, 1.0, 24),
+        );
+        stacked_input.bsp = Some(&bsp);
+        stacked_input.dynamic_slabs = &stacked_slabs;
+        let (stk_rgba, _, _, _) = backend.render_rgba8(&stacked_input).expect("stacked modals");
+        let mut leaked_dark = 0usize;
+        for y in 26..38 {
+            for x in 26..38 {
+                let o = (y * 64 + x) * 4;
+                if stk_rgba[o] < 120 && stk_rgba[o + 1] < 120 && stk_rgba[o + 2] < 120 {
+                    leaked_dark += 1;
+                }
+            }
+        }
+        assert_eq!(
+            leaked_dark, 0,
+            "Child text on lower modal (lo=0) must be occluded by foreground opaque modal (lo=1), leaked {leaked_dark} dark px"
+        );
+
+        // 7. Round 7: Thin opaque foreground modal (`aabb.z = [-1.91..-1.89]`, `half_depth_z = 0.01`)
+        //    must NOT promote occluded glyph strictly behind it (`pen_z = -1.92`)!
+        let thin_d1 = RenderPrimitive {
+            id: 30,
+            dom_node_id: 30,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -2.0),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.04,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.8, -0.8, -2.04), Vec3::new(0.8, 0.8, -1.96)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.90, 0.0, 0.0, 1.0), true),
+            portal_id: 0,
+        };
+        let thin_d2 = RenderPrimitive {
+            id: 40,
+            dom_node_id: 40,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, -1.90),
+                half_extents_xy: [0.8, 0.8],
+                corner_radius: 0.05,
+                half_depth_z: 0.01,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.8, -0.8, -1.91), Vec3::new(0.8, 0.8, -1.89)).expect("aabb"),
+            material: mk_mat(OklchColor::new(0.95, 0.0, 0.0, 1.0), true),
+            portal_id: 0,
+        };
+        let thin_pos = [PositionedGlyph {
+            codepoint: 'H' as u32,
+            glyph_idx: h_idx,
+            pen_x: -0.18,
+            pen_y: -0.18,
+            pen_z: -1.92,
+            scale: 0.7,
+            weight: 700,
+            slant_rad: 0.0,
+            is_combining: false,
+        }];
+        let thin_prims = [splitter, straddler, thin_d1, thin_d2];
+        let thin_slabs = [
+            vux_bsp::DynamicSlab {
+                prim_index: 2,
+                aabb: thin_d1.aabb,
+                is_top_layer: true,
+                layer_order: 0,
+            },
+            vux_bsp::DynamicSlab {
+                prim_index: 3,
+                aabb: thin_d2.aabb,
+                is_top_layer: true,
+                layer_order: 1,
+            },
+        ];
+        let mut thin_input = RenderInput::new(
+            &thin_prims,
+            &thin_pos,
+            &d1_child_runs,
+            camera,
+            Viewport::new(64, 64, 1.0, 24),
+        );
+        thin_input.bsp = Some(&bsp);
+        thin_input.dynamic_slabs = &thin_slabs;
+        let (thin_rgba, _, _, _) = backend.render_rgba8(&thin_input).expect("thin stacked modals");
+        let mut thin_leaked = 0usize;
+        for y in 26..38 {
+            for x in 26..38 {
+                let o = (y * 64 + x) * 4;
+                if thin_rgba[o] < 120 && thin_rgba[o + 1] < 120 && thin_rgba[o + 2] < 120 {
+                    thin_leaked += 1;
+                }
+            }
+        }
+        assert_eq!(
+            thin_leaked, 0,
+            "Glyph at z=-1.92 strictly behind thin modal [-1.91..-1.89] must be occluded (leaked={thin_leaked})"
+        );
     }
 }

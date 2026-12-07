@@ -115,38 +115,57 @@ impl<'a> JsonParser<'a> {
                         let cp = u16::from_str_radix(hex, 16)
                             .map_err(|_| format!("invalid hex '{}' in \\u", hex))?;
                         self.pos += 4;
-                        if (0xD800..=0xDBFF).contains(&cp)
-                            && self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u")
-                            && self.pos + 6 <= self.bytes.len()
-                        {
+                        if (0xD800..=0xDBFF).contains(&cp) {
+                            if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u")
+                                || self.pos + 6 > self.bytes.len()
+                            {
+                                return Err("unpaired high UTF-16 surrogate in JSON string".into());
+                            }
                             let lo_hex = std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
                                 .map_err(|_| "invalid utf8 in low surrogate".to_string())?;
                             let lo = u16::from_str_radix(lo_hex, 16)
                                 .map_err(|_| format!("invalid hex '{}' in low surrogate", lo_hex))?;
-                            if (0xDC00..=0xDFFF).contains(&lo) {
-                                self.pos += 6;
-                                let combined = 0x10000
-                                    + (((cp as u32 - 0xD800) << 10) | (lo as u32 - 0xDC00));
-                                if let Some(ch) = char::from_u32(combined) {
-                                    out.push(ch);
-                                }
+                            if !(0xDC00..=0xDFFF).contains(&lo) {
+                                return Err("invalid low UTF-16 surrogate in JSON string".into());
                             }
+                            self.pos += 6;
+                            let combined = 0x10000
+                                + (((cp as u32 - 0xD800) << 10) | (lo as u32 - 0xDC00));
+                            let ch = char::from_u32(combined)
+                                .ok_or_else(|| "invalid surrogate scalar".to_string())?;
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&cp) {
+                            return Err("unpaired low UTF-16 surrogate in JSON string".into());
                         } else if let Some(ch) = char::from_u32(cp as u32) {
                             out.push(ch);
                         }
                     }
                     other => return Err(format!("unknown JSON escape \\{}", other as char)),
                 }
+            } else if b < 0x20 {
+                return Err(format!("unescaped control byte 0x{:02X} in JSON string", b));
             } else if b < 0x80 {
                 out.push(b as char);
             } else {
-                // Multi-byte UTF-8 sequence starting at self.pos - 1.
+                // O(1) UTF-8 multi-byte decode (eliminates O(N^2) tail scan)
                 let start = self.pos - 1;
-                let rest = std::str::from_utf8(&self.bytes[start..])
+                let width = if (b & 0xE0) == 0xC0 {
+                    2
+                } else if (b & 0xF0) == 0xE0 {
+                    3
+                } else if (b & 0xF8) == 0xF0 {
+                    4
+                } else {
+                    return Err("invalid UTF-8 leading byte in JSON string".to_string());
+                };
+                if start + width > self.bytes.len() {
+                    return Err("truncated UTF-8 sequence in JSON string".to_string());
+                }
+                let s = std::str::from_utf8(&self.bytes[start..start + width])
                     .map_err(|_| "invalid UTF-8 in JSON string".to_string())?;
-                let ch = rest.chars().next().ok_or("empty UTF-8")?;
+                let ch = s.chars().next().ok_or("empty UTF-8")?;
                 out.push(ch);
-                self.pos = start + ch.len_utf8();
+                self.pos = start + width;
             }
         }
         Err("unterminated JSON string".into())
@@ -157,15 +176,32 @@ impl<'a> JsonParser<'a> {
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
-        while let Some(b'0'..=b'9') = self.peek() {
-            self.pos += 1;
+        // RFC 8259 §6: integer part must be `0` or `[1-9][0-9]*` (rejects `01`, `-.5`, bare `-`)
+        match self.peek() {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err("invalid JSON number (leading zero)".into());
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while let Some(b'0'..=b'9') = self.peek() {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err("invalid JSON number (missing integer digits)".into()),
         }
         let mut is_float = false;
         if self.peek() == Some(b'.') {
             is_float = true;
             self.pos += 1;
+            let frac_start = self.pos;
             while let Some(b'0'..=b'9') = self.peek() {
                 self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return Err("invalid JSON number (trailing decimal point)".into());
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
@@ -174,8 +210,12 @@ impl<'a> JsonParser<'a> {
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
+            let exp_start = self.pos;
             while let Some(b'0'..=b'9') = self.peek() {
                 self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err("invalid JSON number (missing exponent digits)".into());
             }
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
@@ -184,6 +224,9 @@ impl<'a> JsonParser<'a> {
             let v: f64 = s
                 .parse()
                 .map_err(|_| format!("invalid float '{}'", s))?;
+            if !v.is_finite() {
+                return Err(format!("non-finite float '{}'", s));
+            }
             Ok(JsonVal::Float(v))
         } else if s.starts_with('-') {
             let v: i64 = s.parse().map_err(|_| format!("invalid int '{}'", s))?;
@@ -374,7 +417,7 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
             "ADR-10",
             "proofs/adr/adr10_layout_nre_parity.json",
             "**`ACCEPTED`**",
-            "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L','\\'')` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity.",
+            "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L', U+0027)` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity.",
         ),
         (
             "ADR-11",
@@ -386,7 +429,7 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
             "ADR-12",
             "proofs/adr/adr12_formal_p6_and_release_gates.json",
             "**`ACCEPTED (QUALIFIED)`**",
-            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{THMS}` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`).",
+            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{THMS}` thms / `0` `sorry`; Lean build `{LEAN_STATUS}` per `PW-29` & `DIR-04`).",
         ),
     ];
     let mut adrs_ext = Vec::new();
@@ -394,12 +437,16 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
         let p = root.join(rel);
         if p.is_file() {
             let val = read_json_file(&p)?;
-            let rendered_note = if note.contains("{THMS}") {
+            let mut rendered_note = note.to_string();
+            if rendered_note.contains("{THMS}") {
                 let thms = j_u64(&val, &["metrics", "p6_lean_theorems"]);
-                note.replace("{THMS}", &thms.to_string())
-            } else {
-                note.to_string()
-            };
+                rendered_note = rendered_note.replace("{THMS}", &thms.to_string());
+            }
+            if rendered_note.contains("{LEAN_STATUS}") {
+                let lean_st = j_str(&val, &["metrics", "p6_lean_toolchain_status"]);
+                let resolved = if lean_st.is_empty() { "UNKNOWN" } else { lean_st };
+                rendered_note = rendered_note.replace("{LEAN_STATUS}", resolved);
+            }
             adrs_ext.push((
                 label.to_string(),
                 rel.to_string(),
@@ -575,11 +622,11 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
         ("ADR-01", "proofs/adr/adr01_stack_parity.json", "**`ACCEPTED (QUALIFIED)`**", "Rust Q16 beats Node BigInt **`37.141×`**; ARMv6-M `25,891 B`; tight scalar V8 `Float64Array` matches Rust (`0.905×`)."),
         ("ADR-02", "proofs/adr/adr02_dual_ir.json", "**`ACCEPTED`**", "`ΔRAM = 0 B` (`23,600 B`), Hausdorff `0.229 px`, HPGL `39.08×` fewer segs & `264.78×` faster vs Quadtree MS."),
         ("ADR-03", "proofs/adr/adr03_q16_vs_softfloat.json", "**`ACCEPTED`**", "`3.2543×` smaller Flash than soft-float, `0` `__aeabi_d*`, `227,507` cyc (`16.18×` win), `0 / 50,000` BSP flips."),
-        ("ADR-04", "proofs/adr/adr04_bsp_families.json", "**`ACCEPTED (QUALIFIED)`**", "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `|r|=0.9971`; all 12 other checks PASS."),
+        ("ADR-04", "proofs/adr/adr04_bsp_families.json", "**`ACCEPTED (QUALIFIED)`**", "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `abs(r)=0.9971`; all 12 other checks PASS."),
         ("ADR-05", "proofs/adr/adr05_two_tier_bsp.json", "**`ACCEPTED`**", "**`0`** inversions vs `1,616` direct $N$-D; dyn update `0.010 ms` (`161.5×`); Stiefel $K=512$ `2.813 ms` p99; `0.0` ortho drift."),
         ("ADR-06", "proofs/adr/adr06_font_modes.json", "**`ACCEPTED`**", "`486` glyphs, `6,088 B` core / `20,254 B` full ROM, `0.0061 px` err, **`0 / 236,196`** bold collisions, BiDi/Zalgo/Nyquist PASS."),
         ("ADR-07", "proofs/adr/adr07_vuxb_codec.json", "**`ACCEPTED`**", "`0`-ULP lossless all 7 datasets, `<= 4.24%` scan (`0.322 ms`), OOM bombs rejected, `100,000` fuzz mutations `0` panics."),
-        ("ADR-08", "proofs/adr/adr08_canvas_media.json", "**`ACCEPTED`**", "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ $100\\times$ on all 4 images."),
+        ("ADR-08", "proofs/adr/adr08_canvas_media.json", "**`ACCEPTED`**", "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images."),
     ];
 
     for (i, &(label, path, gov, note)) in adr_rows.iter().enumerate() {
@@ -794,10 +841,15 @@ fn build_ledger_manifest(root: &Path, proofs: &LoadedProofs) -> Result<JsonVal, 
     let zero_unsafe_blocks = audit_zero_unsafe_blocks(root);
     let tier0_zero_deps = audit_tier0_zero_external_deps(root);
     let zero_banned_js = audit_studio_js_banlist(root);
-    let zero_html_css_studio = j_u64(
-        proofs.studio_e2e.as_ref().unwrap_or(&JsonVal::Null),
-        &["dom_audit", "native_widget_count"],
-    ) == 0;
+    let zero_html_css_studio = proofs.studio_e2e.as_ref().is_some_and(|st| {
+        matches!(
+            j_get(st, &["dom_audit", "dom_ui_element_count"]),
+            Some(JsonVal::Uint(0) | JsonVal::Int(0))
+        ) && matches!(
+            j_get(st, &["dom_audit", "dom_inner_text_len"]),
+            Some(JsonVal::Uint(0) | JsonVal::Int(0))
+        )
+    });
 
     let mut tel = JsonVal::obj();
     tel.insert("adr_only_checks_passed".into(), JsonVal::Uint(adr_pass));
@@ -875,7 +927,7 @@ pub fn verify_whitepaper_and_ledger(root: &Path) -> Result<String, String> {
         );
     }
 
-    // Verify sealed ledger_manifest.json matches exact on-disk file hashes and root hash!
+    // Verify sealed ledger_manifest.json matches exact canonical JSON (root hash + telemetry + file entries)!
     let manifest_path = root.join("proofs/ledger_manifest.json");
     let on_disk = read_json_file(&manifest_path)?;
     let recomputed = build_ledger_manifest(root, &proofs)?;
@@ -886,6 +938,18 @@ pub fn verify_whitepaper_and_ledger(root: &Path) -> Result<String, String> {
             "LEDGER DRIFT: proofs/ledger_manifest.json root '{}' != recomputed '{}'",
             disk_root, calc_root
         ));
+    }
+    let disk_canon = on_disk
+        .to_canonical_json()
+        .map_err(|e| format!("disk ledger canonicalize error: {:?}", e))?;
+    let calc_canon = recomputed
+        .to_canonical_json()
+        .map_err(|e| format!("recomputed ledger canonicalize error: {:?}", e))?;
+    if disk_canon != calc_canon {
+        return Err(
+            "LEDGER TAMPER/DRIFT: proofs/ledger_manifest.json telemetry or file entries diverge from recomputed manifest (run `vux whitepaper sync`)"
+                .into(),
+        );
     }
 
     let total_files = j_u64(&recomputed, &["total_files_sealed"]);
@@ -912,43 +976,759 @@ fn walk_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Lexer-grade stripper removing Rust line comments, nested `/* ... */` block comments,
+/// normal strings, and raw strings (`r#"..."#`) while preserving code tokens for accurate `unsafe` auditing.
+fn strip_rust_comments_and_strings(src: &str) -> String {
+    let b = src.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        // Line comment
+        if b[i] == b'/' && i + 1 < n && b[i + 1] == b'/' {
+            i += 2;
+            while i < n && b[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        // Nested block comment
+        if b[i] == b'/' && i + 1 < n && b[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i < n && depth > 0 {
+                if b[i] == b'/' && i + 1 < n && b[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == b'*' && i + 1 < n && b[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+        let raw_start = if b[i] == b'r' {
+            Some(i)
+        } else if matches!(b[i], b'b' | b'c') && i + 1 < n && b[i + 1] == b'r' {
+            Some(i + 1)
+        } else {
+            None
+        };
+        if let Some(rs) = raw_start {
+            let prev_ident = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            if !prev_ident {
+                let mut j = rs + 1;
+                while j < n && b[j] == b'#' {
+                    j += 1;
+                }
+                if j < n && b[j] == b'"' {
+                    let hashes = j - (rs + 1);
+                    i = j + 1;
+                    while i < n {
+                        if b[i] == b'"' {
+                            let mut k = 0usize;
+                            while k < hashes && i + 1 + k < n && b[i + 1 + k] == b'#' {
+                                k += 1;
+                            }
+                            if k == hashes {
+                                i += 1 + hashes;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    out.push(' ');
+                    continue;
+                }
+            }
+        }
+        // Normal, byte (`b"..."`), or C (`c"..."`) string literal
+        let str_quote = if b[i] == b'"' {
+            Some(i)
+        } else if matches!(b[i], b'b' | b'c')
+            && i + 1 < n
+            && b[i + 1] == b'"'
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            Some(i + 1)
+        } else {
+            None
+        };
+        if let Some(q) = str_quote {
+            i = q + 1;
+            while i < n {
+                if b[i] == b'\\' {
+                    i += 2;
+                } else if b[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        // Char / byte-char literal (UTF-8 aware; avoids confusing lifetimes like `'a`)
+        if b[i] == b'\'' {
+            if i + 2 < n && b[i + 1] == b'\\' {
+                let mut j = i + 3;
+                while j < n && b[j] != b'\'' && b[j] != b'\n' {
+                    j += 1;
+                }
+                if j < n && b[j] == b'\'' {
+                    i = j + 1;
+                    out.push(' ');
+                    continue;
+                }
+            } else if i + 1 < n
+                && let Some(ch) = src[i + 1..].chars().next()
+                && ch != '\''
+                && ch != '\n'
+                && i + 1 + ch.len_utf8() < n
+                && b[i + 1 + ch.len_utf8()] == b'\''
+            {
+                i = i + 1 + ch.len_utf8() + 1;
+                out.push(' ');
+                continue;
+            }
+        }
+        if b[i] < 0x80 {
+            out.push(b[i] as char);
+            i += 1;
+        } else if let Some(ch) = src[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn is_ident_kw(rest: &[u8], kw: &[u8]) -> bool {
+    rest.starts_with(kw)
+        && (rest.len() == kw.len()
+            || !(rest[kw.len()].is_ascii_alphanumeric() || rest[kw.len()] == b'_'))
+}
+
+fn contains_unsafe_block_or_item(cleaned: &str, allow_abi_attr_only: bool) -> bool {
+    let bytes = cleaned.as_bytes();
+    let needle = b"unsafe";
+    let mut brace_depth = 0usize;
+    let mut pending_global_alloc_brace = false;
+    let mut global_alloc_impl_depth: Option<usize> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                if pending_global_alloc_brace {
+                    pending_global_alloc_brace = false;
+                    global_alloc_impl_depth = Some(brace_depth);
+                }
+                i += 1;
+                continue;
+            }
+            b'}' => {
+                if global_alloc_impl_depth == Some(brace_depth) {
+                    global_alloc_impl_depth = None;
+                }
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            b';' => {
+                pending_global_alloc_brace = false;
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if i + needle.len() <= bytes.len() && &bytes[i..i + needle.len()] == needle {
+            let left_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let right_idx = i + needle.len();
+            let right_ok = right_idx == bytes.len()
+                || !(bytes[right_idx].is_ascii_alphanumeric() || bytes[right_idx] == b'_');
+            if left_ok && right_ok {
+                if !allow_abi_attr_only {
+                    return true;
+                }
+                // Strict allowlist for no_std ABI shims:
+                // 1) `#[unsafe(...)]` attributes
+                // 2) `unsafe impl GlobalAlloc|Sync`
+                // 3) `unsafe fn (alloc|dealloc|alloc_zeroed|realloc)` strictly at brace depth 1 inside `unsafe impl GlobalAlloc { ... }`
+                // EVERYTHING else (`unsafe { ... }`, standalone `unsafe fn`, etc.) fails!
+                let mut k = right_idx;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                let is_attr = if k < bytes.len() && bytes[k] == b'(' {
+                    let mut p = i;
+                    while p > 0 && bytes[p - 1].is_ascii_whitespace() {
+                        p -= 1;
+                    }
+                    if p > 0 && bytes[p - 1] == b'[' {
+                        p -= 1;
+                        while p > 0 && bytes[p - 1].is_ascii_whitespace() {
+                            p -= 1;
+                        }
+                        p > 0 && bytes[p - 1] == b'#'
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                let mut is_global_alloc_impl = false;
+                let is_allowed_impl = if is_ident_kw(&bytes[k..], b"impl") {
+                    let mut m = k + 4;
+                    while m < bytes.len() && bytes[m].is_ascii_whitespace() {
+                        m += 1;
+                    }
+                    let rest = &bytes[m..];
+                    if is_ident_kw(rest, b"GlobalAlloc") {
+                        is_global_alloc_impl = true;
+                        true
+                    } else {
+                        is_ident_kw(rest, b"Sync")
+                    }
+                } else {
+                    false
+                };
+                let is_allowed_global_alloc_method =
+                    global_alloc_impl_depth == Some(brace_depth) && is_ident_kw(&bytes[k..], b"fn") && {
+                        let mut m = k + 2;
+                        while m < bytes.len() && bytes[m].is_ascii_whitespace() {
+                            m += 1;
+                        }
+                        let rest = &bytes[m..];
+                        is_ident_kw(rest, b"alloc")
+                            || is_ident_kw(rest, b"dealloc")
+                            || is_ident_kw(rest, b"alloc_zeroed")
+                            || is_ident_kw(rest, b"realloc")
+                    };
+                if is_global_alloc_impl {
+                    pending_global_alloc_brace = true;
+                }
+                if !is_attr && !is_allowed_impl && !is_allowed_global_alloc_method {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn audit_zero_unsafe_blocks(root: &Path) -> bool {
     let mut files = Vec::new();
     walk_rs_files(&root.join("crates"), &mut files);
+    if files.is_empty() {
+        return false;
+    }
     for f in files {
         let Ok(src) = fs::read_to_string(&f) else {
-            continue;
+            return false;
         };
-        for line in src.lines() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            let code = trimmed.split("//").next().unwrap_or("");
-            if code.contains("unsafe {") {
-                return false;
-            }
+        let norm = f.to_string_lossy().replace('\\', "/");
+        let is_abi_shim = norm.contains("/vux-wasm-shim/") || norm.contains("/vux-thumb-harness/");
+        let cleaned = strip_rust_comments_and_strings(&src);
+        if contains_unsafe_block_or_item(&cleaned, is_abi_shim) {
+            return false;
         }
     }
     true
 }
 
+/// Strips TOML `#` comments outside quoted strings, failing closed (`None`) on any triple-quoted
+/// multiline string delimiter (`"""` / `'''`) or unclosed single-line quote.
+fn strip_toml_comment_strict(line: &str) -> Option<&str> {
+    let bytes = line.as_bytes();
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut esc = false;
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if in_dq {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_dq = false;
+            }
+            idx += 1;
+        } else if in_sq {
+            if b == b'\'' {
+                in_sq = false;
+            }
+            idx += 1;
+        } else if bytes[idx..].starts_with(b"\"\"\"") || bytes[idx..].starts_with(b"'''") {
+            return None;
+        } else if b == b'"' {
+            in_dq = true;
+            idx += 1;
+        } else if b == b'\'' {
+            in_sq = true;
+            idx += 1;
+        } else if b == b'#' {
+            return Some(&line[..idx]);
+        } else {
+            idx += 1;
+        }
+    }
+    if in_dq || in_sq {
+        return None;
+    }
+    Some(line)
+}
+
+/// Parses a TOML table header or dotted key (`[target.'cfg(unix)'.dependencies]`,
+/// `["\u0064ependencies"."foo"]`) into unquoted logical path segments with full TOML 1.0
+/// basic-string escape decoding (`\uXXXX`, `\UXXXXXXXX`, etc.), failing closed (`None`) on
+/// malformed escapes, unclosed quotes, or empty segments.
+fn parse_toml_header_segments(hdr: &str) -> Option<Vec<String>> {
+    let mut segs = Vec::new();
+    let mut cur = String::new();
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut had_token = false;
+    let mut chars = hdr.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_dq {
+            if ch == '\\' {
+                let esc = chars.next()?;
+                let decoded = match esc {
+                    '"' => '"',
+                    '\\' => '\\',
+                    'b' => '\u{0008}',
+                    't' => '\t',
+                    'n' => '\n',
+                    'f' => '\u{000C}',
+                    'r' => '\r',
+                    'u' | 'U' => {
+                        let count = if esc == 'u' { 4 } else { 8 };
+                        let mut hex = String::with_capacity(count);
+                        for _ in 0..count {
+                            let h = chars.next()?;
+                            if !h.is_ascii_hexdigit() {
+                                return None;
+                            }
+                            hex.push(h);
+                        }
+                        let cp = u32::from_str_radix(&hex, 16).ok()?;
+                        char::from_u32(cp)?
+                    }
+                    _ => return None,
+                };
+                cur.push(decoded);
+            } else if ch == '"' {
+                in_dq = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if in_sq {
+            if ch == '\'' {
+                in_sq = false;
+            } else {
+                cur.push(ch);
+            }
+        } else {
+            match ch {
+                '"' => {
+                    in_dq = true;
+                    had_token = true;
+                }
+                '\'' => {
+                    in_sq = true;
+                    had_token = true;
+                }
+                '.' => {
+                    if !had_token {
+                        return None;
+                    }
+                    segs.push(cur.trim().to_string());
+                    cur.clear();
+                    had_token = false;
+                }
+                c if c.is_ascii_whitespace() => {
+                    if !cur.is_empty() {
+                        cur.push(c);
+                    }
+                }
+                c => {
+                    cur.push(c);
+                    had_token = true;
+                }
+            }
+        }
+    }
+    if in_dq || in_sq || !had_token {
+        return None;
+    }
+    segs.push(cur.trim().to_string());
+    Some(segs)
+}
+
+#[inline]
+fn is_dep_section_key(seg: &str) -> bool {
+    matches!(seg, "dependencies" | "build-dependencies" | "build_dependencies")
+}
+
+/// Splits a TOML `key = value` expression on the first `=` outside single/double quotes and
+/// nested `{ ... }` / `[ ... ]` delimiters, failing closed (`None`) on triple-quoted strings.
+fn split_toml_kv(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut esc = false;
+    let mut brace_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_dq {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_dq = false;
+            }
+            continue;
+        }
+        if in_sq {
+            if b == b'\'' {
+                in_sq = false;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"\"\"\"") || bytes[i..].starts_with(b"'''") {
+            return None;
+        }
+        match b {
+            b'"' => in_dq = true,
+            b'\'' => in_sq = true,
+            b'{' => brace_depth = brace_depth.saturating_add(1),
+            b'}' => brace_depth = brace_depth.saturating_sub(1),
+            b'[' => bracket_depth = bracket_depth.saturating_add(1),
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b'=' if brace_depth == 0 && bracket_depth == 0 => {
+                return Some((&s[..i], &s[i + 1..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Splits a single-line TOML inline table `{ k1 = v1, k2 = v2 }` into top-level comma-separated
+/// entries, returning `None` if unclosed, unbalanced, or containing triple-quoted strings.
+fn split_toml_inline_entries(table: &str) -> Option<Vec<&str>> {
+    let t = table.trim();
+    if !t.starts_with('{') || !t.ends_with('}') {
+        return None;
+    }
+    let inner = t[1..t.len() - 1].trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let bytes = inner.as_bytes();
+    let mut entries = Vec::new();
+    let mut start = 0usize;
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut esc = false;
+    let mut brace_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_dq {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_dq = false;
+            }
+            continue;
+        }
+        if in_sq {
+            if b == b'\'' {
+                in_sq = false;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"\"\"\"") || bytes[i..].starts_with(b"'''") {
+            return None;
+        }
+        match b {
+            b'"' => in_dq = true,
+            b'\'' => in_sq = true,
+            b'{' => brace_depth = brace_depth.saturating_add(1),
+            b'}' => {
+                if brace_depth == 0 {
+                    return None;
+                }
+                brace_depth -= 1;
+            }
+            b'[' => bracket_depth = bracket_depth.saturating_add(1),
+            b']' => {
+                if bracket_depth == 0 {
+                    return None;
+                }
+                bracket_depth -= 1;
+            }
+            b',' if brace_depth == 0 && bracket_depth == 0 => {
+                let seg = inner[start..i].trim();
+                if !seg.is_empty() {
+                    entries.push(seg);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if in_dq || in_sq || brace_depth != 0 || bracket_depth != 0 {
+        return None;
+    }
+    let tail = inner[start..].trim();
+    if !tail.is_empty() {
+        entries.push(tail);
+    }
+    Some(entries)
+}
+
+/// Parses a single-line TOML basic (`"..."`) or literal (`'...'`) string value, rejecting
+/// multiline delimiters (`"""`, `'''`), unclosed quotes, or trailing tokens.
+fn parse_toml_string_slice(val: &str) -> Option<&str> {
+    let v = val.trim();
+    if v.starts_with("\"\"\"") || v.starts_with("'''") {
+        return None;
+    }
+    if let Some(after_q) = v.strip_prefix('"') {
+        let ab = after_q.as_bytes();
+        let mut j = 0usize;
+        let mut esc = false;
+        while j < ab.len() {
+            if esc {
+                esc = false;
+            } else if ab[j] == b'\\' {
+                esc = true;
+            } else if ab[j] == b'"' {
+                return if j + 1 == ab.len() {
+                    Some(&after_q[..j])
+                } else {
+                    None
+                };
+            }
+            j += 1;
+        }
+        None
+    } else if let Some(after_q) = v.strip_prefix('\'') {
+        let end_q = after_q.find('\'')?;
+        if end_q + 1 == after_q.len() {
+            Some(&after_q[..end_q])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Parses top-level `(key_segments, raw_value)` pairs from either a TOML inline table `{ ... }`
+/// or a single `key = value` line, failing closed (`None`) on malformed syntax.
+fn parse_toml_top_level_entries(s: &str) -> Option<Vec<(Vec<String>, &str)>> {
+    let t = s.trim();
+    let raw_entries: Vec<&str> = if t.starts_with('{') {
+        split_toml_inline_entries(t)?
+    } else {
+        vec![t]
+    };
+    let mut out = Vec::with_capacity(raw_entries.len());
+    for entry in raw_entries {
+        let (lhs, rhs) = split_toml_kv(entry)?;
+        let segs = parse_toml_header_segments(lhs.trim())?;
+        if segs.is_empty() {
+            return None;
+        }
+        out.push((segs, rhs.trim()));
+    }
+    Some(out)
+}
+
+/// Extracts a direct single-segment top-level TOML string value for `key = "..."` /
+/// `"key" = "..."` / `'key' = '...'`, rejecting dotted spoofing (`extra.path`) and nested tables.
+#[cfg(test)]
+fn extract_toml_string_field<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    let entries = parse_toml_top_level_entries(s)?;
+    for (segs, val) in entries {
+        if segs.len() == 1 && segs[0] == key {
+            return parse_toml_string_slice(val);
+        }
+    }
+    None
+}
+
 fn audit_tier0_zero_external_deps(root: &Path) -> bool {
-    for k in ["vux-math", "vux-font", "vux-bsp", "vux-html", "vux-render", "vux-dsl"] {
-        let manifest_path = root.join("crates").join(k).join("Cargo.toml");
+    const TIER0: [&str; 6] = [
+        "vux-math",
+        "vux-font",
+        "vux-bsp",
+        "vux-html",
+        "vux-render",
+        "vux-dsl",
+    ];
+    let crates_dir = root.join("crates");
+    let Ok(canon_crates) = fs::canonicalize(&crates_dir) else {
+        return false;
+    };
+    let is_tier0_path = |crate_dir: &Path, rel_path: &str| -> bool {
+        let Ok(resolved) = fs::canonicalize(crate_dir.join(rel_path)) else {
+            return false;
+        };
+        let Ok(rel) = resolved.strip_prefix(&canon_crates) else {
+            return false;
+        };
+        rel.components().count() == 1
+            && rel
+                .to_str()
+                .is_some_and(|name| TIER0.contains(&name))
+    };
+
+    for k in TIER0 {
+        let crate_dir = crates_dir.join(k);
+        let manifest_path = crate_dir.join("Cargo.toml");
         let Ok(txt) = fs::read_to_string(&manifest_path) else {
             return false;
         };
         let mut in_deps = false;
-        for line in txt.lines() {
-            let s = line.trim();
-            if s.starts_with('[') {
-                in_deps = s == "[dependencies]";
+        let mut in_dep_subtable = false;
+        let mut subtable_has_valid_path = false;
+        let mut subtable_has_forbidden = false;
+
+        let finish_subtable = |has_path: bool, has_bad: bool| -> bool { has_path && !has_bad };
+
+        for raw_line in txt.lines() {
+            let Some(stripped) = strip_toml_comment_strict(raw_line) else {
+                return false;
+            };
+            let s = stripped.trim();
+            if s.is_empty() {
                 continue;
             }
-            if in_deps && !s.is_empty() && !s.starts_with('#') && !s.contains("path") {
-                return false;
+            if s.starts_with('[') {
+                if !s.ends_with(']') {
+                    return false;
+                }
+                if in_dep_subtable && !finish_subtable(subtable_has_valid_path, subtable_has_forbidden) {
+                    return false;
+                }
+                let hdr = s.trim_matches(|c| c == '[' || c == ']').trim();
+                let Some(segs) = parse_toml_header_segments(hdr) else {
+                    return false;
+                };
+                let dep_pos = segs.iter().position(|seg| is_dep_section_key(seg));
+                // Fail-closed on `[target]` or `[target.'cfg(...)']` tables without canonical
+                // `.dependencies` / `.build-dependencies` / `.build_dependencies`.
+                if segs.first().map(String::as_str) == Some("target") && dep_pos.is_none() {
+                    return false;
+                }
+                // Fail-closed on deep sub-subtables like `[dependencies.foo.extra]`
+                if let Some(p) = dep_pos
+                    && p + 2 < segs.len()
+                {
+                    return false;
+                }
+                in_deps = dep_pos.is_some_and(|p| p + 1 == segs.len());
+                in_dep_subtable = dep_pos.is_some_and(|p| p + 1 < segs.len());
+                subtable_has_valid_path = false;
+                subtable_has_forbidden = false;
+                continue;
             }
+            if in_dep_subtable {
+                let Some(entries) = parse_toml_top_level_entries(s) else {
+                    return false;
+                };
+                for (k_segs, val) in entries {
+                    if k_segs
+                        .first()
+                        .is_some_and(|k| matches!(k.as_str(), "git" | "registry" | "workspace"))
+                    {
+                        subtable_has_forbidden = true;
+                    } else if k_segs.len() == 1 && k_segs[0] == "path" {
+                        if subtable_has_valid_path {
+                            subtable_has_forbidden = true;
+                        } else if let Some(p) = parse_toml_string_slice(val)
+                            && is_tier0_path(&crate_dir, p)
+                        {
+                            subtable_has_valid_path = true;
+                        } else {
+                            subtable_has_forbidden = true;
+                        }
+                    }
+                }
+                continue;
+            }
+            if in_deps {
+                let Some((lhs, rhs)) = split_toml_kv(s) else {
+                    return false;
+                };
+                let Some(lhs_segs) = parse_toml_header_segments(lhs.trim()) else {
+                    return false;
+                };
+                if lhs_segs.len() != 1 {
+                    return false;
+                }
+                let rhs = rhs.trim();
+                if !rhs.starts_with('{') {
+                    return false;
+                }
+                let Some(entries) = parse_toml_top_level_entries(rhs) else {
+                    return false;
+                };
+                let mut valid_paths = 0usize;
+                for (k_segs, val) in entries {
+                    if k_segs
+                        .first()
+                        .is_some_and(|k| matches!(k.as_str(), "git" | "registry" | "workspace"))
+                    {
+                        return false;
+                    }
+                    if k_segs.len() == 1 && k_segs[0] == "path" {
+                        let Some(p) = parse_toml_string_slice(val) else {
+                            return false;
+                        };
+                        if !is_tier0_path(&crate_dir, p) {
+                            return false;
+                        }
+                        valid_paths += 1;
+                    }
+                }
+                if valid_paths != 1 {
+                    return false;
+                }
+            } else if let Some((lhs, _)) = split_toml_kv(s) {
+                // Fail-closed on root-level or `[target.*]` dotted/inline `dependencies` /
+                // `build-dependencies` / `build_dependencies` / `target` keys outside canonical tables!
+                let Some(lhs_segs) = parse_toml_header_segments(lhs.trim()) else {
+                    return false;
+                };
+                if lhs_segs
+                    .iter()
+                    .any(|seg| is_dep_section_key(seg) || seg == "target")
+                {
+                    return false;
+                }
+            }
+        }
+        if in_dep_subtable && !finish_subtable(subtable_has_valid_path, subtable_has_forbidden) {
+            return false;
         }
     }
     true
@@ -1013,5 +1793,204 @@ mod tests {
             parse_json_str(&deep).is_err(),
             "500-deep JSON array must be rejected by depth guard"
         );
+    }
+
+    #[test]
+    fn adv_round1_whitepaper_json_strictness_and_rust_unsafe_stripper() {
+        // Lone surrogates, unescaped control chars, and non-finite floats must be rejected
+        assert!(parse_json_str(r#"{"bad":"\uD800"}"#).is_err());
+        assert!(parse_json_str(r#"{"bad":"\uDC00"}"#).is_err());
+        assert!(parse_json_str("{\"bad\":\"a\x01b\"}").is_err());
+        assert!(parse_json_str(r#"{"inf":1e999}"#).is_err());
+
+        // Rust stripper detects multi-line `unsafe\n{` and `unsafe fn`, ignores comments & strings
+        let sneaky = "fn f() { unsafe\n{ } }";
+        assert!(contains_unsafe_block_or_item(&strip_rust_comments_and_strings(sneaky), false));
+        let in_comment = "/* unsafe { nested /* unsafe fn */ } */\nlet s = \"unsafe {}\";";
+        assert!(!contains_unsafe_block_or_item(&strip_rust_comments_and_strings(in_comment), false));
+    }
+
+    #[test]
+    fn adv_round2_whitepaper_rfc8259_nums_c_strings_utf8_chars_and_abi_allowlist() {
+        // 1. Strict RFC 8259 numbers reject 1., -.5, 01, 1e
+        for bad in ["1.", "-.5", "01", "-01", "1e", "1e+", "-"] {
+            assert!(
+                parse_json_str(bad).is_err(),
+                "RFC 8259 JSON parser must reject malformed number `{bad}`"
+            );
+        }
+        assert!(parse_json_str("0.5").is_ok());
+        assert!(parse_json_str("-0").is_ok());
+
+        // 2. Stripper handles C-strings (c"...", cr#"..."#) and multi-byte UTF-8 char literals
+        let src = "let a = c\"unsafe {}\"; let b = cr#\"unsafe fn\"#; let ch = '🚀';";
+        assert!(!contains_unsafe_block_or_item(&strip_rust_comments_and_strings(src), false));
+
+        // 3. ABI shim strict allowlist permits #[unsafe(no_mangle)] and unsafe impl GlobalAlloc/Sync,
+        //    but rejects unsafe trait, unsafe extern, unsafe impl Send, unsafe fn, unsafe { }
+        assert!(!contains_unsafe_block_or_item("#[unsafe(no_mangle)]\npub extern \"C\" fn f() {}", true));
+        assert!(!contains_unsafe_block_or_item("unsafe impl GlobalAlloc for A {}", true));
+        assert!(!contains_unsafe_block_or_item("unsafe impl Sync for A {}", true));
+        assert!(contains_unsafe_block_or_item("unsafe trait Foo {}", true));
+        assert!(contains_unsafe_block_or_item("unsafe extern \"C\" { fn x(); }", true));
+        assert!(contains_unsafe_block_or_item("unsafe impl Send for A {}", true));
+        assert!(contains_unsafe_block_or_item("fn f() { unsafe {} }", true));
+
+        // 4. Round 3: ABI shim allowlist accepts `unsafe fn alloc|dealloc` strictly at depth 1 inside
+        //    `unsafe impl GlobalAlloc { ... }`, while rejecting `unsafe {}` inside alloc or standalone `unsafe fn`!
+        let valid_alloc = "unsafe impl GlobalAlloc for Arena { unsafe fn alloc(&self) {} unsafe fn dealloc(&self) {} }";
+        assert!(!contains_unsafe_block_or_item(valid_alloc, true));
+        let bad_alloc_body = "unsafe impl GlobalAlloc for Arena { unsafe fn alloc(&self) { unsafe {} } }";
+        assert!(contains_unsafe_block_or_item(bad_alloc_body, true));
+        let bad_alloc_method = "unsafe impl GlobalAlloc for Arena { unsafe fn evil(&self) {} }";
+        assert!(contains_unsafe_block_or_item(bad_alloc_method, true));
+        let standalone_fn = "unsafe fn alloc() {}";
+        assert!(contains_unsafe_block_or_item(standalone_fn, true));
+
+        // 5. Round 3: TOML header segments & quoted string field extractor handle quoted headers & single quotes!
+        assert_eq!(
+            parse_toml_header_segments(r#"target.'cfg(unix)'.dependencies"#),
+            Some(vec!["target".into(), "cfg(unix)".into(), "dependencies".into()])
+        );
+        assert_eq!(
+            parse_toml_header_segments(r#" "dependencies" . "serde" "#),
+            Some(vec!["dependencies".into(), "serde".into()])
+        );
+        assert_eq!(
+            parse_toml_header_segments(r#""\u0064ependencies"."\U00000073erde""#),
+            Some(vec!["dependencies".into(), "serde".into()])
+        );
+        assert_eq!(
+            extract_toml_string_field(r#"path = '../vux-math'"#, "path"),
+            Some("../vux-math")
+        );
+        assert_eq!(
+            extract_toml_string_field(r#"note = "path = '../vux-math'""#, "path"),
+            None,
+            "Must NOT match key inside another string value"
+        );
+        // 6. Round 4: Nested inline-table `path` spoofing rejected & root/`[target]` dotted deps blocked!
+        assert_eq!(
+            extract_toml_string_field(
+                r#"{ version = "1.0", extra = { path = "../vux-math" } }"#,
+                "path"
+            ),
+            None,
+            "Nested inline-table path must NOT satisfy top-level dependency path"
+        );
+        assert_eq!(
+            extract_toml_string_field(r#"{ path = "../vux-math", default-features = false }"#, "path"),
+            Some("../vux-math")
+        );
+        let tmp_t0 = std::env::temp_dir().join("vux_wp_round4_tier0_audit");
+        let _ = fs::remove_dir_all(&tmp_t0);
+        for k in ["vux-math", "vux-font", "vux-bsp", "vux-html", "vux-render", "vux-dsl"] {
+            let d = tmp_t0.join("crates").join(k);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("Cargo.toml"), format!("[package]\nname = \"{k}\"\n")).unwrap();
+        }
+        assert!(audit_tier0_zero_external_deps(&tmp_t0));
+        // Vector A1: root dotted `dependencies.serde = "1.0"`
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "dependencies.serde = \"1.0\"\n[package]\nname = \"vux-math\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Vector A2: `[target.'cfg(all())']` inline `dependencies = { serde = "1.0" }`
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[target.'cfg(all())']\ndependencies = { serde = \"1.0\" }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Vector B: nested inline-table path spoofing
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies]\nserde = { version = \"1.0\", extra = { path = \"../vux-math\" } }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 5 W-1a: quoted key containing `=` before `.dependencies`
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\ntarget.'cfg(target_os = \"linux\")'.dependencies = { serde = \"1.0\" }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 5 W-1b: `[target]` table & root `target = { ... }` smuggling
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[target]\n'cfg(all())' = { dependencies = { serde = \"1.0\" } }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\ntarget = { 'cfg(all())' = { dependencies = { serde = \"1.0\" } } }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 5 W-2a: dotted `extra.path` spoofing inside inline table & subtable
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies]\nserde = { version = \"1.0\", extra.path = \"../vux-math\" }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies.serde]\nversion = \"1.0\"\nextra.path = \"../vux-math\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 5 W-2b: quoted forbidden keys `"git"` / `'registry'`
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies]\nserde = { \"git\" = \"https://evil.invalid/x\", path = \"../vux-math\" }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies.serde]\n'registry' = \"crates-io\"\npath = \"../vux-math\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 6 W-R6-1: TOML 1.0 `\uXXXX` / `\UXXXXXXXX` escapes in quoted keys
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[\"\\u0064ependencies\"]\nserde = \"1.0\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 6 W-R6-2: Triple-quoted strings (`"""` / `'''`) in inline tables & subtables
+        assert_eq!(
+            extract_toml_string_field(
+                r#"{ version = "1.0", note = """a", path = "../vux-math", b = "c""" }"#,
+                "path"
+            ),
+            None
+        );
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies]\nserde = { version = \"1.0\", note = \"\"\"a\", path = \"../vux-math\", b = \"c\"\"\" }\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\n[dependencies.serde]\nversion = \"1.0\"\nnote = \"\"\"\npath = \"../vux-math\"\nx = 1 \"\"\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        // Round 6 W-R6-3: Legacy Cargo `[build_dependencies]` (underscore)
+        fs::write(
+            tmp_t0.join("crates/vux-math/Cargo.toml"),
+            "[package]\nname = \"vux-math\"\nedition = \"2021\"\n[build_dependencies]\ncc = \"1.0\"\n",
+        )
+        .unwrap();
+        assert!(!audit_tier0_zero_external_deps(&tmp_t0));
+        let _ = fs::remove_dir_all(&tmp_t0);
     }
 }

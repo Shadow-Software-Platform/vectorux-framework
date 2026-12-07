@@ -10,9 +10,10 @@ use vux_render::screen_sor::{RuntimeTarget, VuxScreenGraph, preset_app_inspector
 use vux_render::studio_app::{
     HIT_KIND_BUILDER_CRAFT, HIT_KIND_BUILDER_ENGINEER, HIT_KIND_BUILDER_PLAY,
     MAX_BUILDER_SCENE_TRIS, STUDIO_SCENE_COUNT, ScreenBuilderSession, StudioState,
-    WIDGET_BUILDER_CRAFT, WIDGET_BUILDER_ENG, WIDGET_BUILDER_PLAY, WIDGET_MODE_1,
-    WIDGET_PANEL_LEFT, WIDGET_PANEL_RIGHT, WIDGET_PRESET_0, WIDGET_PRESET_1, WIDGET_PRESET_2,
-    WIDGET_PRESET_3, WIDGET_SCENE_0, WIDGET_SCENE_4, WIDGET_SNAP_0, WIDGET_STAMP_0,
+    WIDGET_BUILDER_CRAFT, WIDGET_BUILDER_ENG, WIDGET_BUILDER_PLAY, WIDGET_CANVAS_HANDLE_RESIZE,
+    WIDGET_MODE_1, WIDGET_PANEL_LEFT, WIDGET_PANEL_RIGHT, WIDGET_PRESET_0, WIDGET_PRESET_1,
+    WIDGET_PRESET_2, WIDGET_PRESET_3, WIDGET_SCENE_0, WIDGET_SCENE_4, WIDGET_SL_ZOOM,
+    WIDGET_SNAP_0, WIDGET_STAMP_0,
     WIDGET_STAMP_3, WIDGET_SWATCH_0, WIDGET_SWATCH_3, compute_ui_layout,
     compute_ui_layout_for_state, preset_slug, studio_key_down_with_builder, studio_pointer_down,
     studio_pointer_down_with_builder, studio_pointer_move_with_builder,
@@ -706,4 +707,145 @@ fn live_html_top_layer_primitives_emit_after_body_in_2d_flatten_and_3d_bsp() {
             }
         }
     }
+}
+
+#[test]
+fn round3_studio_wcag22_targets_keyboard_activation_and_focus_ring_contrast() {
+    use vux_render::studio_app::{WIDGET_NONE, studio_key_down};
+    let mut st = StudioState {
+        shader_preset: 4, // 05 WEB UI light theme
+        ..StudioState::default()
+    };
+    let zones = compute_ui_layout_for_state(&st, 1280.0, 800.0);
+    let interactive: Vec<_> = zones
+        .iter()
+        .filter(|z| z.id != WIDGET_NONE && z.id < 100)
+        .collect();
+    assert!(interactive.len() >= 30, "expected >=30 interactive Scene 01 controls");
+    for z in &interactive {
+        assert!(
+            z.w >= 24.0 && z.h >= 24.0,
+            "WCAG 2.2 SC 2.5.8 requires >=24x24px target on widget id={}, got {}x{}",
+            z.id,
+            z.w,
+            z.h
+        );
+    }
+
+    // Tab cycles forward, Shift+Tab (0x19) cycles backward, Enter activates focused widget!
+    studio_key_down(&mut st, b'\t' as u32);
+    let first_id = st.focused_id;
+    assert_ne!(first_id, WIDGET_NONE);
+    studio_key_down(&mut st, b'\t' as u32);
+    let second_id = st.focused_id;
+    assert_ne!(second_id, first_id);
+    studio_key_down(&mut st, 0x19); // Shift+Tab returns to first_id
+    assert_eq!(st.focused_id, first_id);
+
+    // Focus WIDGET_MODE_1 and press Enter -> render_mode must switch to 1!
+    st.focused_id = WIDGET_MODE_1;
+    assert_eq!(st.render_mode, 0);
+    studio_key_down(&mut st, b'\r' as u32);
+    assert_eq!(st.render_mode, 1, "Enter must activate Tab-focused Studio widget");
+
+    // Verify light 05 WEB UI focus ring renders deep cobalt (#1d4ed8) with contrast >= 3.0:1 on white!
+    st.render_mode = 0;
+    let out_light = studio_render_frame(&mut st, 1280.0, 800.0, 0.0);
+    // Focus ring triangles are emitted on LAYER_BSP_ACCENT with deep cobalt linear RGB (b > 0.5, r < 0.05)
+    let mut found_high_contrast_ring = false;
+    for t in 0..(out_light.ui.tri_count as usize) {
+        let base = t * 54;
+        let r = out_light.ui.data[base + 6] as f64;
+        let g = out_light.ui.data[base + 7] as f64;
+        let b = out_light.ui.data[base + 8] as f64;
+        if b > 0.5 && r < 0.05 && g < 0.15 {
+            let y_ring = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let contrast_on_white = 1.05 / (y_ring + 0.05);
+            if contrast_on_white >= 6.0 {
+                found_high_contrast_ring = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        found_high_contrast_ring,
+        "Light 05 WEB UI theme must draw a WCAG >= 3.0:1 cobalt focus ring (not 1.18:1 yellow!)"
+    );
+
+    // Round 4: ALL 3 Scene 06 Builder modes (Play/Craft/Engineer) + resize handle satisfy >=24x24px,
+    // AND focused sliders respond to keyboard ArrowRight/ArrowLeft/Enter (WCAG 2.1 SC 2.1.1)!
+    for bm in 0u32..3 {
+        let mut bst = StudioState {
+            scene_index: 5,
+            builder_active: true,
+            builder_mode: bm,
+            ..StudioState::default()
+        };
+        let mut sess = ScreenBuilderSession::apply_preset(&mut bst, 0);
+        let bzones = compute_ui_layout_for_state(&bst, 1280.0, 720.0);
+        for z in bzones.iter().filter(|z| z.id != WIDGET_NONE && z.id < 100) {
+            assert!(
+                z.w >= 24.0 && z.h >= 24.0,
+                "Builder mode {bm} widget id={} must be >=24x24px, got {}x{}",
+                z.id,
+                z.w,
+                z.h
+            );
+        }
+        let bout = studio_render_frame_with_builder(&mut bst, 1280.0, 720.0, 0.0, None, Some(&mut sess));
+        if let Some(rz) = bout.hit_zones.iter().find(|z| z.id == WIDGET_CANVAS_HANDLE_RESIZE) {
+            assert!(
+                rz.w >= 24.0 && rz.h >= 24.0,
+                "Canvas resize handle must be >=24x24px, got {}x{}",
+                rz.w,
+                rz.h
+            );
+        }
+    }
+
+    // Keyboard slider adjustment: ArrowRight (0x1D), ArrowLeft (0x1C), and Enter on WIDGET_SL_ZOOM
+    let mut sl_st = StudioState {
+        focused_id: WIDGET_SL_ZOOM,
+        ..StudioState::default()
+    };
+    let z0 = sl_st.zoom;
+    studio_key_down(&mut sl_st, 0x1D);
+    assert!(sl_st.zoom > z0 + 0.1, "ArrowRight (0x1D) must increment focused zoom slider");
+    let z1 = sl_st.zoom;
+    studio_key_down(&mut sl_st, 0x1C);
+    assert!(sl_st.zoom < z1 - 0.1, "ArrowLeft (0x1C) must decrement focused zoom slider");
+    let z2 = sl_st.zoom;
+    studio_key_down(&mut sl_st, b'\r' as u32);
+    assert!(sl_st.zoom > z2 + 0.1, "Enter must advance focused zoom slider");
+
+    // Round 5: Keyboard `WIDGET_SL_EXPLODE` clears `flatten_2d` (parity with pointer drag) AND
+    // Engineer right-dock `WIDGET_BTN_RESET` / `WIDGET_SCENE_0` hit-zones align exactly with drawn y!
+    use vux_render::studio_app::{WIDGET_BTN_RESET, WIDGET_SL_EXPLODE};
+    let mut exp_st = StudioState {
+        flatten_2d: true,
+        focused_id: WIDGET_SL_EXPLODE,
+        z_explode: 1.0,
+        ..StudioState::default()
+    };
+    studio_key_down(&mut exp_st, 0x1D); // ArrowRight
+    assert!(
+        !exp_st.flatten_2d && exp_st.z_explode > 1.1,
+        "Keyboard adjustment of WIDGET_SL_EXPLODE must clear flatten_2d and advance z_explode"
+    );
+
+    let eng_st = StudioState {
+        scene_index: 5,
+        builder_active: true,
+        builder_mode: 2, // Engineer
+        ..StudioState::default()
+    };
+    let eng_zones = compute_ui_layout_for_state(&eng_st, 1280.0, 720.0);
+    let z_reset = eng_zones.iter().find(|z| z.id == WIDGET_BTN_RESET).expect("eng reset");
+    let z_scenes = eng_zones.iter().find(|z| z.id == WIDGET_SCENE_0).expect("eng scenes");
+    assert!(
+        (z_reset.y - 214.0).abs() < 0.01 && (z_scenes.y - 242.0).abs() < 0.01,
+        "Engineer right dock hit-zones must match drawn y (214.0, 242.0), got ({}, {})",
+        z_reset.y,
+        z_scenes.y
+    );
 }

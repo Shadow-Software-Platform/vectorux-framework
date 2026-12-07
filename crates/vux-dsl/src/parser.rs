@@ -52,6 +52,9 @@ pub fn parse_dsl(source: &str) -> ParseOutput {
         tokens: &lex.tokens,
         pos: 0,
         depth: 0,
+        expr_ops: 0,
+        expr_nesting: 0,
+        expr_ops_overflowed: false,
         diagnostics: lex.diagnostics,
     };
     let doc = parser.parse_document();
@@ -68,6 +71,9 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     depth: usize,
+    expr_ops: usize,
+    expr_nesting: usize,
+    expr_ops_overflowed: bool,
     diagnostics: Vec<DslDiagnostic>,
 }
 
@@ -437,8 +443,20 @@ impl<'a> Parser<'a> {
                 let mut default = None;
                 if matches!(self.cur().kind, TokenKind::Colon) {
                     self.bump();
-                    let (tn, _) = self.expect_ident_name("type");
-                    type_name = Some(tn);
+                    let is_type_annotation = matches!(
+                        &self.cur().kind,
+                        TokenKind::Ident(s) if !matches!(s.as_str(), "true" | "false" | "null")
+                    ) && matches!(
+                        self.peek(1).kind,
+                        TokenKind::Eq | TokenKind::Comma | TokenKind::RParen
+                    );
+                    if is_type_annotation {
+                        let (tn, _) = self.expect_ident_name("type");
+                        type_name = Some(tn);
+                    } else {
+                        // Shorthand default syntax `count: 0`, `checked: true`, `fill: oklch(...)`
+                        default = Some(self.parse_expr());
+                    }
                 }
                 if matches!(self.cur().kind, TokenKind::Eq) {
                     self.bump();
@@ -1075,24 +1093,61 @@ impl<'a> Parser<'a> {
             _ => return None,
         };
         self.bump();
-        // Support natural reactive assignment syntax: `set count = $count + 1` or `set $count = $count + 1`
+        // Support natural reactive assignment syntax: `set count = $count + 1`, `set a.b = 2`, or `set $count = $count + 1`
         if name == "set" && !matches!(self.cur().kind, TokenKind::LParen) {
-            let var_name = match &self.cur().kind {
-                TokenKind::Ident(v) | TokenKind::DollarRef(v) => Some(v.clone()),
-                _ => None,
-            };
-            if let Some(var) = var_name {
-                self.bump();
-                if self.eat_kind(|k| matches!(k, TokenKind::Eq | TokenKind::Colon)) {
-                    let val = self.parse_expr();
-                    let end_sp = sp.merge(val.span());
-                    return Some(ActionStmt::SetVar {
-                        name: var,
-                        value: val,
-                        span: end_sp,
-                    });
+            if self.cur().span.line == sp.line {
+                let save_pos = self.pos;
+                let var_head = match &self.cur().kind {
+                    TokenKind::Ident(v) | TokenKind::DollarRef(v) => Some(v.clone()),
+                    _ => None,
+                };
+                if let Some(mut var) = var_head {
+                    self.bump();
+                    while self.cur().span.line == sp.line && matches!(self.cur().kind, TokenKind::Dot) {
+                        self.bump();
+                        if self.cur().span.line == sp.line
+                            && let TokenKind::Ident(part) = &self.cur().kind
+                        {
+                            var.push('.');
+                            var.push_str(part);
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    if self.cur().span.line == sp.line
+                        && self.eat_kind(|k| matches!(k, TokenKind::Eq | TokenKind::Colon))
+                    {
+                        let val = self.parse_expr();
+                        let end_sp = sp.merge(val.span());
+                        return Some(ActionStmt::SetVar {
+                            name: var,
+                            value: val,
+                            span: end_sp,
+                        });
+                    }
+                    // Malformed same-line `set <var>` missing `=` or `:` -> diagnose without swallowing next line!
+                    let bad_sp = sp.merge(self.cur().span);
+                    self.diagnostics.push(DslDiagnostic::error(
+                        "VUX-SYN-033",
+                        bad_sp,
+                        format!("Malformed `set {var}` action: expected `=` or `:` before value expression."),
+                        format!("Write `set {var} = <expr>` or `set(${var}, <expr>)`."),
+                        None,
+                    ));
+                    // Restore to just after `set <var>` without consuming next line's tokens
+                    let _ = save_pos;
+                    return None;
                 }
             }
+            self.diagnostics.push(DslDiagnostic::error(
+                "VUX-SYN-033",
+                sp,
+                String::from("Incomplete `set` action statement."),
+                String::from("Write `set var = <expr>` or `set($var, <expr>)`."),
+                None,
+            ));
+            return None;
         }
         let mut args = Vec::new();
         let mut named = Vec::new();
@@ -1328,11 +1383,19 @@ impl<'a> Parser<'a> {
             }
         };
         let mut target = None;
-        if self.eat_ident("target") {
-            let _ = self.eat_kind(|k| matches!(k, TokenKind::Colon));
-            let (t, _) = self.expect_ident_name("target");
-            target = Some(t);
-        } else if let TokenKind::Str(s) = &self.cur().kind {
+        if self.is_ident("target") && matches!(self.peek(1).kind, TokenKind::Colon) {
+            self.bump();
+            self.bump();
+            if let TokenKind::HashId(h) = &self.cur().kind {
+                target = Some(h.clone());
+                self.bump();
+            } else {
+                let (t, _) = self.expect_ident_name("target");
+                target = Some(t);
+            }
+        } else if let TokenKind::Str(s) | TokenKind::Ident(s) | TokenKind::HashId(s) =
+            &self.cur().kind
+        {
             target = Some(s.clone());
             self.bump();
         }
@@ -1749,22 +1812,54 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn try_consume_expr_op(&mut self, sp: Span) -> bool {
+        if self.expr_ops < MAX_PARSE_DEPTH - 1 {
+            self.expr_ops += 1;
+            true
+        } else {
+            if !self.expr_ops_overflowed {
+                self.expr_ops_overflowed = true;
+                self.diagnostics.push(DslDiagnostic::error(
+                    "VUX-SYN-099",
+                    sp,
+                    format!(
+                        "Expression operator depth exceeded maximum limit ({}).",
+                        MAX_PARSE_DEPTH - 1
+                    ),
+                    "Split long or deeply nested expression chains into named tokens or smaller sub-expressions.",
+                    None,
+                ));
+            }
+            false
+        }
+    }
+
     fn parse_expr(&mut self) -> Expr {
-        self.parse_or()
+        let is_top = self.expr_nesting == 0;
+        if is_top {
+            self.expr_ops = 0;
+            self.expr_ops_overflowed = false;
+        }
+        self.expr_nesting += 1;
+        let out = self.parse_or();
+        self.expr_nesting -= 1;
+        out
     }
 
     fn parse_or(&mut self) -> Expr {
         let mut lhs = self.parse_and();
         while matches!(self.cur().kind, TokenKind::OrOr) {
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_and();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::Or,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op: BinOp::Or,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1772,15 +1867,17 @@ impl<'a> Parser<'a> {
     fn parse_and(&mut self) -> Expr {
         let mut lhs = self.parse_equality();
         while matches!(self.cur().kind, TokenKind::AndAnd) {
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_equality();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op: BinOp::And,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1793,15 +1890,17 @@ impl<'a> Parser<'a> {
                 TokenKind::NotEq => BinOp::NotEq,
                 _ => break,
             };
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_comparison();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1816,15 +1915,17 @@ impl<'a> Parser<'a> {
                 TokenKind::GtEq => BinOp::GtEq,
                 _ => break,
             };
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_additive();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1837,15 +1938,17 @@ impl<'a> Parser<'a> {
                 TokenKind::Minus => BinOp::Sub,
                 _ => break,
             };
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_multiplicative();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1858,15 +1961,17 @@ impl<'a> Parser<'a> {
                 TokenKind::Slash => BinOp::Div,
                 _ => break,
             };
-            self.bump();
+            let op_sp = self.bump().span;
             let rhs = self.parse_unary();
-            let sp = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span: sp,
-            };
+            if self.try_consume_expr_op(op_sp) {
+                let sp = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span: sp,
+                };
+            }
         }
         lhs
     }
@@ -1874,6 +1979,7 @@ impl<'a> Parser<'a> {
     fn parse_unary(&mut self) -> Expr {
         let mut ops: Vec<(UnOp, Span)> = Vec::new();
         let mut overflowed = false;
+        let first_sp = self.cur().span;
         while matches!(self.cur().kind, TokenKind::Minus | TokenKind::Bang) {
             let op = if matches!(self.cur().kind, TokenKind::Minus) {
                 UnOp::Neg
@@ -1881,23 +1987,16 @@ impl<'a> Parser<'a> {
                 UnOp::Not
             };
             let sp = self.bump().span;
-            if ops.len() < MAX_PARSE_DEPTH {
+            if self.try_consume_expr_op(sp) {
                 ops.push((op, sp));
-            } else if !overflowed {
+            } else {
                 overflowed = true;
-                self.diagnostics.push(DslDiagnostic::error(
-                    "VUX-SYN-099",
-                    sp,
-                    format!(
-                        "Unary operator nesting depth exceeded maximum limit ({}).",
-                        MAX_PARSE_DEPTH
-                    ),
-                    "Simplify chained unary `-` / `!` operators so expression nesting stays bounded.",
-                    None,
-                ));
             }
         }
         let mut expr = self.parse_primary();
+        if overflowed {
+            return Expr::Literal(DslValue::Null, first_sp.merge(expr.span()));
+        }
         for (op, sp) in ops.into_iter().rev() {
             let end = sp.merge(expr.span());
             expr = Expr::Unary {
@@ -1973,7 +2072,11 @@ impl<'a> Parser<'a> {
                     let mut args = Vec::new();
                     let mut named_args = Vec::new();
                     if self.enter_depth(sp) {
+                        let _ = self.try_consume_expr_op(sp);
+                        let child_base_ops = self.expr_ops;
+                        let mut max_child_ops = child_base_ops;
                         while !self.at_eof() && !matches!(self.cur().kind, TokenKind::RParen) {
+                            self.expr_ops = child_base_ops;
                             if self.is_prop_assign_ahead() {
                                 if let Some(p) = self.try_parse_prop_assign() {
                                     named_args.push((p.key, p.value));
@@ -1981,10 +2084,14 @@ impl<'a> Parser<'a> {
                             } else {
                                 args.push(self.parse_expr());
                             }
+                            if self.expr_ops > max_child_ops {
+                                max_child_ops = self.expr_ops;
+                            }
                             if !self.eat_kind(|k| matches!(k, TokenKind::Comma)) {
                                 break;
                             }
                         }
+                        self.expr_ops = max_child_ops;
                         self.leave_depth();
                     }
                     let end = self.cur().span;
@@ -2015,12 +2122,20 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let mut items = Vec::new();
                 if self.enter_depth(sp) {
+                    let _ = self.try_consume_expr_op(sp);
+                    let child_base_ops = self.expr_ops;
+                    let mut max_child_ops = child_base_ops;
                     while !self.at_eof() && !matches!(self.cur().kind, TokenKind::RBracket) {
+                        self.expr_ops = child_base_ops;
                         items.push(self.parse_expr());
+                        if self.expr_ops > max_child_ops {
+                            max_child_ops = self.expr_ops;
+                        }
                         if !self.eat_kind(|k| matches!(k, TokenKind::Comma)) {
                             break;
                         }
                     }
+                    self.expr_ops = max_child_ops;
                     self.leave_depth();
                 }
                 let end = self.cur().span;
@@ -2031,12 +2146,20 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let mut items = Vec::new();
                 if self.enter_depth(sp) {
+                    let _ = self.try_consume_expr_op(sp);
+                    let child_base_ops = self.expr_ops;
+                    let mut max_child_ops = child_base_ops;
                     while !self.at_eof() && !matches!(self.cur().kind, TokenKind::RParen) {
+                        self.expr_ops = child_base_ops;
                         items.push(self.parse_expr());
+                        if self.expr_ops > max_child_ops {
+                            max_child_ops = self.expr_ops;
+                        }
                         if !self.eat_kind(|k| matches!(k, TokenKind::Comma)) {
                             break;
                         }
                     }
+                    self.expr_ops = max_child_ops;
                     self.leave_depth();
                 }
                 let end = self.cur().span;

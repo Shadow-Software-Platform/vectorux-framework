@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "vux-bsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vux-math",
 ]
@@ -21,18 +21,18 @@ dependencies = [
 
 [[package]]
 name = "vux-font"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vux-math",
 ]
 
 [[package]]
 name = "vux-math"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vux-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vux-bsp",
  "vux-font",

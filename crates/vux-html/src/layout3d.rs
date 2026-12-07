@@ -504,26 +504,61 @@ fn intrinsic_box_size(
         DomNodeKind::Document => (avail_w, avail_h),
     };
 
-    if let Some(sw) = style.size[0] {
+    if let Some(pct_w) = style.size_pct[0] {
+        w = clamp_layout_len((pct_w / 100.0) * avail_w);
+    } else if let Some(sw) = style.size[0] {
         w = clamp_layout_len(sw);
     }
-    if let Some(sh) = style.size[1] {
+    if let Some(pct_h) = style.size_pct[1] {
+        h = clamp_layout_len((pct_h / 100.0) * avail_h);
+    } else if let Some(sh) = style.size[1] {
         h = clamp_layout_len(sh);
     }
-    if let Some(min_w) = style.min_size[0] {
-        w = w.max(clamp_layout_len(min_w));
-    }
-    if let Some(max_w) = style.max_size[0] {
-        w = w.min(clamp_layout_len(max_w));
-    }
-    if let Some(min_h) = style.min_size[1] {
-        h = h.max(clamp_layout_len(min_h));
-    }
-    if let Some(max_h) = style.max_size[1] {
-        h = h.min(clamp_layout_len(max_h));
-    }
+    intrinsic_box_size_clamp(style, w, h, avail_w, avail_h)
+}
 
-    (clamp_layout_len(w), clamp_layout_len(h))
+/// Enforces CSS 2.1 §10.4 `min`/`max` clamping: applies `max` FIRST then `min` so `min` wins when `min > max`.
+#[inline]
+fn clamp_min_max(
+    mut val: f64,
+    avail: f64,
+    min_px: Option<f64>,
+    min_pct: Option<f64>,
+    max_px: Option<f64>,
+    max_pct: Option<f64>,
+) -> f64 {
+    if let Some(max_p) = max_pct {
+        val = val.min(clamp_layout_len((max_p / 100.0) * avail));
+    } else if let Some(max_v) = max_px {
+        val = val.min(clamp_layout_len(max_v));
+    }
+    if let Some(min_p) = min_pct {
+        val = val.max(clamp_layout_len((min_p / 100.0) * avail));
+    } else if let Some(min_v) = min_px {
+        val = val.max(clamp_layout_len(min_v));
+    }
+    clamp_layout_len(val)
+}
+
+fn intrinsic_box_size_clamp(style: &ComputedStyle3D, w: f64, h: f64, avail_w: f64, avail_h: f64) -> (f64, f64) {
+    (
+        clamp_min_max(
+            w,
+            avail_w,
+            style.min_size[0],
+            style.min_size_pct[0],
+            style.max_size[0],
+            style.max_size_pct[0],
+        ),
+        clamp_min_max(
+            h,
+            avail_h,
+            style.min_size[1],
+            style.min_size_pct[1],
+            style.max_size[1],
+            style.max_size_pct[1],
+        ),
+    )
 }
 
 fn direct_text_chars(dom: &DomTree, id: NodeId) -> usize {
@@ -631,42 +666,180 @@ fn layout_flex_children(
     };
     let total_gap = main_gap * (count.saturating_sub(1) as f64);
 
-    let mut base_sizes: Vec<(f64, f64)> = Vec::with_capacity(count);
-    let mut sum_main = 0.0f64;
-    let mut sum_grow = 0.0f64;
+    let container_main = if is_row { cw } else { ch };
+    let container_cross = if is_row { ch } else { cw };
+    let (main_ax, cross_ax) = if is_row { (0, 1) } else { (1, 0) };
+
+    let mut mains: Vec<f64> = Vec::with_capacity(count);
+    let mut crosses: Vec<f64> = Vec::with_capacity(count);
+    let mut frozen: Vec<bool> = Vec::with_capacity(count);
+    let mut has_explicit_main: Vec<bool> = Vec::with_capacity(count);
 
     for &cid in children {
         let st = &styles[cid.as_usize()];
         let (w, h) = intrinsic_box_size(dom, cid, st, cw, ch);
-        let main = if is_row {
-            st.size[0].unwrap_or_else(|| w.min((cw - total_gap).max(0.0) / (count as f64)))
+        let has_w = st.size[0].is_some() || st.size_pct[0].is_some();
+        let has_h = st.size[1].is_some() || st.size_pct[1].is_some();
+        let raw_main = if is_row {
+            if has_w {
+                w
+            } else {
+                w.min((cw - total_gap).max(0.0) / (count as f64))
+            }
         } else {
-            st.size[1].unwrap_or(h)
+            h
         };
+        // Enforce min/max main constraints BEFORE computing free_space so min-width items never
+        // get shrunk below their floor before `sum_main` is calculated (CSS Flexbox §9.7).
+        let base_main = clamp_min_max(
+            raw_main,
+            container_main,
+            st.min_size[main_ax],
+            st.min_size_pct[main_ax],
+            st.max_size[main_ax],
+            st.max_size_pct[main_ax],
+        );
         let cross = if is_row { h } else { w };
-        sum_main += main;
-        sum_grow += st.flex_grow.max(0.0);
-        base_sizes.push((main, cross));
+        mains.push(base_main);
+        crosses.push(cross);
+        frozen.push(st.flex_grow <= 0.0);
+        has_explicit_main.push(if is_row { has_w } else { has_h });
     }
 
-    let container_main = if is_row { cw } else { ch };
-    let container_cross = if is_row { ch } else { cw };
-    let free_space = (container_main - sum_main - total_gap).max(0.0);
+    // CSS Flexbox §9.7 iterative freeze-and-redistribute resolution:
+    // - Positive free space: grow unfrozen `flex-grow > 0` items up to their max-size.
+    // - Negative free space (e.g. a sibling's `min-width` exceeds equal share): shrink auto-sized
+    //   (`!has_explicit_main`) items down to their min-size without crushing explicit-width siblings!
+    let base_mains = mains.clone();
+    let initial_sum: f64 = mains.iter().copied().sum();
+    let growing = (container_main - initial_sum - total_gap) >= 0.0;
+    if !growing {
+        for (i, &cid) in children.iter().enumerate() {
+            let st = &styles[cid.as_usize()];
+            frozen[i] = has_explicit_main[i] || st.flex_shrink <= 0.0 || base_mains[i] <= 0.0;
+        }
+    }
+    for _ in 0..count {
+        let sum_main: f64 = mains.iter().copied().sum();
+        let free = container_main - sum_main - total_gap;
+        if growing {
+            if free <= 1.0e-9 {
+                break;
+            }
+            let active_grow: f64 = children
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !frozen[*i])
+                .map(|(_, &cid)| styles[cid.as_usize()].flex_grow.max(0.0))
+                .sum();
+            if active_grow <= 0.0 {
+                break;
+            }
+            let mut any_clamped = false;
+            let mut proposed: Vec<Option<f64>> = vec![None; count];
+            for (i, &cid) in children.iter().enumerate() {
+                if frozen[i] {
+                    continue;
+                }
+                let st = &styles[cid.as_usize()];
+                let target = mains[i] + free * (st.flex_grow / active_grow);
+                let clamped = clamp_min_max(
+                    target,
+                    container_main,
+                    st.min_size[main_ax],
+                    st.min_size_pct[main_ax],
+                    st.max_size[main_ax],
+                    st.max_size_pct[main_ax],
+                );
+                if (clamped - target).abs() > 1.0e-9 {
+                    mains[i] = clamped;
+                    frozen[i] = true;
+                    any_clamped = true;
+                } else {
+                    proposed[i] = Some(clamped);
+                }
+            }
+            if !any_clamped {
+                for (i, p) in proposed.into_iter().enumerate() {
+                    if let Some(v) = p {
+                        mains[i] = v;
+                    }
+                }
+                break;
+            }
+        } else {
+            let overflow = -free;
+            if overflow <= 1.0e-9 {
+                break;
+            }
+            let active_scaled_shrink: f64 = children
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !frozen[*i])
+                .map(|(i, &cid)| styles[cid.as_usize()].flex_shrink.max(0.0) * base_mains[i])
+                .sum();
+            if active_scaled_shrink <= 0.0 {
+                break;
+            }
+            let mut any_clamped = false;
+            let mut proposed: Vec<Option<f64>> = vec![None; count];
+            for (i, &cid) in children.iter().enumerate() {
+                if frozen[i] {
+                    continue;
+                }
+                let st = &styles[cid.as_usize()];
+                let weight = st.flex_shrink.max(0.0) * base_mains[i];
+                let target = mains[i] - overflow * (weight / active_scaled_shrink);
+                let clamped = clamp_min_max(
+                    target,
+                    container_main,
+                    st.min_size[main_ax],
+                    st.min_size_pct[main_ax],
+                    st.max_size[main_ax],
+                    st.max_size_pct[main_ax],
+                );
+                if (clamped - target).abs() > 1.0e-9 {
+                    mains[i] = clamped;
+                    frozen[i] = true;
+                    any_clamped = true;
+                } else {
+                    proposed[i] = Some(clamped);
+                }
+            }
+            if !any_clamped {
+                for (i, p) in proposed.into_iter().enumerate() {
+                    if let Some(v) = p {
+                        mains[i] = v;
+                    }
+                }
+                break;
+            }
+        }
+    }
 
-    // Compute final (main, cross) after flex_grow distribution
+    // Compute final (main, cross) with stretch and cross-axis min/max clamping
     let mut final_sizes: Vec<(f64, f64)> = Vec::with_capacity(count);
     let mut used_main = total_gap;
     for (i, &cid) in children.iter().enumerate() {
         let st = &styles[cid.as_usize()];
-        let (mut main, mut cross) = base_sizes[i];
-        if sum_grow > 0.0 && st.flex_grow > 0.0 {
-            main += free_space * (st.flex_grow / sum_grow);
-        }
-        if parent_style.align_items == AlignItems::Stretch
-            && ((is_row && st.size[1].is_none()) || (!is_row && st.size[0].is_none()))
-        {
+        let main = mains[i];
+        let mut cross = crosses[i];
+        let cross_is_auto = if is_row {
+            st.size[1].is_none() && st.size_pct[1].is_none()
+        } else {
+            st.size[0].is_none() && st.size_pct[0].is_none()
+        };
+        if parent_style.align_items == AlignItems::Stretch && cross_is_auto {
             cross = container_cross;
         }
+        cross = clamp_min_max(
+            cross,
+            container_cross,
+            st.min_size[cross_ax],
+            st.min_size_pct[cross_ax],
+            st.max_size[cross_ax],
+            st.max_size_pct[cross_ax],
+        );
         used_main += main;
         final_sizes.push((main, cross));
     }
@@ -770,12 +943,12 @@ fn layout_grid_children(
     let mut row_top = top_y;
 
     for r in 0..num_rows {
-        let mut row_h = parent_style
+        let explicit_row_h = parent_style
             .grid_template_rows
             .get(r)
             .copied()
-            .filter(|&v| v > 0.0)
-            .unwrap_or(0.0);
+            .filter(|&v| v > 0.0);
+        let mut row_h = explicit_row_h.unwrap_or(0.0);
 
         if row_h == 0.0 {
             for (c, &col_w) in col_widths.iter().enumerate() {
@@ -793,6 +966,9 @@ fn layout_grid_children(
                 row_h = safe_line_height(parent_style.font_size, parent_style.line_height, 20.0);
             }
         }
+        // Only resolve `%` min/max-height against `row_h` when `grid-template-rows` specified
+        // a definite row height; auto rows use `ch` so `%` clamping never compounds on `row_h`.
+        let row_pct_avail = if explicit_row_h.is_some() { row_h } else { ch };
 
         let mut col_x = cx;
         for (c, &col_w) in col_widths.iter().enumerate() {
@@ -803,8 +979,24 @@ fn layout_grid_children(
             let cid = children[idx];
             let st = &styles[cid.as_usize()];
             let z = z_alloc.eval_child_layer_z(child_base_z, st.z_index, st.translate_z);
-            let y = row_top - row_h;
-            boxes[cid.as_usize()] = make_box(col_x, y, z, col_w, row_h, st);
+            let item_w = clamp_min_max(
+                col_w,
+                col_w,
+                st.min_size[0],
+                st.min_size_pct[0],
+                st.max_size[0],
+                st.max_size_pct[0],
+            );
+            let item_h = clamp_min_max(
+                row_h,
+                row_pct_avail,
+                st.min_size[1],
+                st.min_size_pct[1],
+                st.max_size[1],
+                st.max_size_pct[1],
+            );
+            let y = row_top - item_h;
+            boxes[cid.as_usize()] = make_box(col_x, y, z, item_w, item_h, st);
             col_x += col_w + col_gap;
         }
 

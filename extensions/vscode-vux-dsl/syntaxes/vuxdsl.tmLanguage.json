@@ -7,8 +7,8 @@
     { "include": "#strings" },
     { "include": "#keywords" },
     { "include": "#constructs" },
-    { "include": "#tokens-and-selectors" },
     { "include": "#numbers-and-colors" },
+    { "include": "#tokens-and-selectors" },
     { "include": "#properties" }
   ],
   "repository": {
@@ -44,9 +44,9 @@
     },
     "numbers-and-colors": {
       "patterns": [
-        { "name": "constant.other.color.hex.vuxdsl", "match": "#[0-9a-fA-F]{3,8}\\b" },
+        { "name": "constant.other.color.hex.vuxdsl", "match": "#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![A-Za-z0-9_-])" },
         { "name": "support.function.color.vuxdsl", "match": "\\b(oklch|rgb|rgba|vec2|vec3|min|max|abs|clamp)\\b" },
-        { "name": "constant.numeric.vuxdsl", "match": "\\b-?[0-9]+(\\.[0-9]+)?(px|em|deg|s|ms|%|x)?\\b" }
+        { "name": "constant.numeric.vuxdsl", "match": "(?<![A-Za-z0-9_])-?[0-9]+(\\.[0-9]+)?(?:(px|em|deg|s|ms|x)\\b|%)?" }
       ]
     },
     "properties": {

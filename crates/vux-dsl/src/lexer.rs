@@ -251,6 +251,7 @@ pub const VM_STEP_KEYWORDS: &[&str] = &[
     "assert_sdf_contains",
     "assert_sdf_distance",
     "assert_not_occluded",
+    "assert_bsp_unoccluded",
     "assert_min_target_size",
     "assert_wcag_contrast",
     "assert_nyquist_legible",

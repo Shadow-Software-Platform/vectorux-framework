@@ -178,6 +178,9 @@ pub struct EntityBlueprint {
     pub provides: BTreeMap<String, DslValue>,
     pub events: Vec<EventHandlerDef>,
     pub context_menu: Vec<ContextMenuItemDef>,
+    /// Ordered reactive provides: `(key, expr, eval_in_parent)`.
+    /// Caller component params set `eval_in_parent = true`; body/node `provide`s set `false`.
+    pub reactive_provides: Vec<(String, Expr, bool)>,
     pub reactive_props: BTreeMap<String, Expr>,
     pub source_span: Span,
     pub min_wcag_contrast: Option<f64>,
@@ -762,6 +765,7 @@ struct ScreenBuilder<'a> {
     keyframes: Vec<KeyframeTrack>,
     states_map: BTreeMap<String, (u8, Vec<NodeStateOverride>)>,
     component_stack: Vec<String>,
+    pending_param_provide_count: usize,
 }
 
 fn compile_screen(
@@ -913,6 +917,7 @@ fn compile_screen(
         keyframes: Vec::new(),
         states_map: BTreeMap::new(),
         component_stack: Vec::new(),
+        pending_param_provide_count: 0,
     };
 
     // Lower top-level children in vertical auto-flow unless explicit coordinates are supplied
@@ -1053,6 +1058,7 @@ impl<'a> ScreenBuilder<'a> {
         parent_bg: OklchColor,
         local_env: &DslEvalEnv,
     ) -> (f64, f64) {
+        let param_provide_count = core::mem::take(&mut self.pending_param_provide_count);
         // 1. User-defined Component Instantiation (with variants + slot + cycle guard)
         if let Some(comp) = self.components.get(&node.kind).copied() {
             if self.component_stack.contains(&comp.name) || self.component_stack.len() >= MAX_COMPONENT_DEPTH {
@@ -1066,30 +1072,40 @@ impl<'a> ScreenBuilder<'a> {
                 return (0.0, 0.0);
             }
             let mut comp_env = local_env.clone();
+            let mut param_exprs: BTreeMap<String, Expr> = BTreeMap::new();
             for (idx, param) in comp.params.iter().enumerate() {
+                let mut src_expr = param.default.clone();
                 let mut bound = param
                     .default
                     .as_ref()
                     .and_then(|d| evaluate_dsl_expr(d, local_env).ok())
                     .unwrap_or(DslValue::Null);
-                if let Some(arg) = node.call_args.get(idx)
-                    && let Ok(v) = evaluate_dsl_expr(arg, local_env) {
+                if let Some(arg) = node.call_args.get(idx) {
+                    src_expr = Some(arg.clone());
+                    if let Ok(v) = evaluate_dsl_expr(arg, local_env) {
                         bound = v;
                     }
+                }
                 for p in &node.props {
-                    if p.key == param.name
-                        && let Ok(v) = evaluate_dsl_expr(&p.value, local_env) {
+                    if p.key == param.name {
+                        src_expr = Some(p.value.clone());
+                        if let Ok(v) = evaluate_dsl_expr(&p.value, local_env) {
                             bound = v;
                         }
+                    }
+                }
+                if let Some(ex) = src_expr {
+                    param_exprs.insert(param.name.clone(), ex);
                 }
                 comp_env.vars.insert(param.name.clone(), bound);
             }
             // Also bind `variant` selector prop if supplied on the component instance
             for p in &node.props {
-                if p.key == "variant"
-                    && let Ok(v) = evaluate_dsl_expr(&p.value, local_env)
-                {
-                    comp_env.vars.insert(String::from("variant"), v);
+                if p.key == "variant" {
+                    param_exprs.insert(String::from("variant"), p.value.clone());
+                    if let Ok(v) = evaluate_dsl_expr(&p.value, local_env) {
+                        comp_env.vars.insert(String::from("variant"), v);
+                    }
                 }
             }
             // Synthesize wrapper group node combining component props, active variants, and instance overrides
@@ -1112,8 +1128,133 @@ impl<'a> ScreenBuilder<'a> {
             merged_events.extend(node.events.clone());
             let mut merged_cm = comp.context_menu.clone();
             merged_cm.extend(node.context_menu.clone());
-            let mut merged_prov = comp.provides.clone();
-            merged_prov.extend(node.provides.clone());
+            let mut merged_prov = Vec::new();
+            // Persist resolved component parameter bindings into the wrapper Group's `provides`
+            // while preserving reactive `$var`/`"{$var}"` expressions so parent state updates flow live!
+            for param in &comp.params {
+                if let Some(bound) = comp_env.vars.get(&param.name) {
+                    let prov_expr = match param_exprs.get(&param.name) {
+                        Some(ex) if expr_is_reactive(ex) => ex.clone(),
+                        _ => Expr::Literal(bound.clone(), node.span),
+                    };
+                    merged_prov.push(PropAssign {
+                        key: param.name.clone(),
+                        key_span: param.span,
+                        value: prov_expr,
+                        span: node.span,
+                    });
+                }
+            }
+            if let Some(var_v) = comp_env.vars.get("variant") {
+                let prov_expr = match param_exprs.get("variant") {
+                    Some(ex) if expr_is_reactive(ex) => ex.clone(),
+                    _ => Expr::Literal(var_v.clone(), node.span),
+                };
+                merged_prov.push(PropAssign {
+                    key: String::from("variant"),
+                    key_span: node.kind_span,
+                    value: prov_expr,
+                    span: node.span,
+                });
+            }
+            let param_provide_len = merged_prov.len();
+            // Partition `node.provides` across overridden `comp.provides` slots using exact
+            // dependency-driven slot pulling: each override defaults to its own `comp.provides`
+            // slot (or trailing `comp_len`), and an earlier `node.provides[j]` is pulled forward
+            // ONLY when a later `node.provides[k]` transitively references `$key` or redefines
+            // the same key — preventing independent later-slot overrides from hoisting ahead of
+            // intermediate `comp.provides`!
+            let overridden_keys: BTreeSet<&str> = node
+                .provides
+                .iter()
+                .map(|np| np.key.as_str())
+                .filter(|k| comp.provides.iter().any(|cp| cp.key.as_str() == *k))
+                .collect();
+            let comp_len = comp.provides.len();
+            let mut emit_slots: Vec<usize> = node
+                .provides
+                .iter()
+                .map(|np| {
+                    comp.provides
+                        .iter()
+                        .position(|cp| cp.key == np.key)
+                        .unwrap_or(comp_len)
+                })
+                .collect();
+            let np_deps: Vec<BTreeSet<String>> = node
+                .provides
+                .iter()
+                .map(|np| {
+                    let mut set = BTreeSet::new();
+                    expr_collect_vars(&np.value, &mut set);
+                    set
+                })
+                .collect();
+            let init_slots = emit_slots.clone();
+            // Compute per-entry minimum valid slot (`min_slot[j]`):
+            // 1) Never hoist ahead of any non-overridden `comp.provides[ci]` read directly or transitively.
+            // 2) Never hoist a downstream component slot override (or any caller provide reading it)
+            //    ahead of an upstream overridden component slot it reads without a prior caller shadow.
+            let mut min_slot: Vec<usize> = vec![0; node.provides.len()];
+            for j in 0..node.provides.len() {
+                let mut floor = 0usize;
+                for (ci, cp) in comp.provides.iter().enumerate() {
+                    if !overridden_keys.contains(cp.key.as_str())
+                        && np_deps[j].contains(cp.key.as_str())
+                    {
+                        floor = floor.max(ci + 1);
+                    }
+                }
+                if init_slots[j] < comp_len {
+                    for (ci, cp) in comp.provides[..init_slots[j]].iter().enumerate() {
+                        if overridden_keys.contains(cp.key.as_str())
+                            && np_deps[j].contains(cp.key.as_str())
+                            && !node.provides[..j].iter().any(|p| p.key == cp.key)
+                        {
+                            floor = floor.max(ci + 1);
+                        }
+                    }
+                }
+                for (i, &ms) in min_slot.iter().enumerate().take(j) {
+                    if node.provides[i].key == node.provides[j].key
+                        || np_deps[j].contains(node.provides[i].key.as_str())
+                    {
+                        floor = floor.max(ms);
+                    }
+                }
+                min_slot[j] = floor;
+                emit_slots[j] = emit_slots[j].max(floor);
+            }
+            for j in (0..node.provides.len()).rev() {
+                let jk = node.provides[j].key.as_str();
+                for k in (j + 1)..node.provides.len() {
+                    let kk = node.provides[k].key.as_str();
+                    let is_waw_or_raw = kk == jk || np_deps[k].contains(jk);
+                    let is_valid_war = np_deps[j].contains(kk)
+                        && !(init_slots[j] < comp_len
+                            && init_slots[k] < init_slots[j]
+                            && !node.provides[..j].iter().any(|p| p.key == kk))
+                        && emit_slots[k] >= min_slot[j];
+                    if is_waw_or_raw || is_valid_war {
+                        emit_slots[j] = emit_slots[j].min(emit_slots[k]);
+                    }
+                }
+            }
+            for (ci, cp) in comp.provides.iter().enumerate() {
+                for (j, np) in node.provides.iter().enumerate() {
+                    if emit_slots[j] == ci {
+                        merged_prov.push(np.clone());
+                    }
+                }
+                if !overridden_keys.contains(cp.key.as_str()) {
+                    merged_prov.push(cp.clone());
+                }
+            }
+            for (j, np) in node.provides.iter().enumerate() {
+                if emit_slots[j] == comp_len {
+                    merged_prov.push(np.clone());
+                }
+            }
 
             let expanded = NodeDecl {
                 kind: String::from("frame"),
@@ -1137,9 +1278,11 @@ impl<'a> ScreenBuilder<'a> {
                 span: node.span,
             };
             self.component_stack.push(comp.name.clone());
+            self.pending_param_provide_count = param_provide_len;
             let res = self.lower_node(
                 &expanded, parent_id, flow_x, flow_y, avail_w, avail_h, depth_z, parent_bg, &comp_env,
             );
+            self.pending_param_provide_count = 0;
             self.component_stack.pop();
             return res;
         }
@@ -1619,8 +1762,15 @@ impl<'a> ScreenBuilder<'a> {
         attrs.insert(String::from("h"), DslValue::Number(norm_zero(h)));
 
         let mut provides: BTreeMap<String, DslValue> = BTreeMap::new();
-        for pr in &node.provides {
-            if let Ok(v) = evaluate_dsl_expr(&pr.value, local_env) {
+        let mut seq_env = local_env.clone();
+        for (idx, pr) in node.provides.iter().enumerate() {
+            let val_opt = if idx < param_provide_count {
+                local_env.vars.get(&pr.key).cloned()
+            } else {
+                evaluate_dsl_expr(&pr.value, &seq_env).ok()
+            };
+            if let Some(v) = val_opt {
+                seq_env.vars.insert(pr.key.clone(), v.clone());
                 provides.insert(pr.key.clone(), v);
             }
         }
@@ -1709,7 +1859,18 @@ impl<'a> ScreenBuilder<'a> {
             visible_in_states: None,
         });
 
-        // Retain reactive property bindings (`$var`, `{$var}`, expressions) for live runtime updates!
+        // Whenever a node has at least one reactive `provide`, emit ALL of its `provide` entries
+        // in exact declaration order so `recompute_reactive_bindings()` preserves sequential
+        // shadowing (including static overrides after earlier reactive provides and static
+        // re-assignments bracketing reactive provides) while still preserving live mutated state
+        // for final unshadowed static bindings!
+        let mut reactive_provides: Vec<(String, Expr, bool)> = Vec::new();
+        if node.provides.iter().any(|pr| expr_is_reactive(&pr.value)) {
+            for (idx, pr) in node.provides.iter().enumerate() {
+                let eval_in_parent = idx < param_provide_count;
+                reactive_provides.push((pr.key.clone(), pr.value.clone(), eval_in_parent));
+            }
+        }
         let mut reactive_props: BTreeMap<String, Expr> = BTreeMap::new();
         for p in &node.props {
             if expr_is_reactive(&p.value) {
@@ -1739,6 +1900,7 @@ impl<'a> ScreenBuilder<'a> {
             provides,
             events: node.events.clone(),
             context_menu: node.context_menu.clone(),
+            reactive_provides,
             reactive_props,
             source_span: node.span,
             min_wcag_contrast,
@@ -2016,6 +2178,7 @@ impl<'a> ScreenBuilder<'a> {
                         provides: BTreeMap::new(),
                         events: node.events.clone(),
                         context_menu: node.context_menu.clone(),
+                        reactive_provides: Vec::new(),
                         reactive_props: BTreeMap::new(),
                         source_span: node.span,
                         min_wcag_contrast: Some(cat_theme.min_wcag_ratio()),
@@ -2050,6 +2213,7 @@ impl<'a> ScreenBuilder<'a> {
                             provides: BTreeMap::new(),
                             events: Vec::new(),
                             context_menu: Vec::new(),
+                            reactive_provides: Vec::new(),
                             reactive_props: BTreeMap::new(),
                             source_span: node.span,
                             min_wcag_contrast: Some(cat_theme.min_wcag_ratio()),
@@ -2084,6 +2248,7 @@ impl<'a> ScreenBuilder<'a> {
                                 provides: BTreeMap::new(),
                                 events: Vec::new(),
                                 context_menu: Vec::new(),
+                                reactive_provides: Vec::new(),
                                 reactive_props: BTreeMap::new(),
                                 source_span: node.span,
                                 min_wcag_contrast: Some(7.0),
@@ -2619,18 +2784,111 @@ pub fn compute_node_rect_2d(node: &ScreenNode, contour_segs: &[ContourSeg2D]) ->
 }
 
 /// Returns `true` if `expr` references a dynamic `$var`/token, an interpolated `"{$var}"` template,
-/// or a compound expression depending on runtime state.
-fn expr_is_reactive(expr: &Expr) -> bool {
+/// or a compound expression depending on runtime state. Static enum identifiers (`row`, `center`, `snappy`)
+/// are NOT marked reactive so `set_state(...)` cannot accidentally clobber static layout/preset properties.
+pub(crate) fn expr_is_reactive(expr: &Expr) -> bool {
+    expr_is_reactive_depth(expr, 0)
+}
+
+fn expr_is_reactive_depth(expr: &Expr, depth: usize) -> bool {
+    if depth >= crate::ast::MAX_EXPR_DEPTH {
+        return false;
+    }
     match expr {
         Expr::TokenRef(_, _) => true,
         Expr::Literal(DslValue::Text(s), _) => s.contains("{$"),
         Expr::Literal(_, _) => false,
         Expr::IdentPath(parts, _) => {
-            !(parts.len() == 1 && matches!(parts[0].as_str(), "true" | "false" | "null"))
+            parts.len() > 1
+                && matches!(
+                    parts[0].as_str(),
+                    "viewport" | "route" | "self" | "nav"
+                )
         }
-        Expr::List(items, _) | Expr::Tuple(items, _) => items.iter().any(expr_is_reactive),
-        Expr::Call { args, .. } => args.iter().any(expr_is_reactive),
-        Expr::Unary { expr, .. } => expr_is_reactive(expr),
-        Expr::Binary { lhs, rhs, .. } => expr_is_reactive(lhs) || expr_is_reactive(rhs),
+        Expr::List(items, _) | Expr::Tuple(items, _) => {
+            items.iter().any(|it| expr_is_reactive_depth(it, depth + 1))
+        }
+        Expr::Call {
+            args, named_args, ..
+        } => {
+            args.iter().any(|it| expr_is_reactive_depth(it, depth + 1))
+                || named_args
+                    .iter()
+                    .any(|(_, it)| expr_is_reactive_depth(it, depth + 1))
+        }
+        Expr::Unary { expr, .. } => expr_is_reactive_depth(expr, depth + 1),
+        Expr::Binary { lhs, rhs, .. } => {
+            expr_is_reactive_depth(lhs, depth + 1) || expr_is_reactive_depth(rhs, depth + 1)
+        }
+    }
+}
+
+/// Collects all `$var` identifiers referenced directly or inside `"{$var}"` interpolations.
+fn expr_collect_vars(expr: &Expr, out: &mut BTreeSet<String>) {
+    expr_collect_vars_depth(expr, out, 0);
+}
+
+fn expr_collect_vars_depth(expr: &Expr, out: &mut BTreeSet<String>, depth: usize) {
+    if depth >= crate::ast::MAX_EXPR_DEPTH {
+        return;
+    }
+    match expr {
+        Expr::TokenRef(name, _) => {
+            out.insert(name.clone());
+            if let Some((head, _)) = name.split_once('.') {
+                out.insert(String::from(head));
+            }
+        }
+        Expr::Literal(DslValue::Text(s), _) => {
+            // Exact single-pass O(N) template placeholder scan matching `interpolate_dsl_template`
+            // so unclosed `{$` prefixes never swallow subsequent valid `{$var}` dependencies!
+            let bytes = s.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if i + 2 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'$' {
+                    let key_start = i + 2;
+                    let mut j = key_start;
+                    while j < bytes.len()
+                        && (bytes[j].is_ascii_alphanumeric()
+                            || matches!(bytes[j], b'_' | b'-' | b'.'))
+                    {
+                        j += 1;
+                    }
+                    if j > key_start && j < bytes.len() && bytes[j] == b'}' {
+                        let var = &s[key_start..j];
+                        out.insert(String::from(var));
+                        if let Some((head, _)) = var.split_once('.') {
+                            out.insert(String::from(head));
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+            }
+        }
+        Expr::Literal(_, _) | Expr::IdentPath(_, _) => {}
+        Expr::List(items, _) | Expr::Tuple(items, _) => {
+            for it in items {
+                expr_collect_vars_depth(it, out, depth + 1);
+            }
+        }
+        Expr::Call {
+            args, named_args, ..
+        } => {
+            for it in args {
+                expr_collect_vars_depth(it, out, depth + 1);
+            }
+            for (_, it) in named_args {
+                expr_collect_vars_depth(it, out, depth + 1);
+            }
+        }
+        Expr::Unary { expr, .. } => expr_collect_vars_depth(expr, out, depth + 1),
+        Expr::Binary { lhs, rhs, .. } => {
+            expr_collect_vars_depth(lhs, out, depth + 1);
+            expr_collect_vars_depth(rhs, out, depth + 1);
+        }
     }
 }

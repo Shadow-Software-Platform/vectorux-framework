@@ -121,8 +121,8 @@ impl CounterTodoApp {
         );
         if let Some(b) = tree.get_mut(inc) {
             b.paint.gradient = Some(GradientPaint {
-                start: [56, 128, 248, 255],
-                end: [32, 90, 212, 255],
+                start: [36, 98, 224, 255],
+                end: [20, 68, 184, 255],
                 angle_deg: 180.0,
             });
         }

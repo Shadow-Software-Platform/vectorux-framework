@@ -257,23 +257,30 @@ impl TerminalState {
             return None;
         }
 
-        // Bounded OS shell execution (5-second timeout prevents blocking commands from hanging the compositor)
-        let mut cmd = {
+        // Bounded OS shell execution with concurrent bounded pipe readers (prevents stdout/stderr
+        // pipe deadlock and grandchild FD-inheritance hangs).
+        let (mut cmd, used_linux_timeout) = {
             #[cfg(target_os = "linux")]
             {
-                let mut c = Command::new("/bin/bash");
-                c.arg("-c")
-                    .arg(trimmed)
-                    .current_dir(&self.cwd)
+                let (mut c, used_timeout) = if Path::new("/usr/bin/timeout").is_file() {
+                    let mut t = Command::new("/usr/bin/timeout");
+                    t.args(["-k", "1", "5", "/bin/bash", "-c", trimmed]);
+                    (t, true)
+                } else {
+                    let mut b = Command::new("/bin/bash");
+                    b.args(["-c", trimmed]);
+                    (b, false)
+                };
+                c.current_dir(&self.cwd)
                     .env("TERM", "dumb")
                     .env("COLUMNS", "96");
-                c
+                (c, used_timeout)
             }
             #[cfg(not(target_os = "linux"))]
             {
                 let mut c = Command::new("cmd");
                 c.args(["/C", trimmed]).current_dir(&self.cwd);
-                c
+                (c, false)
             }
         };
         match cmd
@@ -283,13 +290,44 @@ impl TerminalState {
             .spawn()
         {
             Ok(mut child) => {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                use std::io::Read;
+                const MAX_CMD_OUT_BYTES: u64 = 256 * 1024;
+                let out_pipe = child.stdout.take();
+                let err_pipe = child.stderr.take();
+                let (out_tx, out_rx) = std::sync::mpsc::channel();
+                let (err_tx, err_rx) = std::sync::mpsc::channel();
+                let _ = std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(p) = out_pipe {
+                        let _ = p.take(MAX_CMD_OUT_BYTES).read_to_end(&mut buf);
+                    }
+                    let _ = out_tx.send(buf);
+                });
+                let _ = std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(p) = err_pipe {
+                        let _ = p.take(MAX_CMD_OUT_BYTES).read_to_end(&mut buf);
+                    }
+                    let _ = err_tx.send(buf);
+                });
+
+                // Give `/usr/bin/timeout -k 1 5` 7s so it can signal/kill the child group cleanly before fallback kill!
+                let timeout_secs = if used_linux_timeout { 7 } else { 5 };
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
                 let mut timed_out = false;
+                let mut exit_status = None;
                 loop {
                     match child.try_wait() {
-                        Ok(Some(_)) => break,
+                        Ok(Some(st)) => {
+                            exit_status = Some(st);
+                            if used_linux_timeout && matches!(st.code(), Some(124 | 137)) {
+                                timed_out = true;
+                            }
+                            break;
+                        }
                         Ok(None) if std::time::Instant::now() >= deadline => {
                             let _ = child.kill();
+                            exit_status = child.wait().ok();
                             timed_out = true;
                             break;
                         }
@@ -297,20 +335,25 @@ impl TerminalState {
                         Err(_) => break,
                     }
                 }
-                if let Ok(res) = child.wait_with_output() {
-                    let stdout = strip_ansi(&String::from_utf8_lossy(&res.stdout));
-                    let stderr = strip_ansi(&String::from_utf8_lossy(&res.stderr));
-                    if !stdout.is_empty() {
-                        self.push_output(&stdout);
-                    }
-                    if !stderr.is_empty() {
-                        self.push_output(&stderr);
-                    }
-                    if timed_out {
-                        self.push_output("[terminated: command exceeded 5s non-interactive timeout]");
-                    } else if stdout.is_empty() && stderr.is_empty() && !res.status.success() {
-                        self.push_output(&format!("[exit status: {:?}]", res.status.code()));
-                    }
+                let pipe_grace = std::time::Duration::from_millis(250);
+                let out_bytes = out_rx.recv_timeout(pipe_grace).unwrap_or_default();
+                let err_bytes = err_rx.recv_timeout(pipe_grace).unwrap_or_default();
+                let stdout = strip_ansi(&String::from_utf8_lossy(&out_bytes));
+                let stderr = strip_ansi(&String::from_utf8_lossy(&err_bytes));
+                if !stdout.is_empty() {
+                    self.push_output(&stdout);
+                }
+                if !stderr.is_empty() {
+                    self.push_output(&stderr);
+                }
+                if timed_out {
+                    self.push_output("[terminated: command exceeded 5s non-interactive timeout]");
+                } else if stdout.is_empty()
+                    && stderr.is_empty()
+                    && let Some(st) = exit_status
+                    && !st.success()
+                {
+                    self.push_output(&format!("[exit status: {:?}]", st.code()));
                 }
             }
             Err(e) => {
@@ -428,8 +471,13 @@ impl FilesState {
                 for ent in rd.flatten() {
                     let path = ent.path();
                     let name = ent.file_name().to_string_lossy().to_string();
-                    let meta = ent.metadata().ok();
-                    let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                    // Use symlink_metadata (lstat) so symlinks to directories are never misclassified as real dirs
+                    let meta = fs::symlink_metadata(&path).ok();
+                    let is_symlink = meta
+                        .as_ref()
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(false);
+                    let is_dir = !is_symlink && meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
                     let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
                     self.entries.push(DirItem {
                         name,
@@ -486,7 +534,11 @@ impl FilesState {
         let Some(item) = self.entries.get(idx).cloned() else {
             return;
         };
-        let res = if item.is_dir {
+        // Re-check with symlink_metadata so a symlink is NEVER traversed by remove_dir_all!
+        let is_real_dir = fs::symlink_metadata(&item.path)
+            .map(|m| !m.file_type().is_symlink() && m.is_dir())
+            .unwrap_or(false);
+        let res = if is_real_dir {
             fs::remove_dir_all(&item.path)
         } else {
             fs::remove_file(&item.path)

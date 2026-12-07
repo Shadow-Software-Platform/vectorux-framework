@@ -583,12 +583,29 @@ function highlightCrate(id) {
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downX = 0, downY = 0;
+let activePointerType = 'mouse';
+let touchOrbitLocked = false;
 
 canvas.addEventListener('pointerdown', (e) => {
+  activePointerType = e.pointerType || 'mouse';
+  touchOrbitLocked = activePointerType !== 'touch';
   dragging = true; lastX = downX = e.clientX; lastY = downY = e.clientY;
 });
 window.addEventListener('pointermove', (e) => {
   if (!dragging) return;
+  if (activePointerType === 'touch' && !touchOrbitLocked) {
+    const adx = Math.abs(e.clientX - downX);
+    const ady = Math.abs(e.clientY - downY);
+    if (ady > 10 && ady > adx) {
+      dragging = false;
+      return;
+    }
+    if (adx > 12 && adx > ady * 1.25) {
+      touchOrbitLocked = true;
+    } else {
+      return;
+    }
+  }
   targetYaw += (e.clientX - lastX) * 0.0055;
   targetPitch = Math.max(-0.55, Math.min(0.55, targetPitch + (e.clientY - lastY) * 0.0045));
   lastX = e.clientX; lastY = e.clientY;
@@ -606,6 +623,11 @@ window.addEventListener('pointerup', (e) => {
     }
   }
   dragging = false;
+  touchOrbitLocked = false;
+});
+window.addEventListener('pointercancel', () => {
+  dragging = false;
+  touchOrbitLocked = false;
 });
 
 const zoomSlider = document.getElementById('zoomSlider');
@@ -620,25 +642,47 @@ if (zoomSlider) {
 }
 
 const shaderBtn = document.getElementById('shaderBtn');
+const mShaderBtn = document.getElementById('mShaderBtn');
+const drawerShaderBtn = document.getElementById('drawerShaderBtn');
+const SHADER_SHORT = ['SDF', 'Iso', 'Therm'];
+function syncShaderButtons() {
+  const p = SHADER_PRESETS[shaderIdx];
+  if (shaderBtn) shaderBtn.textContent = 'Shader: ' + p.name;
+  if (drawerShaderBtn) drawerShaderBtn.textContent = 'Shader: ' + p.name;
+  if (mShaderBtn) mShaderBtn.textContent = 'Shader: ' + SHADER_SHORT[shaderIdx];
+}
 function cycleShader() {
   shaderIdx = (shaderIdx + 1) % SHADER_PRESETS.length;
   const p = SHADER_PRESETS[shaderIdx];
   shaderModeTween.setTarget(p.mode, 0.72);
-  if (shaderBtn) shaderBtn.textContent = 'Shader: ' + p.name;
+  syncShaderButtons();
 }
-if (shaderBtn) shaderBtn.addEventListener('click', cycleShader);
+[shaderBtn, mShaderBtn, drawerShaderBtn].forEach((b) => { if (b) b.addEventListener('click', cycleShader); });
 
 const wireBtn = document.getElementById('wireBtn');
-function toggleWireframe() {
-  wireMode = !wireMode;
-  wireTween.setTarget(wireMode ? 1.0 : 0.0, 0.62);
-  voxelMat.wireframe = wireMode;
+const mWireBtn = document.getElementById('mWireBtn');
+const drawerWireBtn = document.getElementById('drawerWireBtn');
+function syncWireButtons() {
   if (wireBtn) {
     wireBtn.textContent = 'DIR-05 Wire: ' + (wireMode ? 'ON' : 'OFF');
     wireBtn.classList.toggle('wire-on', wireMode);
   }
+  if (drawerWireBtn) {
+    drawerWireBtn.textContent = 'DIR-05 Wire: ' + (wireMode ? 'ON' : 'OFF');
+    drawerWireBtn.classList.toggle('wire-on', wireMode);
+  }
+  if (mWireBtn) {
+    mWireBtn.textContent = 'Wire: ' + (wireMode ? 'ON' : 'OFF');
+    mWireBtn.classList.toggle('wire-on', wireMode);
+  }
 }
-if (wireBtn) wireBtn.addEventListener('click', toggleWireframe);
+function toggleWireframe() {
+  wireMode = !wireMode;
+  wireTween.setTarget(wireMode ? 1.0 : 0.0, 0.62);
+  voxelMat.wireframe = wireMode;
+  syncWireButtons();
+}
+[wireBtn, mWireBtn, drawerWireBtn].forEach((b) => { if (b) b.addEventListener('click', toggleWireframe); });
 
 window.addEventListener('vux-theme-change', (e) => {
   themeTween.setTarget(e.detail && e.detail.theme === 'light' ? 1.0 : 0.0, 0.65);
@@ -734,11 +778,29 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && currentWorld === 1) selectHw(selectedHw - 1);
 });
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+let isPortrait = false;
+function applyResponsiveFraming() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  isPortrait = w < 768;
+  camera.fov = isPortrait ? 56 : 46;
+  camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+  if (isPortrait) {
+    w1Group.position.set(0.0, 1.3, -0.6);
+    w2Group.position.set(0.0, -20.6, -4.0);
+    w3Group.position.set(0.0, -42.5, -3.2);
+    w5Group.position.set(0.0, -86.2, -3.0);
+  } else {
+    w1Group.position.set(3.2, 0.2, 0);
+    w2Group.position.set(2.4, -20.6, -2.4);
+    w3Group.position.set(3.4, -42.5, -1.2);
+    w5Group.position.set(3.8, -86.2, -1.0);
+  }
+}
+applyResponsiveFraming();
+window.addEventListener('resize', applyResponsiveFraming);
 
 // =========================================================================
 // RENDER LOOP
@@ -775,7 +837,7 @@ function animate() {
   const idx = Math.round(worldFloat);
   if (idx !== currentWorld) {
     currentWorld = idx;
-    document.querySelectorAll('.depth-rail a').forEach((a) => {
+    document.querySelectorAll('.depth-rail a, #mobileWorldBar [data-world], #mobileDrawer [data-world]').forEach((a) => {
       a.classList.toggle('active', Number(a.dataset.world) === currentWorld);
     });
   }
@@ -784,11 +846,12 @@ function animate() {
   orbitPitch += (targetPitch - orbitPitch) * 0.10;
 
   const targetY = -worldFloat * 22;
-  const baseZ = currentWorld === 0 ? Math.max(4.8, 12.2 - (zVal - 1) * 0.072) : 11.4;
+  const zOffset = isPortrait ? 3.2 : 0.0;
+  const baseZ = (currentWorld === 0 ? Math.max(4.8, 12.2 - (zVal - 1) * 0.072) : 11.4) + zOffset;
   camera.position.y += (targetY - camera.position.y) * 0.18;
   camera.position.x += (Math.sin(orbitYaw) * 3.8 - camera.position.x) * 0.14;
   camera.position.z += (baseZ + Math.cos(orbitYaw) * 0.8 - camera.position.z) * 0.14;
-  camera.lookAt(1.6, camera.position.y + orbitPitch * 2.5, -1.2);
+  camera.lookAt(isPortrait ? 0.0 : 1.6, camera.position.y + orbitPitch * 2.5, -1.2);
 
   manifoldUniforms.uTime.value = t;
   manifoldUniforms.uWireMix.value = wireVal;

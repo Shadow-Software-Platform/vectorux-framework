@@ -571,6 +571,27 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
         if is_home
         else ""
     )
+    drawer_home_block = (
+        """      <div class="mobile-drawer-section">
+        <div class="mobile-drawer-lbl">3D Stage &amp; Shader Controls</div>
+        <div class="mobile-drawer-controls">
+          <button class="hud-btn" id="drawerShaderBtn" type="button">Shader: Fresnel SDF</button>
+          <button class="hud-btn" id="drawerWireBtn" type="button">DIR-05 Wire: OFF</button>
+        </div>
+      </div>
+      <div class="mobile-drawer-section">
+        <div class="mobile-drawer-lbl">Jump to 3D Spatial World</div>
+        <div class="mobile-worlds-grid">
+          <a href="#world-01" class="active" data-world="0" data-jump="0">01 &middot; Equation</a>
+          <a href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
+          <a href="#world-03" data-world="2" data-jump="2">03 &middot; 10 Crates</a>
+          <a href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
+          <a href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
+        </div>
+      </div>"""
+        if is_home
+        else ""
+    )
     return f"""  <header class="topbar">
     <a class="brand" href="{root_prefix}">
       <span>VectorUX</span>
@@ -581,10 +602,21 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
     </nav>
     <div class="hud-actions">
       {home_controls}
-      <button class="hud-btn" id="searchBtn" type="button">[Ctrl+K]</button>
+      <button class="hud-btn" id="searchBtn" type="button" aria-label="Search documentation">Search <span class="kbd-hint">[Ctrl+K]</span></button>
       <button class="hud-btn" id="themeBtn" type="button">Porcelain</button>
+      <button class="hud-btn menu-toggle" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileDrawer" aria-label="Toggle navigation menu">Menu &#9776;</button>
     </div>
-  </header>"""
+  </header>
+  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" aria-hidden="true"></div>
+  <nav class="mobile-drawer" id="mobileDrawer" aria-label="Mobile documentation menu" aria-hidden="true">
+    <div class="mobile-drawer-section">
+      <div class="mobile-drawer-lbl">Navigation ({len(nav)} Sections)</div>
+      <div class="mobile-nav-grid">
+        {nav_html}
+      </div>
+    </div>
+{drawer_home_block}
+  </nav>"""
 
 
 def render_search_overlay() -> str:
@@ -627,7 +659,7 @@ def wrap_inner_page(
 <html lang="en" data-theme="dark" data-root-prefix="{root_prefix}">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>{esc(title)} — VectorUX Framework v{VERSION}</title>
   <meta name="description" content="{esc(description)}" />
   <link rel="stylesheet" href="{root_prefix}styles.css" />
@@ -680,12 +712,12 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
 <html lang="en" data-theme="dark" data-root-prefix="./">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>VectorUX Framework v{VERSION} — Vectorized UI &amp; Data Runtime for Anywhere</title>
   <meta name="description" content="One pure-vector mathematical equation graph running identically on 8 MHz Atari 520STfm, ARMv6-M Flipper Zero, zero-import WASM32 WebGL2, bare-metal Linux, and Unreal Engine 5.8." />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="has-mobile-world-bar">
   <canvas id="vux-3d-stage" aria-label="Interactive Three.js 3D shader stage for VectorUX Framework"></canvas>
 
 {render_topbar("./", "home", is_home=True)}
@@ -697,6 +729,20 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
     <a class="depth-item" href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
     <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
   </aside>
+
+  <nav class="mobile-world-bar" id="mobileWorldBar" aria-label="3D worlds and shader controls">
+    <div class="mobile-world-steps">
+      <a href="#world-01" class="active" data-world="0" data-jump="0" aria-label="World 01 Equation">01</a>
+      <a href="#world-02" data-world="1" data-jump="1" aria-label="World 02 Anywhere">02</a>
+      <a href="#world-03" data-world="2" data-jump="2" aria-label="World 03 Crates">03</a>
+      <a href="#world-04" data-world="3" data-jump="3" aria-label="World 04 Archify">04</a>
+      <a href="#world-05" data-world="4" data-jump="4" aria-label="World 05 Why BSP">05</a>
+    </div>
+    <div class="mobile-world-toggles">
+      <button class="hud-btn" id="mShaderBtn" type="button">Shader: SDF</button>
+      <button class="hud-btn" id="mWireBtn" type="button">Wire: OFF</button>
+    </div>
+  </nav>
 
   <div class="coord-readout" id="coordReadout">WORLD 01 // SHADER: FRESNEL SDF // SOLID VUX // Z-BUF 0 B</div>
 
@@ -726,7 +772,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
           <input id="zoomSlider" type="range" min="1" max="100" value="1" aria-label="Analytical zoom multiplier" />
           <span>VectorUX RAM: <strong class="c-em">23,600 B (0 B &Delta;)</strong></span>
           <span>Raster Mesh Error: <strong class="c-amb" id="rasErr">0.5 px</strong></span>
-          <span class="muted">Keys: [S] shader &middot; [W] wireframe &middot; drag canvas</span>
+          <span class="muted desktop-only-hint">Keys: [S] shader &middot; [W] wireframe &middot; drag canvas</span>
         </div>
         <div class="metric-line">
           <div><div class="metric-val">0 <em>deps</em> / 0 <em>unsafe</em></div><div class="metric-lbl">Pure Rust 2024 Core</div></div>
@@ -933,7 +979,10 @@ def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
 
     body = f"""  <div class="page-shell">
     <aside class="toc-rail" aria-label="Guide outline">
-      <div class="toc-title">Progressive Guide</div>
+      <button class="toc-toggle" type="button" aria-expanded="false">
+        <span>On This Page &mdash; Progressive Guide (18)</span>
+        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
+      </button>
       <ul class="toc-list">
         <li><a href="#everyone">1. For Everyone (Plain English)</a></li>
         <li><a href="#vector-law" class="sub">The Vector Law Axiom</a></li>
@@ -1437,13 +1486,22 @@ def build_atari_emulator_page(ledger: dict[str, Any]) -> str:
               </div>
             </div>
 
-            <div class="fkey-strip" aria-label="Atari ST Function Keys">
+            <form class="atari-cmd-bar" id="atariCmdForm" aria-label="Send command to Atari ST">
+              <input class="inline-input" id="atariCmdInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type Atari command (MAZE, DEMOS, SNAKE, HELP)..." aria-label="Atari ST CLI command" />
+              <button class="link-action" id="atariCmdSend" type="submit">Send &crarr;</button>
+            </form>
+
+            <div class="fkey-strip" aria-label="Atari ST Function and Directional Keys">
               <button class="fkey-btn" data-st-key="F1" type="button">[F1] Archive</button>
               <button class="fkey-btn" data-st-key="F2" type="button">[F2] Cipher</button>
               <button class="fkey-btn" data-st-key="F4" type="button">[F4] Splash</button>
               <button class="fkey-btn" data-st-key="F5" type="button">[F5] Lock</button>
               <button class="fkey-btn accent" data-st-key="F6" type="button">[F6] Wireframe</button>
               <button class="fkey-btn accent" data-st-key="F7" type="button">[F7] 3D Showcase Hub</button>
+              <button class="fkey-btn" data-st-key="ArrowUp" type="button" aria-label="Arrow Up">&#9650;</button>
+              <button class="fkey-btn" data-st-key="ArrowLeft" type="button" aria-label="Arrow Left">&#9664;</button>
+              <button class="fkey-btn" data-st-key="ArrowDown" type="button" aria-label="Arrow Down">&#9660;</button>
+              <button class="fkey-btn" data-st-key="ArrowRight" type="button" aria-label="Arrow Right">&#9654;</button>
               <button class="fkey-btn" data-st-key="Enter" type="button">[ENTER]</button>
               <button class="fkey-btn" data-st-key="Escape" type="button">[ESC]</button>
             </div>
@@ -1777,7 +1835,10 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     body = f"""  <div class="page-shell">
     <aside class="toc-rail" aria-label="Reference index">
-      <div class="toc-title">Document Reference</div>
+      <button class="toc-toggle" type="button" aria-expanded="false">
+        <span>On This Page &mdash; Document Reference ({len(CRATE_SPECS) + 3})</span>
+        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
+      </button>
       <ul class="toc-list">
         <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
         <li><a href="#crates-index">10-Crate Symbol Index</a></li>
@@ -1945,7 +2006,10 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
 
     body = f"""  <div class="page-shell">
     <aside class="toc-rail" aria-label="Whitepaper table of contents">
-      <div class="toc-title">Whitepaper Contents</div>
+      <button class="toc-toggle" type="button" aria-expanded="false">
+        <span>On This Page &mdash; Whitepaper ({len(toc) + 3})</span>
+        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
+      </button>
       <ul class="toc-list">
         {toc_html}
         <li><a href="#publication-figures">Publication SVG Figures</a></li>

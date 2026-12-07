@@ -189,8 +189,10 @@
     const key = btn.dataset.f0Key;
     let pressTimer = null;
     let firedLong = false;
+    let isPressed = false;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      isPressed = true;
       firedLong = false;
       pressTimer = setTimeout(() => {
         firedLong = true;
@@ -198,11 +200,16 @@
       }, 450);
     });
     const endPress = () => {
+      if (!isPressed) return;
+      isPressed = false;
       if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
       if (!firedLong) dispatchKey(key, false);
     };
     btn.addEventListener('pointerup', endPress);
-    btn.addEventListener('pointercancel', () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } });
+    btn.addEventListener('pointercancel', () => {
+      isPressed = false;
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    });
   });
 
   // Quick-jump preset buttons

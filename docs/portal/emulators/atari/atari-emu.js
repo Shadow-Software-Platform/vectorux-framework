@@ -169,6 +169,20 @@
     });
   });
 
+  // Mobile soft-keyboard CLI command sender (since mobile browsers do not show soft keyboard for WebGL canvas)
+  const cmdForm = document.getElementById('atariCmdForm');
+  const cmdInput = document.getElementById('atariCmdInput');
+  if (cmdForm && cmdInput) {
+    cmdForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = cmdInput.value.trim();
+      if (!val) return;
+      cmdInput.value = '';
+      cmdInput.blur();
+      typeCommand(val);
+    });
+  }
+
   if (turboBtn) {
     turboBtn.addEventListener('click', () => setTurbo(!turboActive));
   }

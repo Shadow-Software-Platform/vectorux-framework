@@ -91,6 +91,9 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("diag_lifecycle", f"{base}/diagrams/document-release-lifecycle.html"),
     ]
 
+    failures: list[str] = []
+    report: dict[str, Any] = {"subpath_base": base, "routes": {}}
+
     # Independent zero-presentron & zero-copyright audit over all published text files
     banned_terms = (
         "presentron",
@@ -142,9 +145,6 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     internal_leaks.append(f"{rel}: '{tok}'")
     if internal_leaks:
         failures.append(f"Internal whitepaper crates leaked into public docs: {internal_leaks}")
-
-    failures: list[str] = []
-    report: dict[str, Any] = {"subpath_base": base, "routes": {}}
 
     try:
         with sync_playwright() as p:
@@ -382,23 +382,116 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 if r.status != 200 or len(r.body()) < 100:
                     failures.append(f"asset {asset_rel}: HTTP {r.status}, bytes={len(r.body())}")
 
-            # Mobile viewport zero-overflow check on core & emulator pages (390x844)
-            m_ctx = browser.new_context(viewport={"width": 390, "height": 844})
-            m_page = m_ctx.new_page()
-            for m_name, m_url in [
-                ("home_mobile", f"{base}/"),
-                ("guide_mobile", f"{base}/guide/"),
-                ("atari_mobile", f"{base}/atari/"),
-                ("flipper_mobile", f"{base}/flipper/"),
-                ("whitepaper_mobile", f"{base}/whitepaper/"),
-            ]:
-                m_page.goto(m_url, wait_until="networkidle", timeout=30000)
-                m_page.wait_for_timeout(400)
-                ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-                if ov > 2:
-                    failures.append(f"{m_name}: mobile horizontal overflow {ov}px")
-                report["routes"][m_name] = {"overflow_px": ov}
-            m_ctx.close()
+            # Comprehensive Mobile & Compact Phone E2E Verification (390x844 & 360x800, touch enabled)
+            mobile_pages = [
+                ("home", f"{base}/"),
+                ("guide", f"{base}/guide/"),
+                ("atari", f"{base}/atari/"),
+                ("flipper", f"{base}/flipper/"),
+                ("examples", f"{base}/examples/"),
+                ("architecture", f"{base}/architecture/"),
+                ("reference", f"{base}/reference/"),
+                ("whitepaper", f"{base}/whitepaper/"),
+            ]
+            for vp_label, vw, vh in [("390", 390, 844), ("360", 360, 800)]:
+                m_ctx = browser.new_context(
+                    viewport={"width": vw, "height": vh},
+                    is_mobile=True,
+                    has_touch=True,
+                )
+                m_page = m_ctx.new_page()
+                for m_name, m_url in mobile_pages:
+                    m_errs: list[str] = []
+                    def on_m_err(err: Any, buf: list[str] = m_errs) -> None:
+                        buf.append(str(err))
+                    m_page.on("pageerror", on_m_err)
+                    m_page.goto(m_url, wait_until="networkidle", timeout=30000)
+                    m_page.wait_for_timeout(450)
+                    ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    if ov > 2:
+                        failures.append(f"{m_name}_{vp_label}: mobile horizontal overflow {ov}px")
+                    if m_errs:
+                        failures.append(f"{m_name}_{vp_label}: page errors {m_errs}")
+
+                    m_extra: dict[str, Any] = {"overflow_px": ov}
+                    # Verify zero lost content / full interactive mobile parity on 390px phone
+                    if vp_label == "390":
+                        if m_name == "home":
+                            # Verify bottom HUD bar shader + wireframe + mobile drawer (all 10 nav routes)
+                            m_page.click("#mShaderBtn")
+                            m_page.wait_for_timeout(120)
+                            ms_lbl = m_page.text_content("#mShaderBtn") or ""
+                            if "Iso" not in ms_lbl:
+                                failures.append(f"home_390: #mShaderBtn did not advance (got '{ms_lbl}')")
+                            m_page.click("#mShaderBtn")
+                            m_page.click("#mShaderBtn")
+                            m_page.click("#mWireBtn")
+                            m_page.wait_for_timeout(120)
+                            mw_lbl = m_page.text_content("#mWireBtn") or ""
+                            if "ON" not in mw_lbl:
+                                failures.append(f"home_390: #mWireBtn did not toggle ON (got '{mw_lbl}')")
+                            m_page.click("#mWireBtn")
+                            m_page.wait_for_timeout(120)
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_home_390.png"), full_page=False)
+                            m_page.click("#menuBtn")
+                            m_page.wait_for_timeout(320)
+                            drawer_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
+                            if drawer_links != 10:
+                                failures.append(f"home_390: expected 10 nav routes in mobile drawer, got {drawer_links}")
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_home_drawer_390.png"), full_page=False)
+                            m_page.click("#menuBtn")
+                            m_page.wait_for_timeout(200)
+                            m_extra["drawer_links"] = drawer_links
+
+                        elif m_name in ("guide", "reference", "whitepaper"):
+                            # Verify H1 is immediately visible above the fold (TOC collapsed by default on mobile)
+                            h1_top = m_page.evaluate("() => { const h = document.querySelector('h1'); return h ? Math.round(h.getBoundingClientRect().top) : 9999; }")
+                            if h1_top > 360:
+                                failures.append(f"{m_name}_390: H1 pushed below fold (top={h1_top}px); TOC accordion did not collapse")
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_390.png"), full_page=False)
+                            # Verify tapping TOC toggle opens all TOC links without losing any section
+                            m_page.click(".toc-toggle")
+                            m_page.wait_for_timeout(200)
+                            toc_open = m_page.evaluate("() => document.querySelector('.toc-rail')?.classList.contains('open') || false")
+                            toc_vis = m_page.locator(".toc-list a:visible").count()
+                            if not toc_open or toc_vis < 10:
+                                failures.append(f"{m_name}_390: TOC accordion failed to expand (open={toc_open}, visible={toc_vis})")
+                            m_page.click(".toc-toggle")
+                            m_extra["h1_top_px"] = h1_top
+                            m_extra["toc_links_visible"] = toc_vis
+
+                        elif m_name == "atari":
+                            has_cmd = m_page.locator("#atariCmdInput").is_visible() and m_page.locator("#atariCmdSend").is_visible()
+                            if not has_cmd:
+                                failures.append("atari_390: mobile command bar (#atariCmdInput/#atariCmdSend) not visible")
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_atari_390.png"), full_page=False)
+                            m_extra["mobile_cmd_bar"] = has_cmd
+
+                        elif m_name == "flipper":
+                            m_page.wait_for_function(
+                                "() => (document.getElementById('flipperStatus')?.textContent || '').includes('0 host imports')",
+                                timeout=15000,
+                            )
+                            dpad_box = m_page.locator('button[data-f0-key="ok"]').bounding_box()
+                            if not dpad_box or dpad_box["width"] < 52 or dpad_box["height"] < 52:
+                                failures.append(f"flipper_390: mobile D-pad OK button too small: {dpad_box}")
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_flipper_390.png"), full_page=False)
+                            m_extra["dpad_ok_px"] = [round(dpad_box["width"]), round(dpad_box["height"])] if dpad_box else [0, 0]
+
+                        elif m_name in ("examples", "architecture"):
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_390.png"), full_page=False)
+                    elif vp_label == "360" and shots_dir and m_name in ("home", "guide", "flipper"):
+                        m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_360.png"), full_page=False)
+
+                    report["routes"][f"{m_name}_mobile_{vp_label}"] = m_extra
+                    m_page.remove_listener("pageerror", on_m_err)
+                m_ctx.close()
             browser.close()
     finally:
         srv.shutdown()
@@ -410,7 +503,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
 
-    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 5 mobile viewports + 7 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow/IP errors.")
+    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 16 mobile viewports (390px & 360px) + 7 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow/IP errors.")
     print(json.dumps(report, indent=2))
     return 0
 

@@ -120,6 +120,28 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     if ip_violations:
         failures.append(f"IP/presentron audit failed ({len(ip_violations)} hits): {ip_violations[:10]}")
 
+    # Verify internal whitepaper/audit crates & modules are excluded from public docs/API
+    internal_tokens = ("vux-thumb-harness", "vux-wasm-shim", "verify_adrs", "elf_audit")
+    public_files = (
+        "index.html",
+        "home-3d.js",
+        "guide/index.html",
+        "reference/index.html",
+        "api/index.html",
+        "api/vux/index.html",
+        "assets/search-index.json",
+    )
+    internal_leaks: list[str] = []
+    for rel in public_files:
+        p = site_dir / rel
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8", errors="replace").lower()
+            for tok in internal_tokens:
+                if tok in txt:
+                    internal_leaks.append(f"{rel}: '{tok}'")
+    if internal_leaks:
+        failures.append(f"Internal whitepaper crates leaked into public docs: {internal_leaks}")
+
     failures: list[str] = []
     report: dict[str, Any] = {"subpath_base": base, "routes": {}}
 
@@ -215,7 +237,35 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         failures.append("home: Ctrl+K search returned 0 results for 'Atari'")
                     page.click("#closeSearchBtn")
                     page.wait_for_timeout(420)
-                    extra = {"search_hits_atari": search_hits}
+                    crate_rows = page.locator("#crateTable tbody tr").count()
+                    if crate_rows != 10:
+                        failures.append(f"home: expected 10 public crates in #crateTable, got {crate_rows}")
+                    if shots_dir:
+                        page.locator("#world-05").scroll_into_view_if_needed()
+                        page.wait_for_timeout(450)
+                        page.screenshot(path=str(shots_dir / "prod_home_world05_bsp.png"), full_page=False)
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(200)
+                    extra = {"search_hits_atari": search_hits, "public_crates": crate_rows}
+
+                elif name == "guide":
+                    has_bsp = page.locator("#why-bsp").count() == 1 and page.locator("#bsp-comparison").count() == 1
+                    if not has_bsp:
+                        failures.append("guide: missing #why-bsp or #bsp-comparison section")
+                    if shots_dir:
+                        page.locator("#why-bsp").scroll_into_view_if_needed()
+                        page.wait_for_timeout(300)
+                        page.screenshot(path=str(shots_dir / "prod_guide_why_bsp.png"), full_page=False)
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(150)
+                    extra = {"has_why_bsp": has_bsp}
+
+                elif name == "reference":
+                    ref_crates = page.locator(".crate-block").count()
+                    cli_rows = page.locator("#cli-reference tbody tr").count()
+                    if ref_crates != 10 or cli_rows != 8:
+                        failures.append(f"reference: expected 10 public crates & 8 CLI commands, got {ref_crates} crates / {cli_rows} CLI")
+                    extra = {"ref_crates": ref_crates, "cli_commands": cli_rows}
 
                 elif name == "atari":
                     # Wait for Web Hatari v2.6.1 turbo-boot of Shadow Dojo OS v2.5.0 (~6.5s)

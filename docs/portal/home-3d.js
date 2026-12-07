@@ -304,16 +304,14 @@ HW_TARGETS.forEach((hw, idx) => {
 const CRATES = [
   { id: 'vux-math', api: 'api/vux_math/index.html', stratum: 0, pos: [0, -1.6, 0], color: 0x38bdf8, info: '14 modules · no_std · 0 unsafe · Q16.16/Q2.30 & det_f64 kernel', deps: [] },
   { id: 'vux-font', api: 'api/vux_font/index.html', stratum: 1, pos: [-2.6, 0.0, 1.2], color: 0x34d399, info: '11 modules · no_std · 486-glyph Dual-Mode ROM (6,088 B core)', deps: ['vux-math'] },
-  { id: 'vux-bsp', api: 'api/vux_bsp/index.html', stratum: 1, pos: [0.0, 0.0, 2.3], color: 0x34d399, info: '6 modules · no_std · VUXB codec, Stiefel Padé(13), 0B RenderBsp', deps: ['vux-math'] },
+  { id: 'vux-bsp', api: 'api/vux_bsp/index.html', stratum: 1, pos: [0.0, 0.0, 2.3], color: 0x34d399, info: '6 modules · no_std · Two-Tier VUXB Codec, Stiefel Padé(13), 0B RenderBsp', deps: ['vux-math'] },
   { id: 'vux-html', api: 'api/vux_html/index.html', stratum: 1, pos: [2.6, 0.0, 1.2], color: 0x34d399, info: '14 modules · no_std · 199 HTML/SVG/MathML specs, 87 HCI patterns', deps: ['vux-math', 'vux-font', 'vux-bsp'] },
   { id: 'vux-render', api: 'api/vux_render/index.html', stratum: 1, pos: [1.8, 0.0, -2.0], color: 0x34d399, info: '18 modules · no_std · 7 Zero-Z Backends, Tessellator, 13-HW Sim', deps: ['vux-math', 'vux-font', 'vux-bsp', 'vux-html'] },
   { id: 'vux-dsl', api: 'api/vux_dsl/index.html', stratum: 1, pos: [-1.8, 0.0, -2.0], color: 0x34d399, info: '15 modules · no_std · Compiler, Entity Runtime, EventBus, NavFSM, VM', deps: ['vux-math', 'vux-font', 'vux-render'] },
-  { id: 'vux-runtime', api: 'api/vux_runtime/index.html', stratum: 2, pos: [-3.1, 1.7, -0.4], color: 0xf59e0b, info: 'Tier-1 Native Runtime · Taffy + Parley + Vello + AccessKit + wgpu', deps: ['vux-math'] },
-  { id: 'vux-genui', api: 'api/vux_genui/index.html', stratum: 2, pos: [3.1, 1.7, -0.4], color: 0xf59e0b, info: 'Verified GenUI · A2UI v1.0, AG-UI, MCP Apps & Pre-Render Gate', deps: ['vux-runtime'] },
-  { id: 'vux-cli', api: 'api/vux/index.html', stratum: 2, pos: [-1.7, 1.7, 1.5], color: 0xf59e0b, info: '12 modules · std · Unified vux CLI, LSP 3.17, whitepaper & audit-elf', deps: ['vux-render', 'vux-dsl', 'vux-bsp'] },
-  { id: 'vux-desktop', api: 'api/vux_desktop/index.html', stratum: 2, pos: [1.7, 1.7, 1.5], color: 0xf59e0b, info: 'Linux /dev/fb0 OS Compositor & 8 Pure-Vector Apps', deps: ['vux-render', 'vux-html', 'vux-font'] },
-  { id: 'vux-wasm-shim', api: 'reference/#crate-vux-wasm-shim', stratum: 2, pos: [-1.1, 1.7, -2.0], color: 0xf59e0b, info: 'Zero-import wasm32-unknown-unknown Studio & DSL IDE runtime', deps: ['vux-render', 'vux-dsl'] },
-  { id: 'vux-thumb-harness', api: 'reference/#crate-vux-thumb-harness', stratum: 2, pos: [1.1, 1.7, -2.0], color: 0xf59e0b, info: 'ARM Cortex-M0+ thumbv6m-none-eabi 25,891 B Flash ELF32 harness', deps: ['vux-math', 'vux-font', 'vux-bsp'] }
+  { id: 'vux-runtime', api: 'api/vux_runtime/index.html', stratum: 2, pos: [-2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-1 Native Runtime · Taffy + Parley + Vello + AccessKit + wgpu', deps: ['vux-math'] },
+  { id: 'vux-genui', api: 'api/vux_genui/index.html', stratum: 2, pos: [2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-2 Verified GenUI · A2UI v1.0, AG-UI, MCP Apps & Pre-Render Gate', deps: ['vux-runtime'] },
+  { id: 'vux-cli', api: 'api/vux/index.html', stratum: 2, pos: [-1.4, 1.7, -1.7], color: 0xf59e0b, info: '8 developer subcommands · std · Unified vux CLI, LSP 3.17, hardware sim & dev server', deps: ['vux-render', 'vux-dsl', 'vux-bsp'] },
+  { id: 'vux-desktop', api: 'api/vux_desktop/index.html', stratum: 2, pos: [1.4, 1.7, -1.7], color: 0xf59e0b, info: 'Linux /dev/fb0 Pure-Vector OS Compositor & 8 Built-In Apps', deps: ['vux-render', 'vux-html', 'vux-font'] }
 ];
 
 const w3Group = new THREE.Group();
@@ -662,10 +660,10 @@ if (explodeBtn) {
 
 // Live Embedded Archify 5-Mode Blueprint Switcher
 const ARCH_META = {
-  arch: { href: 'diagrams/anywhere-runtime-architecture.html', sum: 'Maps all 10 workspace crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.', src: 'crates/vux-math/src/lib.rs · crates/vux-render/src/backend.rs · crates/vux-wasm-shim/src/lib.rs' },
+  arch: { href: 'diagrams/anywhere-runtime-architecture.html', sum: 'Maps the 10 public workspace crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.', src: 'crates/vux-math/src/lib.rs · crates/vux-bsp/src/lib.rs · crates/vux-render/src/backend.rs' },
   dataflow: { href: 'diagrams/render-pipeline-dataflow.html', sum: 'Traces deterministic lineage from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 6 backends.', src: 'crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs' },
   workflow: { href: 'diagrams/vux-dsl-compile-workflow.html', sum: 'Lexing, static scope validation, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live Studio IDE / LSP diagnostics.', src: 'crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs' },
-  sequence: { href: 'diagrams/runtime-frame-sequence.html', sum: 'Complete DIR-05 120 FPS pure-vector frame call chain across host canvas, 0-import WASM32 shim, DSL runtime, Render-BSP, and WebGL2 SDF.', src: 'studio/index.html · crates/vux-wasm-shim/src/lib.rs · crates/vux-render/src/webgl2_sdf.rs' },
+  sequence: { href: 'diagrams/runtime-frame-sequence.html', sum: 'Complete DIR-05 120 FPS pure-vector frame call chain across host canvas, WASM32 runtime, DSL engine, Render-BSP, and WebGL2 SDF.', src: 'studio/index.html · crates/vux-dsl/src/vm.rs · crates/vux-render/src/webgl2_sdf.rs' },
   lifecycle: { href: 'diagrams/document-release-lifecycle.html', sum: 'End-to-end verification and release gate from BMAD Specs + Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.', src: 'formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml' }
 };
 const archTabs = document.getElementById('archTabs');
@@ -702,10 +700,10 @@ document.querySelectorAll('#crateTable tbody tr').forEach((tr) => {
 });
 
 const CODE_SNIPS = {
-  cli: `# Zero-dependency workspace verification & rustdoc build\ncargo test --workspace --release\ncargo run --release -p vux-cli -- render showcase --backend all\ncargo run --release -p vux-cli -- whitepaper verify\ncargo doc --workspace --no-deps --open`,
+  cli: `# Build, test & launch native GPU apps or multi-backend renderer\ncargo test --workspace --release\ncargo run -p vux-runtime --example counter_todo --release\ncargo run -p vux-cli --release -- render showcase --backend all\ncargo run -p vux-cli --release -- dsl lsp`,
   dsl: `tokens design {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  primary: oklch(0.62, 0.19, 250, 1.0)\n}\nnavigation app_nav initial: dashboard {\n  viewport dashboard route: "/dashboard" screen: main_screen {\n    on "open_detail" -> detail\n  }\n}`,
   mcu: `# Bare-Metal ARM Cortex-M0+ (25,891 B Flash, 1,040 B SRAM, 0 floats)\ncargo check -p vux-math -p vux-font -p vux-bsp -p vux-render \\\n  --no-default-features --target thumbv6m-none-eabi`,
-  wasm: `# Zero-Import WASM32 + 100.0% Cross-ISA SHA-256 Parity\ncargo build --manifest-path crates/vux-wasm-shim/Cargo.toml \\\n  --target wasm32-unknown-unknown --release\nnode crates/vux-wasm-shim/verify_wasm32_parity.mjs`
+  bsp: `// Two-Tier BSP: compress N-D data once, query in O(h) without decompressing, render with 0 B Z-buffer\nuse vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\n\nlet mut diags = Vec::new();\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, n, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?; // 0.8–2.6% scanned\nlet render_tree = RenderBsp3D::build_static(&prims, 2.0)?; // 0 B Z-buffer exact painter order`
 };
 const codeTabs = document.getElementById('codeTabs');
 if (codeTabs) {

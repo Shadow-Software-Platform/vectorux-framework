@@ -708,6 +708,11 @@ p.prose strong, .doc-article strong { color: var(--ink); }
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 28px;
 }
+.split-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
 .split-2-asym {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
@@ -979,7 +984,7 @@ html[data-theme="light"] .f0-btn.ok { color: #7c2d12; }
   .toc-rail { position: static; max-height: none; border-left: none; border-bottom: 1px solid var(--hairline); padding: 0 0 14px; }
   .doc-article { padding: 24px 18px 32px; }
   .metric-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .split-2, .split-2-asym, .shot-stage, .emu-stage, .flipper-chassis { grid-template-columns: minmax(0, 1fr); }
+  .split-2, .split-3, .split-2-asym, .shot-stage, .emu-stage, .flipper-chassis { grid-template-columns: minmax(0, 1fr); }
   .split-divider { border-left: none; border-top: 1px solid var(--hairline); padding-left: 0; padding-top: 20px; }
   .stage-frame { height: 460px; }
 }

@@ -44,18 +44,27 @@ CRATE_SPECS = [
     ("vux-render", "vux_render", "Tier-0 Kernel", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D), Screen SoR"),
     ("vux-dsl", "vux_dsl", "Tier-0 Kernel", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler, bounded bytecode VM, NavFSM, IntelliSense & IDE"),
     ("vux-runtime", "vux_runtime", "Tier-1 Native Runtime", "std · 0 unsafe", "Production native UI runtime combining Taffy layout, Parley OpenType text, Vello 2D vector, AccessKit & wgpu"),
-    ("vux-genui", "vux_genui", "Tier-1 Verified GenUI", "std · 0 unsafe", "A2UI v1.0, AG-UI streaming, MCP Apps (ext-apps) & Pre-Render Equation Verification Gate"),
-    ("vux-cli", "vux", "Host Binary", "std · 0 unsafe", "Unified vux CLI with 12 subcommands, LSP 3.17 server, ELF32 auditor & cryptographic whitepaper verifier"),
+    ("vux-genui", "vux_genui", "Tier-2 Verified GenUI", "std · 0 unsafe", "A2UI v1.0, AG-UI streaming, MCP Apps (ext-apps) & Pre-Render Equation Verification Gate"),
+    ("vux-cli", "vux", "Tier-2 Developer CLI", "std · 0 unsafe", "Unified vux developer CLI (8 subcommands), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Host Runtime", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
-    ("vux-wasm-shim", None, "Cross-ISA Shim", "wasm32 · 0 imports", "Zero-import wasm32-unknown-unknown runtime backing Pure-Vector Studio & Live DSL IDE"),
-    ("vux-thumb-harness", None, "Cross-ISA Shim", "thumbv6m · 25.8 KB", "Bare-metal ARM Cortex-M0+ Class 1A verification harness (0 __aeabi_d*, 1,040 B SRAM)"),
 ]
 
+# Internal whitepaper / audit modules excluded from public developer API & CLI docs
+INTERNAL_CRATE_MODULES: dict[str, set[str]] = {
+    "vux-cli": {"whitepaper", "verify_adrs", "elf_audit", "datasets"},
+}
+INTERNAL_CRATE_TOKENS = (
+    "vux-thumb-harness",
+    "vux-wasm-shim",
+    "verify_adrs",
+    "elf_audit",
+)
+
 ARCHIFY_DIAGRAMS = [
-    ("arch", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "Core crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-render/src/backend.rs · crates/vux-wasm-shim/src/lib.rs"),
+    ("arch", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "Public workspace crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-bsp/src/lib.rs · crates/vux-render/src/backend.rs"),
     ("dataflow", "02 · Render Dataflow", "diagrams/render-pipeline-dataflow.html", "End-to-end pure-vector dataflow from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 6 backends.", "crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs"),
     ("workflow", "03 · VUX-DSL Workflow", "diagrams/vux-dsl-compile-workflow.html", "Deterministic lexing, static scope resolution, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live IDE/LSP diagnostics.", "crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs"),
-    ("sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single <canvas>, 0-import WASM32 shim, DSL runtime, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-wasm-shim/src/lib.rs · crates/vux-render/src/webgl2_sdf.rs"),
+    ("sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single <canvas>, WASM32 runtime, DSL engine, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-dsl/src/vm.rs · crates/vux-render/src/webgl2_sdf.rs"),
     ("lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
 ]
 
@@ -154,10 +163,6 @@ CLI_COMMANDS = [
     ("compile-html", "vux compile-html <input.html> [--out scene.vuxb]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
     ("render", "vux render showcase --backend <all|rgb|mono|braille|svg|hpgl|webgl2>", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
     ("bsp", "vux bsp <build|query|compress> <dataset.csv>", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
-    ("audit-elf", "vux audit-elf <target.elf>", "Audit bare-metal ARMv6-M ELF32 binaries for Flash/SRAM ceilings, 0 __aeabi_d* soft-float, and 0 heap symbols."),
-    ("verify-adrs", "vux verify-adrs", "Run all 12 Architectural Decision Record empirical proofs (proofs/adr/adr01..adr12.json)."),
-    ("verify-all", "vux verify-all", "Execute complete ADR + backend + cross-ISA verification matrix."),
-    ("whitepaper", "vux whitepaper <sync|verify>", "Seal or cryptographically verify the 51-file proof ledger and IEEEtran whitepaper SHA-256 root."),
     ("screen", "vux screen <inspect|diff> <capture>", "Inspect Screen System-of-Record (SoR) frame telemetry and verify geometric invariants."),
     ("dsl", "vux dsl <check|run|test|lsp|ide>", "Compile, execute, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
     ("library", "vux library <list|inspect>", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
@@ -198,8 +203,9 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
     counts = {"struct": 0, "enum": 0, "trait": 0, "fn": 0, "type": 0, "const": 0}
     total_lines = 0
 
+    excluded_mods = INTERNAL_CRATE_MODULES.get(crate_name, set())
     for rs in sorted(src_dir.glob("*.rs")):
-        if is_excluded_symbol(rs.stem):
+        if is_excluded_symbol(rs.stem) or rs.stem in excluded_mods:
             continue
         lines = rs.read_text(encoding="utf-8", errors="replace").splitlines()
         total_lines += len(lines)
@@ -686,9 +692,9 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
   <aside class="depth-rail" aria-label="3D spatial chapters">
     <a class="depth-item active" href="#world-01" data-world="0" data-jump="0">01 &middot; Equation</a>
     <a class="depth-item" href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 12 Crates</a>
+    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 10 Crates</a>
     <a class="depth-item" href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
-    <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Whitepaper</a>
+    <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
   </aside>
 
   <div class="coord-readout" id="coordReadout">WORLD 01 // SHADER: FRESNEL SDF // SOLID VUX // Z-BUF 0 B</div>
@@ -707,9 +713,9 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div class="action-strip">
           <a class="link-action" href="atari/">Boot Live Atari 520STfm &rarr;</a>
           <a class="link-action" href="flipper/">Launch Flipper Zero Emulator &rarr;</a>
+          <a class="link-action secondary" href="guide/#why-bsp">Why BSP?</a>
           <a class="link-action secondary" href="studio/">Pure-Vector 3D Studio</a>
           <a class="link-action secondary" href="guide/">Progressive Guide</a>
-          <a class="link-action secondary" href="whitepaper/">Whitepaper</a>
         </div>
       </div>
 
@@ -763,13 +769,13 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
       </div>
     </section>
 
-    <!-- WORLD 03: 3D 12-CRATE CONSTELLATION & JAVADOC RUSTDOC INDEX -->
+    <!-- WORLD 03: 3D 10-CRATE CONSTELLATION & JAVADOC RUSTDOC INDEX -->
     <section class="world-section" id="world-03">
       <div class="editorial-block reveal">
         <div class="eyebrow">WORLD 03 // <span>JAVADOC-STYLE API &amp; 3D CONSTELLATION</span></div>
-        <h2>12 Zero-Unsafe Rust Crates in 3D Space</h2>
+        <h2>10 Public Zero-Unsafe Rust Crates in 3D Space</h2>
         <p class="prose">
-          Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths and jump straight into full generated <code>rustdoc</code> HTML documentation.
+          Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths across the public framework crates and jump straight into full generated <code>rustdoc</code> HTML documentation.
         </p>
         <div class="action-strip">
           <button class="link-action" id="explodeBtn" type="button">Explode Strata: OFF</button>
@@ -781,8 +787,8 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
 
       <div class="editorial-wide reveal">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
-          <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;">AUTO-EXTRACTED CRATE LEDGER &rarr; FULL RUSTDOC AT /api/</span>
-          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 12 crates (math, font, bsp, runtime, genui, dsl, wasm)..." />
+          <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;">AUTO-EXTRACTED PUBLIC CRATE LEDGER &rarr; FULL RUSTDOC AT /api/</span>
+          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 10 public crates (math, font, bsp, html, render, dsl, runtime, genui)..." />
         </div>
         <div class="table-wrap" style="margin:0;">
           <table class="ledger-table" id="crateTable">
@@ -825,62 +831,71 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--hairline);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
             <div class="tab-rail" id="codeTabs" style="margin-bottom:0;border-bottom:none;">
-              <button class="tab-btn active" data-code="cli" type="button">vux CLI &amp; rustdoc</button>
+              <button class="tab-btn active" data-code="cli" type="button">vux CLI &amp; Native Apps</button>
               <button class="tab-btn" data-code="dsl" type="button">VUX-DSL Program</button>
               <button class="tab-btn" data-code="mcu" type="button">ARMv6-M Bare-Metal</button>
-              <button class="tab-btn" data-code="wasm" type="button">Zero-Import WASM32</button>
+              <button class="tab-btn" data-code="bsp" type="button">Two-Tier BSP (vux-bsp)</button>
             </div>
             <button class="hud-btn" id="copyCodeBtn" type="button">Copy Snippet</button>
           </div>
-          <pre class="code-strip swap-fade" id="codeBlock" style="margin-top:10px;"># Zero-dependency workspace verification &amp; rustdoc build
+          <pre class="code-strip swap-fade" id="codeBlock" style="margin-top:10px;"># Build, test &amp; launch native GPU apps or multi-backend renderer
 cargo test --workspace --release
-cargo run --release -p vux-cli -- render showcase --backend all
-cargo run --release -p vux-cli -- whitepaper verify
-cargo doc --workspace --no-deps --open</pre>
+cargo run -p vux-runtime --example counter_todo --release
+cargo run -p vux-cli --release -- render showcase --backend all
+cargo run -p vux-cli --release -- dsl lsp</pre>
         </div>
       </div>
     </section>
 
-    <!-- WORLD 05: SCIENTIFIC WHITEPAPER & EXACT BSP SHADER -->
+    <!-- WORLD 05: WHY BSP? TWO-TIER N-D -> 3D INNOVATION & WHITEPAPER -->
     <section class="world-section" id="world-05">
       <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 05 // <span>SCIENTIFIC WHITEPAPER &amp; SEALED PROOF LEDGER</span></div>
-        <h2>Two-Tier <em>N</em>-D &rarr; 3D BSP &amp; Formal Verification</h2>
+        <div class="eyebrow">WORLD 05 // <span>WHY BSP? THE TWO-TIER ARCHITECTURAL BREAKTHROUGH</span></div>
+        <h2>Why Binary Space Partitioning &mdash; And Why It Is Innovative</h2>
         <p class="prose">
-          The animated GLSL hyperplanes illustrate VectorUX's decoupled <strong>Data-BSP (VUXB BFOS)</strong>, <strong>Stiefel Pad&eacute;(13) projector</strong>, and <strong>0-byte Z-buffer Render-BSP</strong> — backed by <strong>{total_files}</strong> cryptographically sealed proof artifacts and <strong>7 Lean 4</strong> formal modules.
+          Most modern engines split UI visibility, data compression, and 3D analytics across three incompatible silos (Z-buffers, gzip/JSON, and t-SNE/UMAP). VectorUX uses a <strong>decoupled Two-Tier BSP</strong> so one mathematical structure eliminates hardware depth buffers, answers spatial queries <em>inside</em> compressed streams without decompression, and stays 60&nbsp;FPS dynamic via <code>0.010&nbsp;ms</code> slab updates.
         </p>
         <div class="action-strip">
-          <a class="link-action" href="whitepaper/">Open Full KaTeX Whitepaper &rarr;</a>
+          <a class="link-action" href="guide/#why-bsp">Read Deep-Dive: Why BSP? &rarr;</a>
+          <a class="link-action secondary" href="whitepaper/">Open Full KaTeX Whitepaper</a>
           <a class="link-action secondary" href="whitepaper/vectorux_whitepaper.pdf">Download IEEEtran PDF</a>
-          <a class="link-action secondary" href="proofs/ledger_manifest.json">Inspect SHA-256 Ledger</a>
         </div>
       </div>
 
       <div class="editorial-wide reveal">
-        <div class="split-2">
+        <div class="split-3" style="margin-bottom:20px;">
           <div>
-            <div class="mono c-em" style="font-size:11px;letter-spacing:0.12em;margin-bottom:8px;">EMPIRICAL VERIFICATION RECEIPT</div>
-            <p class="prose" style="font-size:14px;margin-bottom:10px;">
-              Every claim in the publication whitepaper is hashed and checked by <code>vux whitepaper verify</code> in CI and Release pipelines.
+            <div class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">01 // 0-BYTE Z-BUFFER ANYWHERE</div>
+            <p class="prose" style="font-size:13.5px;margin:0;">
+              A 1080p 32-bit Z-buffer burns <strong>8.3 MB</strong> of VRAM and still breaks translucent modals. VectorUX's <strong>Tier-2 Render-BSP</strong> emits exact painter's order in <strong>&le; 512 B</strong> of stack SRAM with <strong>0 occlusion inversions</strong> — enabling identical 3D UI on an 8&nbsp;MHz Atari ST, a 1,024&nbsp;B Flipper Zero LCD, pen plotters, and WebGL2.
             </p>
-            <div class="mono" style="font-size:12px;color:var(--ink-muted);line-height:1.85;">
-              &bull; ADR Checks: <strong class="c-em">{tel["adr_only_checks_passed"]}/{tel["adr_only_checks_total"]} PASS</strong> &middot; Cross-ISA: <strong class="c-em">{tel["cross_isa_checks_passed"]}/{tel["cross_isa_checks_total"]} PASS</strong><br/>
-              &bull; Studio E2E: <strong class="c-em">{tel["studio_e2e_checks_passed"]}/{tel["studio_e2e_checks_total"]} PASS</strong> &middot; Backends: <strong class="c-em">{tel["showcase_backend_checks_passed"]}/7 PASS</strong><br/>
-              &bull; Sealed Files: <strong>{total_files}</strong> &middot; Root SHA-256: <strong class="c-cyan">{esc(root_sha[:16])}...{esc(root_sha[-8:])}</strong>
-            </div>
           </div>
-
           <div class="split-divider">
-            <div class="mono c-amb" style="font-size:11px;letter-spacing:0.12em;margin-bottom:8px;">DIR-04 // HONEST EMPIRICAL CEILINGS</div>
-            <table class="ledger-table" style="font-size:12.5px;">
-              <tbody>
-                <tr><td class="mono c-cyan">ADR-04</td><td>Oblique BSP wins <strong>+16.38%</strong> on Hadamard A2, <strong>+1.50%</strong> on coherent A1 (|r|=0.9971)</td></tr>
-                <tr><td class="mono c-cyan">ADR-07</td><td>VUXB lossless beats JSON 3.4&ndash;6.1&times;; i.i.d. noise (B1/B2) hits Shannon floor</td></tr>
-                <tr><td class="mono c-cyan">ADR-08</td><td>0.0 px roughness @ 100&times; zoom; natural high-freq photo ceiling 18.15 dB PSNR</td></tr>
-                <tr><td class="mono c-cyan">ADR-12</td><td>7 Lean 4 modules / 0 sorry; build gated advisory where lean toolchain absent</td></tr>
-              </tbody>
-            </table>
+            <div class="mono c-em" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">02 // COMPRESS + QUERY WITHOUT UNZIPPING</div>
+            <p class="prose" style="font-size:13.5px;margin:0;">
+              <strong>Tier-1 Data-BSP (<code>VUXB</code>)</strong> puts compressed leaves directly inside an <em>N</em>-D hyperplane tree pruned by exact BFOS dynamic programming. It beats JSON by <strong>3.4&ndash;6.1&times;</strong> and host C <code>zlib</code> by <strong>1.15&ndash;1.72&times;</strong>, while answering range queries in <strong>47&ndash;168 &mu;s</strong> by scanning just <strong>0.83%&ndash;2.65%</strong> of bytes.
+            </p>
           </div>
+          <div class="split-divider">
+            <div class="mono c-amb" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">03 // DECOUPLED + 60 FPS DYNAMIC</div>
+            <p class="prose" style="font-size:13.5px;margin:0;">
+              Projecting an <em>N</em>-D BSP directly to 3D causes <strong>1,616</strong> visibility inversions (Theorem 4.1). Decoupling Tier-1 from Tier-2 via <strong>Stiefel Pad&eacute;(13) geodesics</strong> + two-level dynamic slabs gives <strong>0 inversions</strong>, <strong>0.010 ms</strong> moving UI updates (<strong>161&times;</strong> faster than rebuild), and <strong>2.50 ms</strong> live <em>N</em>-D rotation.
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin:0;">
+          <table class="ledger-table" style="font-size:12.5px;">
+            <thead>
+              <tr><th>Capability</th><th>Conventional Stack (Z-Buffer + JSON/gzip + t-SNE)</th><th>VectorUX Two-Tier BSP (<code>vux-bsp</code>)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">3D Visibility &amp; Transparency</td><td>8.3 MB Z-buffer @ 1080p; Z-fighting; fails on alpha modals &amp; 1-bit displays</td><td><strong>0 B Z-buffer</strong> (&le; 512 B Q30 stack); exact order &amp; transparency on MC68000 to WebGL2</td></tr>
+              <tr><td class="mono c-cyan">Compressed Spatial Queries</td><td>Must decompress 100% of gzip/JSON before filtering or indexing</td><td><strong>0.83%&ndash;2.65% bytes scanned</strong> via <code>right_skip_bytes</code>; <strong>1.1&ndash;2.6 &mu;s</strong> point / <strong>47&ndash;168 &mu;s</strong> range</td></tr>
+              <tr><td class="mono c-cyan">Dynamic UI &amp; N-D Rotation</td><td>Static 1990s BSP myth or non-invertible t-SNE/UMAP point clouds</td><td><strong>0.010 ms</strong> dynamic UI slabs (161&times; faster); <strong>0.0025 ms</strong> traversal; invertible Stiefel geodesics</td></tr>
+              <tr><td class="mono c-cyan">Honest Physics Limits</td><td>Hidden blow-up or silent quality degradation</td><td>Automatic <code>0x04</code> raw fallback at Shannon noise floor; oblique PCA only where variance spreads diagonally (<strong>+16.38%</strong> on A2)</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -921,14 +936,20 @@ def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
       <ul class="toc-list">
         <li><a href="#everyone">1. For Everyone (Plain English)</a></li>
         <li><a href="#vector-law" class="sub">The Vector Law Axiom</a></li>
-        <li><a href="#designers">2. For Designers &amp; UX</a></li>
+        <li><a href="#why-bsp">2. Why BSP? (Core Innovation)</a></li>
+        <li><a href="#bsp-no-zbuf" class="sub">Why Not a Z-Buffer?</a></li>
+        <li><a href="#bsp-unified" class="sub">Compress + Query + Visualize</a></li>
+        <li><a href="#bsp-two-tier" class="sub">Two-Tier Separation (Thm 4.1)</a></li>
+        <li><a href="#bsp-dynamic" class="sub">60 FPS Dynamic Slabs</a></li>
+        <li><a href="#bsp-comparison" class="sub">Traditional vs. VectorUX BSP</a></li>
+        <li><a href="#designers">3. For Designers &amp; UX</a></li>
         <li><a href="#display-classes" class="sub">5 Display Classes</a></li>
         <li><a href="#typography-color" class="sub">vux-font &amp; OKLCH Color</a></li>
-        <li><a href="#developers">3. For Application Developers</a></li>
+        <li><a href="#developers">4. For Application Developers</a></li>
         <li><a href="#quickstart" class="sub">Quick Start &amp; CLI</a></li>
         <li><a href="#vux-dsl" class="sub">VUX-DSL Reactive Language</a></li>
         <li><a href="#html199" class="sub">199-Spec HTML/SVG/MathML</a></li>
-        <li><a href="#embedded">4. For Embedded &amp; Bare-Metal</a></li>
+        <li><a href="#embedded">5. For Embedded &amp; Bare-Metal</a></li>
         <li><a href="#dual-arith" class="sub">Q16.16 vs det_f64</a></li>
         <li><a href="#atari-case" class="sub">Atari 520STfm Case Study</a></li>
       </ul>
@@ -955,8 +976,109 @@ def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
         </div>
       </section>
 
+      <section class="doc-section" id="why-bsp">
+        <div class="eyebrow">ARCHITECTURAL BREAKTHROUGH // <span>WHY BINARY SPACE PARTITIONING (BSP)?</span></div>
+        <h2>Why VectorUX Uses BSP &mdash; And What Makes It Innovative</h2>
+        <p>
+          When most engineers hear <em>Binary Space Partitioning (BSP)</em>, they picture 1990s 3D video game maps that took twenty minutes to compile and could never move. So why would a modern Rust framework choose BSP as its foundational geometry and data structure?
+        </p>
+        <p>
+          <strong>Because VectorUX solves three hard problems at once that conventional stacks break apart:</strong> (1) exact 3D &amp; layered UI visibility on devices with <strong>0 bytes of Z-buffer</strong>, (2) <strong>zero-decompression spatial queries</strong> directly inside a compressed high-dimensional file, and (3) smooth, invertible <strong><em>N</em>-D &rarr; 3D visual exploration</strong> at 60&nbsp;FPS. No Z-buffer, no BVH, and no gzip/JSON + t-SNE stack can do all three inside one deterministic <code>#![no_std]</code> kernel.
+        </p>
+
+        <h3 id="bsp-no-zbuf">2.1 Why Not Just Use a Hardware Z-Buffer?</h3>
+        <p>
+          A traditional Z-buffer stores a per-pixel depth value across the whole screen. At <code>1920&times;1080&times;32-bit</code>, that costs <strong>8.3&nbsp;MB of VRAM</strong> before you draw a single widget, demands GPU depth hardware, suffers from floating-point Z-fighting on thin UI layers, and <em>still fails</em> on semi-transparent panels (glass cards, shadows, tooltips) because Z-buffers cannot sort alpha-blended fragments. Worse, an 8&nbsp;MHz Atari 520STfm, a Flipper Zero with <strong>1,024&nbsp;B</strong> of 1-bit LCD VRAM, a 1016&nbsp;DPI pen plotter, or a Braille terminal simply <strong>does not have a Z-buffer</strong>.
+        </p>
+        <p>
+          VectorUX's <strong>Tier-2 Render-BSP (<code>vux_bsp::RenderBsp3D</code> / <code>RenderBspSliceQ30</code>)</strong> partitions 3D panels and primitives along oriented planes so an iterative explicit-stack traversal (<code>MAX_RENDER_BSP_DEPTH = 64</code>, <strong>&le; 512&nbsp;B SRAM</strong> on integer Q30) emits every surface in exact back-to-front or front-to-back visibility order for <em>any</em> camera angle:
+        </p>
+        <ul>
+          <li><strong>Zero Z-buffer hardware required:</strong> Identical exact 3D occlusion runs live in <a href="../atari/">Web Hatari (MC68000)</a>, <a href="../flipper/">Flipper Zero (ARMv6-M)</a>, and <a href="../studio/">WebGL2</a> (verified <code>DEPTH_BITS = 0</code>).</li>
+          <li><strong>Perfect analytical transparency &amp; 0% Z-fighting:</strong> Translucent overlays and coplanar panels composite strictly back-to-front (with explicit coplanar emission when the camera lies exactly on a split plane, achieving <strong>0 occlusion inversions</strong> across 36 camera poses).</li>
+          <li><strong>Front-to-back hidden-line clipping:</strong> Physical vector pen plotters (HP-GL/2) and occluded wireframe views skip hidden rear strokes instead of scribbling over foreground geometry.</li>
+        </ul>
+
+        <h3 id="bsp-unified">2.2 One Tree Unifies Compression, Spatial Indexing &amp; 3D Visualization</h3>
+        <p>
+          In conventional data applications, high-dimensional datasets (telemetry streams, sensor matrices, embeddings, frame states) are trapped in a three-way split: an opaque compressed archive (<code>gzip</code>/<code>brotli</code>/JSON) that must be fully unzipped to inspect a single row, a separate spatial index (KD-tree/R-tree) rebuilt in RAM, and a non-invertible scatter projection (t-SNE/UMAP) for 3D visualization.
+        </p>
+        <p>
+          VectorUX's <strong>Tier-1 Data-BSP (<code>VUXB</code> v1.0)</strong> merges all three into a single wire format. It recursively splits <em>N</em>-dimensional space using candidate <code>AxisAligned</code>, <code>SparseKAxis</code>, or <code>ObliquePca</code> hyperplanes, prunes the tree to the exact globally optimal rate-distortion frontier via <code>O(|T_0|)</code> <strong>BFOS dynamic programming</strong>, and stores bit-exact adaptive columnar residuals inside each leaf:
+        </p>
+        <ul>
+          <li><strong>Beats general-purpose compressors on structured manifolds:</strong> Lossless <code>0-ULP</code> <code>VUXB</code> is <strong>3.4&ndash;6.1&times; smaller than JSON</strong> and beats host C <code>lz4</code> and <code>zlib</code> by <strong>1.15&ndash;1.72&times;</strong> on structured 16D&ndash;32D datasets (<code>A1&ndash;A4</code>), while bounded-error lossy mode reaches <strong>140&times;&ndash;711&times;</strong> compression.</li>
+          <li><strong>Query <em>inside</em> the compressed file without decompressing it:</strong> Every internal node embeds an exact <code>right_skip_bytes</code> offset and bounding box. <code>VuxbView::query_point</code> and <code>query_range</code> skip entire irrelevant subtrees in <code>O(1)</code> pointer hops — answering point queries in <strong>1.1&ndash;2.6&nbsp;&mu;s</strong> and range queries in <strong>47&ndash;168&nbsp;&mu;s</strong> while touching just <strong>0.83%&ndash;2.65%</strong> of the compressed file.</li>
+          <li><strong>Built-in safety &amp; honest physics floor:</strong> Strict slice-shrinking decoding prevents malicious cycles and OOM bombs (<code>0</code> panics across 100,000 fuzz mutations), and pure i.i.d. noise automatically triggers <code>0x04 IncompressibleRawFallbackLeaf</code> (<code>0.999&times;</code>, zero blow-up) instead of fighting the Shannon entropy bound.</li>
+        </ul>
+
+        <h3 id="bsp-two-tier">2.3 The Key Architectural Innovation: Decoupling Tier 1 from Tier 2 (Theorem 4.1)</h3>
+        <p>
+          A subtle geometric trap defeats naive multi-dimensional BSP renderers: you <strong>cannot</strong> traverse an <em>N</em>-dimensional Data-BSP directly in painter's order after projecting its leaves into 3D. Whenever a high-dimensional split normal has <em>any</em> component orthogonal to the 3D viewing frame, points from the front and back <em>N</em>-D half-spaces project onto overlapping 3D regions — causing severe visual occlusion glitches (empirically <strong>1,616 occlusion inversions</strong> in VectorUX's negative control).
+        </p>
+        <p>
+          VectorUX solves this with strict <strong>Two-Tier Coupled Decoupling</strong> bridged by a smooth manifold projector:
+        </p>
+        <div class="split-3" style="margin:14px 0 18px;">
+          <div>
+            <h4>Tier 1: N-D Data BSP (<code>T_N</code>)</h4>
+            <p style="font-size:13.5px;">Lives in <code>R^N</code>. Owns BFOS compression, adaptive columnar leaves, SHA-256 integrity, and <code>O(h)</code> streaming queries without touching camera geometry.</p>
+          </div>
+          <div class="split-divider">
+            <h4>Bridge: Stiefel Pad&eacute;(13)</h4>
+            <p style="font-size:13.5px;">Rotates smoothly across hidden dimensions <code>4..N</code> along exact <code>SO(N)</code> geodesics in <code>O(N)</code> time (<code>||Y^T Y - I|| = 0.0</code>), mapping extra axes into OKLCH color &amp; superquadric shape.</p>
+          </div>
+          <div class="split-divider">
+            <h4>Tier 2: 3D Render BSP (<code>T_3D</code>)</h4>
+            <p style="font-size:13.5px;">Lives strictly in <code>R^3</code>. Partitions the projected 3D leaves or UI surfaces cleanly along 3D planes, guaranteeing <strong>0 occlusion inversions</strong> and <strong>0 B Z-buffer</strong>.</p>
+          </div>
+        </div>
+
+        <h3 id="bsp-dynamic">2.4 Busting the &ldquo;Static 1990s BSP&rdquo; Myth: Real-Time 60/120 FPS UI</h3>
+        <p>
+          Classic game BSP trees were slow because they merged static world triangles and dynamic moving entities into one giant monolithic compile. VectorUX separates them using a <strong>Two-Level Static Backdrop + Dynamic Slab</strong> architecture (<code>vux_bsp::DynamicSlab</code>):
+        </p>
+        <ul>
+          <li><strong>Static UI Backdrop:</strong> Builds a 2,000-primitive screen layout in <strong>2.454&nbsp;ms</strong> (max depth <code>11</code>, split ratio <code>1.0</code>).</li>
+          <li><strong>Dynamic Moving UI Slabs:</strong> Moving dialogs, tooltips, popovers, cursors, and dragging cards update in <strong>0.010&nbsp;ms</strong> (32 slabs) to <strong>0.015&nbsp;ms</strong> (64 slabs) — <strong>161.5&times; faster</strong> than rebuilding — and full desktop back-to-front traversal completes in <strong>0.0025&nbsp;ms</strong>.</li>
+          <li><strong>Live <em>N</em>-D Data Rotation:</strong> Even when rotating a 16-dimensional dataset live along a Stiefel geodesic, <code>RenderBsp3D::build_stiefel_leaves</code> rebuilds 512 projected 3D leaf volumes in <strong>2.502&nbsp;ms</strong> median (<strong>2.813&nbsp;ms</strong> p99) — well inside a 16.6&nbsp;ms 60&nbsp;FPS frame budget.</li>
+        </ul>
+
+        <h3 id="bsp-comparison">2.5 Side-by-Side: Conventional Stack vs. VectorUX Two-Tier BSP</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Dimension</th><th>Conventional UI / Data Stack</th><th>VectorUX Two-Tier BSP (<code>vux-bsp</code>)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">Depth Memory</td><td>8.3 MB Z-buffer @ 1080p; impossible on MCUs / Atari ST / plotters</td><td><strong>0 B Z-buffer</strong> (&le; 512 B Q30 stack SRAM) across all 7 display backends</td></tr>
+              <tr><td class="mono c-cyan">Alpha &amp; Overlays</td><td>Requires separate OIT / depth-peeling passes; Z-fighting risk</td><td><strong>Exact back-to-front order</strong> by construction; 0 occlusion inversions</td></tr>
+              <tr><td class="mono c-cyan">Data File &amp; Index</td><td>Separate gzip/JSON archive + separate RAM KD-tree/R-tree</td><td><strong>One <code>VUXB</code> file</strong>: 3.4&ndash;6.1&times; smaller than JSON + <code>1.1&ndash;168 &mu;s</code> queries scanning &lt; 2.7% bytes</td></tr>
+              <tr><td class="mono c-cyan">High-D Exploration</td><td>Static non-invertible t-SNE / UMAP projections</td><td><strong>Invertible Stiefel Pad&eacute;(13) geodesics</strong> + <code>2.50 ms</code> live 3D BSP leaf updates</td></tr>
+              <tr><td class="mono c-cyan">Interactive UI Motion</td><td>Assumed &ldquo;too slow to rebuild&rdquo;</td><td><strong>0.010 ms</strong> two-level dynamic slab updates (161&times; faster than rebuild)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <pre><code>// Real vux-bsp API: compress once, query without decompressing, render with 0 B Z-buffer
+use vux_bsp::{{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb}};
+
+let mut diags = Vec::new();
+let vuxb_bytes = encode_vuxb(&amp;records, count, dims, &amp;DataBspConfig::default(), &amp;mut diags)?;
+let view = VuxbView::parse(&amp;vuxb_bytes)?;
+let (hits, matched, stats) = view.query_range(&amp;min_b, &amp;max_b, &amp;DecodeBudget::default())?;
+let render_tree = RenderBsp3D::build_static(&amp;prims, 2.0)?; // 0 B Z-buffer exact order</code></pre>
+
+        <div class="action-strip">
+          <a class="link-action" href="../atari/">See 0-Byte Z-Buffer BSP on 8 MHz Atari ST &rarr;</a>
+          <a class="link-action" href="../flipper/">See 0-Byte Z-Buffer BSP on Flipper Zero &rarr;</a>
+          <a class="link-action secondary" href="../api/vux_bsp/index.html">Open vux_bsp rustdoc</a>
+          <a class="link-action secondary" href="../whitepaper/#4-two-tier-coupled-bsp-compression-native-3d-visualizati">Read Formal Proofs (Section 4)</a>
+        </div>
+      </section>
+
       <section class="doc-section" id="designers">
-        <div class="eyebrow">TIER 2 // <span>FOR DESIGNERS &amp; UX ARCHITECTS</span></div>
+        <div class="eyebrow">TIER 3 // <span>FOR DESIGNERS &amp; UX ARCHITECTS</span></div>
         <h2>One Design Language Across Five Hardware Classes</h2>
         <p>
           Instead of redrawing separate mockups for mobile, web, terminal, e-ink, and XR, VectorUX maps your design tokens, OKLCH palette, and 87 built-in HCI patterns deterministically onto five formal display classes:
@@ -985,23 +1107,25 @@ def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
       </section>
 
       <section class="doc-section" id="developers">
-        <div class="eyebrow">TIER 3 // <span>FOR APPLICATION &amp; WEB DEVELOPERS</span></div>
-        <h2>Zero-Dependency Rust Workspace &amp; Live Tooling</h2>
+        <div class="eyebrow">TIER 4 // <span>FOR APPLICATION &amp; WEB DEVELOPERS</span></div>
+        <h2>Public Rust Workspace &amp; Live Developer Tooling</h2>
         <p>
-          Every core crate enforces <code>#![forbid(unsafe_code)]</code> and has <strong>zero third-party crates in <code>Cargo.lock</code></strong>. You only need a standard Rust 2024 toolchain.
+          Every public crate enforces <code>#![forbid(unsafe_code)]</code>. Tier-0 core kernel crates (<code>vux-math</code>, <code>vux-font</code>, <code>vux-bsp</code>, <code>vux-html</code>, <code>vux-render</code>, <code>vux-dsl</code>) carry <strong>zero external runtime dependencies</strong>, while Tier-1/2 host crates (<code>vux-runtime</code>, <code>vux-genui</code>) add production native GPU rendering, OpenType shaping, OS accessibility, and Verified GenUI protocols.
         </p>
 
         <h3 id="quickstart">Quick Start</h3>
-        <pre><code># Clone and verify the entire 8-crate workspace + proof ledger
+        <pre><code># Clone and run the full workspace test suite
 git clone {REPO_URL}.git
 cd vectorux-framework
 cargo test --workspace --release
-cargo run --release -p vux-cli -- whitepaper verify
 
-# Render all 7 zero-Z display backends
+# Launch native GPU examples (Taffy + Parley + Vello + AccessKit + wgpu)
+cargo run -p vux-runtime --example counter_todo --release
+cargo run -p vux-genui --example genui_agent_surface --release
+
+# Render all 7 zero-Z display backends or launch the VUX-DSL Language Server
 cargo run --release -p vux-cli -- render showcase --backend all
-
-# Launch local Pure-Vector Studio &amp; Live VUX-DSL IDE
+cargo run --release -p vux-cli -- dsl lsp
 cargo run --release -p vux-cli -- serve --port 8080</code></pre>
 
         <h3 id="vux-dsl">VUX-DSL Reactive Architecture</h3>
@@ -1044,7 +1168,7 @@ navigation root initial: telemetry {{
       </section>
 
       <section class="doc-section" id="embedded">
-        <div class="eyebrow">TIER 4 // <span>FOR EMBEDDED, BARE-METAL &amp; RETRO SYSTEMS ENGINEERS</span></div>
+        <div class="eyebrow">TIER 5 // <span>FOR EMBEDDED, BARE-METAL &amp; RETRO SYSTEMS ENGINEERS</span></div>
         <h2>Deterministic Dual-Arithmetic &amp; Bare-Metal Execution</h2>
 
         <h3 id="dual-arith">Q16.16 / Q2.30 Integer vs. Pure-Rust <code>det_f64</code></h3>
@@ -1615,6 +1739,14 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
                 f'<tbody>{w_rows}</tbody></table></div>'
             )
 
+        bsp_callout = (
+            '<div style="margin:10px 0 14px;padding:10px 14px;border-left:2px solid var(--emerald);background:rgba(52,211,153,0.06);font-size:13.5px;">'
+            '<strong>Why Two-Tier BSP?</strong> Zero-byte Z-buffer visibility across 8 MHz 68000 to WebGL2 + compressed <code>O(h)</code> N-D queries without decompression. '
+            '<a href="../guide/#why-bsp">Read the full BSP architectural rationale &rarr;</a></div>'
+            if cname == "vux-bsp"
+            else ""
+        )
+
         crate_sections.append(
             f'<section class="doc-section crate-block" id="crate-{esc(cname)}">'
             f'<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;">'
@@ -1622,6 +1754,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
             f'<h2 style="margin-bottom:6px;">{esc(cname)}</h2></div>'
             f'{rustdoc_btn}</div>'
             f'<p>{esc(desc)}</p>'
+            f'{bsp_callout}'
             f'<div class="mono muted" style="font-size:12px;margin-bottom:12px;">'
             f'Lines: <strong>{api["total_lines"]:,}</strong> &middot; '
             f'Structs: <strong>{c["struct"]}</strong> &middot; '
@@ -1646,18 +1779,18 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
       <div class="toc-title">Javadoc Reference</div>
       <ul class="toc-list">
         <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
-        <li><a href="#crates-index">12-Crate Symbol Index</a></li>
+        <li><a href="#crates-index">10-Crate Symbol Index</a></li>
         {toc_crates}
-        <li><a href="#cli-reference">vux CLI (12 Subcommands)</a></li>
+        <li><a href="#cli-reference">vux CLI (8 Subcommands)</a></li>
       </ul>
     </aside>
 
     <article class="doc-article">
       <section class="doc-section" id="rustdoc-gateway">
-        <div class="eyebrow">JAVADOC-STYLE API DOCUMENTATION // <span>AUTO-EXTRACTED + FULL RUSTDOC</span></div>
-        <h1>Complete Crate, CLI &amp; <span class="accent-grad">ABI Reference</span></h1>
+        <div class="eyebrow">JAVADOC-STYLE API DOCUMENTATION // <span>10 PUBLIC CRATES + FULL RUSTDOC</span></div>
+        <h1>Complete Crate &amp; <span class="accent-grad">CLI Reference</span></h1>
         <p>
-          This Javadoc-style reference hub indexes every module, struct, enum, trait, function, CLI subcommand, and zero-import WASM32 ABI export straight from <code>crates/*/src/**/*.rs</code>, linked directly to the complete compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
+          This Javadoc-style reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>10 public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
         </p>
         <div class="action-strip">
           <a class="link-action" href="../api/">Browse Full rustdoc Index (/api/) &rarr;</a>
@@ -1680,7 +1813,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
       <section class="doc-section" id="cli-reference">
         <div class="eyebrow">UNIFIED HOST TOOLING // <span>crates/vux-cli/src/main.rs</span></div>
-        <h2><code>vux</code> Command-Line Interface (12 Subcommands)</h2>
+        <h2><code>vux</code> Command-Line Interface (8 Subcommands)</h2>
         <div class="table-wrap">
           <table class="ledger-table">
             <thead><tr><th>Subcommand</th><th>Invocation</th><th>Capability</th></tr></thead>
@@ -1704,8 +1837,8 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
   </script>"""
 
     return wrap_inner_page(
-        title="API, CLI & ABI Reference",
-        description="Complete Javadoc-style module and symbol reference across all 12 VectorUX Rust crates, 12 vux CLI subcommands, and WASM32 C-ABI exports.",
+        title="API & CLI Reference",
+        description="Complete Javadoc-style module and symbol reference across all 10 public VectorUX Rust crates and 8 vux developer CLI subcommands.",
         root_prefix="../",
         active="reference",
         body_html=body,
@@ -1916,14 +2049,15 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
 # ---------------------------------------------------------------------------
 def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any], lean_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [
-        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 12-crate constellation.", "featured": True},
+        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 10-crate constellation.", "featured": True},
+        {"title": "Why BSP? — Zero-Z Visibility, Compressed O(h) Queries & Two-Tier Innovation", "category": "ARCHITECTURE", "url": "guide/#why-bsp", "summary": "Why VectorUX uses decoupled Two-Tier BSP (VUXB + 0 B Z-buffer Render-BSP + Stiefel Padé(13) + 0.010 ms dynamic slabs).", "featured": True},
         {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
         {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},
-        {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
+        {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
         {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live Atari ST, Flipper Zero, Studio & IDE sandboxes + 20 verified screenshots across all display classes.", "featured": True},
         {"title": "Archify 5-Mode Interactive Blueprints", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence & Release Lifecycle SVG blueprints.", "featured": True},
-        {"title": "Javadoc-Style Reference Hub (12 Crates + CLI + ABI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions, 12 vux CLI commands & WASM32 exports.", "featured": True},
-        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 10 workspace crates.", "featured": True},
+        {"title": "Javadoc-Style Reference Hub (10 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 8 vux developer CLI commands.", "featured": True},
+        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 10 public workspace crates.", "featured": True},
         {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 4 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
         {"title": "Live Pure-Vector 3D Studio (DIR-05 WebGL2)", "category": "SANDBOX", "url": "studio/", "summary": "Zero HTML/CSS UI, 0-import WASM32, 0-bit WebGL2 depth buffer.", "featured": True},
         {"title": "Live Pure-Vector VUX-DSL IDE", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL code editor with IntelliSense and live preview.", "featured": True},
@@ -1971,29 +2105,45 @@ def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
 
 
 def sanitize_api_tree(api_out: Path) -> None:
-    # 1. Remove unfinished-feature and third-party-preset rustdoc files/directories
+    # 1. Remove unfinished-feature, third-party-preset, and internal whitepaper/audit rustdoc files
     presentron_dir = api_out / "vux_html" / "presentron"
     if presentron_dir.is_dir():
         shutil.rmtree(presentron_dir)
+    for internal_mod in INTERNAL_CRATE_MODULES.get("vux-cli", set()):
+        mod_dir = api_out / "vux" / internal_mod
+        if mod_dir.is_dir():
+            shutil.rmtree(mod_dir)
+        src_html = api_out / "src" / "vux" / f"{internal_mod}.rs.html"
+        if src_html.is_file():
+            src_html.unlink()
     for path in list(api_out.rglob("*")):
         if path.is_file() and is_excluded_symbol(path.name):
             path.unlink()
 
     # 2. Clean remaining HTML/JS/JSON files inside /api/ without breaking syntax
     presentron_row_rx = re.compile(
-        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?presentron(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
+        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?(?:presentron|verify_adrs|elf_audit)(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
+        re.I | re.S,
+    )
+    vux_internal_row_rx = re.compile(
+        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?(?:whitepaper|verify_adrs|elf_audit|datasets)(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
         re.I | re.S,
     )
     for path in api_out.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in (".html", ".js", ".json", ".txt", ".css"):
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
+        rel_api = path.relative_to(api_out).as_posix()
         low = raw.lower()
-        if not any(term in low for term in BANNED_PORTAL_TERMS):
+        needs_vux_strip = rel_api.startswith("vux/") and path.suffix.lower() == ".html"
+        needs_scrub = any(term in low for term in BANNED_PORTAL_TERMS)
+        if not needs_vux_strip and not needs_scrub:
             continue
         cleaned = raw
         if path.suffix.lower() == ".html":
             cleaned = presentron_row_rx.sub("", cleaned)
+            if needs_vux_strip:
+                cleaned = vux_internal_row_rx.sub("", cleaned)
         cleaned = scrub_text(cleaned)
         path.write_text(cleaned, encoding="utf-8", newline="\n")
 
@@ -2012,9 +2162,27 @@ def assert_zero_banned_terms(out_dir: Path) -> None:
         for term in BANNED_PORTAL_TERMS:
             if term in body:
                 violations.append(f"{rel} contains '{term}'")
+    # Verify internal whitepaper/audit crates never leak into public developer docs or crate index
+    public_doc_files = [
+        "index.html",
+        "home-3d.js",
+        "guide/index.html",
+        "reference/index.html",
+        "api/index.html",
+        "api/vux/index.html",
+        "assets/search-index.json",
+    ]
+    for rel in public_doc_files:
+        p = out_dir / rel
+        if not p.is_file():
+            continue
+        body = p.read_text(encoding="utf-8", errors="replace").lower()
+        for tok in INTERNAL_CRATE_TOKENS:
+            if tok in body:
+                violations.append(f"{rel} exposes internal whitepaper crate/module '{tok}'")
     if violations:
         raise RuntimeError(
-            "Portal compliance audit failed — prohibited unfinished/copyright terms found:\n  "
+            "Portal compliance audit failed — prohibited unfinished/copyright/internal terms found:\n  "
             + "\n  ".join(violations[:40])
         )
 
@@ -2038,13 +2206,17 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         shutil.copy2(PORTAL_DIR / fname, out_dir / fname)
     shutil.copytree(PORTAL_DIR / "vendor", out_dir / "vendor")
 
-    # 2. Finalized Archify Showcase HTML diagrams
+    # 2. Finalized Archify Showcase HTML diagrams (hide internal harness label in sequence view)
     (out_dir / "diagrams").mkdir(parents=True, exist_ok=True)
     for _, _, rel_href, _, _ in ARCHIFY_DIAGRAMS:
         src_html = PORTAL_DIR / rel_href
         if not src_html.is_file():
             raise FileNotFoundError(f"Missing finalized Archify diagram: {src_html}")
-        shutil.copy2(src_html, out_dir / rel_href)
+        if rel_href.endswith("runtime-frame-sequence.html"):
+            txt = src_html.read_text(encoding="utf-8", errors="replace").replace("vux-wasm-shim", "WASM32 Runtime")
+            write_utf8(out_dir / rel_href, txt)
+        else:
+            shutil.copy2(src_html, out_dir / rel_href)
 
     # 3. Verified multi-runtime screenshots (100% original copyright-free captures)
     shots_out = out_dir / "assets" / "screenshots"

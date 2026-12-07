@@ -10,7 +10,7 @@ Builds `_site/` containing:
   - /flipper/       : Live Flipper Zero Hardware Web Emulator (#![no_std] Q16.16 Rust WASM)
   - /examples/      : Live WASM32 Playgrounds + 20 Verified Multi-Runtime Hardware Captures
   - /architecture/  : 5 Validated Repo-Backed Archify Showcase Blueprints
-  - /reference/     : Auto-Extracted Javadoc-Style 12-Crate, CLI, DSL & WASM32 ABI Reference
+  - /reference/     : Auto-Extracted Document Reference (10 Public Crates + 8 CLI Subcommands)
   - /api/           : Full cargo rustdoc HTML documentation for all 10 workspace crates
   - /whitepaper/    : Full Scientific Whitepaper (KaTeX Math + SVG Figures + IEEEtran PDF + Lean 4 + Sealed Ledger)
   - /studio/        : Untouched DIR-05 Zero-HTML/CSS WebGL2 Pure-Vector Studio
@@ -105,6 +105,7 @@ BANNED_PORTAL_TERMS = (
     "lcars",
     "star trek",
     "okuda",
+    "javadoc",
 )
 
 TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -187,7 +188,7 @@ def slugify(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Rust Public API Extractor (Javadoc-style metadata directly from crates/*)
+# Rust Public API Extractor (document reference metadata directly from crates/*)
 # ---------------------------------------------------------------------------
 PUB_MOD_RX = re.compile(r"^\s*pub\s+mod\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;")
 PUB_ITEM_RX = re.compile(
@@ -769,10 +770,10 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
       </div>
     </section>
 
-    <!-- WORLD 03: 3D 10-CRATE CONSTELLATION & JAVADOC RUSTDOC INDEX -->
+    <!-- WORLD 03: 3D 10-CRATE CONSTELLATION & DOCUMENT REFERENCE RUSTDOC INDEX -->
     <section class="world-section" id="world-03">
       <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 03 // <span>JAVADOC-STYLE API &amp; 3D CONSTELLATION</span></div>
+        <div class="eyebrow">WORLD 03 // <span>DOCUMENT REFERENCE API &amp; 3D CONSTELLATION</span></div>
         <h2>10 Public Zero-Unsafe Rust Crates in 3D Space</h2>
         <p class="prose">
           Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths across the public framework crates and jump straight into full generated <code>rustdoc</code> HTML documentation.
@@ -780,7 +781,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div class="action-strip">
           <button class="link-action" id="explodeBtn" type="button">Explode Strata: OFF</button>
           <a class="link-action secondary" id="pickedCrateApiLink" href="api/vux_math/index.html">Open vux-math rustdoc &rarr;</a>
-          <a class="link-action secondary" href="reference/">Full Javadoc Symbol Index</a>
+          <a class="link-action secondary" href="reference/">Full Document Reference Index</a>
         </div>
         <div class="mono c-em" id="pickedCrateHud" style="font-size:12px;margin-top:12px;">ACTIVE NODE: vux-math</div>
       </div>
@@ -1687,7 +1688,7 @@ def build_architecture_page(ledger: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Page 5: Full Javadoc-Style Reference Hub (/reference/)
+# Page 5: Full Document Reference Hub (/reference/)
 # ---------------------------------------------------------------------------
 def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) -> str:
     root_sha = ledger["deterministic_ledger_root_sha256"]
@@ -1776,7 +1777,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     body = f"""  <div class="page-shell">
     <aside class="toc-rail" aria-label="Reference index">
-      <div class="toc-title">Javadoc Reference</div>
+      <div class="toc-title">Document Reference</div>
       <ul class="toc-list">
         <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
         <li><a href="#crates-index">10-Crate Symbol Index</a></li>
@@ -1787,10 +1788,10 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     <article class="doc-article">
       <section class="doc-section" id="rustdoc-gateway">
-        <div class="eyebrow">JAVADOC-STYLE API DOCUMENTATION // <span>10 PUBLIC CRATES + FULL RUSTDOC</span></div>
+        <div class="eyebrow">DOCUMENT REFERENCE API // <span>10 PUBLIC CRATES + FULL RUSTDOC</span></div>
         <h1>Complete Crate &amp; <span class="accent-grad">CLI Reference</span></h1>
         <p>
-          This Javadoc-style reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>10 public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
+          This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>10 public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
         </p>
         <div class="action-strip">
           <a class="link-action" href="../api/">Browse Full rustdoc Index (/api/) &rarr;</a>
@@ -1838,7 +1839,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     return wrap_inner_page(
         title="API & CLI Reference",
-        description="Complete Javadoc-style module and symbol reference across all 10 public VectorUX Rust crates and 8 vux developer CLI subcommands.",
+        description="Complete document reference of modules and symbols across all 10 public VectorUX Rust crates and 8 vux developer CLI subcommands.",
         root_prefix="../",
         active="reference",
         body_html=body,
@@ -1871,7 +1872,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
         <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>10 WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
         <h1>VectorUX <span class="accent-grad">rustdoc API Portal</span></h1>
         <p>
-          Select any workspace crate below to enter the full Javadoc-style <code>rustdoc</code> HTML documentation with cross-crate search, trait implementor lists, and syntax-highlighted source navigation.
+          Select any workspace crate below to enter the full document reference <code>rustdoc</code> HTML documentation with cross-crate search, trait implementor lists, and syntax-highlighted source navigation.
         </p>
         <div class="table-wrap">
           <table class="ledger-table">
@@ -2056,7 +2057,7 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
         {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live Atari ST, Flipper Zero, Studio & IDE sandboxes + 20 verified screenshots across all display classes.", "featured": True},
         {"title": "Archify 5-Mode Interactive Blueprints", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence & Release Lifecycle SVG blueprints.", "featured": True},
-        {"title": "Javadoc-Style Reference Hub (10 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 8 vux developer CLI commands.", "featured": True},
+        {"title": "Document Reference Hub (10 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 8 vux developer CLI commands.", "featured": True},
         {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 10 public workspace crates.", "featured": True},
         {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 4 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
         {"title": "Live Pure-Vector 3D Studio (DIR-05 WebGL2)", "category": "SANDBOX", "url": "studio/", "summary": "Zero HTML/CSS UI, 0-import WASM32, 0-bit WebGL2 depth buffer.", "featured": True},

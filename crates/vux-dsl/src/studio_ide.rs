@@ -37,6 +37,7 @@ pub const IDE_HIT_OPEN_AC: u32 = 1016;
 pub const IDE_HIT_BREADCRUMB_BASE: u32 = 1020; // 1020..1027
 pub const IDE_HIT_EDITOR_AREA: u32 = 1040;
 pub const IDE_HIT_PREVIEW_AREA: u32 = 1041;
+pub const IDE_HIT_POPUP_BACKDROP: u32 = 1099;
 pub const IDE_HIT_AC_ITEM_BASE: u32 = 1100; // 1100..1115
 pub const IDE_HIT_QUICKFIX_BASE: u32 = 1200; // 1200..1215
 pub const IDE_HIT_CTX_ITEM_BASE: u32 = 1300; // 1300..1315
@@ -172,7 +173,10 @@ pub fn render_dsl_ide_frame(
     anim_time: f32,
 ) -> DslIdeFrame {
     let lay = IdeLayout::compute(viewport_w, viewport_h);
-    let mut ui = TriBuffer::default();
+    // Pre-size TriBuffer up front to prevent 14 MiB -> 28 MiB Vec doubling OOM inside the
+    // 64 MiB WASM32 arena on 1,000-widget visible grids!
+    let est_tris = (20_000usize + session.world.entities.len().saturating_mul(220)).min(80_000);
+    let mut ui = TriBuffer::with_capacity_tris(est_tris);
     let mut hit_zones: Vec<(UiHitZone, String)> = Vec::new();
     let mut mono = GlyphMeshCache::new(3); // 04 TECHNICAL MONO
     let mut sans = GlyphMeshCache::new(0); // 01 NEO GEOMETRIC
@@ -379,7 +383,7 @@ pub fn render_dsl_ide_frame(
     mono.emit_text_2d(&mut ui, "NAV FSM:", 14.0, lay.top_h + 10.0, 9.0, c_muted);
     let crumbs = session.world.breadcrumbs();
     let mut cx = 86.0;
-    for (idx, crumb) in crumbs.iter().enumerate() {
+    for (idx, crumb) in crumbs.iter().take(8).enumerate() {
         if idx > 0 {
             mono.emit_text_2d(&mut ui, ">", cx, lay.top_h + 10.0, 9.5, c_muted);
             cx += 16.0;
@@ -499,6 +503,10 @@ pub fn render_dsl_ide_frame(
     let mut cursor_screen_xy = (code_x, code_top);
 
     for row in 0..max_rows {
+        // Reserve triangle budget so dense code files never starve diagnostics, preview, or popups!
+        if ui.tri_count >= 32_000 {
+            break;
+        }
         let line_idx = session.scroll_line + row;
         let Some(&(line_start, line_end, line_txt)) = lines.get(line_idx) else {
             break;
@@ -692,7 +700,8 @@ pub fn render_dsl_ide_frame(
             );
         }
     } else {
-        for (d_idx, diag) in session.diagnostics().iter().take(2).enumerate() {
+        let max_diag_cards = (((lay.problems_h - 26.0) / 50.0) as usize).clamp(1, 4);
+        for (d_idx, diag) in session.diagnostics().iter().take(max_diag_cards).enumerate() {
             let dy = lay.problems_y + 26.0 + (d_idx as f64) * 50.0;
             let sev_col = if diag.severity == DslSeverity::Error { c_red } else { c_amber };
             emit_rounded_rect_bordered_2d(
@@ -837,7 +846,19 @@ pub fn render_dsl_ide_frame(
             .then_with(|| a.1.cmp(&b.1))
     });
 
+    // Dynamic chrome reserve ensures telemetry bar, SignatureHelp, Autocomplete, and ContextMenu
+    // NEVER get clipped out of the 80,000-triangle WASM buffer even under 300+ visible widgets!
+    let chrome_reserve = 8_000u32
+        + if session.signature.is_some() { 2_000 } else { 0 }
+        + if session.completion_open { 4_500 } else { 0 }
+        + if session.context_menu_open { 3_500 } else { 0 };
+    let preview_tri_cap = 78_000u32.saturating_sub(chrome_reserve);
+
     for (_, _, eid) in &draw_order {
+        // Guard WASM triangle budget & cull offscreen widgets (eliminates 300+ widget triangle blowup!)
+        if ui.tri_count >= preview_tri_cap {
+            break;
+        }
         let Some(ent) = session.world.entities.get(eid) else {
             continue;
         };
@@ -846,6 +867,13 @@ pub fn render_dsl_ide_frame(
         let sy = stage_y + ry * scale;
         let sw = (rw * scale).max(4.0);
         let sh = (rh * scale).max(4.0);
+        if sx + sw < stage_x - 2.0
+            || sx > stage_x + stage_w + 2.0
+            || sy + sh < stage_y - 2.0
+            || sy > stage_y + stage_h + 2.0
+        {
+            continue;
+        }
         let fill_lin = match ent.node.material.fill {
             PaintStyle::Solid(c) => oklch_to_lin_rgba(c),
             _ => c_bg_card,
@@ -1002,6 +1030,22 @@ pub fn render_dsl_ide_frame(
                 };
 
                 emit_web_shadow_2d(&mut ui, px, py, list_w + doc_w + 4.0, pop_h, 7.0);
+                // Backdrop hit-zone prevents clicks on autocomplete chrome/doc card from falling through!
+                hit_zones.push((
+                    UiHitZone {
+                        id: IDE_HIT_POPUP_BACKDROP,
+                        kind: 0,
+                        x: px as f32,
+                        y: py as f32,
+                        w: (list_w + doc_w + 4.0) as f32,
+                        h: pop_h as f32,
+                        track_x: 0.0,
+                        track_w: 0.0,
+                        min_v: 0.0,
+                        max_v: 1.0,
+                    },
+                    String::from("ac_popup_backdrop"),
+                ));
                 emit_rounded_rect_bordered_2d(&mut ui, px, py, list_w, pop_h, 7.0, c_bg_popup, Some(c_border_accent), true, LAYER_UI_WIDGET, 3);
                 mono.emit_text_2d(
                     &mut ui,
@@ -1067,8 +1111,8 @@ pub fn render_dsl_ide_frame(
                     ));
                 }
 
-                // Side Documentation Card for selected completion item (VSCode IntelliSense parity!)
-                if let Some(sel) = comp.items.get(session.completion_selected) {
+                // Side Documentation Card for selected completion item (uses `sel_clamped` so card never blanks!)
+                if let Some(sel) = comp.items.get(sel_clamped) {
                     let dx = px + list_w + 4.0;
                     emit_rounded_rect_bordered_2d(&mut ui, dx, py, doc_w, pop_h, 7.0, c_bg_popup, Some(c_border), true, LAYER_UI_WIDGET, 3);
                     sans.emit_text_2d(&mut ui, clip_chars(&sel.label, 24), dx + 10.0, py + 8.0, 10.0, c_border_accent);
@@ -1103,6 +1147,22 @@ pub fn render_dsl_ide_frame(
         let my = if my_raw.is_finite() { my_raw } else { ctx_min_y }.clamp(ctx_min_y, ctx_max_y);
 
         emit_web_shadow_2d(&mut ui, mx, my, mw, mh, 7.0);
+        // Backdrop hit-zone prevents clicks on context menu header/borders from falling through!
+        hit_zones.push((
+            UiHitZone {
+                id: IDE_HIT_POPUP_BACKDROP,
+                kind: 0,
+                x: mx as f32,
+                y: my as f32,
+                w: mw as f32,
+                h: mh as f32,
+                track_x: 0.0,
+                track_w: 0.0,
+                min_v: 0.0,
+                max_v: 1.0,
+            },
+            String::from("ctx_popup_backdrop"),
+        ));
         emit_rounded_rect_bordered_2d(&mut ui, mx, my, mw, mh, 7.0, c_bg_popup, Some(c_border_accent), true, LAYER_UI_WIDGET, 3);
         mono.emit_text_2d(&mut ui, "CONTEXTUAL ACTIONS (5 SCOPES)", mx + 10.0, my + 6.0, 7.8, c_muted);
 
@@ -1172,20 +1232,23 @@ pub fn handle_ide_pointer_down(
     // Hit-test topmost floating widgets first (reverse order!)
     for (hz, _) in frame.hit_zones.iter().rev() {
         if mx >= hz.x && mx <= hz.x + hz.w && my >= hz.y && my <= hz.y + hz.h {
-            if hz.id >= IDE_HIT_CTX_ITEM_BASE && hz.id < IDE_HIT_CTX_ITEM_BASE + 16 {
+            if hz.id >= IDE_HIT_CTX_ITEM_BASE && hz.id < IDE_HIT_CTX_ITEM_BASE + 100 {
                 let idx = (hz.id - IDE_HIT_CTX_ITEM_BASE) as usize;
                 if let Some(item) = session.context_menu_items.get(idx).cloned() {
-                    let _ = session.world.execute_context_menu_item(&item.label);
+                    let _ = session.world.execute_context_menu_item(&item.id);
                     session.context_menu_open = false;
                     session.status_banner = format!("EXECUTED CONTEXT ACTION: {}", item.label);
                     return true;
                 }
             }
-            if hz.id >= IDE_HIT_AC_ITEM_BASE && hz.id < IDE_HIT_AC_ITEM_BASE + 256 {
+            if hz.id == IDE_HIT_POPUP_BACKDROP {
+                return true;
+            }
+            if hz.id >= IDE_HIT_AC_ITEM_BASE && hz.id < IDE_HIT_AC_ITEM_BASE + 100 {
                 session.completion_selected = (hz.id - IDE_HIT_AC_ITEM_BASE) as usize;
                 return session.accept_completion();
             }
-            if hz.id >= IDE_HIT_QUICKFIX_BASE && hz.id < IDE_HIT_QUICKFIX_BASE + 16 {
+            if hz.id >= IDE_HIT_QUICKFIX_BASE && hz.id < IDE_HIT_QUICKFIX_BASE + 100 {
                 let idx = (hz.id - IDE_HIT_QUICKFIX_BASE) as usize;
                 return session.apply_diagnostic_fix(idx);
             }

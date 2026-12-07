@@ -60,6 +60,21 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install Linux fontconfig, windowing dev headers & system fonts
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            fonts-dejavu-core
+
       - name: Install Pillow & Playwright Chromium for backend interop tests
         run: |
           set -euo pipefail

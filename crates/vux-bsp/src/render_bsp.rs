@@ -283,17 +283,34 @@ impl<'a> RenderBspSlice<'a> {
     }
 
     #[inline]
-    fn emit_coplanar<F: FnMut(u32)>(&self, node: &RenderBspNode, emit: &mut F) {
+    fn emit_coplanar<F: FnMut(u32)>(
+        &self,
+        node: &RenderBspNode,
+        order: BspTraverseOrder,
+        emit: &mut F,
+    ) {
         let start = node.coplanar_start as usize;
         let count = node.coplanar_count as usize;
         if count == 0 || start >= self.coplanar_prim_refs.len() {
             return;
         }
         let end = start.saturating_add(count).min(self.coplanar_prim_refs.len());
-        let mut i = start;
-        while i < end {
-            emit(self.coplanar_prim_refs[i]);
-            i += 1;
+        match order {
+            BspTraverseOrder::BackToFront => {
+                let mut i = start;
+                while i < end {
+                    emit(self.coplanar_prim_refs[i]);
+                    i += 1;
+                }
+            }
+            BspTraverseOrder::FrontToBack => {
+                // Reverse painter's order for coplanar 2D layers so topmost occluders emit first
+                let mut i = end;
+                while i > start {
+                    i -= 1;
+                    emit(self.coplanar_prim_refs[i]);
+                }
+            }
         }
     }
 
@@ -368,7 +385,7 @@ impl<'a> RenderBspSlice<'a> {
                     cur = first;
                     cur_depth = next_depth;
                 } else {
-                    self.emit_coplanar(node, &mut emit);
+                    self.emit_coplanar(node, order, &mut emit);
                     cur = second;
                     cur_depth = next_depth;
                 }
@@ -381,7 +398,7 @@ impl<'a> RenderBspSlice<'a> {
             let frame = stack[sp];
             let f_idx = frame.node_idx as usize;
             if f_idx < self.nodes.len() {
-                self.emit_coplanar(&self.nodes[f_idx], &mut emit);
+                self.emit_coplanar(&self.nodes[f_idx], order, &mut emit);
             }
             if visited >= max_visits {
                 cur = INVALID_NODE_IDX;
@@ -1806,8 +1823,16 @@ impl RenderBsp3D {
                     if first == INVALID_NODE_IDX {
                         emit_slot(cur, first_slot, &mut emit);
                     }
-                    self.as_slice().emit_coplanar(node, &mut emit);
-                    emit_slot(cur, 1, &mut emit);
+                    match order {
+                        BspTraverseOrder::BackToFront => {
+                            self.as_slice().emit_coplanar(node, order, &mut emit);
+                            emit_slot(cur, 1, &mut emit);
+                        }
+                        BspTraverseOrder::FrontToBack => {
+                            emit_slot(cur, 1, &mut emit);
+                            self.as_slice().emit_coplanar(node, order, &mut emit);
+                        }
+                    }
                     if second == INVALID_NODE_IDX {
                         emit_slot(cur, second_slot, &mut emit);
                         cur = INVALID_NODE_IDX;
@@ -1825,8 +1850,16 @@ impl RenderBsp3D {
             let frame = stack[sp];
             let f_idx = frame.node_idx as usize;
             if f_idx < self.nodes.len() {
-                self.as_slice().emit_coplanar(&self.nodes[f_idx], &mut emit);
-                emit_slot(frame.node_idx, 1, &mut emit);
+                match order {
+                    BspTraverseOrder::BackToFront => {
+                        self.as_slice().emit_coplanar(&self.nodes[f_idx], order, &mut emit);
+                        emit_slot(frame.node_idx, 1, &mut emit);
+                    }
+                    BspTraverseOrder::FrontToBack => {
+                        emit_slot(frame.node_idx, 1, &mut emit);
+                        self.as_slice().emit_coplanar(&self.nodes[f_idx], order, &mut emit);
+                    }
+                }
             }
             if visited >= max_visits {
                 cur = INVALID_NODE_IDX;
@@ -1947,7 +1980,7 @@ fn emit_dynamic_bucket<F: FnMut(u32)>(
             keyed.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         }
         BspTraverseOrder::FrontToBack => {
-            keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
         }
     }
     for (_, idx) in keyed {

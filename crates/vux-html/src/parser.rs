@@ -336,6 +336,7 @@ pub fn parse_html_with_diagnostics(
     let mut id_index: BTreeMap<String, NodeId> = BTreeMap::new();
     let mut stylesheet_rules: Vec<CssRule> = Vec::new();
     let mut open_stack: Vec<OpenElement> = Vec::with_capacity(64);
+    let mut open_tag_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut template_depth: usize = 0;
     let mut max_depth_observed: usize = 0;
     let mut depth_cap_reported = false;
@@ -380,10 +381,16 @@ pub fn parse_html_with_diagnostics(
             }
             if end_pos.is_some()
                 && let Some(popped) = open_stack.pop()
-                && popped.ns == Namespace::Html
-                && popped.raw_tag_lower == "template"
             {
-                template_depth = template_depth.saturating_sub(1);
+                if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                    *cnt = cnt.saturating_sub(1);
+                    if *cnt == 0 {
+                        open_tag_counts.remove(&popped.raw_tag_lower);
+                    }
+                }
+                if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                    template_depth = template_depth.saturating_sub(1);
+                }
             }
             continue;
         }
@@ -447,27 +454,24 @@ pub fn parse_html_with_diagnostics(
                 }
                 pos = if cur < len { cur + 1 } else { len };
 
-                if !close_lower.is_empty() {
-                    // Unwind open_stack strictly when a matching tag exists (handles misnested <b><i></b></i> safely).
-                    // Search backwards across the stack (O(1) on well-nested tags, bounded scan on deep stacks).
-                    let search_start = open_stack.len().saturating_sub(256);
-                    let truncate_idx = if let Some(rel_idx) = open_stack[search_start..]
+                if !close_lower.is_empty() && open_tag_counts.get(&close_lower).copied().unwrap_or(0) > 0 {
+                    // O(1)-guarded unwind: only scan open_stack when close_lower is actually open
+                    // (eliminates O(N^2) CPU DoS from thousands of unmatched closing tags).
+                    if let Some(new_len) = open_stack
                         .iter()
                         .rposition(|e| e.raw_tag_lower == close_lower)
                     {
-                        Some(search_start + rel_idx)
-                    } else {
-                        open_stack[..search_start]
-                            .iter()
-                            .rposition(|e| e.raw_tag_lower == close_lower)
-                    };
-                    if let Some(new_len) = truncate_idx {
-                        let popped_templates = open_stack[new_len..]
-                            .iter()
-                            .filter(|e| e.ns == Namespace::Html && e.raw_tag_lower == "template")
-                            .count();
-                        template_depth = template_depth.saturating_sub(popped_templates);
-                        open_stack.truncate(new_len);
+                        for popped in open_stack.drain(new_len..) {
+                            if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                                *cnt = cnt.saturating_sub(1);
+                                if *cnt == 0 {
+                                    open_tag_counts.remove(&popped.raw_tag_lower);
+                                }
+                            }
+                            if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                                template_depth = template_depth.saturating_sub(1);
+                            }
+                        }
                     }
                 }
                 continue;
@@ -580,10 +584,16 @@ pub fn parse_html_with_diagnostics(
                     && top.ns == Namespace::Html
                     && should_implicitly_close(&top.raw_tag_lower, &raw_tag_lower)
                     && let Some(popped) = open_stack.pop()
-                    && popped.ns == Namespace::Html
-                    && popped.raw_tag_lower == "template"
                 {
-                    template_depth = template_depth.saturating_sub(1);
+                    if let Some(cnt) = open_tag_counts.get_mut(&popped.raw_tag_lower) {
+                        *cnt = cnt.saturating_sub(1);
+                        if *cnt == 0 {
+                            open_tag_counts.remove(&popped.raw_tag_lower);
+                        }
+                    }
+                    if popped.ns == Namespace::Html && popped.raw_tag_lower == "template" {
+                        template_depth = template_depth.saturating_sub(1);
+                    }
                 }
 
                 // Enforce MAX_DOM_DEPTH without stack overflow
@@ -634,6 +644,7 @@ pub fn parse_html_with_diagnostics(
                     if child_ns == Namespace::Html && raw_tag_lower == "template" {
                         template_depth = template_depth.saturating_add(1);
                     }
+                    *open_tag_counts.entry(raw_tag_lower.clone()).or_insert(0) += 1;
                     open_stack.push(OpenElement {
                         node_id,
                         raw_tag_lower,
@@ -674,13 +685,21 @@ pub fn parse_html_with_diagnostics(
     })
 }
 
+const MAX_DOM_NODES: usize = 65_536;
+
 fn push_node(
     nodes: &mut Vec<DomNode>,
     parent_id: NodeId,
     kind: DomNodeKind,
 ) -> Result<NodeId, VuxError> {
+    if nodes.len() >= MAX_DOM_NODES {
+        return Err(VuxError::ResourceLimitExceeded {
+            limit: MAX_DOM_NODES,
+            requested: nodes.len() + 1,
+        });
+    }
     let raw_id = u32::try_from(nodes.len()).map_err(|_| VuxError::ResourceLimitExceeded {
-        limit: u32::MAX as usize,
+        limit: MAX_DOM_NODES,
         requested: nodes.len(),
     })?;
     let id = NodeId(raw_id);
@@ -905,12 +924,14 @@ pub fn decode_html_entities(s: &str) -> String {
     let mut i = 0usize;
 
     while i < len {
-        if bytes[i] == b'&'
-            && let Some(semi_rel) = s[i + 1..].find(';')
-            && semi_rel <= 12
-        {
-            let entity = &s[i + 1..i + 1 + semi_rel];
-            if let Some(ch) = resolve_entity(entity) {
+        if bytes[i] == b'&' {
+            // Bounded O(1) scan of at most 13 bytes (eliminates O(N^2) CPU DoS on `"&".repeat(262_144)`)
+            let scan_end = (i + 1 + 13).min(len);
+            if let Some(semi_rel) = bytes[i + 1..scan_end].iter().position(|&b| b == b';')
+                && semi_rel <= 12
+                && let Ok(entity) = core::str::from_utf8(&bytes[i + 1..i + 1 + semi_rel])
+                && let Some(ch) = resolve_entity(entity)
+            {
                 out.push(ch);
                 i += semi_rel + 2;
                 continue;
@@ -958,46 +979,227 @@ fn resolve_entity(entity: &str) -> Option<char> {
     }
 }
 
-fn parse_stylesheet_rules(css: &str, out: &mut Vec<CssRule>) {
-    // Strip /* ... */ comments iteratively
+/// Strips CSS `/* ... */` comments iteratively while preserving quoted strings (e.g. `content: "/*"`).
+/// Strips CSS `/* ... */` comments outside quoted strings.
+///
+/// - `emit_space_always = true` (declarations): replaces each comment with `' '` so adjacent
+///   tokens like `10px/*c*/20px`, `10px/*c*/.5em`, or `120px/*c*/!important` never fuse.
+/// - `emit_space_always = false` (selector preludes): omits synthetic whitespace before compound
+///   selector punctuation (`.`, `#`, `:`, `[`, `,`, `{`, `;`, `)`) so `div/*card*/.box` stays
+///   compound `div.box`, while emitting `' '` between adjacent ident tokens (`div/*c*/span`).
+fn strip_css_comments(css: &str, emit_space_always: bool) -> String {
     let mut cleaned = String::with_capacity(css.len());
     let bytes = css.as_bytes();
     let mut i = 0usize;
+    let mut quote: u8 = 0;
     while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == b'\\' && i + 1 < bytes.len() {
+                cleaned.push('\\');
+                i += 1;
+                let ch = css[i..].chars().next().unwrap_or(' ');
+                cleaned.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+            if b == quote {
+                quote = 0;
+            }
+            let ch = css[i..].chars().next().unwrap_or(' ');
+            cleaned.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = b;
+            cleaned.push(b as char);
+            i += 1;
+        } else if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'*' {
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
             }
             i = (i + 2).min(bytes.len());
+            if emit_space_always {
+                cleaned.push(' ');
+            } else {
+                // Consume contiguous `/*...*/` comments before inspecting the next non-comment
+                // byte so `div/*a*//*b*/.box` stays compound `div.box` while `div/*a*/ /*b*/.box`
+                // preserves the real intervening whitespace.
+                while i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    i += 2;
+                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(bytes.len());
+                }
+                let prev_no_space = cleaned.is_empty()
+                    || cleaned.as_bytes().last().is_some_and(|&p| {
+                        p.is_ascii_whitespace()
+                            || matches!(
+                                p,
+                                b'.' | b'#' | b':' | b'[' | b',' | b'{' | b';' | b'(' | b'>' | b'+' | b'~'
+                            )
+                    });
+                let next_no_space = bytes.get(i).is_none_or(|&nb| {
+                    nb.is_ascii_whitespace()
+                        || matches!(
+                            nb,
+                            b'.' | b'#' | b':' | b'[' | b',' | b'{' | b';' | b')' | b'>' | b'+' | b'~'
+                        )
+                });
+                if !prev_no_space && !next_no_space {
+                    cleaned.push(' ');
+                }
+            }
         } else {
             let ch = css[i..].chars().next().unwrap_or(' ');
             cleaned.push(ch);
             i += ch.len_utf8();
         }
     }
+    cleaned
+}
 
-    let mut rest = cleaned.as_str();
-    while let Some(open_brace) = rest.find('{') {
-        let selector_list = rest[..open_brace].trim();
-        let after_open = &rest[open_brace + 1..];
-        let Some(close_brace) = after_open.find('}') else {
-            break;
-        };
-        let decls = after_open[..close_brace].trim();
-        if !selector_list.is_empty() && !decls.is_empty() {
-            for sel in selector_list.split(',') {
-                let s = sel.trim();
-                if !s.is_empty() {
-                    out.push(CssRule {
-                        selector: String::from(s),
-                        declarations: String::from(decls),
-                    });
+fn parse_stylesheet_rules(css: &str, out: &mut Vec<CssRule>) {
+    // Brace-depth-aware, quote-aware, comment-aware CSS parser cleanly handling semicolon `@`-rules
+    // (`@charset`, `@import`, `@layer a, b;`), quoted braces (`content: "}"`), comments in compound
+    // selectors (`div/*card*/.box`), and nested `@media`/`@supports`/`@layer`.
+    fn parse_rules_inner(src: &str, out: &mut Vec<CssRule>, depth: u8) {
+        if depth > 8 {
+            return;
+        }
+        let bytes = src.as_bytes();
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            while pos < bytes.len() {
+                if bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                } else if pos + 1 < bytes.len() && bytes[pos] == b'/' && bytes[pos + 1] == b'*' {
+                    pos += 2;
+                    while pos + 1 < bytes.len() && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
+                        pos += 1;
+                    }
+                    pos = (pos + 2).min(bytes.len());
+                } else {
+                    break;
                 }
             }
+            if pos >= bytes.len() {
+                break;
+            }
+            // Scan prelude respecting quoted strings and `/*...*/` comments so `;` terminates
+            // statement at-rules (`@charset "UTF-8";`, `@import ...;`, `@layer reset, base;`).
+            let is_at_rule = bytes[pos] == b'@';
+            let mut cur = pos;
+            let mut quote: u8 = 0;
+            let mut open_idx = None;
+            let mut semi_end = None;
+            while cur < bytes.len() {
+                let b = bytes[cur];
+                if quote != 0 {
+                    if b == b'\\' && cur + 1 < bytes.len() {
+                        cur += 2;
+                        continue;
+                    }
+                    if b == quote {
+                        quote = 0;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    quote = b;
+                } else if cur + 1 < bytes.len() && b == b'/' && bytes[cur + 1] == b'*' {
+                    cur += 2;
+                    while cur + 1 < bytes.len() && !(bytes[cur] == b'*' && bytes[cur + 1] == b'/') {
+                        cur += 1;
+                    }
+                    cur = (cur + 2).min(bytes.len());
+                    continue;
+                } else if b == b'{' {
+                    open_idx = Some(cur);
+                    break;
+                } else if is_at_rule && b == b';' {
+                    semi_end = Some(cur);
+                    break;
+                }
+                cur += 1;
+            }
+            if let Some(semi) = semi_end {
+                pos = semi + 1;
+                continue;
+            }
+            let Some(open_idx) = open_idx else {
+                break;
+            };
+            let header_clean = strip_css_comments(&src[pos..open_idx], false);
+            let header = header_clean.trim();
+            // Find matching closing '}' respecting nested braces, quoted strings, and `/*...*/` comments
+            let mut bdepth = 1usize;
+            let mut cur = open_idx + 1;
+            let mut close_idx = None;
+            let mut bquote: u8 = 0;
+            while cur < bytes.len() {
+                let b = bytes[cur];
+                if bquote != 0 {
+                    if b == b'\\' && cur + 1 < bytes.len() {
+                        cur += 2;
+                        continue;
+                    }
+                    if b == bquote {
+                        bquote = 0;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    bquote = b;
+                } else if cur + 1 < bytes.len() && b == b'/' && bytes[cur + 1] == b'*' {
+                    cur += 2;
+                    while cur + 1 < bytes.len() && !(bytes[cur] == b'*' && bytes[cur + 1] == b'/') {
+                        cur += 1;
+                    }
+                    cur = (cur + 2).min(bytes.len());
+                    continue;
+                } else if b == b'{' {
+                    bdepth += 1;
+                } else if b == b'}' {
+                    bdepth -= 1;
+                    if bdepth == 0 {
+                        close_idx = Some(cur);
+                        break;
+                    }
+                }
+                cur += 1;
+            }
+            let Some(c_idx) = close_idx else {
+                break;
+            };
+            let raw_body = src[open_idx + 1..c_idx].trim();
+            if header.starts_with('@') {
+                // Unwrap conditional blocks like `@media` / `@supports`; skip `@keyframes` / `@font-face`
+                let h_low = ascii_lowercase(header);
+                if h_low.starts_with("@media")
+                    || h_low.starts_with("@supports")
+                    || h_low.starts_with("@layer")
+                {
+                    parse_rules_inner(raw_body, out, depth + 1);
+                }
+            } else if !header.is_empty() && !raw_body.is_empty() {
+                let body_clean = strip_css_comments(raw_body, true);
+                let body = body_clean.trim();
+                if !body.is_empty() {
+                    for sel in header.split(',') {
+                        let s = sel.trim();
+                        if !s.is_empty() {
+                            out.push(CssRule {
+                                selector: String::from(s),
+                                declarations: String::from(body),
+                            });
+                        }
+                    }
+                }
+            }
+            pos = c_idx + 1;
         }
-        rest = &after_open[close_brace + 1..];
     }
+    parse_rules_inner(css, out, 0);
 }
 
 // ============================================================================
@@ -1092,9 +1294,13 @@ pub struct ComputedStyle3D {
     pub justify_content: JustifyContent,
     pub gap: [f64; 2],
     pub size: [Option<f64>; 2],
+    /// Percentage `[width%, height%]` resolved dynamically against parent containing block in `layout3d`.
+    pub size_pct: [Option<f64>; 2],
     pub depth: Option<f64>,
     pub min_size: [Option<f64>; 2],
+    pub min_size_pct: [Option<f64>; 2],
     pub max_size: [Option<f64>; 2],
+    pub max_size_pct: [Option<f64>; 2],
     /// `[top, right, bottom, left]` in logical px.
     pub margin: [f64; 4],
     /// `[top, right, bottom, left]` in logical px.
@@ -1139,9 +1345,12 @@ impl Default for ComputedStyle3D {
             justify_content: JustifyContent::FlexStart,
             gap: [0.0, 0.0],
             size: [None, None],
+            size_pct: [None, None],
             depth: None,
             min_size: [None, None],
+            min_size_pct: [None, None],
             max_size: [None, None],
+            max_size_pct: [None, None],
             margin: [0.0; 4],
             padding: [0.0; 4],
             border_width: 0.0,
@@ -1218,7 +1427,8 @@ pub fn parse_inline_style(
     diag: &mut Vec<VuxDiagnostic>,
 ) -> ComputedStyle3D {
     let mut style = base.clone();
-    apply_declarations(decl_list, &mut style, node_id, diag);
+    apply_declarations_filtered(decl_list, &mut style, node_id, diag, false);
+    apply_declarations_filtered(decl_list, &mut style, node_id, diag, true);
     style
 }
 
@@ -1251,17 +1461,30 @@ pub fn compute_styles(dom: &DomTree, diag: &mut Vec<VuxDiagnostic>) -> Vec<Compu
             DomNodeKind::Element { tag, raw_tag, attrs } => {
                 apply_ua_defaults(*tag, attrs, &mut style);
                 apply_presentational_attrs(*tag, attrs, &mut style);
-                apply_matching_stylesheet_rules(dom, raw_tag, attrs, &mut style, id, diag);
+                // CSS Cascade Level 4 §6.1 strict 4-pass order:
+                // 1. Normal stylesheet rules (sorted by specificity, source order)
+                // 2. Normal inline `style="..."` declarations
+                // 3. `!important` stylesheet rules (sorted by specificity, source order)
+                // 4. `!important` inline `style="..."` declarations
+                apply_matching_stylesheet_rules_pass(dom, raw_tag, attrs, &mut style, id, diag, false);
                 if let Some(inline) = attrs.get("style") {
-                    apply_declarations(inline, &mut style, id, diag);
+                    apply_declarations_filtered(inline, &mut style, id, diag, false);
+                }
+                apply_matching_stylesheet_rules_pass(dom, raw_tag, attrs, &mut style, id, diag, true);
+                if let Some(inline) = attrs.get("style") {
+                    apply_declarations_filtered(inline, &mut style, id, diag, true);
                 }
             }
             DomNodeKind::SvgElement { raw_tag, attrs, .. }
             | DomNodeKind::MathElement { raw_tag, attrs, .. } => {
                 style.display = CssDisplay::InlineBlock;
-                apply_matching_stylesheet_rules(dom, raw_tag, attrs, &mut style, id, diag);
+                apply_matching_stylesheet_rules_pass(dom, raw_tag, attrs, &mut style, id, diag, false);
                 if let Some(inline) = attrs.get("style") {
-                    apply_declarations(inline, &mut style, id, diag);
+                    apply_declarations_filtered(inline, &mut style, id, diag, false);
+                }
+                apply_matching_stylesheet_rules_pass(dom, raw_tag, attrs, &mut style, id, diag, true);
+                if let Some(inline) = attrs.get("style") {
+                    apply_declarations_filtered(inline, &mut style, id, diag, true);
                 }
             }
             DomNodeKind::Text(_) => {
@@ -1493,13 +1716,78 @@ fn apply_presentational_attrs(
     }
 }
 
-fn apply_matching_stylesheet_rules(
+/// Matches a simple or compound CSS selector (`*`, `tag`, `#id`, `.class`, `tag.c1.c2#id`)
+/// and returns its W3C specificity tuple `(id_count, class_count, tag_count)` when matched.
+fn match_compound_selector(
+    sel: &str,
+    raw_tag: &str,
+    id_attr: Option<&str>,
+    class_attr: Option<&str>,
+) -> Option<(u16, u16, u16)> {
+    let s = sel.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s == "*" {
+        return Some((0, 0, 0));
+    }
+    if s.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~' | b'[' | b':')) {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut pos = 0usize;
+    let mut ids = 0u16;
+    let mut classes = 0u16;
+    let mut tags = 0u16;
+    while pos < bytes.len() {
+        let marker = bytes[pos];
+        let start = if marker == b'#' || marker == b'.' {
+            pos += 1;
+            pos
+        } else {
+            pos
+        };
+        while pos < bytes.len() && bytes[pos] != b'#' && bytes[pos] != b'.' {
+            pos += 1;
+        }
+        let token = &s[start..pos];
+        if token.is_empty() {
+            return None;
+        }
+        if marker == b'#' {
+            if id_attr != Some(token) {
+                return None;
+            }
+            ids = ids.saturating_add(1);
+        } else if marker == b'.' {
+            let has_cls = class_attr
+                .is_some_and(|cl| cl.split_ascii_whitespace().any(|c| c == token));
+            if !has_cls {
+                return None;
+            }
+            classes = classes.saturating_add(1);
+        } else {
+            if token == "*" {
+                // Universal wildcard inside compound selector (e.g. `*.card`, `*#hero`): 0 specificity
+            } else {
+                if !token.eq_ignore_ascii_case(raw_tag) {
+                    return None;
+                }
+                tags = tags.saturating_add(1);
+            }
+        }
+    }
+    Some((ids, classes, tags))
+}
+
+fn apply_matching_stylesheet_rules_pass(
     dom: &DomTree,
     raw_tag: &str,
     attrs: &BTreeMap<String, String>,
     style: &mut ComputedStyle3D,
     node_id: NodeId,
     diag: &mut Vec<VuxDiagnostic>,
+    only_important: bool,
 ) {
     if dom.stylesheet_rules.is_empty() {
         return;
@@ -1507,33 +1795,95 @@ fn apply_matching_stylesheet_rules(
     let id_attr = attrs.get("id").map(String::as_str);
     let class_attr = attrs.get("class").map(String::as_str);
 
-    for rule in &dom.stylesheet_rules {
-        let sel = rule.selector.trim();
-        let matched = if sel == "*" {
-            true
-        } else if let Some(target_id) = sel.strip_prefix('#') {
-            id_attr == Some(target_id)
-        } else if let Some(target_cls) = sel.strip_prefix('.') {
-            class_attr.is_some_and(|cl| cl.split_ascii_whitespace().any(|c| c == target_cls))
-        } else {
-            sel.eq_ignore_ascii_case(raw_tag)
-        };
-        if matched {
-            apply_declarations(&rule.declarations, style, node_id, diag);
+    let mut matched_rules: Vec<((u16, u16, u16), usize, &str)> = Vec::new();
+    for (idx, rule) in dom.stylesheet_rules.iter().enumerate() {
+        let mut best_spec: Option<(u16, u16, u16)> = None;
+        for part in rule.selector.split(',') {
+            if let Some(spec) = match_compound_selector(part, raw_tag, id_attr, class_attr) {
+                best_spec = Some(match best_spec {
+                    Some(prev) => prev.max(spec),
+                    None => spec,
+                });
+            }
         }
+        if let Some(spec) = best_spec {
+            matched_rules.push((spec, idx, &rule.declarations));
+        }
+    }
+    matched_rules.sort_by_key(|&(spec, idx, _)| (spec, idx));
+    for &(_, _, decls) in &matched_rules {
+        apply_declarations_filtered(decls, style, node_id, diag, only_important);
     }
 }
 
-fn apply_declarations(
+/// Parses case-insensitive `!important` (including optional whitespace `! important`) per CSS Syntax §5.
+fn strip_css_important(val: &str) -> (&str, bool) {
+    let trimmed = val.trim();
+    if let Some(bang_idx) = trimmed.rfind('!') {
+        let after = trimmed[bang_idx + 1..].trim();
+        if after.eq_ignore_ascii_case("important") {
+            return (trimmed[..bang_idx].trim(), true);
+        }
+    }
+    (trimmed, false)
+}
+
+fn split_css_declarations(decl_list: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = decl_list.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut quote: u8 = 0;
+    let mut paren_depth: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == quote {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = b,
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b';' if paren_depth == 0 => {
+                out.push(&decl_list[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if start < decl_list.len() {
+        out.push(&decl_list[start..]);
+    }
+    out
+}
+
+fn apply_declarations_filtered(
     decl_list: &str,
     style: &mut ComputedStyle3D,
     node_id: NodeId,
     diag: &mut Vec<VuxDiagnostic>,
+    only_important: bool,
 ) {
     let mut transform_dirty = false;
     let mut explicit_transform: Option<Transform3D> = None;
+    let owned_clean;
+    let effective_decl = if decl_list.contains("/*") {
+        owned_clean = strip_css_comments(decl_list, true);
+        owned_clean.as_str()
+    } else {
+        decl_list
+    };
 
-    for raw_decl in decl_list.split(';') {
+    for raw_decl in split_css_declarations(effective_decl) {
         let trimmed = raw_decl.trim();
         if trimmed.is_empty() {
             continue;
@@ -1542,15 +1892,14 @@ fn apply_declarations(
             continue;
         };
         let prop = ascii_lowercase(trimmed[..colon].trim());
-        let val = trimmed[colon + 1..].trim();
-        if prop.is_empty() || val.is_empty() {
+        let raw_val = trimmed[colon + 1..].trim();
+        if prop.is_empty() || raw_val.is_empty() {
             continue;
         }
-        // Strip optional `!important`
-        let val = val
-            .strip_suffix("!important")
-            .unwrap_or(val)
-            .trim();
+        let (val, is_important) = strip_css_important(raw_val);
+        if is_important != only_important {
+            continue;
+        }
 
         match prop.as_str() {
             "display" => {
@@ -1579,18 +1928,36 @@ fn apply_declarations(
             "width" => {
                 if val.eq_ignore_ascii_case("auto") {
                     style.size[0] = None;
-                } else if let Some(v) = parse_css_length(val, style.font_size)
+                    style.size_pct[0] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.size_pct[0] = Some(cp);
+                    style.size[0] = Some(((cp / 100.0) * 1280.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
+                    style.size_pct[0] = None;
                     style.size[0] = Some(v);
                 }
             }
             "height" => {
                 if val.eq_ignore_ascii_case("auto") {
                     style.size[1] = None;
-                } else if let Some(v) = parse_css_length(val, style.font_size)
+                    style.size_pct[1] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.size_pct[1] = Some(cp);
+                    style.size[1] = Some(((cp / 100.0) * 720.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
+                    style.size_pct[1] = None;
                     style.size[1] = Some(v);
                 }
             }
@@ -1603,30 +1970,74 @@ fn apply_declarations(
                 }
             }
             "min-width" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if val.eq_ignore_ascii_case("auto") {
+                    style.min_size_pct[0] = None;
+                    style.min_size[0] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.min_size_pct[0] = Some(cp);
+                    style.min_size[0] = Some(((cp / 100.0) * 1280.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
+                    style.min_size_pct[0] = None;
                     style.min_size[0] = Some(v);
                 }
             }
             "max-width" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if val.eq_ignore_ascii_case("none") {
+                    style.max_size_pct[0] = None;
+                    style.max_size[0] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.max_size_pct[0] = Some(cp);
+                    style.max_size[0] = Some(((cp / 100.0) * 1280.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 1280.0)
                     && v >= 0.0
                 {
+                    style.max_size_pct[0] = None;
                     style.max_size[0] = Some(v);
                 }
             }
             "min-height" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if val.eq_ignore_ascii_case("auto") {
+                    style.min_size_pct[1] = None;
+                    style.min_size[1] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.min_size_pct[1] = Some(cp);
+                    style.min_size[1] = Some(((cp / 100.0) * 720.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
+                    style.min_size_pct[1] = None;
                     style.min_size[1] = Some(v);
                 }
             }
             "max-height" => {
-                if let Some(v) = parse_css_length(val, style.font_size)
+                if val.eq_ignore_ascii_case("none") {
+                    style.max_size_pct[1] = None;
+                    style.max_size[1] = None;
+                } else if let Some(pct_str) = val.strip_suffix('%')
+                    && let Some(p) = parse_finite_f64(pct_str)
+                    && p >= 0.0
+                {
+                    let cp = p.min(MAX_CSS_LENGTH);
+                    style.max_size_pct[1] = Some(cp);
+                    style.max_size[1] = Some(((cp / 100.0) * 720.0).min(MAX_CSS_LENGTH));
+                } else if let Some(v) = parse_css_length_with_basis(val, style.font_size, 720.0)
                     && v >= 0.0
                 {
+                    style.max_size_pct[1] = None;
                     style.max_size[1] = Some(v);
                 }
             }
@@ -1921,7 +2332,12 @@ fn apply_declarations(
         style.rebuild_transform_from_components();
     }
     if let Some(m) = explicit_transform {
-        style.transform = style.transform.mul_mat(&m);
+        // Cascade override: explicit `transform:` replaces prior rule's `transform:` cleanly
+        if transform_dirty {
+            style.transform = style.transform.mul_mat(&m);
+        } else {
+            style.transform = m;
+        }
     }
 }
 
@@ -1947,11 +2363,21 @@ pub fn parse_finite_f64(s: &str) -> Option<f64> {
 /// Rejects non-finite literals (`NaN`, `Inf`, `1e309`) with `None`, and clamps valid finite
 /// lengths to `[-MAX_CSS_LENGTH, MAX_CSS_LENGTH]` to prevent downstream arithmetic overflow.
 pub fn parse_css_length(s: &str, font_size_px: f64) -> Option<f64> {
+    parse_css_length_with_basis(s, font_size_px, font_size_px)
+}
+
+/// Parses a CSS length resolving `%` against an explicit containing-block basis (`pct_basis_px`).
+pub fn parse_css_length_with_basis(s: &str, font_size_px: f64, pct_basis_px: f64) -> Option<f64> {
     let t = s.trim();
     let safe_fs = if font_size_px.is_finite() {
         font_size_px.clamp(0.0, MAX_CSS_LENGTH)
     } else {
         16.0
+    };
+    let safe_basis = if pct_basis_px.is_finite() && pct_basis_px > 0.0 {
+        pct_basis_px.clamp(0.0, MAX_CSS_LENGTH)
+    } else {
+        safe_fs
     };
     let raw = if let Some(n) = t.strip_suffix("px") {
         parse_finite_f64(n)?
@@ -1962,7 +2388,7 @@ pub fn parse_css_length(s: &str, font_size_px: f64) -> Option<f64> {
     } else if let Some(n) = t.strip_suffix("pt") {
         parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) * (4.0 / 3.0)
     } else if let Some(n) = t.strip_suffix('%') {
-        (parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) / 100.0) * safe_fs
+        (parse_finite_f64(n)?.clamp(-MAX_CSS_LENGTH, MAX_CSS_LENGTH) / 100.0) * safe_basis
     } else {
         parse_finite_f64(t)?
     };
@@ -2380,5 +2806,277 @@ fn parse_css_transform(val: &str, font_size: f64) -> Option<Transform3D> {
         Some(acc)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod round2_css_and_flex_tests {
+    use crate::{compute_layout_3d, compute_styles, parse_html_with_diagnostics};
+    use vux_math::Viewport;
+
+    #[test]
+    fn stylesheet_handles_semicolon_at_rules_and_quoted_braces() {
+        let html = r#"<html><head><style>
+            @charset "UTF-8";
+            @import url("other.css");
+            @layer reset, base;
+            .quote { content: "}"; width: 120px; }
+            #target { width: 240px; height: 80px; }
+        </style></head><body><div class="quote"></div><div id="target">ok</div></body></html>"#;
+        let mut diags = alloc::vec::Vec::new();
+        let dom = parse_html_with_diagnostics(html, &mut diags).expect("parse ok");
+        let styles = compute_styles(&dom, &mut diags);
+        let boxes = compute_layout_3d(&dom, &styles, Viewport::new(1280, 720, 1.0, 24));
+        let target_id = dom
+            .nodes
+            .iter()
+            .position(|n| n.attr("id") == Some("target"))
+            .expect("target node");
+        let b = &boxes[target_id];
+        assert!(
+            (b.width - 240.0).abs() < 1.0 && (b.height - 80.0).abs() < 1.0,
+            "target must keep 240x80 despite @charset/@import/quoted brace, got {}x{}",
+            b.width,
+            b.height
+        );
+    }
+
+    #[test]
+    fn flex_children_honor_percentage_width_and_clamp_huge_percent() {
+        let html = r#"<html><body style="margin:0;padding:0;width:400px;">
+            <div style="display:flex;width:400px;height:100px;">
+                <div id="half" style="width:50%;height:50px;"></div>
+                <div id="huge" style="width:2e307%;height:50px;"></div>
+            </div>
+        </body></html>"#;
+        let mut diags = alloc::vec::Vec::new();
+        let dom = parse_html_with_diagnostics(html, &mut diags).expect("parse ok");
+        let styles = compute_styles(&dom, &mut diags);
+        let boxes = compute_layout_3d(&dom, &styles, Viewport::new(1280, 720, 1.0, 24));
+        let half_id = dom
+            .nodes
+            .iter()
+            .position(|n| n.attr("id") == Some("half"))
+            .expect("half node");
+        let huge_id = dom
+            .nodes
+            .iter()
+            .position(|n| n.attr("id") == Some("huge"))
+            .expect("huge node");
+        assert!(
+            (boxes[half_id].width - 200.0).abs() < 1.0,
+            "50% of 400px flex row must be 200px, got {}",
+            boxes[half_id].width
+        );
+        assert!(
+            boxes[huge_id].width.is_finite(),
+            "2e307% width must clamp to finite MAX_CSS_LENGTH, got {}",
+            boxes[huge_id].width
+        );
+    }
+
+    #[test]
+    fn round3_quoted_css_comments_semicolons_and_flex_min_max_precedence() {
+        let html = r#"<html><head><style>
+            .a { content: "/*"; }
+            .b { width: 120px; content: "x; width: 999px; y"; }
+            #min_wins { min-width: 200px; max-width: 100px; height: 20px; }
+        </style></head><body style="margin:0;padding:0;width:600px;">
+            <div class="a"></div>
+            <div id="b" class="b"></div>
+            <div id="min_wins"></div>
+            <div style="display:flex;width:400px;height:100px;">
+                <div id="grow_cap" style="flex-grow:1;max-width:150px;max-height:40px;"></div>
+            </div>
+        </body></html>"#;
+        let mut diags = alloc::vec::Vec::new();
+        let dom = parse_html_with_diagnostics(html, &mut diags).expect("parse ok");
+        let styles = compute_styles(&dom, &mut diags);
+        let boxes = compute_layout_3d(&dom, &styles, Viewport::new(1280, 720, 1.0, 24));
+        let find = |id: &str| {
+            dom.nodes
+                .iter()
+                .position(|n| n.attr("id") == Some(id))
+                .expect("node exists")
+        };
+        let b_box = &boxes[find("b")];
+        assert!(
+            (b_box.width - 120.0).abs() < 1.0,
+            "quoted /* and quoted ; must keep .b width=120px, got {}",
+            b_box.width
+        );
+        let min_box = &boxes[find("min_wins")];
+        assert!(
+            (min_box.width - 200.0).abs() < 1.0,
+            "CSS min-width (200px) must override max-width (100px), got {}",
+            min_box.width
+        );
+        let grow_box = &boxes[find("grow_cap")];
+        assert!(
+            (grow_box.width - 150.0).abs() < 1.0 && (grow_box.height - 40.0).abs() < 1.0,
+            "flex-grow & stretch must honor max-width=150 & max-height=40, got {}x{}",
+            grow_box.width,
+            grow_box.height
+        );
+
+        // Round 4: inline style /* comments */, max-width:none cascade clear, flex min-width/redistribute & grid min/max!
+        let r4_html = r#"<html><head><style>
+            .cap { max-width: 100px; }
+        </style></head><body style="margin:0;padding:0;width:600px;">
+            <div id="c1" style="width: 100px; /* ; width: 999px; */ height: 20px;"></div>
+            <div id="c2" style="/* note */ width: 200px; height: 20px;"></div>
+            <div id="clr" class="cap" style="width: 300px; max-width: none; height: 20px;"></div>
+            <div style="display:flex;width:400px;height:100px;">
+                <div id="fa" style="min-width:300px;height:50px;"></div>
+                <div id="fb" style="flex-grow:1;height:50px;"></div>
+            </div>
+            <div style="display:flex;width:400px;height:100px;">
+                <div id="ga" style="width:100px;flex-grow:1;max-width:150px;"></div>
+                <div id="gb" style="width:100px;flex-grow:1;"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr;grid-template-rows:100px;width:400px;height:100px;">
+                <div id="grid_c" style="max-width:150px;max-height:40px;"></div>
+            </div>
+        </body></html>"#;
+        let mut r4_diags = alloc::vec::Vec::new();
+        let r4_dom = parse_html_with_diagnostics(r4_html, &mut r4_diags).expect("r4 parse ok");
+        let r4_styles = compute_styles(&r4_dom, &mut r4_diags);
+        let r4_boxes = compute_layout_3d(&r4_dom, &r4_styles, Viewport::new(1280, 720, 1.0, 24));
+        let r4_find = |id: &str| {
+            r4_dom.nodes
+                .iter()
+                .position(|n| n.attr("id") == Some(id))
+                .expect("r4 node exists")
+        };
+        assert!((r4_boxes[r4_find("c1")].width - 100.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("c2")].width - 200.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("clr")].width - 300.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("fa")].width - 300.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("fb")].width - 100.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("ga")].width - 150.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("gb")].width - 250.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("grid_c")].width - 150.0).abs() < 1.0);
+        assert!((r4_boxes[r4_find("grid_c")].height - 40.0).abs() < 1.0);
+
+        // Round 5: CSS comment token separation, multi-item flex-shrink clamping redistribution,
+        // and CSS Grid % min/max resolved against track cell size (`col_w`/`row_h`), not container!
+        let r5_html = r#"<html><head><style>
+            div/*c*/span { width: 999px; }
+        </style></head><body style="margin:0;padding:0;width:600px;">
+            <div id="pad_c" style="width: 200px; height: 100px; padding: 10px/*c*/20px; width: 120px/*c*/!important;"></div>
+            <div style="display:flex;width:300px;height:100px;">
+                <div id="sa" style="min-width:250px;height:40px;"></div>
+                <div id="sb" style="flex-shrink:10;height:40px;"></div>
+                <div id="sc" style="flex-shrink:1;height:40px;"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:200px 200px;grid-template-rows:100px;width:400px;height:100px;">
+                <div id="gp" style="max-width:50%;max-height:50%;"></div>
+            </div>
+        </body></html>"#;
+        let mut r5_diags = alloc::vec::Vec::new();
+        let r5_dom = parse_html_with_diagnostics(r5_html, &mut r5_diags).expect("r5 parse ok");
+        let r5_styles = compute_styles(&r5_dom, &mut r5_diags);
+        let r5_boxes = compute_layout_3d(&r5_dom, &r5_styles, Viewport::new(1280, 720, 1.0, 24));
+        let r5_find = |id: &str| {
+            r5_dom.nodes
+                .iter()
+                .position(|n| n.attr("id") == Some(id))
+                .expect("r5 node exists")
+        };
+        let pad_id = r5_find("pad_c");
+        assert!(
+            (r5_styles[pad_id].padding[0] - 10.0).abs() < 1e-6
+                && (r5_styles[pad_id].padding[1] - 20.0).abs() < 1e-6,
+            "10px/*c*/20px must parse as [10, 20, 10, 20], got {:?}",
+            r5_styles[pad_id].padding
+        );
+        assert!(
+            (r5_boxes[pad_id].width - 120.0).abs() < 1.0,
+            "120px/*c*/!important must stay 120px, got {}",
+            r5_boxes[pad_id].width
+        );
+        assert!(
+            (r5_boxes[r5_find("sa")].width - 250.0).abs() < 1.0
+                && r5_boxes[r5_find("sb")].width.abs() < 1.0
+                && (r5_boxes[r5_find("sc")].width - 50.0).abs() < 1.0,
+            "flex-shrink clamping at 0 must freeze #sb and redistribute remaining overflow to #sc (got a={}, b={}, c={})",
+            r5_boxes[r5_find("sa")].width,
+            r5_boxes[r5_find("sb")].width,
+            r5_boxes[r5_find("sc")].width
+        );
+        assert!(
+            (r5_boxes[r5_find("gp")].width - 100.0).abs() < 1.0
+                && (r5_boxes[r5_find("gp")].height - 50.0).abs() < 1.0,
+            "Grid item max-width:50%/max-height:50% must resolve against 200x100 track cell -> 100x50, got {}x{}",
+            r5_boxes[r5_find("gp")].width,
+            r5_boxes[r5_find("gp")].height
+        );
+
+        // Round 6: Compound selectors with inline comments (`div/*card*/.box`) MUST still match,
+        // AND implicit/auto CSS Grid rows must NOT double-clamp or compound `%` min/max-height!
+        let r6_html = r#"<html><head><style>
+            @media/*c*/screen {
+                div/*card*/.box { width: 200px; height: 24px; }
+                .a/*c*/#hero { width: 180px; height: 24px; }
+                div/*a*//*b*/.multi { width: 160px; height: 24px; }
+                div./*c*/postdot { width: 140px; height: 24px; }
+            }
+        </style></head><body style="margin:0;padding:0;width:600px;">
+            <div id="cmp_box" class="box"></div>
+            <div id="hero" class="a"></div>
+            <div id="cmp_multi" class="multi"></div>
+            <div id="cmp_postdot" class="postdot"></div>
+            <div style="display:grid;grid-template-columns:200px;width:200px;height:200px;">
+                <div id="r0" style="height:80px;max-height:50%;"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:200px;width:200px;height:200px;">
+                <div id="g0" style="min-height:150%;">row0</div>
+                <div id="g1" style="height:40px;">row1</div>
+            </div>
+        </body></html>"#;
+        let mut r6_diags = alloc::vec::Vec::new();
+        let r6_dom = parse_html_with_diagnostics(r6_html, &mut r6_diags).expect("r6 parse ok");
+        let r6_styles = compute_styles(&r6_dom, &mut r6_diags);
+        let r6_boxes = compute_layout_3d(&r6_dom, &r6_styles, Viewport::new(1280, 720, 1.0, 24));
+        let r6_find = |id: &str| {
+            r6_dom.nodes
+                .iter()
+                .position(|n| n.attr("id") == Some(id))
+                .expect("r6 node exists")
+        };
+        assert!(
+            (r6_boxes[r6_find("cmp_box")].width - 200.0).abs() < 1.0,
+            "div/*card*/.box must match <div class=box> with width=200px, got {}",
+            r6_boxes[r6_find("cmp_box")].width
+        );
+        assert!(
+            (r6_boxes[r6_find("hero")].width - 180.0).abs() < 1.0,
+            ".a/*c*/#hero must match with width=180px, got {}",
+            r6_boxes[r6_find("hero")].width
+        );
+        assert!(
+            (r6_boxes[r6_find("cmp_multi")].width - 160.0).abs() < 1.0,
+            "div/*a*//*b*/.multi must stay compound with width=160px, got {}",
+            r6_boxes[r6_find("cmp_multi")].width
+        );
+        assert!(
+            (r6_boxes[r6_find("cmp_postdot")].width - 140.0).abs() < 1.0,
+            "div./*c*/postdot must stay compound with width=140px, got {}",
+            r6_boxes[r6_find("cmp_postdot")].width
+        );
+        assert!(
+            (r6_boxes[r6_find("r0")].height - 80.0).abs() < 1.0,
+            "Auto grid row height:80px max-height:50% (of 200px) must stay 80px, not double-clamp to 40px, got {}",
+            r6_boxes[r6_find("r0")].height
+        );
+        let g0 = &r6_boxes[r6_find("g0")];
+        let g1 = &r6_boxes[r6_find("g1")];
+        assert!(
+            (g0.height - 300.0).abs() < 1.0 && g1.top() <= g0.y + 1.0e-6,
+            "Auto grid row min-height:150% must stay 300px without overlapping row1 (g0.y={}, g0.h={}, g1.top={})",
+            g0.y,
+            g0.height,
+            g1.top()
+        );
     }
 }

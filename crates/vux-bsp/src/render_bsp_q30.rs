@@ -119,18 +119,35 @@ impl<'a> RenderBspSliceQ30<'a> {
     }
 
     /// Emits all coplanar primitive indices referenced by `node`, guarding slice bounds cleanly.
+    /// In `FrontToBack` mode emits in reverse painter's order so topmost occluders emit first.
     #[inline]
-    fn emit_coplanar<F: FnMut(u16)>(&self, node: &RenderBspNodeQ30, emit: &mut F) {
+    fn emit_coplanar<F: FnMut(u16)>(
+        &self,
+        node: &RenderBspNodeQ30,
+        order: BspTraverseOrder,
+        emit: &mut F,
+    ) {
         let start = node.coplanar_start as usize;
         let count = node.coplanar_count as usize;
         if count == 0 || start >= self.coplanar_prim_refs.len() {
             return;
         }
         let end = start.saturating_add(count).min(self.coplanar_prim_refs.len());
-        let mut i = start;
-        while i < end {
-            emit(self.coplanar_prim_refs[i]);
-            i += 1;
+        match order {
+            BspTraverseOrder::BackToFront => {
+                let mut i = start;
+                while i < end {
+                    emit(self.coplanar_prim_refs[i]);
+                    i += 1;
+                }
+            }
+            BspTraverseOrder::FrontToBack => {
+                let mut i = end;
+                while i > start {
+                    i -= 1;
+                    emit(self.coplanar_prim_refs[i]);
+                }
+            }
         }
     }
 
@@ -211,7 +228,7 @@ impl<'a> RenderBspSliceQ30<'a> {
                     cur = first;
                     cur_depth = next_depth;
                 } else {
-                    self.emit_coplanar(node, &mut emit);
+                    self.emit_coplanar(node, order, &mut emit);
                     cur = second;
                     cur_depth = next_depth;
                 }
@@ -224,7 +241,7 @@ impl<'a> RenderBspSliceQ30<'a> {
             let frame = stack[sp];
             let f_idx = frame.node_idx as usize;
             if f_idx < self.nodes.len() {
-                self.emit_coplanar(&self.nodes[f_idx], &mut emit);
+                self.emit_coplanar(&self.nodes[f_idx], order, &mut emit);
             }
             if visited >= max_visits {
                 // Drain remaining pending coplanar emissions without re-descending cycles.

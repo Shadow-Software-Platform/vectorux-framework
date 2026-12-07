@@ -153,16 +153,31 @@ impl GlyphMeshCache {
     }
 
     /// Retrieves (or builds once) the triangulated closed-outline unit mesh for `ch`.
+    /// Preserves visual case distinction between uppercase (`A..=Z`) and lowercase (`a..=z`)
+    /// using authentic x-height (`0.72`), ascender (`0.94`), and descender (`-0.20`) metrics.
     pub fn get_ascii(&mut self, ch: char) -> &CachedGlyphMesh {
-        let up = ch.to_ascii_uppercase();
-        let code = up as u32;
-        let idx = if (32..128).contains(&code) {
+        let code = ch as u32;
+        let idx = if (32..=126).contains(&code) {
             (code - 32) as usize
         } else {
             0
         };
         if self.ascii[idx].is_none() {
-            let mesh = build_closed_glyph_mesh(up, self.master);
+            let up = ch.to_ascii_uppercase();
+            let mut mesh = build_closed_glyph_mesh(up, self.master);
+            if ch.is_ascii_lowercase() {
+                let (sx, sy, dy) = match ch {
+                    'b' | 'd' | 'f' | 'h' | 'k' | 'l' | 't' => (0.88f32, 0.94f32, 0.0f32),
+                    'g' | 'j' | 'p' | 'q' | 'y' => (0.88f32, 0.72f32, -0.20f32),
+                    _ => (0.88f32, 0.72f32, 0.0f32),
+                };
+                for t in &mut mesh.tris {
+                    t.p0 = [t.p0[0] * sx, t.p0[1] * sy + dy];
+                    t.p1 = [t.p1[0] * sx, t.p1[1] * sy + dy];
+                    t.p2 = [t.p2[0] * sx, t.p2[1] * sy + dy];
+                }
+                mesh.advance *= sx as f64;
+            }
             self.ascii[idx] = Some(mesh);
         }
         self.ascii[idx].as_ref().expect("just populated")
@@ -173,6 +188,9 @@ impl GlyphMeshCache {
         let mut x = 0.0;
         let x_scale = self.master.x_scale;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 x += size * 0.34 * x_scale;
             } else if ch.is_ascii() {
@@ -203,6 +221,9 @@ impl GlyphMeshCache {
         let y_base = (y_top + size) as f32;
 
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;
@@ -245,6 +266,9 @@ impl GlyphMeshCache {
         let mut cx = x;
         let x_scale = self.master.x_scale;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;
@@ -286,6 +310,9 @@ impl GlyphMeshCache {
         let sz = size as f32;
         let yb = y_base as f32;
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             if ch == ' ' {
                 cx += size * 0.34 * x_scale;
                 continue;

@@ -152,12 +152,21 @@ bool FVuxCatalogLoader::LoadCatalog(FVuxLibraryCatalog& OutCatalog, FString& Out
 			Obj->TryGetStringField(TEXT("shader_preset"), T.ShaderPreset);
 			Obj->TryGetStringField(TEXT("artcraft_material"), T.ArtCraftMaterial);
 			Obj->TryGetNumberField(TEXT("min_wcag_ratio"), T.MinWcagRatio);
-			T.Bg = ParseColorTokenObj(Obj->GetObjectField(TEXT("bg")));
-			T.Surface = ParseColorTokenObj(Obj->GetObjectField(TEXT("surface")));
-			T.Primary = ParseColorTokenObj(Obj->GetObjectField(TEXT("primary")));
-			T.Accent = ParseColorTokenObj(Obj->GetObjectField(TEXT("accent")));
-			T.Text = ParseColorTokenObj(Obj->GetObjectField(TEXT("text")));
-			T.Border = ParseColorTokenObj(Obj->GetObjectField(TEXT("border")));
+			auto ParseColorField = [&Obj](const TCHAR* FieldName) -> FVuxColorToken
+			{
+				const TSharedPtr<FJsonObject>* FieldObj = nullptr;
+				if (Obj->TryGetObjectField(FieldName, FieldObj) && FieldObj)
+				{
+					return ParseColorTokenObj(*FieldObj);
+				}
+				return FVuxColorToken();
+			};
+			T.Bg = ParseColorField(TEXT("bg"));
+			T.Surface = ParseColorField(TEXT("surface"));
+			T.Primary = ParseColorField(TEXT("primary"));
+			T.Accent = ParseColorField(TEXT("accent"));
+			T.Text = ParseColorField(TEXT("text"));
+			T.Border = ParseColorField(TEXT("border"));
 			OutCatalog.Themes.Add(MoveTemp(T));
 		}
 	}

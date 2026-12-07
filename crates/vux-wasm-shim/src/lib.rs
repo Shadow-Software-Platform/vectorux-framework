@@ -84,38 +84,214 @@ mod wasm_runtime {
     use core::alloc::{GlobalAlloc, Layout};
     use core::cell::UnsafeCell;
     use core::panic::PanicInfo;
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-    /// 64 MiB zero-initialized `.bss` linear-memory bump arena (0 bytes on disk in `.wasm`).
+    /// 64 MiB zero-initialized `.bss` linear-memory arena backed by a ZERO-`unsafe`-block
+    /// reclaiming free-list allocator (`dealloc` actively reclaims freed blocks so 1,000+ widgets
+    /// never OOM-trap!).
     const ARENA_BYTES: usize = 64 * 1024 * 1024;
+    /// Free-list slot capacity (metadata stored purely in `AtomicU32`s — ZERO pointer derefs!).
+    const FREE_SLOTS: usize = 4096;
+    /// Sentinel value written to `free_off[i]` while a thread/re-entrant call exclusively owns slot `i`.
+    const SLOT_LOCKED: u32 = u32::MAX;
 
-    #[repr(align(16))]
-    pub struct WasmBumpArena {
+    #[repr(C, align(16))]
+    pub struct WasmReclaimingArena {
         buf: UnsafeCell<[u8; ARENA_BYTES]>,
         head: AtomicUsize,
         peak: AtomicUsize,
+        /// Free block offsets (`0` = empty slot, `SLOT_LOCKED` = locked, `offset + 1` = live free block).
+        free_off: [AtomicU32; FREE_SLOTS],
+        /// Free block byte capacities (only read/written while slot holds `SLOT_LOCKED`).
+        free_len: [AtomicU32; FREE_SLOTS],
+    }
+
+    impl WasmReclaimingArena {
+        /// Cascading LIFO shrink of `head` whenever reclaimed blocks touch the bump frontier.
+        fn cascade_shrink_head(&self) {
+            loop {
+                let mut shrunk = false;
+                let cur_head = self.head.load(Ordering::Acquire);
+                for i in 0..FREE_SLOTS {
+                    let raw_off = self.free_off[i].load(Ordering::Acquire);
+                    if raw_off == 0 || raw_off == SLOT_LOCKED {
+                        continue;
+                    }
+                    if self.free_off[i]
+                        .compare_exchange(raw_off, SLOT_LOCKED, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let s_off = (raw_off - 1) as usize;
+                    let s_len = self.free_len[i].load(Ordering::Acquire) as usize;
+                    if s_off.saturating_add(s_len) == cur_head
+                        && self
+                            .head
+                            .compare_exchange(cur_head, s_off, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok()
+                    {
+                        self.free_len[i].store(0, Ordering::Release);
+                        self.free_off[i].store(0, Ordering::Release);
+                        shrunk = true;
+                        break;
+                    }
+                    self.free_off[i].store(raw_off, Ordering::Release);
+                }
+                if !shrunk {
+                    break;
+                }
+            }
+        }
+
+        /// Reclaims `[off, off + len)` with full bidirectional (left + right) coalescing and
+        /// cascading LIFO `head` shrinking.
+        fn push_free_block(&self, mut off: usize, mut len: usize) {
+            if len < 16 {
+                return;
+            }
+            // Fast path: block immediately borders bump head
+            let end = off.saturating_add(len);
+            if self
+                .head
+                .compare_exchange(end, off, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                self.cascade_shrink_head();
+                return;
+            }
+
+            // Full bidirectional coalescing loop (merges both left and right neighbors!)
+            loop {
+                let mut merged_any = false;
+                for i in 0..FREE_SLOTS {
+                    let raw_off = self.free_off[i].load(Ordering::Acquire);
+                    if raw_off == 0 || raw_off == SLOT_LOCKED {
+                        continue;
+                    }
+                    if self.free_off[i]
+                        .compare_exchange(raw_off, SLOT_LOCKED, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let s_off = (raw_off - 1) as usize;
+                    let s_len = self.free_len[i].load(Ordering::Acquire) as usize;
+                    if s_off.saturating_add(s_len) == off {
+                        off = s_off;
+                        len = len.saturating_add(s_len);
+                        self.free_len[i].store(0, Ordering::Release);
+                        self.free_off[i].store(0, Ordering::Release);
+                        merged_any = true;
+                    } else if off.saturating_add(len) == s_off {
+                        len = len.saturating_add(s_len);
+                        self.free_len[i].store(0, Ordering::Release);
+                        self.free_off[i].store(0, Ordering::Release);
+                        merged_any = true;
+                    } else {
+                        self.free_off[i].store(raw_off, Ordering::Release);
+                    }
+                }
+                if !merged_any {
+                    break;
+                }
+            }
+
+            // After coalescing, check again if the merged block now borders `head`!
+            let merged_end = off.saturating_add(len);
+            if self
+                .head
+                .compare_exchange(merged_end, off, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                self.cascade_shrink_head();
+                return;
+            }
+
+            // Store merged block into an empty slot via `SLOT_LOCKED` protocol (no race on free_len!)
+            for i in 0..FREE_SLOTS {
+                if self.free_off[i]
+                    .compare_exchange(0, SLOT_LOCKED, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    self.free_len[i].store(len as u32, Ordering::Release);
+                    self.free_off[i].store((off + 1) as u32, Ordering::Release);
+                    return;
+                }
+            }
+        }
     }
 
     #[allow(unsafe_code)]
-    unsafe impl Sync for WasmBumpArena {}
+    unsafe impl Sync for WasmReclaimingArena {}
 
     #[allow(unsafe_code)]
-    unsafe impl GlobalAlloc for WasmBumpArena {
+    unsafe impl GlobalAlloc for WasmReclaimingArena {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            let align = layout.align().max(1);
-            let size = layout.size();
-            let mut cur = self.head.load(Ordering::Relaxed);
+            let align = layout.align().max(16);
+            let size = layout.size().max(16);
+            let Some(aligned_size) = size.checked_add(15).map(|s| s & !15) else {
+                return core::ptr::null_mut();
+            };
+            let base = self.buf.get() as *mut u8;
+            let base_addr = base as usize;
+
+            // 1. Scan reclaimed free-list slots with strict absolute-address alignment (sound for align > 16!)
+            for i in 0..FREE_SLOTS {
+                let raw_off = self.free_off[i].load(Ordering::Acquire);
+                if raw_off == 0 || raw_off == SLOT_LOCKED {
+                    continue;
+                }
+                if self.free_off[i]
+                    .compare_exchange(raw_off, SLOT_LOCKED, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_err()
+                {
+                    continue;
+                }
+                let blk_len = self.free_len[i].load(Ordering::Acquire) as usize;
+                let off = (raw_off - 1) as usize;
+                let abs_start = base_addr.wrapping_add(off);
+                let aligned_abs = (abs_start.wrapping_add(align - 1)) & !(align - 1);
+                let pad = aligned_abs.wrapping_sub(abs_start);
+                let aligned_off = off.saturating_add(pad);
+                if blk_len >= aligned_size.saturating_add(pad) {
+                    // Release slot `i` cleanly before returning front padding & tail leftover
+                    self.free_len[i].store(0, Ordering::Release);
+                    self.free_off[i].store(0, Ordering::Release);
+                    if pad >= 16 {
+                        self.push_free_block(off, pad);
+                    }
+                    let leftover = blk_len - (aligned_size + pad);
+                    if leftover >= 16 {
+                        self.push_free_block(aligned_off + aligned_size, leftover);
+                    }
+                    return base.wrapping_add(aligned_off);
+                }
+                self.free_off[i].store(raw_off, Ordering::Release);
+            }
+
+            // 2. Fall back to deterministic bump allocation aligned against absolute `base_addr`
+            let mut cur = self.head.load(Ordering::Acquire);
             loop {
-                let aligned = (cur.saturating_add(align - 1)) & !(align - 1);
-                let next = match aligned.checked_add(size) {
+                let abs_cur = base_addr.wrapping_add(cur);
+                let aligned_abs = (abs_cur.wrapping_add(align - 1)) & !(align - 1);
+                let pad = aligned_abs.wrapping_sub(abs_cur);
+                let aligned = match cur.checked_add(pad) {
+                    Some(a) => a,
+                    None => return core::ptr::null_mut(),
+                };
+                let next = match aligned.checked_add(aligned_size) {
                     Some(n) if n <= ARENA_BYTES => n,
                     _ => return core::ptr::null_mut(),
                 };
                 if self
                     .head
-                    .compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed)
+                    .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
                 {
+                    if pad >= 16 {
+                        self.push_free_block(cur, pad);
+                    }
                     let mut pk = self.peak.load(Ordering::Relaxed);
                     while next > pk {
                         match self.peak.compare_exchange_weak(
@@ -129,22 +305,34 @@ mod wasm_runtime {
                         }
                     }
                     // `UnsafeCell::get` and `wrapping_add` are 100% safe — ZERO `unsafe {}` blocks.
-                    return (self.buf.get() as *mut u8).wrapping_add(aligned);
+                    return base.wrapping_add(aligned);
                 }
-                cur = self.head.load(Ordering::Relaxed);
+                cur = self.head.load(Ordering::Acquire);
             }
         }
 
-        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
-            // Bounded deterministic bump arena for single-pass parity runs.
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if ptr.is_null() {
+                return;
+            }
+            let base = self.buf.get() as usize;
+            let addr = ptr as usize;
+            if addr < base || addr >= base + ARENA_BYTES {
+                return;
+            }
+            let off = addr - base;
+            let size = (layout.size().max(16).saturating_add(15)) & !15;
+            self.push_free_block(off, size);
         }
     }
 
     #[global_allocator]
-    static ALLOC: WasmBumpArena = WasmBumpArena {
+    static ALLOC: WasmReclaimingArena = WasmReclaimingArena {
         buf: UnsafeCell::new([0u8; ARENA_BYTES]),
         head: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
+        free_off: [const { AtomicU32::new(0) }; FREE_SLOTS],
+        free_len: [const { AtomicU32::new(0) }; FREE_SLOTS],
     };
 
     pub fn peak_bytes() -> u32 {
@@ -152,11 +340,44 @@ mod wasm_runtime {
     }
 
     pub fn head_bytes() -> usize {
-        ALLOC.head.load(Ordering::Relaxed)
+        ALLOC.head.load(Ordering::Acquire)
     }
 
     pub fn reset_head(mark: usize) {
-        ALLOC.head.store(mark, Ordering::Relaxed);
+        let cur_head = ALLOC.head.load(Ordering::Acquire);
+        let target = mark.min(cur_head).min(ARENA_BYTES);
+        // Drop entries at/past `target` and TRUNCATE straddling blocks so freed memory below `target` is preserved!
+        for i in 0..FREE_SLOTS {
+            let raw_off = ALLOC.free_off[i].load(Ordering::Acquire);
+            if raw_off == 0 || raw_off == SLOT_LOCKED {
+                continue;
+            }
+            if ALLOC.free_off[i]
+                .compare_exchange(raw_off, SLOT_LOCKED, Ordering::AcqRel, Ordering::Relaxed)
+                .is_err()
+            {
+                continue;
+            }
+            let s_off = (raw_off - 1) as usize;
+            let s_len = ALLOC.free_len[i].load(Ordering::Acquire) as usize;
+            if s_off >= target {
+                ALLOC.free_len[i].store(0, Ordering::Release);
+                ALLOC.free_off[i].store(0, Ordering::Release);
+            } else if s_off.saturating_add(s_len) > target {
+                let trunc_len = target - s_off;
+                if trunc_len >= 16 {
+                    ALLOC.free_len[i].store(trunc_len as u32, Ordering::Release);
+                    ALLOC.free_off[i].store(raw_off, Ordering::Release);
+                } else {
+                    ALLOC.free_len[i].store(0, Ordering::Release);
+                    ALLOC.free_off[i].store(0, Ordering::Release);
+                }
+            } else {
+                ALLOC.free_off[i].store(raw_off, Ordering::Release);
+            }
+        }
+        ALLOC.head.store(target, Ordering::Release);
+        ALLOC.cascade_shrink_head();
     }
 
     #[panic_handler]
@@ -1116,7 +1337,8 @@ pub fn last_vuxb_bytes() -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_run_canonical_hash_suite() -> u32 {
-    match run_canonical_hash_suite() {
+    let mark = arena_mark();
+    let res = match run_canonical_hash_suite() {
         Ok(digests) => {
             let mut off = 0usize;
             for d in &digests {
@@ -1128,7 +1350,9 @@ pub extern "C" fn wasm_run_canonical_hash_suite() -> u32 {
             WORKLOAD_COUNT as u32
         }
         Err(_) => 0,
-    }
+    };
+    arena_reset(mark);
+    res
 }
 
 /// WASM C ABI export: reads byte `idx` (`0..128`) of the computed 4x32-byte digest table.
@@ -2944,7 +3168,7 @@ fn write_dsl_ide_status_json(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
-    let mark = arena_mark();
+    arena_reset(0);
     {
         DSL_IDE_DEPTH_BITS.store(depth_bits, Ordering::Relaxed);
         DSL_IDE_WASM_IMPORTS.store(wasm_imports, Ordering::Relaxed);
@@ -2957,7 +3181,7 @@ pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
         persist_dsl_ide_session(&sess, false);
         DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
     }
-    arena_reset(mark);
+    arena_reset(0);
 }
 
 /// Loads one of the 4 built-in VUX-DSL presets (`0..=3`) immediately.
@@ -3006,38 +3230,31 @@ pub extern "C" fn wasm_dsl_ide_set_source(len: u32, cursor: u32) -> u32 {
     let mark = arena_mark();
     let errs = {
         let mut n = (len as usize).min(MAX_DSL_IDE_SRC_BYTES);
-        // Back up across any truncated trailing UTF-8 sequence so partial multi-byte chars never corrupt the buffer!
-        if n > 0 {
-            let mut tail_len = n.min(4);
-            let mut tail = [0u8; 4];
-            for i in 0..tail_len {
-                tail[i] = DSL_IDE_SRC_BUF[n - tail_len + i].load(Ordering::Relaxed);
+        // Back up across any truncated trailing UTF-8 sequence directly in `DSL_IDE_SRC_BUF[..n]`
+        // (re-reading the live buffer so valid multi-byte chars preceding a truncated tail are NEVER stripped!).
+        while n > 0 {
+            let mut start = n - 1;
+            let mut cont = 0usize;
+            while start > 0 && cont < 3 && (DSL_IDE_SRC_BUF[start].load(Ordering::Relaxed) & 0xC0) == 0x80 {
+                start -= 1;
+                cont += 1;
             }
-            while tail_len > 0 {
-                // Find start of last codepoint in `tail[..tail_len]`
-                let mut start = tail_len - 1;
-                while start > 0 && (tail[start] & 0xC0) == 0x80 {
-                    start -= 1;
-                }
-                let lead = tail[start];
-                let expected = if lead < 0x80 {
-                    1
-                } else if (lead & 0xE0) == 0xC0 {
-                    2
-                } else if (lead & 0xF0) == 0xE0 {
-                    3
-                } else if (lead & 0xF8) == 0xF0 {
-                    4
-                } else {
-                    0
-                };
-                if expected > 0 && start + expected == tail_len {
-                    break;
-                }
-                let drop = tail_len - start;
-                n -= drop;
-                tail_len = start;
+            let lead = DSL_IDE_SRC_BUF[start].load(Ordering::Relaxed);
+            let expected = if lead < 0x80 {
+                1
+            } else if (lead & 0xE0) == 0xC0 {
+                2
+            } else if (lead & 0xF0) == 0xE0 {
+                3
+            } else if (lead & 0xF8) == 0xF0 {
+                4
+            } else {
+                0
+            };
+            if expected > 0 && start + expected == n {
+                break;
             }
+            n = start;
         }
         DSL_IDE_SRC_LEN.store(n as u32, Ordering::Relaxed);
         DSL_IDE_CURSOR.store(cursor.min(n as u32), Ordering::Relaxed);

@@ -48,6 +48,9 @@ pub const MAX_PUMP_ITERATIONS: usize = 4_096;
 /// Programmatic non-blocking Rust callback attached to an event on a scope or entity.
 pub type NativeEventCallback = Box<dyn FnMut(&EventEnvelope, &mut CallbackActions)>;
 
+/// Programmatic host FFI callback invoked by DSL `CallCustom` actions (e.g. `submit(id)`).
+pub type HostActionCallback = Box<dyn FnMut(&str, &[DslValue], &mut CallbackActions)>;
+
 /// Non-blocking action buffer populated by native callbacks without holding mutable world borrows.
 #[derive(Debug, Default)]
 pub struct CallbackActions {
@@ -77,6 +80,8 @@ pub struct Entity {
     pub focused: bool,
     pub active: bool,
     pub attrs: BTreeMap<String, DslValue>,
+    pub reactive_provides: Vec<(String, crate::ast::Expr, bool)>,
+    pub reactive_props: BTreeMap<String, crate::ast::Expr>,
     pub spring_state: Option<SpringState>,
     pub spring_target: f64,
     pub spring_elapsed_s: f64,
@@ -223,7 +228,12 @@ pub struct RuntimeWorld {
     pub last_context_menu_target: Option<u32>,
     pub active_context_menu_pos: Option<(f64, f64)>,
     pub custom_logs: Vec<String>,
-    native_listeners: Vec<(ScopeKey, String, NativeEventCallback)>,
+    native_listeners: Vec<(ScopeKey, String, bool, NativeEventCallback)>,
+    host_actions: BTreeMap<String, HostActionCallback>,
+    pump_depth: u8,
+    nav_depth: u8,
+    leaving_viewport: Option<String>,
+    viewport_injected_route_keys: BTreeMap<String, Vec<String>>,
 }
 
 impl RuntimeWorld {
@@ -277,12 +287,18 @@ impl RuntimeWorld {
             active_context_menu_pos: None,
             custom_logs: Vec::new(),
             native_listeners: Vec::new(),
+            host_actions: BTreeMap::new(),
+            pump_depth: 0,
+            nav_depth: 0,
+            leaving_viewport: None,
+            viewport_injected_route_keys: BTreeMap::new(),
         };
 
         world.install_declared_contexts();
         let initial_screen = world.nav.pointer.screen_id.clone();
         world.load_screen(&initial_screen);
         world.sync_viewport_scope();
+        world.recompute_reactive_bindings();
 
         // Emit non-blocking RuntimeBoot event enriched with initial navigation state
         let boot_path = world.scope_path_for_viewport();
@@ -352,39 +368,81 @@ impl RuntimeWorld {
     }
 
     pub fn sync_viewport_scope(&mut self) {
-        let vp_key = ScopeKey::viewport(&self.nav.pointer.viewport_id);
+        let vp_id = self.nav.pointer.viewport_id.clone();
+        let vp_key = ScopeKey::viewport(&vp_id);
+        // Remove stale route/query param keys injected on a previous visit to this viewport
+        // and restore any declared viewport/screen defaults that were temporarily shadowed!
+        if let Some(prev_keys) = self.viewport_injected_route_keys.remove(&vp_id)
+            && !prev_keys.is_empty()
+        {
+            let b = self.scopes.ensure_scope(vp_key.clone());
+            for old_k in &prev_keys {
+                b.values.remove(old_k);
+            }
+            let base_env = DslEvalEnv {
+                tokens: self.bundle.tokens.clone(),
+                vars: BTreeMap::new(),
+            };
+            let contexts = self.bundle.contexts.clone();
+            for ctx in &contexts {
+                if ctx.scope == ScopeLevel::Viewport
+                    && ctx.target.as_deref().unwrap_or("*") == vp_id.as_str()
+                {
+                    for pr in &ctx.provides {
+                        if prev_keys.iter().any(|ok| ok == &pr.key)
+                            && let Ok(v) = evaluate_dsl_expr(&pr.value, &base_env)
+                        {
+                            self.scopes.set_value(vp_key.clone(), pr.key.clone(), v);
+                        }
+                    }
+                }
+            }
+            if let Some(vp_cfg) = self.nav.viewports.get(&vp_id).cloned() {
+                for (k, v) in &vp_cfg.provides {
+                    if prev_keys.iter().any(|ok| ok == k) {
+                        self.scopes.set_value(vp_key.clone(), k.clone(), v.clone());
+                    }
+                }
+            }
+            if let Some(compiled) = self.bundle.screens.get(&self.active_screen_id).cloned() {
+                for (k, v) in &compiled.screen_provides {
+                    if prev_keys.iter().any(|ok| ok == k) {
+                        self.scopes.set_value(vp_key.clone(), k.clone(), v.clone());
+                    }
+                }
+            }
+        }
         self.scopes.set_value(
             vp_key.clone(),
             "viewport.id",
-            DslValue::Text(self.nav.pointer.viewport_id.clone()),
+            DslValue::Text(vp_id.clone()),
         );
         self.scopes.set_value(
             vp_key.clone(),
             "viewport.route",
             DslValue::Text(self.nav.pointer.active_route.clone()),
         );
+        let mut injected = Vec::new();
         for (k, v) in &self.nav.pointer.route_params {
+            let rk = format!("route.{}", k);
             self.scopes
-                .set_value(vp_key.clone(), format!("route.{}", k), DslValue::Text(v.clone()));
+                .set_value(vp_key.clone(), rk.clone(), DslValue::Text(v.clone()));
             self.scopes
                 .set_value(vp_key.clone(), k.clone(), DslValue::Text(v.clone()));
+            injected.push(rk);
+            injected.push(k.clone());
+        }
+        if !injected.is_empty() {
+            self.viewport_injected_route_keys.insert(vp_id, injected);
         }
     }
 
-    /// Loads entities, scopes, handlers, and context menus for `screen_id`.
-    pub fn load_screen(&mut self, screen_id: &str) {
+    /// Synchronizes viewport-scoped handlers, context menus, and screen provides for `screen_id`
+    /// onto the active viewport key (used both on screen load and same-screen viewport transitions!).
+    fn sync_screen_viewport_bindings(&mut self, screen_id: &str) {
         let Some(compiled) = self.bundle.screens.get(screen_id).cloned() else {
             return;
         };
-        self.active_screen_id = compiled.id.clone();
-        self.active_target = compiled.default_target;
-        self.entities.clear();
-        self.entity_order.clear();
-        self.dom_index.clear();
-        self.next_entity_id = 1;
-        // Clear old screen's Element/Group scopes so revisiting a screen never duplicates handlers/menus!
-        self.scopes.clear_entity_scopes();
-
         let vp_id = self.nav.pointer.viewport_id.clone();
         let vp_key = ScopeKey::viewport(&vp_id);
         self.scopes.clear_handlers_and_menus(&vp_key);
@@ -420,6 +478,53 @@ impl RuntimeWorld {
         for item in &compiled.screen_context_menu {
             self.scopes.add_menu_item(vp_key.clone(), item.clone());
         }
+    }
+
+    /// Loads entities, scopes, handlers, and context menus for `screen_id`.
+    pub fn load_screen(&mut self, screen_id: &str) {
+        let Some(compiled) = self.bundle.screens.get(screen_id).cloned() else {
+            return;
+        };
+        self.active_screen_id = compiled.id.clone();
+        self.active_target = compiled.default_target;
+        self.entities.clear();
+        self.entity_order.clear();
+        self.dom_index.clear();
+        self.next_entity_id = 1;
+        // Clear old screen's Element/Group scopes so revisiting a screen never duplicates handlers/menus,
+        // then restore declared targeted `context group <id>` / `context element <id>` bindings cleanly!
+        self.scopes.clear_entity_scopes();
+        let base_env = DslEvalEnv {
+            tokens: self.bundle.tokens.clone(),
+            vars: BTreeMap::new(),
+        };
+        let declared_entity_ctxs: Vec<_> = self
+            .bundle
+            .contexts
+            .iter()
+            .filter(|c| {
+                matches!(c.scope, ScopeLevel::Group | ScopeLevel::Element)
+                    && c.target.as_deref().unwrap_or("*") != "*"
+            })
+            .cloned()
+            .collect();
+        for ctx in &declared_entity_ctxs {
+            if let Some(ref target_id) = ctx.target {
+                let key = ScopeKey::new(ctx.scope, target_id);
+                for pr in &ctx.provides {
+                    if let Ok(v) = evaluate_dsl_expr(&pr.value, &base_env) {
+                        self.scopes.set_value(key.clone(), pr.key.clone(), v);
+                    }
+                }
+                for ev in &ctx.events {
+                    self.scopes.add_event_handler(key.clone(), ev.clone());
+                }
+                for item in &ctx.context_menu {
+                    self.scopes.add_menu_item(key.clone(), item.clone());
+                }
+            }
+        }
+        self.sync_screen_viewport_bindings(screen_id);
 
         let bp_map: BTreeMap<u32, EntityBlueprint> = compiled
             .entities
@@ -451,6 +556,8 @@ impl RuntimeWorld {
                 focused: false,
                 active: false,
                 attrs: bp.map(|b| b.attrs.clone()).unwrap_or_default(),
+                reactive_provides: bp.map(|b| b.reactive_provides.clone()).unwrap_or_default(),
+                reactive_props: bp.map(|b| b.reactive_props.clone()).unwrap_or_default(),
                 spring_state,
                 spring_target: 0.0,
                 spring_elapsed_s: 0.0,
@@ -643,6 +750,8 @@ impl RuntimeWorld {
             focused: false,
             active: false,
             attrs,
+            reactive_provides: Vec::new(),
+            reactive_props: BTreeMap::new(),
             spring_state: None,
             spring_target: 0.0,
             spring_elapsed_s: 0.0,
@@ -1011,7 +1120,7 @@ impl RuntimeWorld {
     // Non-Blocking Event Dispatch, Native Listeners & Legacy Correlation Bridge
     // ========================================================================
 
-    /// Attaches a programmatic non-blocking Rust listener to any of the 5 runtime scopes!
+    /// Attaches a programmatic non-blocking Rust listener to any of the 5 runtime scopes (AtTarget/Bubble)!
     pub fn on_scope_event(
         &mut self,
         scope: ScopeKey,
@@ -1019,7 +1128,181 @@ impl RuntimeWorld {
         callback: NativeEventCallback,
     ) {
         self.native_listeners
-            .push((scope, event_name.into(), callback));
+            .push((scope, event_name.into(), false, callback));
+    }
+
+    /// Attaches a real Capture-phase programmatic Rust listener executing BEFORE AtTarget & Bubble!
+    pub fn on_scope_event_capture(
+        &mut self,
+        scope: ScopeKey,
+        event_name: impl Into<String>,
+        callback: NativeEventCallback,
+    ) {
+        self.native_listeners
+            .push((scope, event_name.into(), true, callback));
+    }
+
+    /// Registers a real host Rust/FFI action callback invoked by DSL `CallCustom` actions.
+    pub fn register_action(
+        &mut self,
+        action_name: impl Into<String>,
+        callback: HostActionCallback,
+    ) {
+        self.host_actions.insert(action_name.into(), callback);
+    }
+
+    /// Mutates application reactive state and immediately recomputes all bound reactive entity properties!
+    pub fn set_state(&mut self, name: impl Into<String>, value: DslValue) {
+        self.scopes
+            .set_value(ScopeKey::application(), name.into(), value);
+        self.recompute_reactive_bindings();
+    }
+
+    /// Re-evaluates all retained reactive `provide` & property expressions (`$var`, `"{$var}"`)
+    /// against live scope state in parent-before-child order so component props propagate live!
+    pub fn recompute_reactive_bindings(&mut self) {
+        let ids: Vec<u32> = self.entity_order.clone();
+        for id in ids {
+            let (parent_id, scope_level, dom_id, r_provides, r_props) = match self.entities.get(&id) {
+                Some(e) if !e.reactive_provides.is_empty() || !e.reactive_props.is_empty() => (
+                    e.parent,
+                    e.scope_level,
+                    e.dom_id.clone(),
+                    e.reactive_provides.clone(),
+                    e.reactive_props.clone(),
+                ),
+                _ => continue,
+            };
+            if !r_provides.is_empty() {
+                let parent_path = match parent_id {
+                    Some(pid) => self.scope_path_for_entity(pid),
+                    None => self.scope_path_for_viewport(),
+                };
+                let p_nav_enr = self.current_nav_enrichment(&parent_path);
+                let p_env = self.scopes.build_eval_env(
+                    &parent_path,
+                    &self.bundle.tokens,
+                    &p_nav_enr.to_scope_vars(),
+                );
+                let sk = ScopeKey::new(scope_level, &dom_id);
+                // Seed `pass_env` with parent env, plus tier wildcard `ScopeKey(scope_level, "*")`
+                // when entering a new `ScopeLevel` tier (matching `ScopeStore::build_eval_env`),
+                // plus static non-reactive keys on `sk` (never stale previous-pass reactive values!).
+                let mut pass_env = p_env.clone();
+                if parent_path.chain.last().map(|k| k.level) != Some(scope_level)
+                    && let Some(wb) = self.scopes.get_binding(&ScopeKey::new(scope_level, "*"))
+                {
+                    for (wk, wv) in &wb.values {
+                        pass_env.vars.insert(wk.clone(), wv.clone());
+                    }
+                }
+                let live_sk_vals: BTreeMap<String, DslValue> = self
+                    .scopes
+                    .get_binding(&sk)
+                    .map(|b| b.values.clone())
+                    .unwrap_or_default();
+                for (ek, ev) in &live_sk_vals {
+                    if !r_provides.iter().any(|(rk, _, _)| rk == ek) {
+                        pass_env.vars.insert(ek.clone(), ev.clone());
+                    }
+                }
+                for (idx, (k, expr, eval_in_parent)) in r_provides.iter().enumerate() {
+                    let is_last_for_k = !r_provides[idx + 1..].iter().any(|(rk, _, _)| rk == k);
+                    if !crate::compiler::expr_is_reactive(expr) && is_last_for_k {
+                        // Preserve live runtime-mutated static state (`set count = $count + 1`)
+                        // at its exact declaration position without pre-shadowing earlier provides,
+                        // even when an earlier shadowed param/provide for `k` was reactive!
+                        if let Some(live_v) = live_sk_vals.get(k) {
+                            pass_env.vars.insert(k.clone(), live_v.clone());
+                            continue;
+                        }
+                    }
+                    let res = if *eval_in_parent {
+                        evaluate_dsl_expr(expr, &p_env)
+                    } else {
+                        evaluate_dsl_expr(expr, &pass_env)
+                    };
+                    if let Ok(val) = res {
+                        pass_env.vars.insert(k.clone(), val.clone());
+                        if is_last_for_k {
+                            self.scopes.set_value(sk.clone(), k.clone(), val);
+                        }
+                    }
+                }
+            }
+            if !r_props.is_empty() {
+                let path = self.scope_path_for_entity(id);
+                let nav_enr = self.current_nav_enrichment(&path);
+                let env = self.scopes.build_eval_env(
+                    &path,
+                    &self.bundle.tokens,
+                    &nav_enr.to_scope_vars(),
+                );
+                for (prop, expr) in r_props {
+                    if let Ok(val) = evaluate_dsl_expr(&expr, &env) {
+                        self.apply_entity_prop(id, &prop, &val);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Interactive widget state mutation: toggles `checked` strictly on enabled visible
+    /// `checkbox`/`switch` entities and emits `ValueChanged`.
+    pub fn toggle_entity(&mut self, id: u32) -> Option<bool> {
+        let ent = self.entities.get(&id)?;
+        if !ent.enabled || !ent.visible || !matches!(ent.kind.as_str(), "checkbox" | "switch") {
+            return None;
+        }
+        let next = !ent.attrs.get("checked").is_some_and(DslValue::as_bool);
+        self.apply_entity_prop(id, "checked", &DslValue::Bool(next));
+        let mut payload = BTreeMap::new();
+        payload.insert(String::from("checked"), DslValue::Bool(next));
+        payload.insert(String::from("value"), DslValue::Bool(next));
+        self.dispatch_event(EventKind::ValueChanged, Some(id), payload);
+        Some(next)
+    }
+
+    /// Interactive widget state mutation: clamps slider `value` strictly on enabled visible
+    /// `slider` entities to `[min, max]` (canonicalizing `-0.0`) and emits `ValueChanged`.
+    pub fn set_slider_value(&mut self, id: u32, raw_value: f64) -> Option<f64> {
+        if !raw_value.is_finite() {
+            return None;
+        }
+        let ent = self.entities.get(&id)?;
+        if !ent.enabled || !ent.visible || ent.kind != "slider" {
+            return None;
+        }
+        let min = ent.attrs.get("min").and_then(DslValue::as_f64).unwrap_or(0.0);
+        let max = ent.attrs.get("max").and_then(DslValue::as_f64).unwrap_or(1.0);
+        let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+        let clamped = norm_zero(raw_value.clamp(lo, hi));
+        self.apply_entity_prop(id, "value", &DslValue::Number(clamped));
+        let mut payload = BTreeMap::new();
+        payload.insert(String::from("value"), DslValue::Number(clamped));
+        self.dispatch_event(EventKind::ValueChanged, Some(id), payload);
+        Some(clamped)
+    }
+
+    /// Interactive widget state mutation: types text strictly into enabled visible `input`/`textarea` entities
+    /// and emits `TextInput`.
+    pub fn type_into_input(&mut self, id: u32, text: &str) -> bool {
+        let Some(ent) = self.entities.get(&id) else {
+            return false;
+        };
+        if !ent.enabled
+            || !ent.visible
+            || !matches!(ent.kind.as_str(), "input" | "textarea" | "search")
+        {
+            return false;
+        }
+        self.apply_entity_prop(id, "text", &DslValue::Text(String::from(text)));
+        self.apply_entity_prop(id, "value", &DslValue::Text(String::from(text)));
+        let mut payload = BTreeMap::new();
+        payload.insert(String::from("text"), DslValue::Text(String::from(text)));
+        payload.insert(String::from("value"), DslValue::Text(String::from(text)));
+        self.dispatch_event(EventKind::TextInput, Some(id), payload);
+        true
     }
 
     /// Publishes an interaction or custom event non-blockingly and pumps until settled.
@@ -1119,22 +1402,42 @@ impl RuntimeWorld {
             .min(10_000);
         for _ in 0..max_steps {
             self.pump_all();
-            if let Some(status) = self.blocking_bridge.poll(&ticket.correlation_id.token)
-                && !matches!(status, CorrelationStatus::Pending) {
-                    return status.clone();
+            if let Some(status) = self.blocking_bridge.poll(&ticket.correlation_id.token).cloned()
+                && !matches!(status, CorrelationStatus::Pending)
+            {
+                if matches!(status, CorrelationStatus::TimedOut { .. }) {
+                    self.events.internal_blocking_stalls =
+                        self.events.internal_blocking_stalls.saturating_add(1);
                 }
+                return status;
+            }
             self.tick(dt_per_tick_s);
         }
-        self.blocking_bridge
+        let final_status = self
+            .blocking_bridge
             .poll(&ticket.correlation_id.token)
             .cloned()
             .unwrap_or(CorrelationStatus::TimedOut {
                 deadline_tick: ticket.deadline_tick,
-            })
+            });
+        // Real non-vacuous stall telemetry: record blocking stall if legacy bridge timed out/stalled!
+        if matches!(
+            final_status,
+            CorrelationStatus::TimedOut { .. } | CorrelationStatus::Pending
+        ) {
+            self.events.internal_blocking_stalls =
+                self.events.internal_blocking_stalls.saturating_add(1);
+        }
+        final_status
     }
 
     /// Drains all currently queued non-blocking events (`Capture -> AtTarget -> Bubble` across all 5 scopes).
+    /// Re-entrancy guarded (`pump_depth <= 8`) so recursive event cascades cannot overflow the stack.
     pub fn pump_all(&mut self) -> usize {
+        if self.pump_depth >= 8 {
+            return 0;
+        }
+        self.pump_depth += 1;
         let mut processed = 0usize;
         while processed < MAX_PUMP_ITERATIONS {
             let Some(mut env) = self.events.pop_next() else {
@@ -1190,77 +1493,15 @@ impl RuntimeWorld {
 
             self.events.record_history(env);
         }
+        self.pump_depth -= 1;
         processed
     }
 
-    fn deliver_at_scope(
+    fn apply_callback_actions(
         &mut self,
         env: &mut EventEnvelope,
-        phase: PropagationPhase,
-        scope_key: &ScopeKey,
-        ev_name: &str,
+        actions: CallbackActions,
     ) {
-        self.events.record_delivery(env, phase, scope_key);
-
-        // 1. Declarative DSL event handlers attached to this scope
-        let handlers = self.scopes.handlers_for_scope(scope_key);
-        if !handlers.is_empty() {
-            let mut extra = env.nav_enrichment.to_scope_vars();
-            for (k, v) in &env.payload {
-                extra.insert(k.clone(), v.clone());
-            }
-            let eval_env =
-                self.scopes
-                    .build_eval_env(&env.scope_path, &self.bundle.tokens, &extra);
-            for h in handlers {
-                if h.event_name != ev_name && h.event_name != "*" {
-                    continue;
-                }
-                if let Some(ref f) = h.filter {
-                    let key_match = env
-                        .payload
-                        .get("key")
-                        .and_then(DslValue::as_str)
-                        .map(|k| k == f)
-                        .unwrap_or(false);
-                    if !key_match {
-                        continue;
-                    }
-                }
-                if let Some(ref g) = h.guard
-                    && !evaluate_dsl_expr(g, &eval_env)
-                        .map(|v| v.as_bool())
-                        .unwrap_or(false)
-                    {
-                        continue;
-                    }
-                // Run declarative handlers on AtTarget or Bubble (avoid double-firing on Capture)
-                if phase == PropagationPhase::Capture {
-                    continue;
-                }
-                for act in &h.actions {
-                    self.execute_action_stmt(
-                        act,
-                        env.target_entity_id,
-                        &env.scope_path,
-                        &eval_env,
-                        env.correlation_id.clone(),
-                        Some(env.event_id),
-                    );
-                }
-            }
-        }
-
-        // 2. Native Rust non-blocking callbacks attached to this scope
-        let mut actions = CallbackActions::default();
-        for (l_scope, l_ev, cb) in &mut self.native_listeners {
-            let scope_matches = *l_scope == *scope_key
-                || (l_scope.level == scope_key.level && l_scope.id == "*");
-            let ev_matches = l_ev == ev_name || l_ev == "*";
-            if scope_matches && ev_matches && phase != PropagationPhase::Capture {
-                cb(env, &mut actions);
-            }
-        }
         if actions.stop_propagation {
             env.propagation_stopped = true;
         }
@@ -1304,6 +1545,134 @@ impl RuntimeWorld {
         }
     }
 
+    fn deliver_at_scope(
+        &mut self,
+        env: &mut EventEnvelope,
+        phase: PropagationPhase,
+        scope_key: &ScopeKey,
+        ev_name: &str,
+    ) {
+        self.events.record_delivery(env, phase, scope_key);
+
+        // 1. Capture-phase native Rust listeners run STRICTLY BEFORE declarative & bubble handlers
+        //    (each listener gets an isolated `CallbackActions` so multiple listeners never clobber each other!).
+        if phase == PropagationPhase::Capture || phase == PropagationPhase::AtTarget {
+            let mut cap_batch: Vec<CallbackActions> = Vec::new();
+            for (l_scope, l_ev, is_capture, cb) in &mut self.native_listeners {
+                if !*is_capture {
+                    continue;
+                }
+                let scope_matches = *l_scope == *scope_key
+                    || (l_scope.level == scope_key.level && l_scope.id == "*");
+                let ev_matches = l_ev == ev_name || l_ev == "*";
+                if scope_matches && ev_matches {
+                    let mut single = CallbackActions::default();
+                    cb(env, &mut single);
+                    cap_batch.push(single);
+                }
+            }
+            for acts in cap_batch {
+                self.apply_callback_actions(env, acts);
+            }
+            if env.propagation_stopped || phase == PropagationPhase::Capture {
+                return;
+            }
+        }
+
+        // 2. Declarative DSL event handlers attached to this scope (AtTarget & Bubble)
+        let handlers = self.scopes.handlers_for_scope(scope_key);
+        if !handlers.is_empty() {
+            let mut extra = env.nav_enrichment.to_scope_vars();
+            for (k, v) in &env.payload {
+                extra.insert(k.clone(), v.clone());
+            }
+            for h in handlers {
+                if env.propagation_stopped {
+                    break;
+                }
+                if h.event_name != ev_name && h.event_name != "*" {
+                    continue;
+                }
+                if let Some(ref f) = h.filter {
+                    let key_match = env
+                        .payload
+                        .get("key")
+                        .and_then(DslValue::as_str)
+                        .map(|k| k == f)
+                        .unwrap_or(false);
+                    if !key_match {
+                        continue;
+                    }
+                }
+                // Rebuild guard env freshly before each handler so earlier scope mutations are visible!
+                if let Some(ref g) = h.guard {
+                    let guard_env = self.scopes.build_eval_env(
+                        &env.scope_path,
+                        &self.bundle.tokens,
+                        &extra,
+                    );
+                    if !evaluate_dsl_expr(g, &guard_env)
+                        .map(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
+                for act in &h.actions {
+                    if env.propagation_stopped {
+                        break;
+                    }
+                    let step_env = self.scopes.build_eval_env(
+                        &env.scope_path,
+                        &self.bundle.tokens,
+                        &extra,
+                    );
+                    let (stop_p, prev_d) = self.execute_action_stmt(
+                        act,
+                        env.target_entity_id,
+                        &env.scope_path,
+                        &step_env,
+                        env.correlation_id.clone(),
+                        Some(env.event_id),
+                    );
+                    if let ActionStmt::SetVar { name, .. } = act {
+                        // Drop any colliding transient payload/nav extra so subsequent actions/guards read the updated scope var!
+                        extra.remove(name);
+                    }
+                    if stop_p {
+                        env.propagation_stopped = true;
+                    }
+                    if prev_d {
+                        env.default_prevented = true;
+                    }
+                }
+            }
+        }
+
+        if env.propagation_stopped {
+            return;
+        }
+
+        // 3. Bubble/AtTarget native Rust non-blocking callbacks attached to this scope
+        let mut actions_batch: Vec<CallbackActions> = Vec::new();
+        for (l_scope, l_ev, is_capture, cb) in &mut self.native_listeners {
+            if *is_capture {
+                continue;
+            }
+            let scope_matches = *l_scope == *scope_key
+                || (l_scope.level == scope_key.level && l_scope.id == "*");
+            let ev_matches = l_ev == ev_name || l_ev == "*";
+            if scope_matches && ev_matches {
+                let mut single = CallbackActions::default();
+                cb(env, &mut single);
+                actions_batch.push(single);
+            }
+        }
+        for acts in actions_batch {
+            self.apply_callback_actions(env, acts);
+        }
+    }
+
     fn execute_action_stmt(
         &mut self,
         stmt: &ActionStmt,
@@ -1312,7 +1681,9 @@ impl RuntimeWorld {
         eval_env: &DslEvalEnv,
         correlation_id: Option<CorrelationId>,
         causation_id: Option<u64>,
-    ) {
+    ) -> (bool, bool) {
+        let mut stop_prop = false;
+        let mut prev_def = false;
         match stmt {
             ActionStmt::Emit { event, payload, .. } => {
                 let mut map = BTreeMap::new();
@@ -1350,8 +1721,29 @@ impl RuntimeWorld {
             }
             ActionStmt::SetVar { name, value, .. } => {
                 if let Ok(v) = evaluate_dsl_expr(value, eval_env) {
-                    self.scopes
-                        .set_value(ScopeKey::application(), name.clone(), v);
+                    // Update innermost defining scope along `path` checking tier wildcards strictly at tier
+                    // boundaries (matching `ScopeStore::resolve_value` precedence!).
+                    let mut target_scope = None;
+                    let len = path.chain.len();
+                    for rev_i in (0..len).rev() {
+                        let sk = &path.chain[rev_i];
+                        if sk.id != "*" && self.scopes.has_value(sk, name) {
+                            target_scope = Some(sk.clone());
+                            break;
+                        }
+                        let is_outermost_of_tier =
+                            rev_i == 0 || path.chain[rev_i - 1].level != sk.level;
+                        if is_outermost_of_tier {
+                            let wild = ScopeKey::new(sk.level, "*");
+                            if self.scopes.has_value(&wild, name) {
+                                target_scope = Some(wild);
+                                break;
+                            }
+                        }
+                    }
+                    let target_scope = target_scope.unwrap_or_else(ScopeKey::application);
+                    self.scopes.set_value(target_scope, name.clone(), v);
+                    self.recompute_reactive_bindings();
                 }
             }
             ActionStmt::SetProp {
@@ -1422,22 +1814,156 @@ impl RuntimeWorld {
                 }
             }
             ActionStmt::CallCustom { name, args, .. } => {
-                let rendered: Vec<String> = args
+                // Preserve exact positional arity (`Null` on failed arg eval) so host FFI indices never shift!
+                let eval_vals: Vec<DslValue> = args
                     .iter()
-                    .filter_map(|a| evaluate_dsl_expr(a, eval_env).ok())
-                    .map(|v| v.to_display_string())
+                    .map(|a| evaluate_dsl_expr(a, eval_env).unwrap_or(DslValue::Null))
+                    .collect();
+                let rendered: Vec<String> = eval_vals
+                    .iter()
+                    .map(DslValue::to_display_string)
                     .collect();
                 self.custom_logs
                     .push(format!("{}({})", name, rendered.join(", ")));
+
+                // Invoke registered real host FFI callback if present!
+                if let Some(mut cb) = self.host_actions.remove(name) {
+                    let mut actions = CallbackActions::default();
+                    cb(name, &eval_vals, &mut actions);
+                    self.host_actions.insert(name.clone(), cb);
+                    stop_prop = actions.stop_propagation;
+                    prev_def = actions.prevent_default;
+                    for msg in actions.log {
+                        self.custom_logs.push(msg);
+                    }
+                    for (kind, payload, cid) in actions.emitted {
+                        let enr = self.current_nav_enrichment(path);
+                        self.events.publish(
+                            kind,
+                            target_entity,
+                            target_entity
+                                .and_then(|id| self.entities.get(&id).map(|e| e.dom_id.clone())),
+                            path.clone(),
+                            payload,
+                            enr,
+                            cid.or_else(|| correlation_id.clone()),
+                            causation_id,
+                        );
+                    }
+                    if let Some((tok, ok, payload)) = actions.respond_correlation {
+                        let cid = correlation_id
+                            .clone()
+                            .filter(|c| c.token == tok)
+                            .unwrap_or(CorrelationId { seq: 0, token: tok });
+                        self.send_correlated_response(cid, ok, payload, 0);
+                    }
+                    if let Some((delay, tok, ok, payload)) = actions.delayed_response {
+                        let cid = correlation_id
+                            .clone()
+                            .filter(|c| c.token == tok)
+                            .unwrap_or(CorrelationId { seq: 0, token: tok });
+                        self.send_correlated_response(cid, ok, payload, delay);
+                    }
+                    if let Some(nav_target) = actions.navigate {
+                        let _ = self.navigate(&nav_target);
+                    }
+                }
+            }
+        }
+        (stop_prop, prev_def)
+    }
+
+    fn shift_entity_and_descendants(&mut self, root_id: u32, dx: f64, dy: f64) {
+        let mut stack = vec![root_id];
+        let mut visited = alloc::collections::BTreeSet::new();
+        while let Some(eid) = stack.pop() {
+            if !visited.insert(eid) {
+                continue;
+            }
+            if let Some(ent) = self.entities.get_mut(&eid) {
+                ent.node.transform.m[0][3] = norm_zero(ent.node.transform.m[0][3] + dx);
+                ent.node.transform.m[1][3] = norm_zero(ent.node.transform.m[1][3] + dy);
+                if eid != root_id {
+                    if let Some(DslValue::Number(ax)) = ent.attrs.get_mut("x") {
+                        *ax = norm_zero(*ax + dx);
+                    }
+                    if let Some(DslValue::Number(ay)) = ent.attrs.get_mut("y") {
+                        *ay = norm_zero(*ay + dy);
+                    }
+                }
+                match ent.node.layout {
+                    LayoutRule::Fixed {
+                        ref mut x,
+                        ref mut y,
+                        ..
+                    }
+                    | LayoutRule::StackRow {
+                        ref mut x,
+                        ref mut y,
+                        ..
+                    }
+                    | LayoutRule::StackCol {
+                        ref mut x,
+                        ref mut y,
+                        ..
+                    } => {
+                        *x = norm_zero(*x + dx);
+                        *y = norm_zero(*y + dy);
+                    }
+                    LayoutRule::Anchor {
+                        ref mut offset_x,
+                        ref mut offset_y,
+                        ..
+                    } => {
+                        *offset_x = norm_zero(*offset_x + dx);
+                        *offset_y = norm_zero(*offset_y + dy);
+                    }
+                    _ => {}
+                }
+                for &cid in &ent.children {
+                    stack.push(cid);
+                }
             }
         }
     }
 
     pub fn apply_entity_prop(&mut self, id: u32, prop: &str, val: &DslValue) {
+        if !self.entities.contains_key(&id) {
+            return;
+        }
+        // Snapshot current analytical bounding rect before geometric mutations
+        let (cur_x, cur_y, cur_w, cur_h) = {
+            let segs = self.contour_segs();
+            self.entities[&id].rect_2d(segs)
+        };
+        if let Some(ent) = self.entities.get_mut(&id) {
+            ent.attrs.insert(String::from(prop), val.clone());
+        }
+        match prop {
+            "x" => {
+                if let Some(nx) = val.as_f64()
+                    && nx.is_finite()
+                {
+                    let dx = nx - cur_x;
+                    self.shift_entity_and_descendants(id, dx, 0.0);
+                }
+                return;
+            }
+            "y" => {
+                if let Some(ny) = val.as_f64()
+                    && ny.is_finite()
+                {
+                    let dy = ny - cur_y;
+                    self.shift_entity_and_descendants(id, 0.0, dy);
+                }
+                return;
+            }
+            _ => {}
+        }
+
         let Some(ent) = self.entities.get_mut(&id) else {
             return;
         };
-        ent.attrs.insert(String::from(prop), val.clone());
         match prop {
             "text" | "label" => {
                 let s = val.to_display_string();
@@ -1460,7 +1986,7 @@ impl RuntimeWorld {
                     });
                 }
             }
-            "fill" => {
+            "fill" | "bg" | "background" => {
                 if let Some(c) = val.as_color() {
                     ent.node.material.fill = PaintStyle::Solid(c);
                     ent.node.material.opaque = c.a >= 0.999;
@@ -1486,6 +2012,9 @@ impl RuntimeWorld {
             "enabled" => {
                 ent.enabled = val.as_bool();
             }
+            "disabled" => {
+                ent.enabled = !val.as_bool();
+            }
             "scale" => {
                 if let Some(s) = val.as_f64()
                     && s.is_finite()
@@ -1495,6 +2024,346 @@ impl RuntimeWorld {
                     ent.node.transform.m[1][1] = sc;
                     ent.node.transform.m[2][2] = sc;
                 }
+            }
+            "w" | "width" => {
+                if let Some(nw) = val.as_f64()
+                    && nw.is_finite()
+                    && nw > 0.0
+                {
+                    let target_w = nw.max(1.0);
+                    let sx = abs_f64(ent.node.transform.m[0][0]).max(1.0e-6);
+                    let sy = abs_f64(ent.node.transform.m[1][1]).max(1.0e-6);
+                    let clamped_half = ((target_w / sx) * 0.5).max(0.5);
+                    let actual_w = clamped_half * sx * 2.0;
+                    let dx_center = (actual_w - cur_w) * 0.5;
+                    if let LayoutRule::Fixed { ref mut w, .. } = ent.node.layout {
+                        *w = actual_w;
+                    }
+                    if let Some(ref mut g) = ent.node.geom {
+                        match g {
+                            PrimitiveGeom::ExtrudedRoundedRect {
+                                center,
+                                half_extents_xy,
+                                corner_radius,
+                                half_depth_z,
+                                bevel_radius,
+                            } => {
+                                half_extents_xy[0] = clamped_half;
+                                center.x = norm_zero(center.x + dx_center);
+                                let max_r = half_extents_xy[0].min(half_extents_xy[1]);
+                                *corner_radius = corner_radius.min(max_r);
+                                *bevel_radius = bevel_radius.min(*corner_radius).min(*half_depth_z);
+                            }
+                            PrimitiveGeom::RoundedBox {
+                                center,
+                                half_extents,
+                                radius,
+                            } => {
+                                half_extents.x = clamped_half;
+                                center.x = norm_zero(center.x + dx_center);
+                                *radius = radius.min(half_extents.x.min(half_extents.y).min(half_extents.z));
+                            }
+                            PrimitiveGeom::Superellipse(se) => {
+                                se.a = clamped_half;
+                                se.center.x = norm_zero(se.center.x + dx_center);
+                            }
+                            PrimitiveGeom::ColorSlice2D {
+                                center,
+                                half_extents,
+                                ..
+                            } => {
+                                half_extents.x = clamped_half;
+                                center.x = norm_zero(center.x + dx_center);
+                            }
+                            PrimitiveGeom::Sphere { center, radius } => {
+                                let old_r = *radius;
+                                *radius = clamped_half;
+                                center.x = norm_zero(center.x + dx_center);
+                                center.y = norm_zero(center.y + (clamped_half - old_r) * sy);
+                            }
+                            PrimitiveGeom::Capsule { a, b, radius } => {
+                                let old_r = *radius;
+                                let old_cx = (a.x + b.x) * 0.5;
+                                let old_cy = (a.y + b.y) * 0.5;
+                                let old_half_y = (abs_f64(b.y - a.y) * 0.5) + old_r;
+                                let is_vertical =
+                                    abs_f64(b.y - a.y) > abs_f64(b.x - a.x) + 1.0e-9;
+                                let new_cx = old_cx + dx_center;
+                                if is_vertical {
+                                    if clamped_half <= old_half_y {
+                                        let new_r = clamped_half;
+                                        let seg_half_y = (old_half_y - new_r).max(0.0);
+                                        *radius = new_r;
+                                        a.x = norm_zero(new_cx);
+                                        b.x = norm_zero(new_cx);
+                                        if a.y <= b.y {
+                                            a.y = norm_zero(old_cy - seg_half_y);
+                                            b.y = norm_zero(old_cy + seg_half_y);
+                                        } else {
+                                            b.y = norm_zero(old_cy - seg_half_y);
+                                            a.y = norm_zero(old_cy + seg_half_y);
+                                        }
+                                    } else {
+                                        let new_r = old_half_y;
+                                        let seg_half_x = (clamped_half - new_r).max(0.0);
+                                        *radius = new_r;
+                                        a.x = norm_zero(new_cx - seg_half_x);
+                                        b.x = norm_zero(new_cx + seg_half_x);
+                                        a.y = norm_zero(old_cy);
+                                        b.y = norm_zero(old_cy);
+                                    }
+                                } else if clamped_half >= old_r {
+                                    let seg_half_x = (clamped_half - old_r).max(0.0);
+                                    if a.x <= b.x {
+                                        a.x = norm_zero(new_cx - seg_half_x);
+                                        b.x = norm_zero(new_cx + seg_half_x);
+                                    } else {
+                                        b.x = norm_zero(new_cx - seg_half_x);
+                                        a.x = norm_zero(new_cx + seg_half_x);
+                                    }
+                                } else {
+                                    let new_r = clamped_half;
+                                    let seg_half_y = (old_half_y - new_r).max(0.0);
+                                    *radius = new_r;
+                                    a.x = norm_zero(new_cx);
+                                    b.x = norm_zero(new_cx);
+                                    a.y = norm_zero(old_cy - seg_half_y);
+                                    b.y = norm_zero(old_cy + seg_half_y);
+                                }
+                            }
+                            PrimitiveGeom::QuadPanel {
+                                corners, thickness, ..
+                            } => {
+                                let pad = abs_f64(*thickness) * 0.5;
+                                let corner_half = (clamped_half - pad).max(0.0);
+                                let q_actual_w = (corner_half + pad) * sx * 2.0;
+                                let q_dx = (q_actual_w - cur_w) * 0.5;
+                                let min_x = corners.iter().map(|c| c.x).fold(f64::INFINITY, f64::min);
+                                let max_x = corners.iter().map(|c| c.x).fold(f64::NEG_INFINITY, f64::max);
+                                let old_cx = (min_x + max_x) * 0.5;
+                                let old_half = (max_x - min_x) * 0.5;
+                                let new_cx = old_cx + q_dx;
+                                if old_half > 1.0e-9 {
+                                    for c in corners.iter_mut() {
+                                        c.x = norm_zero(new_cx + ((c.x - old_cx) / old_half) * corner_half);
+                                    }
+                                } else {
+                                    corners[0].x = norm_zero(new_cx - corner_half);
+                                    corners[3].x = corners[0].x;
+                                    corners[1].x = norm_zero(new_cx + corner_half);
+                                    corners[2].x = corners[1].x;
+                                }
+                            }
+                            PrimitiveGeom::Torus {
+                                center,
+                                major_r,
+                                minor_r,
+                                ..
+                            } => {
+                                let old_out = *major_r + *minor_r;
+                                let ratio = (*minor_r / old_out.max(1.0e-6)).clamp(0.1, 0.45);
+                                *minor_r = (clamped_half * ratio).max(0.1);
+                                *major_r = (clamped_half - *minor_r).max(0.1);
+                                let new_out = *major_r + *minor_r;
+                                center.x = norm_zero(center.x + (new_out - old_out) * sx);
+                                center.y = norm_zero(center.y + (new_out - old_out) * sy);
+                            }
+                            PrimitiveGeom::Superquadric {
+                                center, semi_axes, ..
+                            } => {
+                                semi_axes.x = clamped_half;
+                                center.x = norm_zero(center.x + dx_center);
+                            }
+                            PrimitiveGeom::Line(l) => {
+                                let old_cx = (l.p0.x + l.p1.x) * 0.5;
+                                let new_cx = old_cx + dx_center;
+                                if l.p0.x <= l.p1.x {
+                                    l.p0.x = norm_zero(new_cx - clamped_half);
+                                    l.p1.x = norm_zero(new_cx + clamped_half);
+                                } else {
+                                    l.p1.x = norm_zero(new_cx - clamped_half);
+                                    l.p0.x = norm_zero(new_cx + clamped_half);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "h" | "height" => {
+                if let Some(nh) = val.as_f64()
+                    && nh.is_finite()
+                    && nh > 0.0
+                {
+                    let target_h = nh.max(1.0);
+                    let sx = abs_f64(ent.node.transform.m[0][0]).max(1.0e-6);
+                    let sy = abs_f64(ent.node.transform.m[1][1]).max(1.0e-6);
+                    let clamped_half = ((target_h / sy) * 0.5).max(0.5);
+                    let actual_h = clamped_half * sy * 2.0;
+                    let dy_center = (actual_h - cur_h) * 0.5;
+                    if let LayoutRule::Fixed { ref mut h, .. } = ent.node.layout {
+                        *h = actual_h;
+                    }
+                    if let Some(ref mut g) = ent.node.geom {
+                        match g {
+                            PrimitiveGeom::ExtrudedRoundedRect {
+                                center,
+                                half_extents_xy,
+                                corner_radius,
+                                half_depth_z,
+                                bevel_radius,
+                            } => {
+                                half_extents_xy[1] = clamped_half;
+                                center.y = norm_zero(center.y + dy_center);
+                                let max_r = half_extents_xy[0].min(half_extents_xy[1]);
+                                *corner_radius = corner_radius.min(max_r);
+                                *bevel_radius = bevel_radius.min(*corner_radius).min(*half_depth_z);
+                            }
+                            PrimitiveGeom::RoundedBox {
+                                center,
+                                half_extents,
+                                radius,
+                            } => {
+                                half_extents.y = clamped_half;
+                                center.y = norm_zero(center.y + dy_center);
+                                *radius = radius.min(half_extents.x.min(half_extents.y).min(half_extents.z));
+                            }
+                            PrimitiveGeom::Superellipse(se) => {
+                                se.b = clamped_half;
+                                se.center.y = norm_zero(se.center.y + dy_center);
+                            }
+                            PrimitiveGeom::ColorSlice2D {
+                                center,
+                                half_extents,
+                                ..
+                            } => {
+                                half_extents.y = clamped_half;
+                                center.y = norm_zero(center.y + dy_center);
+                            }
+                            PrimitiveGeom::Sphere { center, radius } => {
+                                let old_r = *radius;
+                                *radius = clamped_half;
+                                center.y = norm_zero(center.y + dy_center);
+                                center.x = norm_zero(center.x + (clamped_half - old_r) * sx);
+                            }
+                            PrimitiveGeom::Capsule { a, b, radius } => {
+                                let old_r = *radius;
+                                let old_cx = (a.x + b.x) * 0.5;
+                                let old_cy = (a.y + b.y) * 0.5;
+                                let old_half_x = (abs_f64(b.x - a.x) * 0.5) + old_r;
+                                let is_horizontal =
+                                    abs_f64(b.x - a.x) > abs_f64(b.y - a.y) + 1.0e-9;
+                                let new_cy = old_cy + dy_center;
+                                if is_horizontal {
+                                    if clamped_half <= old_half_x {
+                                        let new_r = clamped_half;
+                                        let seg_half_x = (old_half_x - new_r).max(0.0);
+                                        *radius = new_r;
+                                        a.y = norm_zero(new_cy);
+                                        b.y = norm_zero(new_cy);
+                                        if a.x <= b.x {
+                                            a.x = norm_zero(old_cx - seg_half_x);
+                                            b.x = norm_zero(old_cx + seg_half_x);
+                                        } else {
+                                            b.x = norm_zero(old_cx - seg_half_x);
+                                            a.x = norm_zero(old_cx + seg_half_x);
+                                        }
+                                    } else {
+                                        let new_r = old_half_x;
+                                        let seg_half_y = (clamped_half - new_r).max(0.0);
+                                        *radius = new_r;
+                                        a.x = norm_zero(old_cx);
+                                        b.x = norm_zero(old_cx);
+                                        a.y = norm_zero(new_cy - seg_half_y);
+                                        b.y = norm_zero(new_cy + seg_half_y);
+                                    }
+                                } else if clamped_half >= old_r {
+                                    let seg_half_y = (clamped_half - old_r).max(0.0);
+                                    if a.y <= b.y {
+                                        a.y = norm_zero(new_cy - seg_half_y);
+                                        b.y = norm_zero(new_cy + seg_half_y);
+                                    } else {
+                                        b.y = norm_zero(new_cy - seg_half_y);
+                                        a.y = norm_zero(new_cy + seg_half_y);
+                                    }
+                                } else {
+                                    let new_r = clamped_half;
+                                    let seg_half_x = (old_half_x - new_r).max(0.0);
+                                    *radius = new_r;
+                                    a.y = norm_zero(new_cy);
+                                    b.y = norm_zero(new_cy);
+                                    a.x = norm_zero(old_cx - seg_half_x);
+                                    b.x = norm_zero(old_cx + seg_half_x);
+                                }
+                            }
+                            PrimitiveGeom::QuadPanel {
+                                corners, thickness, ..
+                            } => {
+                                let pad = abs_f64(*thickness) * 0.5;
+                                let corner_half = (clamped_half - pad).max(0.0);
+                                let q_actual_h = (corner_half + pad) * sy * 2.0;
+                                let q_dy = (q_actual_h - cur_h) * 0.5;
+                                let min_y = corners.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
+                                let max_y = corners.iter().map(|c| c.y).fold(f64::NEG_INFINITY, f64::max);
+                                let old_cy = (min_y + max_y) * 0.5;
+                                let old_half = (max_y - min_y) * 0.5;
+                                let new_cy = old_cy + q_dy;
+                                if old_half > 1.0e-9 {
+                                    for c in corners.iter_mut() {
+                                        c.y = norm_zero(new_cy + ((c.y - old_cy) / old_half) * corner_half);
+                                    }
+                                } else {
+                                    corners[0].y = norm_zero(new_cy - corner_half);
+                                    corners[1].y = corners[0].y;
+                                    corners[2].y = norm_zero(new_cy + corner_half);
+                                    corners[3].y = corners[2].y;
+                                }
+                            }
+                            PrimitiveGeom::Torus {
+                                center,
+                                major_r,
+                                minor_r,
+                                ..
+                            } => {
+                                let old_out = *major_r + *minor_r;
+                                let ratio = (*minor_r / old_out.max(1.0e-6)).clamp(0.1, 0.45);
+                                *minor_r = (clamped_half * ratio).max(0.1);
+                                *major_r = (clamped_half - *minor_r).max(0.1);
+                                let new_out = *major_r + *minor_r;
+                                center.y = norm_zero(center.y + (new_out - old_out) * sy);
+                                center.x = norm_zero(center.x + (new_out - old_out) * sx);
+                            }
+                            PrimitiveGeom::Superquadric {
+                                center, semi_axes, ..
+                            } => {
+                                semi_axes.y = clamped_half;
+                                center.y = norm_zero(center.y + dy_center);
+                            }
+                            PrimitiveGeom::Line(l) => {
+                                let old_cy = (l.p0.y + l.p1.y) * 0.5;
+                                let new_cy = old_cy + dy_center;
+                                if l.p0.y <= l.p1.y {
+                                    l.p0.y = norm_zero(new_cy - clamped_half);
+                                    l.p1.y = norm_zero(new_cy + clamped_half);
+                                } else {
+                                    l.p1.y = norm_zero(new_cy - clamped_half);
+                                    l.p0.y = norm_zero(new_cy + clamped_half);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "text_color" | "color" => {
+                if let Some(c) = val.as_color()
+                    && let Some(ref mut t) = ent.node.text
+                {
+                    t.color = c;
+                }
+            }
+            "checked" | "value" | "min" | "max" => {
+                // Persisted in `ent.attrs` above for reactive queries & vux-runtime bridge
             }
             _ => {}
         }
@@ -1509,51 +2378,45 @@ impl RuntimeWorld {
         let eval_env =
             self.scopes
                 .build_eval_env(&vp_path, &self.bundle.tokens, &BTreeMap::new());
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
 
         let (outcome, actions) = self.nav.trigger(trigger, &eval_env);
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, actions);
+        self.handle_nav_outcome(&outcome, &old_pointer, actions);
         outcome
     }
 
     pub fn navigate_route(&mut self, path: &str) -> NavigationOutcome {
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
         let outcome = self.nav.navigate_route(path);
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, Vec::new());
+        self.handle_nav_outcome(&outcome, &old_pointer, Vec::new());
         outcome
     }
 
     pub fn go_to_viewport(&mut self, viewport_id: &str) -> NavigationOutcome {
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
         let outcome = self.nav.goto_viewport(viewport_id, BTreeMap::new(), None, "direct");
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, Vec::new());
+        self.handle_nav_outcome(&outcome, &old_pointer, Vec::new());
         outcome
     }
 
     pub fn click_breadcrumb(&mut self, index: usize) -> NavigationOutcome {
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
         let outcome = self.nav.click_breadcrumb(index);
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, Vec::new());
+        self.handle_nav_outcome(&outcome, &old_pointer, Vec::new());
         outcome
     }
 
     pub fn navigate_back(&mut self) -> NavigationOutcome {
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
         let outcome = self.nav.back();
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, Vec::new());
+        self.handle_nav_outcome(&outcome, &old_pointer, Vec::new());
         outcome
     }
 
     pub fn navigate_forward(&mut self) -> NavigationOutcome {
-        let old_screen = self.nav.pointer.screen_id.clone();
-        let old_vp = self.nav.pointer.viewport_id.clone();
+        let old_pointer = self.nav.pointer.clone();
         let outcome = self.nav.forward();
-        self.handle_nav_outcome(&outcome, &old_vp, &old_screen, Vec::new());
+        self.handle_nav_outcome(&outcome, &old_pointer, Vec::new());
         outcome
     }
 
@@ -1599,10 +2462,15 @@ impl RuntimeWorld {
     fn handle_nav_outcome(
         &mut self,
         outcome: &NavigationOutcome,
-        old_vp: &str,
-        old_screen: &str,
+        old_pointer: &crate::navigation::ViewportPointer,
         actions: Vec<ActionStmt>,
     ) {
+        if self.nav_depth >= 32 {
+            return;
+        }
+        self.nav_depth += 1;
+        let old_vp = old_pointer.viewport_id.as_str();
+        let old_screen = old_pointer.screen_id.as_str();
         match outcome {
             NavigationOutcome::Transitioned { from, to, trigger } => {
                 let mut payload = BTreeMap::new();
@@ -1611,55 +2479,85 @@ impl RuntimeWorld {
                 payload.insert(String::from("trigger"), DslValue::Text(trigger.clone()));
 
                 // 1. Run `old_vp.on_leave` and emit `NavLeft` BEFORE unmounting `old_screen`,
-                //    with nav pointer temporarily reflecting `old_vp`/`old_screen`!
+                //    with nav pointer faithfully restored to the exact departing route & route_params!
                 let new_pointer = self.nav.pointer.clone();
-                self.nav.pointer.viewport_id = String::from(old_vp);
-                self.nav.pointer.screen_id = String::from(old_screen);
-                if let Some(old_cfg) = self.nav.viewports.get(old_vp) {
-                    self.nav.pointer.active_route = old_cfg.route.clone();
+                let target_vp_seq = new_pointer.viewport_transition_seq;
+                let already_leaving = self.leaving_viewport.as_deref() == Some(old_vp);
+                if !already_leaving {
+                    self.nav.pointer.viewport_id = old_pointer.viewport_id.clone();
+                    self.nav.pointer.screen_id = old_pointer.screen_id.clone();
+                    self.nav.pointer.active_route = old_pointer.active_route.clone();
+                    self.nav.pointer.route_params = old_pointer.route_params.clone();
+                    let old_path = ScopePath::new(vec![
+                        ScopeKey::runtime(),
+                        ScopeKey::application(),
+                        ScopeKey::viewport(old_vp),
+                    ]);
+                    let old_enr = self.current_nav_enrichment(&old_path);
+                    let old_nav_vars = old_enr.to_scope_vars();
+                    let leave_actions = self
+                        .nav
+                        .viewports
+                        .get(old_vp)
+                        .map(|c| c.on_leave.clone())
+                        .unwrap_or_default();
+                    let prev_leaving = self.leaving_viewport.replace(String::from(old_vp));
+                    for act in &leave_actions {
+                        if self.nav.pointer.viewport_transition_seq > target_vp_seq {
+                            break;
+                        }
+                        let step_env = self.scopes.build_eval_env(
+                            &old_path,
+                            &self.bundle.tokens,
+                            &old_nav_vars,
+                        );
+                        let _ = self.execute_action_stmt(act, None, &old_path, &step_env, None, None);
+                    }
+                    if self.nav.pointer.viewport_transition_seq > target_vp_seq {
+                        self.leaving_viewport = prev_leaving;
+                        self.nav_depth -= 1;
+                        return;
+                    }
+                    self.events.publish(
+                        EventKind::NavLeft,
+                        None,
+                        None,
+                        old_path,
+                        payload.clone(),
+                        old_enr,
+                        None,
+                        None,
+                    );
+                    // Pump departing events while `leaving_viewport` remains armed (defeats NavLeft re-entry recursion!)
+                    self.pump_all();
+                    self.leaving_viewport = prev_leaving;
+                    // If an `on_leave` / `NavLeft` handler triggered a newer viewport redirect, do NOT clobber it!
+                    if self.nav.pointer.viewport_transition_seq > target_vp_seq {
+                        self.nav_depth -= 1;
+                        return;
+                    }
                 }
-                let old_path = ScopePath::new(vec![
-                    ScopeKey::runtime(),
-                    ScopeKey::application(),
-                    ScopeKey::viewport(old_vp),
-                ]);
-                let old_enr = self.current_nav_enrichment(&old_path);
-                let old_eval_env = self.scopes.build_eval_env(
-                    &old_path,
-                    &self.bundle.tokens,
-                    &old_enr.to_scope_vars(),
-                );
-                let leave_actions = self
-                    .nav
-                    .viewports
-                    .get(old_vp)
-                    .map(|c| c.on_leave.clone())
-                    .unwrap_or_default();
-                for act in &leave_actions {
-                    self.execute_action_stmt(act, None, &old_path, &old_eval_env, None, None);
-                }
-                self.events.publish(
-                    EventKind::NavLeft,
-                    None,
-                    None,
-                    old_path,
-                    payload.clone(),
-                    old_enr,
-                    None,
-                    None,
-                );
-                // Pump departing events BEFORE unmounting old_screen & switching nav.pointer!
-                self.pump_all();
+                // Preserve any modal_stack mutations performed by `on_leave` / `NavLeft` listeners!
+                let live_modals = core::mem::take(&mut self.nav.pointer.modal_stack);
+                let live_tc = self.nav.pointer.transition_count.max(new_pointer.transition_count);
                 self.nav.pointer = new_pointer;
+                self.nav.pointer.modal_stack = live_modals;
+                self.nav.pointer.transition_count = live_tc;
 
-                // 2. Mount target screen & synchronize new viewport scope!
+                // 2. Mount target screen & synchronize new viewport scope (including same-screen viewport switches!)
                 if self.nav.pointer.screen_id != old_screen
                     && self.bundle.screens.contains_key(&self.nav.pointer.screen_id)
                 {
                     let next_sc = self.nav.pointer.screen_id.clone();
                     self.load_screen(&next_sc);
+                } else if self.nav.pointer.viewport_id != old_vp
+                    && self.bundle.screens.contains_key(&self.nav.pointer.screen_id)
+                {
+                    let cur_sc = self.nav.pointer.screen_id.clone();
+                    self.sync_screen_viewport_bindings(&cur_sc);
                 }
                 self.sync_viewport_scope();
+                self.recompute_reactive_bindings();
                 let new_path = self.scope_path_for_viewport();
                 let enr = self.current_nav_enrichment(&new_path);
 
@@ -1683,15 +2581,21 @@ impl RuntimeWorld {
                     None,
                     None,
                 );
-                let eval_env =
-                    self.scopes
-                        .build_eval_env(&new_path, &self.bundle.tokens, &enr.to_scope_vars());
+                let enter_nav_vars = enr.to_scope_vars();
                 let mut enter_actions = actions;
                 if let Some(new_cfg) = self.nav.viewports.get(to) {
                     enter_actions.extend(new_cfg.on_enter.clone());
                 }
                 for act in &enter_actions {
-                    self.execute_action_stmt(act, None, &new_path, &eval_env, None, None);
+                    if self.nav.pointer.viewport_transition_seq > target_vp_seq {
+                        break;
+                    }
+                    let step_env = self.scopes.build_eval_env(
+                        &new_path,
+                        &self.bundle.tokens,
+                        &enter_nav_vars,
+                    );
+                    let _ = self.execute_action_stmt(act, None, &new_path, &step_env, None, None);
                 }
                 self.pump_all();
             }
@@ -1715,6 +2619,7 @@ impl RuntimeWorld {
             }
             _ => {}
         }
+        self.nav_depth -= 1;
     }
 
     pub fn breadcrumbs(&self) -> Vec<BreadcrumbItem> {
@@ -1762,6 +2667,10 @@ impl RuntimeWorld {
                     ent.spring_elapsed_s += dt;
                     if let Ok(st) = spring_eval_f64(&sb.params, &sb.initial, ent.spring_elapsed_s) {
                         ent.spring_state = Some(st);
+                        // Physically apply spring ODE displacement to entity world transform!
+                        ent.node.transform.m[0][3] = norm_zero(st.pos.x);
+                        ent.node.transform.m[1][3] = norm_zero(st.pos.y);
+                        ent.node.transform.m[2][3] = norm_zero(st.pos.z);
                         let pos_norm = abs_f64(st.pos.x).max(abs_f64(st.pos.y)).max(abs_f64(st.pos.z));
                         let vel_norm = abs_f64(st.vel.x).max(abs_f64(st.vel.y)).max(abs_f64(st.vel.z));
                         let settled = pos_norm <= sb.params.eps_pos && vel_norm <= sb.params.eps_vel;

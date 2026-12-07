@@ -137,11 +137,12 @@ pub use scene_prim::{
 pub use sdf::{
     QuadBezierSdf2D, ot_centroid_morph_sdf, regularized_normal, s_min_c1, s_min_c2,
     screen_gradient_aa, sdf_capsule, sdf_capsule_f64, sdf_extrude_2d, sdf_extruded_prism_f64,
-    sdf_extruded_rounded_rect, sdf_extruded_rounded_rect_f64, sdf_intersect, sdf_normal,
-    sdf_quad_bezier_2d_f64, sdf_rounded_box, sdf_rounded_box_f64, sdf_rounded_rect_2d,
-    sdf_rounded_rect_2d_f64, sdf_sphere, sdf_sphere_f64, sdf_subtract, sdf_superquadric,
-    sdf_superquadric_f64, sdf_torus, sdf_torus_f64, sdf_union, smin_cubic_f64, smin_quad_f64,
-    winding_line_2d_f64, winding_quad_bezier_2d_f64,
+    sdf_cubic_bezier_2d_f64, sdf_extruded_rounded_rect, sdf_extruded_rounded_rect_f64,
+    sdf_intersect, sdf_normal, sdf_quad_bezier_2d_f64, sdf_rounded_box, sdf_rounded_box_f64,
+    sdf_rounded_rect_2d, sdf_rounded_rect_2d_f64, sdf_rounded_rect_2d_per_corner_f64, sdf_sphere,
+    sdf_sphere_f64, sdf_subtract, sdf_superquadric, sdf_superquadric_f64, sdf_torus, sdf_torus_f64,
+    sdf_union, smin_cubic_f64, smin_quad_f64, winding_cubic_bezier_2d_f64, winding_line_2d_f64,
+    winding_quad_bezier_2d_f64,
 };
 #[cfg(feature = "f64")]
 pub use vec::{Aabb3, Aabb3D, Mat3, Mat4, Plane3D, Transform3D, Vec2, Vec3, Vec4};

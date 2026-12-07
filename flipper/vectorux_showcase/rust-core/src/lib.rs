@@ -2,9 +2,10 @@
 
 use core::panic::PanicInfo;
 use vux_bsp::{INVALID_NODE_U16, Plane3DQ30, RenderBspNodeQ30, RenderBspSliceQ30};
+use vux_font::{flatten_glyph_mode1_q16, lookup_glyph_mode1};
 use vux_math::{
-    CameraQ30, Mat3Q30, MaterialStyleQ16, PrimitiveGeomQ16, Q16, Q16_ONE, Q16_ZERO, Q30, Q30_ONE,
-    Q30_ZERO, RenderInputQ16, RenderPrimitiveQ16, Transform3DQ30, Vec3Q16, ViewportQ16,
+    CameraQ30, Mat3Q30, MaterialStyleQ16, PrimitiveGeomQ16, Q16, Q16_ONE, Q16_ZERO, Q30, Q30_ZERO,
+    RenderInputQ16, RenderPrimitiveQ16, Transform3DQ30, Vec2Q16, Vec3Q16, ViewportQ16,
 };
 use vux_render::{Mono1BitBackend, NoStdBackend};
 
@@ -66,50 +67,29 @@ fn rot_yx_q30(yaw_step: i32, pitch_step: i32) -> Mat3Q30 {
     }
 }
 
-fn glyph_3x5(ch: u8) -> [u8; 5] {
-    match ch {
-        b'A' => [2, 5, 7, 5, 5],
-        b'B' => [6, 5, 6, 5, 6],
-        b'C' => [3, 4, 4, 4, 3],
-        b'D' => [6, 5, 5, 5, 6],
-        b'E' => [7, 4, 6, 4, 7],
-        b'F' => [7, 4, 6, 4, 4],
-        b'G' => [3, 4, 5, 5, 3],
-        b'H' => [5, 5, 7, 5, 5],
-        b'I' => [7, 2, 2, 2, 7],
-        b'K' => [5, 5, 6, 5, 5],
-        b'L' => [4, 4, 4, 4, 7],
-        b'M' => [5, 7, 5, 5, 5],
-        b'N' => [6, 5, 5, 5, 5],
-        b'O' => [2, 5, 5, 5, 2],
-        b'P' => [6, 5, 6, 4, 4],
-        b'Q' => [2, 5, 5, 7, 3],
-        b'R' => [6, 5, 6, 5, 5],
-        b'S' => [3, 4, 2, 1, 6],
-        b'T' => [7, 2, 2, 2, 2],
-        b'U' => [5, 5, 5, 5, 7],
-        b'V' => [5, 5, 5, 5, 2],
-        b'W' => [5, 5, 5, 7, 5],
-        b'X' => [5, 5, 2, 5, 5],
-        b'Y' => [5, 5, 2, 2, 2],
-        b'Z' => [7, 1, 2, 4, 7],
-        b'0' => [7, 5, 5, 5, 7],
-        b'1' => [2, 6, 2, 2, 7],
-        b'2' => [7, 1, 7, 4, 7],
-        b'3' => [7, 1, 3, 1, 7],
-        b'4' => [5, 5, 7, 1, 1],
-        b'5' => [7, 4, 7, 1, 7],
-        b'6' => [7, 4, 7, 5, 7],
-        b'7' => [7, 1, 1, 2, 2],
-        b'8' => [7, 5, 7, 5, 7],
-        b'9' => [7, 5, 7, 1, 7],
-        b':' => [0, 2, 0, 2, 0],
-        b'/' => [1, 1, 2, 4, 4],
-        b'-' => [0, 0, 7, 0, 0],
-        b'.' => [0, 0, 0, 0, 2],
-        b'>' => [4, 2, 1, 2, 4],
-        _ => [0, 0, 0, 0, 0],
-    }
+/// Draws a single vector glyph directly from `vux_font`'s Mode 1 vector stroke ROM
+/// using `flatten_glyph_mode1_q16` (handles Line, Quad, Arc, and Composite strokes in pure Q16).
+fn draw_vux_font_glyph(vram: &mut [u8], x0: i32, y0: i32, ch: char, cell_w: i32, cell_h: i32, on: bool) -> u32 {
+    let (idx, _meta, _) = lookup_glyph_mode1(ch as u32);
+    let mut segs = 0u32;
+    // Cap-height in Mode 1 stroke ROM is ~46/64 em (0.71875 em) and baseline is y = 0.
+    // Map cap-height into `eff_h = cell_h - 1` so baseline (`y = 0`) lands on row `y0 + cell_h - 1`
+    // (e.g. row 63 for `y0 = 59, cell_h = 5`, avoiding out-of-bounds clipping at row 64).
+    let eff_h = cell_h.max(2) - 1;
+    let eff_w = cell_w.max(2) - 1;
+    let scale_q16 = Q16(((((eff_h as i64) * 64) << 16) / 46) as i32);
+    // Normalize horizontal advance against nominal 0.75 em glyph width into `0..=eff_w`.
+    let x_denom = ((scale_q16.0 as i64) * 3).max(1);
+    let tol_q16 = Q16(8192); // 0.125 px flattening tolerance
+    flatten_glyph_mode1_q16(idx, Vec2Q16::new(Q16_ZERO, Q16_ZERO), scale_q16, tol_q16, |p0, p1| {
+        let ax = x0 + ((p0.x.0 as i64 * (eff_w as i64) * 4) / x_denom) as i32;
+        let ay = y0 + eff_h - ((p0.y.0 + 32768) >> 16);
+        let bx = x0 + ((p1.x.0 as i64 * (eff_w as i64) * 4) / x_denom) as i32;
+        let by = y0 + eff_h - ((p1.y.0 + 32768) >> 16);
+        draw_line(vram, ax, ay, bx, by, on);
+        segs += 1;
+    });
+    segs
 }
 
 #[inline]
@@ -158,35 +138,23 @@ fn draw_line(vram: &mut [u8], mut x0: i32, mut y0: i32, x1: i32, y1: i32, on: bo
     }
 }
 
-fn draw_str(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) {
+fn draw_str(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) -> u32 {
+    let mut segs = 0u32;
     for (i, &ch) in text.iter().enumerate() {
-        let g = glyph_3x5(ch);
-        let gx = x0 + (i as i32) * 4;
-        for r in 0..5 {
-            for c in 0..3 {
-                if ((g[r] >> (2 - c)) & 1) != 0 {
-                    set_px(vram, gx + c as i32, y0 + r as i32, on);
-                }
-            }
-        }
+        let gx = x0 + (i as i32) * 5;
+        segs += draw_vux_font_glyph(vram, gx, y0, ch as char, 4, 5, on);
     }
+    segs
 }
 
-/// 3x scaled (9x15) bold display typography for cinematic splash branding.
-fn draw_str_3x(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) {
+/// 3x scaled vector display typography rendered from `vux-font` Mode 1 strokes.
+fn draw_str_3x(vram: &mut [u8], x0: i32, y0: i32, text: &[u8], on: bool) -> u32 {
+    let mut segs = 0u32;
     for (i, &ch) in text.iter().enumerate() {
-        let g = glyph_3x5(ch);
         let gx = x0 + (i as i32) * 11;
-        for r in 0..5 {
-            for c in 0..3 {
-                if ((g[r] >> (2 - c)) & 1) != 0 {
-                    let px = gx + (c as i32) * 3;
-                    let py = y0 + (r as i32) * 3;
-                    fill_rect(vram, px, py, 3, 3, on);
-                }
-            }
-        }
+        segs += draw_vux_font_glyph(vram, gx, y0, ch as char, 9, 14, on);
     }
+    segs
 }
 
 fn draw_u32(vram: &mut [u8], x0: i32, y0: i32, mut val: u32, on: bool) {
@@ -354,16 +322,17 @@ pub extern "C" fn vux_flipper_render_frame(
         for b in vram.iter_mut() {
             *b = 0;
         }
+        let mut segs = 0u32;
         fill_rect(vram, 0, 0, 128, 8, true);
-        draw_str(vram, 3, 1, b"6/6 SYS TELEMETRY", false);
-        draw_str(vram, 4, 12, b"ENGINE: VECTORUX 1A", true);
-        draw_str(vram, 4, 20, b"MATH:   Q16.16 / Q30", true);
-        draw_str(vram, 4, 28, b"Z-BUF:  0 BYTES", true);
-        draw_str(vram, 4, 36, b"VRAM:   1024 B 1-BIT", true);
-        draw_str(vram, 4, 44, b"FLOATS: 0  ALLOC: 0", true);
+        segs += draw_str(vram, 3, 1, b"6/6 SYS TELEMETRY", false);
+        segs += draw_str(vram, 4, 12, b"ENGINE: VECTORUX 1A", true);
+        segs += draw_str(vram, 4, 20, b"MATH:   Q16.16 / Q30", true);
+        segs += draw_str(vram, 4, 28, b"Z-BUF:  0 BYTES", true);
+        segs += draw_str(vram, 4, 36, b"VRAM:   1024 B 1-BIT", true);
+        segs += draw_str(vram, 4, 44, b"FONT:   VUX-FONT ROM", true);
         draw_line(vram, 0, 56, 127, 56, true);
-        draw_str(vram, 3, 58, b"BACK:MENU", true);
-        return 42_000;
+        segs += draw_str(vram, 3, 58, b"BACK:MENU", true);
+        return segs;
     }
 
     let mat_mid = MaterialStyleQ16 {
@@ -514,9 +483,12 @@ pub extern "C" fn vux_flipper_render_frame(
         }
     };
 
+    // Rotate separating plane normal with `xform.rot` so Scene 0 BSP occlusion remains exact
+    // throughout the full 360-degree orbit (including back half `rot_step in 9..24`).
+    let rot_z_normal = [xform.linear.rows[0][2], xform.linear.rows[1][2], xform.linear.rows[2][2]];
     let bsp_nodes = [
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16_ZERO),
+            Plane3DQ30::new(rot_z_normal, Q16_ZERO),
             1,
             2,
             0,
@@ -524,7 +496,7 @@ pub extern "C" fn vux_flipper_render_frame(
             0,
         ),
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16::from_int(-1)),
+            Plane3DQ30::new(rot_z_normal, Q16::from_int(-1)),
             INVALID_NODE_U16,
             INVALID_NODE_U16,
             0,
@@ -532,7 +504,7 @@ pub extern "C" fn vux_flipper_render_frame(
             1,
         ),
         RenderBspNodeQ30::new(
-            Plane3DQ30::new([Q30_ZERO, Q30_ZERO, Q30_ONE], Q16::from_int(1)),
+            Plane3DQ30::new(rot_z_normal, Q16::from_int(1)),
             INVALID_NODE_U16,
             INVALID_NODE_U16,
             1,
@@ -574,9 +546,9 @@ pub extern "C" fn vux_flipper_render_frame(
         fill_rect(vram, 0, 57, 128, 7, false);
         draw_line(vram, 0, 57, 127, 57, true);
         draw_str(vram, 2, 59, b"ZBUF:0B", true);
-        draw_str(vram, 58, 59, b"CYC:", true);
-        draw_u32(vram, 74, 59, cycles / 1000, true);
-        draw_str(vram, 90, 59, b"K", true);
+        draw_str(vram, 52, 59, b"CYC:", true);
+        draw_u32(vram, 73, 59, cycles / 1000, true);
+        draw_str(vram, 96, 59, b"K", true);
     }
 
     cycles

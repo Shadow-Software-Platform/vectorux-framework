@@ -2,7 +2,7 @@
 
 [package]
 name = "vux-wasm-shim"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Thin no_std wasm32-unknown-unknown cdylib shim proving 100% bit-exact x86_64 == wasm32 SHA-256 cross-ISA determinism across all VectorUX core crates"

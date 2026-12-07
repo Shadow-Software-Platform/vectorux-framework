@@ -9,7 +9,22 @@ DEB_PATH="${1:?path to vectorux-os_2.0.0_amd64.deb required}"
 OUT_DIR="${2:-distro/out}"
 ISO_NAME="vectorux-os-2.2.0-amd64.iso"
 WORK_DIR="$(mktemp -d /tmp/vux-iso.XXXXXX)"
-trap 'umount -lf "$WORK_DIR/chroot/proc" "$WORK_DIR/chroot/sys" "$WORK_DIR/chroot/dev" 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
+cleanup() {
+    set +e
+    for m in proc sys dev; do
+        if mountpoint -q "$WORK_DIR/chroot/$m" 2>/dev/null; then
+            umount -lf "$WORK_DIR/chroot/$m" 2>/dev/null || true
+        fi
+    done
+    if ! mountpoint -q "$WORK_DIR/chroot/proc" 2>/dev/null \
+       && ! mountpoint -q "$WORK_DIR/chroot/sys" 2>/dev/null \
+       && ! mountpoint -q "$WORK_DIR/chroot/dev" 2>/dev/null; then
+        rm -rf "$WORK_DIR"
+    else
+        echo "[VECTORUX-OS] WARNING: skipping rm -rf '$WORK_DIR' because chroot mount(s) remain active" >&2
+    fi
+}
+trap cleanup EXIT
 
 mkdir -p "$WORK_DIR/chroot" "$WORK_DIR/iso/live" "$WORK_DIR/iso/boot/grub" "$OUT_DIR"
 
@@ -50,6 +65,9 @@ apt-get install -y --no-install-recommends \
     parted \
     e2fsprogs \
     dosfstools \
+    rsync \
+    extlinux \
+    syslinux-common \
     usbutils \
     pciutils \
     vpx-tools \
@@ -58,8 +76,11 @@ apt-get install -y --no-install-recommends \
     libjpeg-turbo-progs \
     netpbm \
     webp
-# Install latest standalone pure-Python yt-dlp (zero FreeType/X11) for 2026 YouTube VP9/Opus streams
-curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+# Install pinned pure-Python yt-dlp 2026.12.06 (zero FreeType/X11) verified against upstream SHA2-256SUMS
+YTDLP_TAG="2026.12.06"
+YTDLP_SHA256="72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d"
+curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_TAG}/yt-dlp" -o /usr/local/bin/yt-dlp
+echo "${YTDLP_SHA256}  /usr/local/bin/yt-dlp" | sha256sum -c -
 chmod 0755 /usr/local/bin/yt-dlp
 dpkg -i /tmp/vectorux-os.deb
 rm -f /tmp/vectorux-os.deb
@@ -148,7 +169,8 @@ umount -lf "$WORK_DIR/chroot/proc" "$WORK_DIR/chroot/sys" "$WORK_DIR/chroot/dev"
 echo "[VECTORUX-OS] Step 3/5: staging kernel + initrd + squashfs"
 cp "$WORK_DIR/chroot"/boot/vmlinuz-* "$WORK_DIR/iso/live/vmlinuz"
 cp "$WORK_DIR/chroot"/boot/initrd.img-* "$WORK_DIR/iso/live/initrd.img"
-mksquashfs "$WORK_DIR/chroot" "$WORK_DIR/iso/live/filesystem.squashfs" -comp xz -e boot
+# Keep /boot inside filesystem.squashfs so `vux-install` copies kernel+initrd for bootable disk installs!
+mksquashfs "$WORK_DIR/chroot" "$WORK_DIR/iso/live/filesystem.squashfs" -comp xz
 
 echo "[VECTORUX-OS] Step 4/5: installing GRUB hybrid BIOS+UEFI bootloader"
 cp distro/config/grub.cfg "$WORK_DIR/iso/boot/grub/grub.cfg"

@@ -188,7 +188,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED (QUALIFIED)`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `|r|=0.9971`; all 12 other checks PASS."
+            "note": "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `abs(r)=0.9971`; all 12 other checks PASS."
           }
         },
         {
@@ -224,7 +224,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ $100\\times$ on all 4 images."
+            "note": "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images."
           }
         },
         {
@@ -242,7 +242,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L','\\'')` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity."
+            "note": "`R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L', U+0027)` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity."
           }
         },
         {

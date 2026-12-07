@@ -1,0 +1,19 @@
+[package]
+name = "vux-genui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX v2.0 Verified GenUI Protocol Layer: Google A2UI v1.0, CopilotKit AG-UI streaming + RFC 6902 JSON-Patch, MCP Apps ui:// manifests, constrained-decoding JSON Schema, and Pre-Render Equation Verification Gate"
+
+[dependencies]
+vux-math = { path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
+vux-dsl = { path = "../vux-dsl", default-features = false, features = ["f64", "alloc"] }
+vux-runtime = { path = "../vux-runtime" }
+accesskit = "0.25.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

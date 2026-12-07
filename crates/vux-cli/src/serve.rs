@@ -17,10 +17,11 @@ use std::net::SocketAddr;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 #[cfg(test)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vux_html::compile_html_to_scene;
 use vux_math::Viewport;
@@ -172,6 +173,7 @@ struct LiveWatchState {
 }
 
 struct ServerContext {
+    bind_host: String,
     target: ServeTarget,
     studio_dir: PathBuf,
     watch: Mutex<LiveWatchState>,
@@ -277,6 +279,7 @@ pub fn start_server_background(cfg: ServeConfig) -> Result<ServeHandle, String> 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);
     let ctx = Arc::new(ServerContext {
+        bind_host: cfg.host,
         target: cfg.target,
         studio_dir: cfg.studio_dir,
         watch: Mutex::new(LiveWatchState::default()),
@@ -367,6 +370,7 @@ pub fn run_serve_cli(args: &[String]) -> Result<u8, String> {
         .map_err(|e| format!("failed to bind '{}': {}", bind_addr, e))?;
     let actual = listener.local_addr().map_err(|e| e.to_string())?;
     let ctx = Arc::new(ServerContext {
+        bind_host: host.clone(),
         target: target.clone(),
         studio_dir: studio_dir.clone(),
         watch: Mutex::new(LiveWatchState::default()),
@@ -380,22 +384,75 @@ pub fn run_serve_cli(args: &[String]) -> Result<u8, String> {
     println!("  target     : {:?}", target);
     println!("  endpoints  : GET / | GET /api/live | GET /api/pages | POST /api/compile | GET /api/health");
 
-    for stream in listener.incoming().flatten() {
+    let active_conns = Arc::new(AtomicUsize::new(0));
+    const MAX_CONCURRENT_CONNS: usize = 32;
+
+    for mut stream in listener.incoming().flatten() {
+        let cur = active_conns.fetch_add(1, Ordering::AcqRel);
+        if cur >= MAX_CONCURRENT_CONNS {
+            active_conns.fetch_sub(1, Ordering::AcqRel);
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            write_json_error(&mut stream, 503, "Service Unavailable", "too many concurrent connections");
+            continue;
+        }
+        let guard = ConnGuard {
+            active: Arc::clone(&active_conns),
+        };
         let ctx_c = Arc::clone(&ctx);
-        let _ = thread::spawn(move || {
-            handle_connection(stream, &ctx_c);
-        });
+        if thread::Builder::new()
+            .name("vux-serve-worker".into())
+            .spawn(move || {
+                let _guard = guard;
+                handle_connection(stream, &ctx_c);
+            })
+            .is_err()
+        {
+            // `guard` drops immediately on spawn error, decrementing `active_conns`.
+        }
     }
     Ok(0)
+}
+
+/// RAII connection slot guard ensuring `active_conns` is decremented even if a worker panics.
+struct ConnGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
-    let Some((method, target_uri, body)) = read_http_request(&mut stream) else {
+    let (method, target_uri, body, origin, host_hdr) = match read_http_request(&mut stream) {
+        Ok(req) => req,
+        Err(HttpReadError::Closed) => return,
+        Err(HttpReadError::BadRequest(msg)) => {
+            write_json_error(&mut stream, 400, "Bad Request", msg);
+            return;
+        }
+        Err(HttpReadError::PayloadTooLarge) => {
+            write_json_error(&mut stream, 413, "Payload Too Large", "request exceeds size cap");
+            return;
+        }
+    };
+    // Defeat DNS rebinding attacks: HTTP/1.1 requires Host, and Host MUST match loopback or bind_host!
+    let Some(ref h) = host_hdr else {
+        write_json_error(&mut stream, 400, "Bad Request", "missing required Host header");
         return;
     };
+    if !is_allowed_host(h, &ctx.bind_host) {
+        write_json_error(&mut stream, 403, "Forbidden", "non-loopback Host header rejected (DNS rebinding guard)");
+        return;
+    }
+    let cors_extra = origin
+        .as_deref()
+        .filter(|o| is_allowed_origin(o, &ctx.bind_host))
+        .map(|o| format!("Vary: Origin\r\nAccess-Control-Allow-Origin: {o}\r\n"));
     let (path, query) = match target_uri.split_once('?') {
         Some((p, q)) => (p, q),
         None => (target_uri.as_str(), ""),
@@ -411,7 +468,9 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                     "OK",
                     "text/html; charset=utf-8",
                     &bytes,
-                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Lax\r\n"),
+                    // Intentionally JS-readable (NO HttpOnly): `studio/index.html` checks
+                    // `document.cookie.includes("vux_live=1")` to enable live `/api/live` hot-reload polling.
+                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Strict\r\n"),
                 ),
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/index.html missing"),
             }
@@ -425,7 +484,9 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                     "OK",
                     "text/html; charset=utf-8",
                     &bytes,
-                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Lax\r\n"),
+                    // Intentionally JS-readable (NO HttpOnly): `studio/index.html` checks
+                    // `document.cookie.includes("vux_live=1")` to enable live `/api/live` hot-reload polling.
+                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Strict\r\n"),
                 ),
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/dsl_ide.html missing"),
             }
@@ -451,14 +512,14 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
             obj.insert("zero_deps".into(), JsonVal::Bool(true));
             obj.insert("unsafe_blocks".into(), JsonVal::Uint(0));
             obj.insert("z_buffer_bytes".into(), JsonVal::Uint(0));
-            write_json_ok(&mut stream, &JsonVal::from_obj(obj));
+            write_json_ok_with_headers(&mut stream, &JsonVal::from_obj(obj), cors_extra.as_deref());
         }
         ("GET", "/api/pages") => {
             let pages = list_available_pages(&ctx.target);
             let arr = pages.into_iter().map(JsonVal::str_val).collect();
             let mut obj = JsonVal::obj();
             obj.insert("pages".into(), JsonVal::Arr(arr));
-            write_json_ok(&mut stream, &JsonVal::from_obj(obj));
+            write_json_ok_with_headers(&mut stream, &JsonVal::from_obj(obj), cors_extra.as_deref());
         }
         ("GET", "/api/live") => {
             let file_param = extract_query_param(query, "file");
@@ -474,7 +535,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                         guard.rev.max(1)
                     };
                     match compile_live_payload(&filename, &html_src, &sha, rev) {
-                        Ok(val) => write_json_ok(&mut stream, &val),
+                        Ok(val) => write_json_ok_with_headers(&mut stream, &val, cors_extra.as_deref()),
                         Err(e) => write_json_error(&mut stream, 422, "Unprocessable Entity", &e),
                     }
                 }
@@ -482,6 +543,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
             }
         }
         ("POST", "/api/compile") => {
+            if let Some(ref orig) = origin
+                && !is_allowed_origin(orig, &ctx.bind_host)
+            {
+                write_json_error(&mut stream, 403, "Forbidden", "cross-origin POST rejected");
+                return;
+            }
             if body.len() > MAX_LIVE_HTML_BYTES {
                 write_json_error(&mut stream, 413, "Payload Too Large", "HTML exceeds 256 KiB cap");
                 return;
@@ -490,7 +557,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                 Ok(html_src) => {
                     let sha = sha256_hex(html_src.as_bytes());
                     match compile_live_payload("inline.html", &html_src, &sha, 1) {
-                        Ok(val) => write_json_ok(&mut stream, &val),
+                        Ok(val) => write_json_ok_with_headers(&mut stream, &val, cors_extra.as_deref()),
                         Err(e) => write_json_error(&mut stream, 422, "Unprocessable Entity", &e),
                     }
                 }
@@ -498,7 +565,13 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
             }
         }
         ("OPTIONS", _) => {
-            write_http_response(&mut stream, 204, "No Content", "text/plain", &[], None);
+            let cors_hdr = match origin.as_deref().filter(|o| is_allowed_origin(o, &ctx.bind_host)) {
+                Some(o) => format!(
+                    "Vary: Origin\r\nAccess-Control-Allow-Origin: {o}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+                ),
+                None => "Vary: Origin\r\n".to_string(),
+            };
+            write_http_response(&mut stream, 204, "No Content", "text/plain", &[], Some(&cors_hdr));
         }
         _ => {
             write_json_error(&mut stream, 404, "Not Found", "endpoint not found");
@@ -666,35 +739,200 @@ fn extract_query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+enum HttpReadError {
+    Closed,
+    BadRequest(&'static str),
+    PayloadTooLarge,
+}
+
+fn parse_validated_authority(authority: &str) -> Option<&str> {
+    let a = authority.trim();
+    if a.is_empty()
+        || a.bytes()
+            .any(|b| b <= 0x20 || b == 0x7F || matches!(b, b'@' | b'/' | b'\\' | b'?' | b'#'))
+    {
+        return None;
+    }
+    let (host, port_opt) = if let Some(after_lb) = a.strip_prefix('[') {
+        let (ip6, rest) = after_lb.split_once(']')?;
+        if rest.is_empty() {
+            (ip6, None)
+        } else {
+            let port_s = rest.strip_prefix(':')?;
+            (ip6, Some(port_s))
+        }
+    } else if let Some((h, port_s)) = a.split_once(':') {
+        (h, Some(port_s))
+    } else {
+        (a, None)
+    };
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let parsed = p.parse::<u16>().ok()?;
+        if parsed == 0 {
+            return None;
+        }
+    }
+    Some(host)
+}
+
+/// Strictly validates an HTTP `Host` header (or Origin authority) against loopback hosts:
+/// `127.0.0.1`, `localhost`, or `[::1]` with an optional numeric port (`:1..=65535`).
+/// Rejects port `0`, userinfo (`@`), paths (`/`), whitespace, control characters, and non-loopback domains.
+#[cfg(test)]
+fn is_loopback_host(authority: &str) -> bool {
+    let Some(host) = parse_validated_authority(authority) else {
+        return false;
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn is_allowed_host(authority: &str, bind_host: &str) -> bool {
+    let Some(host) = parse_validated_authority(authority) else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+        return true;
+    }
+    let bh = bind_host.trim().trim_matches(|c| c == '[' || c == ']');
+    !bh.is_empty() && bh != "0.0.0.0" && bh != "::" && host.eq_ignore_ascii_case(bh)
+}
+
+#[cfg(test)]
+fn is_loopback_origin(origin: &str) -> bool {
+    is_allowed_origin(origin, "127.0.0.1")
+}
+
+fn is_allowed_origin(origin: &str, bind_host: &str) -> bool {
+    let o = origin.trim();
+    if o.is_empty() || o.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return false;
+    }
+    let Some(rest) = o
+        .strip_prefix("http://")
+        .or_else(|| o.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    is_allowed_host(rest, bind_host)
+}
+
+fn is_http_tchar(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
+                | b'`' | b'|' | b'~'
+        )
+}
+
+type ParsedHttpReq = (String, String, Vec<u8>, Option<String>, Option<String>);
+
+fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadError> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
     let mut header_end: Option<usize> = None;
     let mut content_len: usize = 0;
+    let mut saw_content_len = false;
+    let mut origin: Option<String> = None;
+    let mut host_hdr: Option<String> = None;
+    let mut scan_from: usize = 0;
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+    // Total request wall-clock deadline defeats Slowloris trickle attacks.
+    let deadline = Instant::now() + Duration::from_secs(5);
 
     loop {
         if buf.len() >= MAX_HTTP_REQUEST_BYTES {
-            return None;
+            return Err(HttpReadError::PayloadTooLarge);
         }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(HttpReadError::BadRequest("HTTP request timed out"));
+        }
+        let rem = (deadline - now).min(Duration::from_secs(2));
+        let _ = stream.set_read_timeout(Some(rem));
+
         let n = match stream.read(&mut tmp) {
             Ok(0) => break,
             Ok(n) => n,
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
         let cap = (MAX_HTTP_REQUEST_BYTES - buf.len()).min(n);
         buf.extend_from_slice(&tmp[..cap]);
 
-        if header_end.is_none()
-            && let Some(pos) = find_subslice(&buf, b"\r\n\r\n")
-        {
-            header_end = Some(pos + 4);
-            let hdr_str = String::from_utf8_lossy(&buf[..pos]);
-            for line in hdr_str.lines().skip(1) {
-                if let Some((k, v)) = line.split_once(':')
-                    && k.trim().eq_ignore_ascii_case("content-length")
-                {
-                    content_len = v.trim().parse::<usize>().unwrap_or(0).min(MAX_LIVE_HTML_BYTES + 1);
+        if header_end.is_none() {
+            // O(N) incremental scan for `\r\n\r\n` (eliminates O(N^2) 1-byte trickle CPU DoS)
+            let window_start = scan_from.saturating_sub(3);
+            if let Some(rel) = find_subslice(&buf[window_start..], b"\r\n\r\n") {
+                let pos = window_start + rel;
+                if pos > MAX_HEADER_BYTES {
+                    return Err(HttpReadError::BadRequest("HTTP headers exceed 16 KiB cap"));
                 }
+                header_end = Some(pos + 4);
+                let hdr_str = std::str::from_utf8(&buf[..pos])
+                    .map_err(|_| HttpReadError::BadRequest("non-UTF8 HTTP headers"))?;
+                // RFC 9112 strict CRLF splitting: reject bare `\n` / `\r`, missing `:`, and invalid header names
+                for line in hdr_str.split("\r\n").skip(1) {
+                    if line.contains('\n') || line.contains('\r') {
+                        return Err(HttpReadError::BadRequest("bare CR/LF in HTTP header rejected"));
+                    }
+                    let Some((k, v)) = line.split_once(':') else {
+                        return Err(HttpReadError::BadRequest("malformed HTTP header missing ':'"));
+                    };
+                    if k.is_empty() || !k.bytes().all(is_http_tchar) {
+                        return Err(HttpReadError::BadRequest("invalid HTTP header field name"));
+                    }
+                    let key = k;
+                    if key.eq_ignore_ascii_case("transfer-encoding") {
+                        // Reject Transfer-Encoding to eliminate CL/TE request smuggling
+                        return Err(HttpReadError::BadRequest(
+                            "Transfer-Encoding is not supported",
+                        ));
+                    }
+                    if key.eq_ignore_ascii_case("content-length") {
+                        let cl_raw = v.trim();
+                        if cl_raw.is_empty() || !cl_raw.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(HttpReadError::BadRequest("malformed Content-Length header"));
+                        }
+                        let parsed = cl_raw.parse::<usize>().map_err(|_| {
+                            HttpReadError::BadRequest("malformed Content-Length header")
+                        })?;
+                        if saw_content_len {
+                            return Err(HttpReadError::BadRequest(
+                                "duplicate Content-Length header rejected",
+                            ));
+                        }
+                        if parsed > MAX_LIVE_HTML_BYTES {
+                            return Err(HttpReadError::PayloadTooLarge);
+                        }
+                        saw_content_len = true;
+                        content_len = parsed;
+                    }
+                    if key.eq_ignore_ascii_case("origin") {
+                        if origin.is_some() {
+                            return Err(HttpReadError::BadRequest(
+                                "duplicate Origin header rejected",
+                            ));
+                        }
+                        origin = Some(v.trim().to_string());
+                    }
+                    if key.eq_ignore_ascii_case("host") {
+                        if host_hdr.is_some() {
+                            return Err(HttpReadError::BadRequest(
+                                "duplicate Host header rejected",
+                            ));
+                        }
+                        host_hdr = Some(v.trim().to_string());
+                    }
+                }
+            } else {
+                if buf.len() > MAX_HEADER_BYTES {
+                    return Err(HttpReadError::BadRequest("HTTP headers exceed 16 KiB cap"));
+                }
+                scan_from = buf.len();
             }
         }
         if let Some(hend) = header_end
@@ -704,22 +942,34 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
         }
     }
 
-    let hend = header_end?;
-    let hdr_str = String::from_utf8_lossy(&buf[..hend.saturating_sub(4)]);
-    let req_line = hdr_str.lines().next()?;
+    let hend = header_end.ok_or(HttpReadError::Closed)?;
+    let hdr_str = std::str::from_utf8(&buf[..hend.saturating_sub(4)])
+        .map_err(|_| HttpReadError::BadRequest("non-UTF8 HTTP headers"))?;
+    let req_line = hdr_str.split("\r\n").next().ok_or(HttpReadError::Closed)?;
+    if req_line.contains('\n') || req_line.contains('\r') {
+        return Err(HttpReadError::BadRequest("bare CR/LF in request line rejected"));
+    }
     let mut parts = req_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let uri = parts.next()?.to_string();
-    let body_end = (hend + content_len).min(buf.len());
-    let body = buf[hend..body_end].to_vec();
-    Some((method, uri, body))
+    let method = parts
+        .next()
+        .ok_or(HttpReadError::BadRequest("missing HTTP method"))?
+        .to_string();
+    let uri = parts
+        .next()
+        .ok_or(HttpReadError::BadRequest("missing HTTP URI"))?
+        .to_string();
+    if buf.len() < hend.saturating_add(content_len) {
+        return Err(HttpReadError::BadRequest("truncated HTTP body"));
+    }
+    let body = buf[hend..hend + content_len].to_vec();
+    Ok((method, uri, body, origin, host_hdr))
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn write_json_ok(stream: &mut TcpStream, val: &JsonVal) {
+fn write_json_ok_with_headers(stream: &mut TcpStream, val: &JsonVal, extra_headers: Option<&str>) {
     let json = val.to_canonical_json().unwrap_or_else(|_| "{}".into());
     write_http_response(
         stream,
@@ -727,7 +977,7 @@ fn write_json_ok(stream: &mut TcpStream, val: &JsonVal) {
         "OK",
         "application/json; charset=utf-8",
         json.as_bytes(),
-        None,
+        extra_headers,
     );
 }
 
@@ -830,10 +1080,11 @@ mod tests {
         assert!(h_resp.starts_with("HTTP/1.1 200 OK"), "health failed: {}", h_resp);
         assert!(h_resp.contains("\"zero_deps\":true"));
 
-        // 2. Root Studio page sets vux_live=1 cookie
+        // 2. Root Studio page sets JS-readable vux_live=1 cookie (must NOT be HttpOnly so document.cookie detects live mode)
         let r_resp = http_raw(handle.addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(r_resp.starts_with("HTTP/1.1 200 OK"));
-        assert!(r_resp.contains("Set-Cookie: vux_live=1"));
+        assert!(r_resp.contains("Set-Cookie: vux_live=1; Path=/; SameSite=Strict"));
+        assert!(!r_resp.contains("HttpOnly"), "vux_live=1 must remain readable by studio/index.html document.cookie");
 
         // 3. Initial GET /api/live -> rev == 1
         let l1 = http_raw(handle.addr, "GET /api/live HTTP/1.1\r\nHost: localhost\r\n\r\n");
@@ -869,6 +1120,100 @@ mod tests {
         let p_resp = http_raw(handle.addr, &post_req);
         assert!(p_resp.starts_with("HTTP/1.1 200 OK"), "POST failed: {}", p_resp);
         assert!(p_resp.contains("\"z_buffer_bytes\":0"));
+
+        handle.stop();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn adv_round1_serve_dns_rebinding_ipv6_origin_userinfo_and_conn_guard() {
+        // 1. Unit checks for IPv6 loopback, userinfo bypass, path injection
+        assert!(is_loopback_origin("http://127.0.0.1:8080"));
+        assert!(is_loopback_origin("https://localhost:3000"));
+        assert!(is_loopback_origin("http://[::1]:8080"));
+        assert!(is_loopback_origin("http://[::1]"));
+        assert!(!is_loopback_origin("http://127.0.0.1@evil.com"));
+        assert!(!is_loopback_origin("http://localhost/evil"));
+        assert!(!is_loopback_origin("http://evil.com"));
+        assert!(!is_loopback_host("evil.com:8080"));
+        assert!(is_loopback_host("[::1]:8080"));
+
+        // 2. ConnGuard panic-safety
+        let counter = Arc::new(AtomicUsize::new(1));
+        let c2 = Arc::clone(&counter);
+        let _ = std::panic::catch_unwind(move || {
+            let _g = ConnGuard { active: c2 };
+            panic!("simulated worker panic");
+        });
+        assert_eq!(counter.load(Ordering::Acquire), 0, "ConnGuard MUST decrement on panic");
+
+        // 3. Live TCP test: DNS rebinding Host, duplicate Origin, bare LF, and OPTIONS Vary: Origin
+        let tmp = std::env::temp_dir().join("vux_serve_adv_round1_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("mkdir");
+        fs::write(tmp.join("index.html"), "<html></html>").expect("write");
+
+        let handle = start_server_background(ServeConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            target: ServeTarget::Builtin,
+            studio_dir: tmp.clone(),
+        })
+        .expect("start server");
+
+        let rebind = http_raw(handle.addr, "GET /api/health HTTP/1.1\r\nHost: attacker.evil\r\n\r\n");
+        assert!(rebind.starts_with("HTTP/1.1 403 Forbidden"), "DNS rebinding Host must 403: {rebind}");
+
+        let dup_orig = http_raw(
+            handle.addr,
+            "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nOrigin: http://evil.com\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(dup_orig.starts_with("HTTP/1.1 400 Bad Request"), "Duplicate Origin must 400: {dup_orig}");
+
+        let userinfo = http_raw(
+            handle.addr,
+            "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nOrigin: http://127.0.0.1@evil.com\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(userinfo.starts_with("HTTP/1.1 403 Forbidden"), "Userinfo Origin bypass must 403: {userinfo}");
+
+        let opt_ipv6 = http_raw(
+            handle.addr,
+            "OPTIONS /api/compile HTTP/1.1\r\nHost: [::1]:8080\r\nOrigin: http://[::1]:8080\r\n\r\n",
+        );
+        assert!(opt_ipv6.starts_with("HTTP/1.1 204 No Content"), "IPv6 OPTIONS must 204: {opt_ipv6}");
+        assert!(opt_ipv6.contains("Vary: Origin"), "OPTIONS must emit Vary: Origin: {opt_ipv6}");
+        assert!(
+            opt_ipv6.contains("Access-Control-Allow-Origin: http://[::1]:8080"),
+            "IPv6 loopback Origin must be accepted: {opt_ipv6}"
+        );
+
+        // 4. Round 2: Missing Host -> 400; malformed header / +10 Content-Length -> 400; port 0 -> 403;
+        //    GET/POST /api/* emit Vary: Origin + ACAO for valid loopback Origin!
+        let no_host = http_raw(handle.addr, "GET /api/health HTTP/1.1\r\n\r\n");
+        assert!(no_host.starts_with("HTTP/1.1 400 Bad Request"), "Missing Host must 400: {no_host}");
+
+        let bad_hdr = http_raw(handle.addr, "GET /api/health HTTP/1.1\r\nHost: localhost\r\nNotAHeader\r\n\r\n");
+        assert!(bad_hdr.starts_with("HTTP/1.1 400 Bad Request"), "Malformed header must 400: {bad_hdr}");
+
+        let plus_cl = http_raw(
+            handle.addr,
+            "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nContent-Length: +2\r\n\r\n{}",
+        );
+        assert!(plus_cl.starts_with("HTTP/1.1 400 Bad Request"), "+2 Content-Length must 400: {plus_cl}");
+
+        let port0 = http_raw(handle.addr, "GET /api/health HTTP/1.1\r\nHost: localhost:0\r\n\r\n");
+        assert!(port0.starts_with("HTTP/1.1 403 Forbidden"), "Host port 0 must 403: {port0}");
+
+        let cors_get = http_raw(
+            handle.addr,
+            "GET /api/health HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:3000\r\n\r\n",
+        );
+        assert!(cors_get.starts_with("HTTP/1.1 200 OK"), "CORS GET failed: {cors_get}");
+        assert!(
+            cors_get.contains("Access-Control-Allow-Origin: http://localhost:3000")
+                && cors_get.contains("Vary: Origin"),
+            "GET /api/health must emit CORS headers for loopback Origin: {cors_get}"
+        );
 
         handle.stop();
         let _ = fs::remove_dir_all(&tmp);

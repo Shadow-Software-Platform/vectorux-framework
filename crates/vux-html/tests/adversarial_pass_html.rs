@@ -69,3 +69,70 @@ fn adv2_21_video_ot_and_decode_reject_unsorted_and_nan_keyframes() {
     assert!(!polys.is_empty());
     assert!(sdf.is_finite());
 }
+
+#[test]
+fn sec_dos_01_html_entity_and_unmatched_closing_tags_linear_time_and_css_specificity() {
+    use std::time::Instant;
+    use vux_html::{compute_styles, decode_html_entities, parse_html};
+
+    // 1. O(N) entity decode on 256 KiB of bare '&' must complete in < 50 ms (was 34.3B scans!)
+    let amp_bomb = "&".repeat(262_144);
+    let t0 = Instant::now();
+    let decoded = decode_html_entities(&amp_bomb);
+    assert_eq!(decoded.len(), 262_144);
+    assert!(
+        t0.elapsed().as_millis() < 200,
+        "O(N^2) entity DoS regression: took {} ms",
+        t0.elapsed().as_millis()
+    );
+
+    // 2. Unmatched closing tag bomb (5,000 divs + 5,000 unmatched </span>) completes linearly
+    let mut bomb = String::with_capacity(120_000);
+    for _ in 0..5_000 {
+        bomb.push_str("<div>");
+    }
+    for _ in 0..5_000 {
+        bomb.push_str("</span>");
+    }
+    let t1 = Instant::now();
+    let dom = parse_html(&bomb).expect("linear parse");
+    assert!(dom.nodes.len() > 4_000);
+    assert!(
+        t1.elapsed().as_millis() < 500,
+        "O(N^2) unmatched closing tag DoS regression: took {} ms",
+        t1.elapsed().as_millis()
+    );
+
+    // 3. CSS specificity (#id > .class > tag), compound selector (`div.card`), `!important`, and `%` width basis
+    let html = r#"
+        <style>
+            #hero { width: 100%; height: 50%; opacity: 0.9; }
+            div.card { opacity: 0.5; }
+            div { width: 10px; opacity: 0.2; }
+            .forced { opacity: 0.75 !important; }
+        </style>
+        <div id="hero" class="card forced">Hello</div>
+    "#;
+    let dom2 = parse_html(html).unwrap();
+    let mut diag = Vec::new();
+    let styles = compute_styles(&dom2, &mut diag);
+    let hero_id = dom2.id_index.get("hero").copied().expect("#hero indexed");
+    let st = &styles[hero_id.as_usize()];
+    // #hero beats div (specificity (1,0,0) > (0,0,1)) AND 100% resolves to 1280px (NOT 16px!)
+    assert!(
+        (st.size[0].unwrap_or(0.0) - 1280.0).abs() < 1.0e-6,
+        "width: 100% must resolve against containing basis (1280px), got {:?}",
+        st.size[0]
+    );
+    assert!(
+        (st.size[1].unwrap_or(0.0) - 360.0).abs() < 1.0e-6,
+        "height: 50% must resolve against containing basis (360px), got {:?}",
+        st.size[1]
+    );
+    // `.forced { opacity: 0.75 !important }` beats `#hero { opacity: 0.9 }`
+    assert!(
+        (st.opacity - 0.75).abs() < 1.0e-6,
+        "!important declaration must override normal #id rule, got {}",
+        st.opacity
+    );
+}

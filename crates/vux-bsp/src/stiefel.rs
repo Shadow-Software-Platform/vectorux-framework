@@ -507,28 +507,50 @@ impl StiefelFrame {
         );
         semi_axes.require_finite()?;
 
-        // Residual coordinates orthogonal to the active 3-frame Y(t), ensuring dims 4..N
-        // modulate pre-attentive channels cleanly as the Stiefel frame orbits.
-        let mut ytz = [0.0; 3];
-        for (j, &sz) in standardized.iter().enumerate() {
-            for (c, acc) in ytz.iter_mut().enumerate() {
-                *acc += self.basis[j][c] * sz;
+        // Residual coordinates orthogonal to the active 3-frame Y(t) using Kahan-Parlett
+        // twice-orthogonalization (eliminates cancellation leakage on nearly collinear vectors).
+        let mut resid = standardized.clone();
+        for _ in 0..2 {
+            let mut ytr = [0.0; 3];
+            for (j, &rv) in resid.iter().enumerate() {
+                for (c, acc) in ytr.iter_mut().enumerate() {
+                    *acc += self.basis[j][c] * rv;
+                }
+            }
+            for (j, r) in resid.iter_mut().enumerate().take(n) {
+                *r -= self.basis[j][0] * ytr[0]
+                    + self.basis[j][1] * ytr[1]
+                    + self.basis[j][2] * ytr[2];
             }
         }
-        let mut resid = vec![0.0; n];
-        for j in 0..n {
-            resid[j] = standardized[j]
-                - (self.basis[j][0] * ytz[0]
-                    + self.basis[j][1] * ytz[1]
-                    + self.basis[j][2] * ytz[2]);
+
+        // Energy-preserving folded projection across ALL `0..n` orthogonal residual coordinates
+        // (eliminates dead `resid[9..n]` dimensions and prevents channel collapse when Y orbits
+        // onto coordinate axes `3..8`).
+        let mut channels = [0.0_f64; 8];
+        let mut ch_counts = [0.0_f64; 8];
+        for (j, &rv) in resid.iter().enumerate() {
+            let bucket = if j < 3 {
+                j
+            } else {
+                (j - 3) % 8
+            };
+            let sign = if ((j / 8) & 1) == 0 { 1.0 } else { -1.0 };
+            channels[bucket] += sign * rv;
+            ch_counts[bucket] += 1.0;
+        }
+        for k in 0..8 {
+            if ch_counts[k] > 1.0 {
+                channels[k] /= sqrt_f64(ch_counts[k]);
+            }
         }
 
-        let u_l = if n > 3 { standardized[3] } else { resid[0] };
-        let u_c = if n > 4 { standardized[4] } else { 0.0 };
+        let u_l = if n > 3 { channels[0] } else { resid[0] };
+        let u_c = if n > 4 { channels[1] } else { 0.0 };
         let u_h = if n > 5 {
-            standardized[5]
+            channels[2]
         } else if n > 3 {
-            resid[3]
+            channels[0]
         } else {
             0.0
         };
@@ -536,21 +558,21 @@ impl StiefelFrame {
 
         // Superquadric exponents eps1, eps2 in [0.2, 2.0] (convex zero-overshoot family).
         let u_e1 = if n > 6 {
-            standardized[6]
+            channels[3]
         } else if n > 5 {
-            resid[5]
+            channels[2]
         } else {
             0.0
         };
-        let u_e2 = if n > 7 { standardized[7] } else { u_e1 };
+        let u_e2 = if n > 7 { channels[4] } else { u_e1 };
         let phi_e1 = algebraic_bijection(u_e1)?;
         let phi_e2 = algebraic_bijection(u_e2)?;
         let eps1 = (0.2 * pow_f64(10.0, phi_e1)).clamp(0.2, 2.0);
         let eps2 = (0.2 * pow_f64(10.0, phi_e2)).clamp(0.2, 2.0);
 
-        // Glyph orientation vector from dims 7..9 (or hue/exponent fallback when N < 9).
+        // Glyph orientation vector from orthogonal residual channels 5..8 (with fallback when N < 9).
         let glyph_dir = if n >= 9 {
-            Vec3::new(standardized[6], standardized[7], standardized[8]).normalized_or(Vec3::Y)
+            Vec3::new(channels[5], channels[6], channels[7]).normalized_or(Vec3::Y)
         } else {
             let (sh, ch) = sin_cos_f64(color.h);
             Vec3::new(ch, sh, 2.0 * phi_e1 - 1.0).normalized_or(Vec3::Y)

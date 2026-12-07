@@ -1,0 +1,1124 @@
+//! CopilotKit **AG-UI** Streaming Event Protocol, Strict RFC 6902 JSON-Patch Engine,
+//! and WHATWG SSE + NDJSON Partial-Stream Tolerant Frame Parser (`VUX-SPEC-09` ADR-21).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::a2ui::{
+    A2uiEnvelope, A2uiError, A2uiMessage, A2uiSurfaceRegistry, check_json_value_budget,
+    parse_rfc6901_array_index, parse_rfc6901_pointer, resolve_json_segments,
+};
+pub use crate::a2ui::{MAX_JSON_VALUE_BYTES, MAX_JSON_VALUE_DEPTH, MAX_JSON_VALUE_NODES};
+
+/// Maximum buffered bytes across `pending_line_buf` + `sse_data_lines` before rejecting (4 MiB).
+pub const MAX_PENDING_BUF_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum buffered `data:` lines per single SSE event (prevents empty-line amplification DoS).
+pub const MAX_SSE_DATA_LINES: usize = 65_536;
+/// Maximum retained transcript bytes in [`AguiStreamSession`] (1 MiB).
+pub const MAX_TRANSCRIPT_BYTES: usize = 1024 * 1024;
+/// Maximum tracked concurrent/historical tool calls in [`AguiStreamSession`].
+pub const MAX_TOOL_CALLS: usize = 256;
+/// Maximum operations permitted in a single RFC 6902 JSON-Patch array.
+pub const MAX_PATCH_OPS: usize = 1_024;
+
+/// Errors emitted during AG-UI JSON-Patch or event ingestion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AguiError {
+    PatchPathNotFound(String),
+    PatchTestFailed { path: String },
+    InvalidPointer(String),
+    InvalidEventPayload(String),
+    A2ui(A2uiError),
+}
+
+impl core::fmt::Display for AguiError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PatchPathNotFound(p) => write!(f, "RFC 6902 patch path not found: '{p}'"),
+            Self::PatchTestFailed { path } => write!(f, "RFC 6902 test op failed at '{path}'"),
+            Self::InvalidPointer(p) => write!(f, "invalid JSON pointer '{p}'"),
+            Self::InvalidEventPayload(m) => write!(f, "invalid AG-UI payload: {m}"),
+            Self::A2ui(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for AguiError {}
+
+impl From<A2uiError> for AguiError {
+    fn from(e: A2uiError) -> Self {
+        Self::A2ui(e)
+    }
+}
+
+/// Real RFC 6902 JSON-Patch operations (`add`, `remove`, `replace`, `move`, `copy`, `test`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum JsonPatchOp {
+    Add { path: String, value: Value },
+    Remove { path: String },
+    Replace { path: String, value: Value },
+    Move { from: String, path: String },
+    Copy { from: String, path: String },
+    Test { path: String, value: Value },
+}
+
+fn agui_check_budget(
+    val: &Value,
+    base_depth: usize,
+    max_nodes: usize,
+    max_bytes: usize,
+    max_depth: usize,
+) -> Result<(usize, usize), AguiError> {
+    check_json_value_budget(val, base_depth, max_nodes, max_bytes, max_depth)
+        .map_err(AguiError::InvalidEventPayload)
+}
+
+/// Computes `(replaced_nodes, replaced_bytes, added_key_bytes)` for an RFC 6902 `add` at `path_segs`.
+fn add_budget_delta(
+    staged: &Value,
+    path_segs: &[String],
+    cur_nodes: usize,
+    cur_bytes: usize,
+) -> (usize, usize, usize) {
+    if path_segs.is_empty() {
+        return (cur_nodes, cur_bytes, 0);
+    }
+    let parent = resolve_json_segments(staged, &path_segs[..path_segs.len() - 1]);
+    let last = &path_segs[path_segs.len() - 1];
+    if let Some(Value::Object(map)) = parent {
+        if let Some(existing) = map.get(last) {
+            let (rn, rb) = check_json_value_budget(
+                existing,
+                0,
+                MAX_JSON_VALUE_NODES,
+                MAX_JSON_VALUE_BYTES,
+                MAX_JSON_VALUE_DEPTH,
+            )
+            .unwrap_or((0, 0));
+            (rn, rb, 0)
+        } else {
+            (0, 0, last.len())
+        }
+    } else {
+        (0, 0, 0)
+    }
+}
+
+/// Applies a strict RFC 6902 JSON-Patch sequence **atomically** (clones before committing so failed
+/// patches never leave half-mutated agent state, and enforces op/node/byte/depth budgets BEFORE cloning!).
+pub fn apply_json_patch(target: &mut Value, ops: &[JsonPatchOp]) -> Result<(), AguiError> {
+    if ops.len() > MAX_PATCH_OPS {
+        return Err(AguiError::InvalidEventPayload(format!(
+            "RFC 6902 patch op count {} exceeds MAX_PATCH_OPS ({MAX_PATCH_OPS})",
+            ops.len()
+        )));
+    }
+    let (mut cur_nodes, mut cur_bytes) = agui_check_budget(
+        target,
+        0,
+        MAX_JSON_VALUE_NODES,
+        MAX_JSON_VALUE_BYTES,
+        MAX_JSON_VALUE_DEPTH,
+    )?;
+    let mut staged = target.clone();
+    for op in ops {
+        match op {
+            JsonPatchOp::Add { path, value } => {
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                let (add_nodes, add_bytes) = agui_check_budget(
+                    value,
+                    path_segs.len(),
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                let (rep_nodes, rep_bytes, add_key_bytes) =
+                    add_budget_delta(&staged, &path_segs, cur_nodes, cur_bytes);
+                let next_nodes = cur_nodes
+                    .saturating_sub(rep_nodes)
+                    .saturating_add(add_nodes);
+                let next_bytes = cur_bytes
+                    .saturating_sub(rep_bytes)
+                    .saturating_add(add_bytes)
+                    .saturating_add(add_key_bytes);
+                if next_nodes > MAX_JSON_VALUE_NODES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "RFC 6902 add exceeds MAX_JSON_VALUE_NODES ({MAX_JSON_VALUE_NODES})"
+                    )));
+                }
+                if next_bytes > MAX_JSON_VALUE_BYTES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "RFC 6902 add exceeds MAX_JSON_VALUE_BYTES ({MAX_JSON_VALUE_BYTES})"
+                    )));
+                }
+                patch_add(&mut staged, path, value.clone())?;
+                cur_nodes = next_nodes;
+                cur_bytes = next_bytes;
+            }
+            JsonPatchOp::Replace { path, value } => {
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                let (add_nodes, add_bytes) = agui_check_budget(
+                    value,
+                    path_segs.len(),
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                let (old_nodes, old_bytes) = resolve_json_segments(&staged, &path_segs)
+                    .and_then(|v| {
+                        check_json_value_budget(
+                            v,
+                            0,
+                            MAX_JSON_VALUE_NODES,
+                            MAX_JSON_VALUE_BYTES,
+                            MAX_JSON_VALUE_DEPTH,
+                        )
+                        .ok()
+                    })
+                    .unwrap_or((0, 0));
+                let next_nodes = cur_nodes
+                    .saturating_sub(old_nodes)
+                    .saturating_add(add_nodes);
+                let next_bytes = cur_bytes
+                    .saturating_sub(old_bytes)
+                    .saturating_add(add_bytes);
+                if next_nodes > MAX_JSON_VALUE_NODES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "RFC 6902 replace exceeds MAX_JSON_VALUE_NODES ({MAX_JSON_VALUE_NODES})"
+                    )));
+                }
+                if next_bytes > MAX_JSON_VALUE_BYTES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "RFC 6902 replace exceeds MAX_JSON_VALUE_BYTES ({MAX_JSON_VALUE_BYTES})"
+                    )));
+                }
+                patch_replace(&mut staged, path, value.clone())?;
+                cur_nodes = next_nodes;
+                cur_bytes = next_bytes;
+            }
+            JsonPatchOp::Remove { path } => {
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                let rem_key_bytes = if !path_segs.is_empty()
+                    && matches!(
+                        resolve_json_segments(&staged, &path_segs[..path_segs.len() - 1]),
+                        Some(Value::Object(_))
+                    )
+                {
+                    path_segs[path_segs.len() - 1].len()
+                } else {
+                    0
+                };
+                let removed = remove_json_pointer(&mut staged, path)?;
+                let (rem_nodes, rem_bytes) = check_json_value_budget(
+                    &removed,
+                    0,
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )
+                .unwrap_or((0, 0));
+                cur_nodes = cur_nodes.saturating_sub(rem_nodes);
+                cur_bytes = cur_bytes.saturating_sub(rem_bytes.saturating_add(rem_key_bytes));
+            }
+            JsonPatchOp::Move { from, path } => {
+                let from_segs = parse_rfc6901_pointer(from)
+                    .map_err(|_| AguiError::InvalidPointer(from.clone()))?;
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                // RFC 6902 §4.4: `from` MUST NOT be a proper prefix of `path`
+                if from_segs.len() < path_segs.len() && path_segs[..from_segs.len()] == from_segs[..]
+                {
+                    return Err(AguiError::InvalidPointer(format!(
+                        "RFC 6902 move cannot relocate '{from}' into its own descendant '{path}'"
+                    )));
+                }
+                if from_segs == path_segs {
+                    if resolve_json_segments(&staged, &from_segs).is_none() {
+                        return Err(AguiError::PatchPathNotFound(from.clone()));
+                    }
+                } else {
+                    let src_ref = resolve_json_segments(&staged, &from_segs)
+                        .ok_or_else(|| AguiError::PatchPathNotFound(from.clone()))?;
+                    let (src_nodes, src_bytes) = agui_check_budget(
+                        src_ref,
+                        path_segs.len(),
+                        MAX_JSON_VALUE_NODES,
+                        MAX_JSON_VALUE_BYTES,
+                        MAX_JSON_VALUE_DEPTH,
+                    )?;
+                    let from_key_bytes = if !from_segs.is_empty()
+                        && matches!(
+                            resolve_json_segments(&staged, &from_segs[..from_segs.len() - 1]),
+                            Some(Value::Object(_))
+                        )
+                    {
+                        from_segs[from_segs.len() - 1].len()
+                    } else {
+                        0
+                    };
+                    let moved = remove_json_pointer(&mut staged, from)?;
+                    let mid_nodes = cur_nodes.saturating_sub(src_nodes);
+                    let mid_bytes =
+                        cur_bytes.saturating_sub(src_bytes.saturating_add(from_key_bytes));
+                    let (rep_nodes, rep_bytes, add_key_bytes) =
+                        add_budget_delta(&staged, &path_segs, mid_nodes, mid_bytes);
+                    let next_nodes = mid_nodes
+                        .saturating_sub(rep_nodes)
+                        .saturating_add(src_nodes);
+                    let next_bytes = mid_bytes
+                        .saturating_sub(rep_bytes)
+                        .saturating_add(src_bytes)
+                        .saturating_add(add_key_bytes);
+                    if next_nodes > MAX_JSON_VALUE_NODES {
+                        return Err(AguiError::InvalidEventPayload(format!(
+                            "RFC 6902 move exceeds MAX_JSON_VALUE_NODES ({MAX_JSON_VALUE_NODES})"
+                        )));
+                    }
+                    if next_bytes > MAX_JSON_VALUE_BYTES {
+                        return Err(AguiError::InvalidEventPayload(format!(
+                            "RFC 6902 move exceeds MAX_JSON_VALUE_BYTES ({MAX_JSON_VALUE_BYTES})"
+                        )));
+                    }
+                    patch_add(&mut staged, path, moved)?;
+                    cur_nodes = next_nodes;
+                    cur_bytes = next_bytes;
+                }
+            }
+            JsonPatchOp::Copy { from, path } => {
+                let from_segs = parse_rfc6901_pointer(from)
+                    .map_err(|_| AguiError::InvalidPointer(from.clone()))?;
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                // Check node, byte & depth budgets by reference BEFORE cloning (defeats 2^N copy OOM bomb!)
+                let src_ref = resolve_json_segments(&staged, &from_segs)
+                    .ok_or_else(|| AguiError::PatchPathNotFound(from.clone()))?;
+                let (rep_nodes, rep_bytes, add_key_bytes) =
+                    add_budget_delta(&staged, &path_segs, cur_nodes, cur_bytes);
+                let base_nodes = cur_nodes.saturating_sub(rep_nodes);
+                let base_bytes = cur_bytes
+                    .saturating_sub(rep_bytes)
+                    .saturating_add(add_key_bytes);
+                if base_bytes > MAX_JSON_VALUE_BYTES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "RFC 6902 copy exceeds MAX_JSON_VALUE_BYTES ({MAX_JSON_VALUE_BYTES})"
+                    )));
+                }
+                let (copy_nodes, copy_bytes) = agui_check_budget(
+                    src_ref,
+                    path_segs.len(),
+                    MAX_JSON_VALUE_NODES.saturating_sub(base_nodes),
+                    MAX_JSON_VALUE_BYTES.saturating_sub(base_bytes),
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                let copied = src_ref.clone();
+                patch_add(&mut staged, path, copied)?;
+                cur_nodes = base_nodes.saturating_add(copy_nodes);
+                cur_bytes = base_bytes.saturating_add(copy_bytes);
+            }
+            JsonPatchOp::Test { path, value } => {
+                let path_segs = parse_rfc6901_pointer(path)
+                    .map_err(|_| AguiError::InvalidPointer(path.clone()))?;
+                let cur = resolve_json_segments(&staged, &path_segs)
+                    .ok_or_else(|| AguiError::PatchPathNotFound(path.clone()))?;
+                if !rfc6902_value_eq(cur, value) {
+                    return Err(AguiError::PatchTestFailed { path: path.clone() });
+                }
+            }
+        }
+    }
+    *target = staged;
+    Ok(())
+}
+
+/// RFC 6902 §4.1 `add`: does NOT auto-vivify missing intermediate parents, and INSERTS into arrays
+/// (shifting existing elements right) rather than overwriting!
+fn patch_add(root: &mut Value, pointer: &str, val: Value) -> Result<(), AguiError> {
+    let segs = parse_rfc6901_pointer(pointer)
+        .map_err(|_| AguiError::InvalidPointer(pointer.to_string()))?;
+    if segs.is_empty() {
+        *root = val;
+        return Ok(());
+    }
+    let parent = navigate_parent_mut(root, &segs[..segs.len() - 1], pointer)?;
+    let last = &segs[segs.len() - 1];
+    match parent {
+        Value::Object(map) => {
+            map.insert(last.clone(), val);
+            Ok(())
+        }
+        Value::Array(arr) => {
+            if last == "-" {
+                arr.push(val);
+                return Ok(());
+            }
+            let i = parse_rfc6901_array_index(last)
+                .ok_or_else(|| AguiError::InvalidPointer(pointer.to_string()))?;
+            if i > arr.len() {
+                return Err(AguiError::PatchPathNotFound(pointer.to_string()));
+            }
+            arr.insert(i, val);
+            Ok(())
+        }
+        _ => Err(AguiError::PatchPathNotFound(pointer.to_string())),
+    }
+}
+
+/// RFC 6902 §4.3 `replace`: target location MUST already exist (rejects `"-"` on arrays).
+fn patch_replace(root: &mut Value, pointer: &str, val: Value) -> Result<(), AguiError> {
+    let segs = parse_rfc6901_pointer(pointer)
+        .map_err(|_| AguiError::InvalidPointer(pointer.to_string()))?;
+    if segs.is_empty() {
+        *root = val;
+        return Ok(());
+    }
+    let parent = navigate_parent_mut(root, &segs[..segs.len() - 1], pointer)?;
+    let last = &segs[segs.len() - 1];
+    match parent {
+        Value::Object(map) => {
+            let slot = map
+                .get_mut(last)
+                .ok_or_else(|| AguiError::PatchPathNotFound(pointer.to_string()))?;
+            *slot = val;
+            Ok(())
+        }
+        Value::Array(arr) => {
+            let i = parse_rfc6901_array_index(last)
+                .ok_or_else(|| AguiError::InvalidPointer(pointer.to_string()))?;
+            let slot = arr
+                .get_mut(i)
+                .ok_or_else(|| AguiError::PatchPathNotFound(pointer.to_string()))?;
+            *slot = val;
+            Ok(())
+        }
+        _ => Err(AguiError::PatchPathNotFound(pointer.to_string())),
+    }
+}
+
+fn navigate_parent_mut<'a>(
+    root: &'a mut Value,
+    parent_segs: &[String],
+    full_pointer: &str,
+) -> Result<&'a mut Value, AguiError> {
+    let mut cur = root;
+    for seg in parent_segs {
+        match cur {
+            Value::Object(map) => {
+                cur = map
+                    .get_mut(seg)
+                    .ok_or_else(|| AguiError::PatchPathNotFound(full_pointer.to_string()))?;
+            }
+            Value::Array(arr) => {
+                let i = parse_rfc6901_array_index(seg)
+                    .ok_or_else(|| AguiError::InvalidPointer(full_pointer.to_string()))?;
+                cur = arr
+                    .get_mut(i)
+                    .ok_or_else(|| AguiError::PatchPathNotFound(full_pointer.to_string()))?;
+            }
+            _ => return Err(AguiError::PatchPathNotFound(full_pointer.to_string())),
+        }
+    }
+    Ok(cur)
+}
+
+fn remove_json_pointer(root: &mut Value, pointer: &str) -> Result<Value, AguiError> {
+    let segs = parse_rfc6901_pointer(pointer)
+        .map_err(|_| AguiError::InvalidPointer(pointer.to_string()))?;
+    if segs.is_empty() {
+        return Err(AguiError::InvalidPointer(pointer.to_string()));
+    }
+    let parent = navigate_parent_mut(root, &segs[..segs.len() - 1], pointer)?;
+    let last = &segs[segs.len() - 1];
+    match parent {
+        Value::Object(map) => map
+            .remove(last)
+            .ok_or_else(|| AguiError::PatchPathNotFound(pointer.to_string())),
+        Value::Array(arr) => {
+            let i = parse_rfc6901_array_index(last)
+                .ok_or_else(|| AguiError::InvalidPointer(pointer.to_string()))?;
+            if i >= arr.len() {
+                return Err(AguiError::PatchPathNotFound(pointer.to_string()));
+            }
+            Ok(arr.remove(i))
+        }
+        _ => Err(AguiError::PatchPathNotFound(pointer.to_string())),
+    }
+}
+
+/// Lossless exact equality between `i64` and `f64` (never rounds 53-bit+ integers into false equality).
+fn i64_eq_f64(i: i64, f: f64) -> bool {
+    // 2^63 = 9223372036854775808.0 is exact in f64; every integral f64 in [i64::MIN, 2^63)
+    // converts back to its exact mathematical i64 value without precision loss.
+    f.is_finite()
+        && f.fract() == 0.0
+        && f >= (i64::MIN as f64)
+        && f < 9_223_372_036_854_775_808.0_f64
+        && (f as i64) == i
+}
+
+/// Lossless exact equality between `u64` and `f64`.
+fn u64_eq_f64(u: u64, f: f64) -> bool {
+    // 2^64 = 18446744073709551616.0 is exact in f64.
+    f.is_finite()
+        && f.fract() == 0.0
+        && (0.0..18_446_744_073_709_551_616.0_f64).contains(&f)
+        && (f as u64) == u
+}
+
+/// RFC 6902 §4.6 JSON value equality (exact mathematical equality across i64/u64/f64: `1 == 1.0`, `0 == -0.0`,
+/// while strictly distinguishing `9007199254740993 != 9007199254740992.0`).
+fn rfc6902_value_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => {
+            if x == y {
+                return true;
+            }
+            if let (Some(xi), Some(yi)) = (x.as_i64(), y.as_i64()) {
+                return xi == yi;
+            }
+            if let (Some(xu), Some(yu)) = (x.as_u64(), y.as_u64()) {
+                return xu == yu;
+            }
+            if let (Some(xi), Some(yu)) = (x.as_i64(), y.as_u64()) {
+                return xi >= 0 && (xi as u64) == yu;
+            }
+            if let (Some(xu), Some(yi)) = (x.as_u64(), y.as_i64()) {
+                return yi >= 0 && xu == (yi as u64);
+            }
+            if let (Some(xi), Some(yf)) = (x.as_i64(), y.as_f64()) {
+                return i64_eq_f64(xi, yf);
+            }
+            if let (Some(xf), Some(yi)) = (x.as_f64(), y.as_i64()) {
+                return i64_eq_f64(yi, xf);
+            }
+            if let (Some(xu), Some(yf)) = (x.as_u64(), y.as_f64()) {
+                return u64_eq_f64(xu, yf);
+            }
+            if let (Some(xf), Some(yu)) = (x.as_f64(), y.as_u64()) {
+                return u64_eq_f64(yu, xf);
+            }
+            match (x.as_f64(), y.as_f64()) {
+                (Some(xf), Some(yf)) => xf == yf,
+                _ => false,
+            }
+        }
+        (Value::Array(xa), Value::Array(ya)) => {
+            xa.len() == ya.len() && xa.iter().zip(ya.iter()).all(|(x, y)| rfc6902_value_eq(x, y))
+        }
+        (Value::Object(xo), Value::Object(yo)) => {
+            xo.len() == yo.len()
+                && xo
+                    .iter()
+                    .all(|(k, v)| yo.get(k).is_some_and(|yv| rfc6902_value_eq(v, yv)))
+        }
+        _ => false,
+    }
+}
+
+/// Core CopilotKit **AG-UI** streaming lifecycle & state-sync events.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum AguiEvent {
+    #[serde(rename = "RUN_STARTED", rename_all = "camelCase")]
+    RunStarted { thread_id: String, run_id: String },
+    #[serde(rename = "RUN_FINISHED", rename_all = "camelCase")]
+    RunFinished { thread_id: String, run_id: String },
+    #[serde(rename = "RUN_ERROR", rename_all = "camelCase")]
+    RunError {
+        message: String,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    #[serde(rename = "STATE_SNAPSHOT", rename_all = "camelCase")]
+    StateSnapshot {
+        #[serde(default)]
+        surface_id: Option<String>,
+        snapshot: Value,
+    },
+    #[serde(rename = "STATE_DELTA", rename_all = "camelCase")]
+    StateDelta {
+        #[serde(default)]
+        surface_id: Option<String>,
+        delta: Vec<JsonPatchOp>,
+    },
+    #[serde(rename = "TEXT_MESSAGE_CONTENT", rename_all = "camelCase")]
+    TextMessageContent { message_id: String, delta: String },
+    #[serde(rename = "TOOL_CALL_START", rename_all = "camelCase")]
+    ToolCallStart {
+        tool_call_id: String,
+        tool_call_name: String,
+    },
+    #[serde(rename = "TOOL_CALL_ARGS", rename_all = "camelCase")]
+    ToolCallArgs { tool_call_id: String, delta: String },
+    #[serde(rename = "TOOL_CALL_END", rename_all = "camelCase")]
+    ToolCallEnd { tool_call_id: String },
+    #[serde(rename = "CUSTOM", rename_all = "camelCase")]
+    Custom { name: String, value: Value },
+}
+
+/// Tracked AG-UI tool-call state (`TOOL_CALL_START` -> `TOOL_CALL_ARGS` -> `TOOL_CALL_END`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedToolCall {
+    pub name: String,
+    pub args_buf: String,
+    pub args_truncated: bool,
+    pub finished: bool,
+}
+
+/// Streaming AG-UI + A2UI session with **WHATWG SSE + NDJSON partial-stream tolerance**:
+/// incomplete/truncated SSE (`data: ...\n\n`) or NDJSON chunks (including raw UTF-8 byte streams
+/// split mid-character) remain safely buffered without panicking, OOMing, or corrupting valid state!
+#[derive(Debug, Clone, Default)]
+pub struct AguiStreamSession {
+    pub active_run_id: Option<String>,
+    pub active_thread_id: Option<String>,
+    pub running: bool,
+    pub last_error: Option<(Option<String>, String)>,
+    pub shared_state: Value,
+    pub registry: A2uiSurfaceRegistry,
+    pub transcript: String,
+    pub transcript_truncated: bool,
+    pub tool_calls: BTreeMap<String, TrackedToolCall>,
+    pub events_processed: usize,
+    pub ignored_incomplete_chunks: usize,
+    pending_utf8: Vec<u8>,
+    pending_line_buf: String,
+    sse_data_lines: Vec<String>,
+    sse_data_bytes: usize,
+    discarding_oversized_sse_event: bool,
+    seen_first_chunk: bool,
+    /// Surfaces whose `data_model` was mutated independently (via surface-scoped snapshot/delta or `updateDataModel`).
+    detached_surfaces: BTreeSet<String>,
+}
+
+impl AguiStreamSession {
+    pub fn new() -> Self {
+        Self {
+            shared_state: Value::Object(serde_json::Map::new()),
+            ..Self::default()
+        }
+    }
+
+    /// Feeds raw transport bytes (e.g. HTTP chunked / TCP frames possibly split mid-UTF-8 codepoint!)
+    /// following WHATWG Encoding/SSE streaming UTF-8 rules (buffers incomplete trailing bytes and
+    /// substitutes malformed interior sequences with U+FFFD).
+    pub fn push_sse_bytes(&mut self, bytes: &[u8]) -> Result<usize, AguiError> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        let total_raw = self
+            .pending_line_buf
+            .len()
+            .saturating_add(self.sse_data_bytes)
+            .saturating_add(self.pending_utf8.len())
+            .saturating_add(bytes.len());
+        if total_raw > MAX_PENDING_BUF_BYTES {
+            return Err(AguiError::InvalidEventPayload(format!(
+                "SSE pending buffer exceeds MAX_PENDING_BUF_BYTES ({MAX_PENDING_BUF_BYTES})"
+            )));
+        }
+        let mut combined = Vec::with_capacity(self.pending_utf8.len() + bytes.len());
+        combined.extend_from_slice(&self.pending_utf8);
+        combined.extend_from_slice(bytes);
+
+        let mut decoded = String::with_capacity(combined.len());
+        let mut next_pending_utf8: Vec<u8> = Vec::new();
+        let mut slice: &[u8] = &combined;
+        while !slice.is_empty() {
+            match std::str::from_utf8(slice) {
+                Ok(valid) => {
+                    decoded.push_str(valid);
+                    break;
+                }
+                Err(err) => {
+                    let valid_up_to = err.valid_up_to();
+                    if valid_up_to > 0
+                        && let Ok(prefix) = std::str::from_utf8(&slice[..valid_up_to])
+                    {
+                        decoded.push_str(prefix);
+                    }
+                    match err.error_len() {
+                        Some(bad_len) => {
+                            decoded.push('\u{FFFD}');
+                            slice = &slice[valid_up_to + bad_len..];
+                        }
+                        None => {
+                            // Incomplete trailing UTF-8 sequence (1..=3 bytes): hold for next chunk!
+                            next_pending_utf8.extend_from_slice(&slice[valid_up_to..]);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // Check expanded decoded length (U+FFFD is 3 bytes for 1 invalid byte) BEFORE mutating self.pending_utf8!
+        let decoded_after_bom = if !self.seen_first_chunk {
+            decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded).len()
+        } else {
+            decoded.len()
+        };
+        if self
+            .pending_line_buf
+            .len()
+            .saturating_add(self.sse_data_bytes)
+            .saturating_add(next_pending_utf8.len())
+            .saturating_add(decoded_after_bom)
+            > MAX_PENDING_BUF_BYTES
+        {
+            return Err(AguiError::InvalidEventPayload(format!(
+                "SSE pending buffer exceeds MAX_PENDING_BUF_BYTES ({MAX_PENDING_BUF_BYTES})"
+            )));
+        }
+        self.pending_utf8 = next_pending_utf8;
+        if decoded.is_empty() {
+            return Ok(0);
+        }
+        self.push_chunk(&decoded)
+    }
+
+    /// Feeds an arbitrary UTF-8 chunk (WHATWG SSE multi-line `data:` frames with `\r\n`/`\n`/`\r`,
+    /// or NDJSON lines, possibly split mid-token across network packets!) and processes all
+    /// complete AG-UI events cleanly in O(N) time without dropping subsequent events on error.
+    pub fn push_chunk(&mut self, chunk: &str) -> Result<usize, AguiError> {
+        if !chunk.is_empty() {
+            let slice = if !self.seen_first_chunk {
+                chunk.strip_prefix('\u{FEFF}').unwrap_or(chunk)
+            } else {
+                chunk
+            };
+            if self
+                .pending_line_buf
+                .len()
+                .saturating_add(self.sse_data_bytes)
+                .saturating_add(slice.len())
+                > MAX_PENDING_BUF_BYTES
+            {
+                return Err(AguiError::InvalidEventPayload(format!(
+                    "SSE pending buffer exceeds MAX_PENDING_BUF_BYTES ({MAX_PENDING_BUF_BYTES})"
+                )));
+            }
+            self.seen_first_chunk = true;
+            self.pending_line_buf.push_str(slice);
+        } else if self.pending_line_buf.is_empty() {
+            return Ok(0);
+        }
+        self.drain_complete_lines(false)
+    }
+
+    fn drain_complete_lines(&mut self, flush_trailing_cr: bool) -> Result<usize, AguiError> {
+        // Extract complete lines along with their end offsets in `pending_line_buf` so if an error
+        // occurs while dispatching Event 1, only consumed bytes up to Event 1 are drained and Event 2 survives!
+        let mut line_spans: Vec<(usize, usize, usize)> = Vec::new();
+        {
+            let bytes = self.pending_line_buf.as_bytes();
+            let mut start = 0usize;
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'\n' {
+                    line_spans.push((start, i, i + 1));
+                    i += 1;
+                    start = i;
+                } else if bytes[i] == b'\r' {
+                    if i + 1 < bytes.len() {
+                        let next_start = if bytes[i + 1] == b'\n' { i + 2 } else { i + 1 };
+                        line_spans.push((start, i, next_start));
+                        i = next_start;
+                        start = i;
+                    } else if flush_trailing_cr {
+                        line_spans.push((start, i, i + 1));
+                        i += 1;
+                        start = i;
+                    } else {
+                        // Trailing '\r' at end of chunk: keep buffered in case '\n' arrives next!
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
+        let total_pending_len = self.pending_line_buf.len();
+        let extracted: Vec<(String, usize)> = line_spans
+            .into_iter()
+            .map(|(s, e, next_start)| (self.pending_line_buf[s..e].to_string(), next_start))
+            .collect();
+
+        let mut consumed_bytes = 0usize;
+        let mut applied_now = 0usize;
+        let mut err_out: Option<AguiError> = None;
+
+        for (line, next_start) in extracted {
+            let unconsumed_pending = total_pending_len.saturating_sub(next_start);
+            let trimmed = line.trim();
+            if !line.is_empty() && !line.starts_with(':') && trimmed.starts_with('{') {
+                // Flush any preceding SSE event BEFORE advancing `consumed_bytes` past this NDJSON line,
+                // so Event 2 (this NDJSON line) survives intact in `pending_line_buf` if Event 1 errors!
+                if self.discarding_oversized_sse_event {
+                    self.discarding_oversized_sse_event = false;
+                    self.sse_data_lines.clear();
+                    self.sse_data_bytes = 0;
+                } else if !self.sse_data_lines.is_empty() {
+                    match self.flush_sse_event() {
+                        Ok(n) => applied_now += n,
+                        Err(e) => {
+                            err_out = Some(e);
+                            break;
+                        }
+                    }
+                }
+                consumed_bytes = next_start;
+                match self.dispatch_payload(trimmed) {
+                    Ok(n) => applied_now += n,
+                    Err(e) => {
+                        err_out = Some(e);
+                        break;
+                    }
+                }
+                continue;
+            }
+            consumed_bytes = next_start;
+            match self.process_line(&line, unconsumed_pending) {
+                Ok(n) => applied_now += n,
+                Err(e) => {
+                    err_out = Some(e);
+                    break;
+                }
+            }
+        }
+
+        if consumed_bytes > 0 {
+            self.pending_line_buf.drain(..consumed_bytes);
+            if self.pending_line_buf.is_empty() && self.pending_line_buf.capacity() > 65_536 {
+                self.pending_line_buf.shrink_to_fit();
+            }
+        }
+
+        if let Some(e) = err_out {
+            return Err(e);
+        }
+        Ok(applied_now)
+    }
+
+    fn process_line(&mut self, line: &str, unconsumed_pending: usize) -> Result<usize, AguiError> {
+        if line.is_empty() {
+            if self.discarding_oversized_sse_event {
+                self.discarding_oversized_sse_event = false;
+                self.sse_data_lines.clear();
+                self.sse_data_bytes = 0;
+                return Ok(0);
+            }
+            return self.flush_sse_event();
+        }
+        if line.starts_with(':') {
+            return Ok(0);
+        }
+        let trimmed = line.trim();
+        // NDJSON fallback strictly when line starts with a JSON object `{`
+        if trimmed.starts_with('{') {
+            let mut applied = if self.discarding_oversized_sse_event {
+                self.discarding_oversized_sse_event = false;
+                self.sse_data_lines.clear();
+                self.sse_data_bytes = 0;
+                0
+            } else {
+                self.flush_sse_event()?
+            };
+            applied += self.dispatch_payload(trimmed)?;
+            return Ok(applied);
+        }
+        // Strict WHATWG SSE §9.2.6 field parsing (`field: value` or bare `field`)
+        let (field, val) = match line.split_once(':') {
+            Some((f, rest)) => (f, rest.strip_prefix(' ').unwrap_or(rest)),
+            None => (line, ""),
+        };
+        if field == "data" {
+            if self.discarding_oversized_sse_event {
+                return Ok(0);
+            }
+            if self.sse_data_lines.len() >= MAX_SSE_DATA_LINES {
+                self.sse_data_lines.clear();
+                self.sse_data_bytes = 0;
+                self.discarding_oversized_sse_event = true;
+                return Err(AguiError::InvalidEventPayload(format!(
+                    "SSE event exceeds MAX_SSE_DATA_LINES ({MAX_SSE_DATA_LINES})"
+                )));
+            }
+            let added_bytes = val.len().saturating_add(1);
+            if unconsumed_pending
+                .saturating_add(self.sse_data_bytes)
+                .saturating_add(added_bytes)
+                > MAX_PENDING_BUF_BYTES
+            {
+                self.sse_data_lines.clear();
+                self.sse_data_bytes = 0;
+                self.discarding_oversized_sse_event = true;
+                return Err(AguiError::InvalidEventPayload(format!(
+                    "SSE accumulated data buffer exceeds MAX_PENDING_BUF_BYTES ({MAX_PENDING_BUF_BYTES})"
+                )));
+            }
+            self.sse_data_bytes = self.sse_data_bytes.saturating_add(added_bytes);
+            self.sse_data_lines.push(val.to_string());
+        }
+        // Per WHATWG SSE §9.2.6, `event`, `id`, `retry`, and unknown fields are ignored without flushing.
+        Ok(0)
+    }
+
+    fn flush_sse_event(&mut self) -> Result<usize, AguiError> {
+        if self.sse_data_lines.is_empty() {
+            return Ok(0);
+        }
+        let payload = self.sse_data_lines.join("\n");
+        self.sse_data_lines.clear();
+        self.sse_data_bytes = 0;
+        self.dispatch_payload(payload.trim())
+    }
+
+    /// Flushes any trailing incomplete UTF-8 bytes, unterminated buffered line (including trailing `\r`),
+    /// and accumulated multi-line SSE `data:` payload on stream EOF.
+    pub fn finish_stream(&mut self) -> Result<usize, AguiError> {
+        let mut applied = 0usize;
+        // Drain any complete multi-line (including trailing `\r`-terminated) events FIRST so
+        // pending buffer space is reclaimed before flushing any EOF incomplete UTF-8 sequence!
+        if !self.pending_line_buf.is_empty() {
+            applied += self.drain_complete_lines(true)?;
+        }
+        let had_incomplete_utf8 = !self.pending_utf8.is_empty();
+        if !self.pending_line_buf.is_empty() || had_incomplete_utf8 {
+            if !self.pending_line_buf.is_empty() {
+                let trimmed_tail = self.pending_line_buf.trim();
+                if !self.pending_line_buf.starts_with(':')
+                    && trimmed_tail.starts_with('{')
+                    && (!self.sse_data_lines.is_empty() || self.discarding_oversized_sse_event)
+                {
+                    if self.discarding_oversized_sse_event {
+                        self.discarding_oversized_sse_event = false;
+                        self.sse_data_lines.clear();
+                        self.sse_data_bytes = 0;
+                    } else {
+                        applied += self.flush_sse_event()?;
+                    }
+                }
+            }
+            let mut tail = std::mem::take(&mut self.pending_line_buf);
+            if had_incomplete_utf8 {
+                self.pending_utf8.clear();
+                tail.push('\u{FFFD}');
+            }
+            applied += self.process_line(&tail, 0)?;
+        }
+        if self.discarding_oversized_sse_event {
+            self.discarding_oversized_sse_event = false;
+            self.sse_data_lines.clear();
+            self.sse_data_bytes = 0;
+        } else {
+            applied += self.flush_sse_event()?;
+        }
+        Ok(applied)
+    }
+
+    fn dispatch_payload(&mut self, payload: &str) -> Result<usize, AguiError> {
+        if payload.is_empty() || payload == "[DONE]" {
+            return Ok(0);
+        }
+        match serde_json::from_str::<AguiEvent>(payload) {
+            Ok(ev) => {
+                self.apply_event(ev)?;
+                Ok(1)
+            }
+            Err(_) => {
+                // Partial / corrupted line frame: do NOT crash or wipe last valid surface!
+                self.ignored_incomplete_chunks += 1;
+                Ok(0)
+            }
+        }
+    }
+
+    /// Returns the number of incomplete trailing bytes currently buffered awaiting more tokens.
+    pub fn buffered_partial_bytes(&self) -> usize {
+        self.pending_utf8.len() + self.pending_line_buf.len() + self.sse_data_bytes
+    }
+
+    /// Applies one parsed AG-UI event directly to the shared state & A2UI surface registry.
+    pub fn apply_event(&mut self, event: AguiEvent) -> Result<(), AguiError> {
+        match event {
+            AguiEvent::RunStarted { thread_id, run_id } => {
+                self.active_thread_id = Some(thread_id);
+                self.active_run_id = Some(run_id);
+                self.last_error = None;
+                self.running = true;
+            }
+            AguiEvent::RunFinished { .. } => {
+                self.running = false;
+            }
+            AguiEvent::RunError { message, code } => {
+                self.running = false;
+                self.last_error = Some((code, message));
+            }
+            AguiEvent::StateSnapshot {
+                surface_id,
+                snapshot,
+            } => {
+                agui_check_budget(
+                    &snapshot,
+                    0,
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                if let Some(sid) = surface_id.as_deref() {
+                    let surf = self
+                        .registry
+                        .surfaces
+                        .get_mut(sid)
+                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
+                    surf.data_model = snapshot;
+                    surf.revision = surf.revision.saturating_add(1);
+                    self.detached_surfaces.insert(sid.to_string());
+                } else {
+                    self.shared_state = snapshot.clone();
+                    for (sid, surf) in &mut self.registry.surfaces {
+                        if !self.detached_surfaces.contains(sid) {
+                            surf.data_model = snapshot.clone();
+                            surf.revision = surf.revision.saturating_add(1);
+                        }
+                    }
+                }
+            }
+            AguiEvent::StateDelta { surface_id, delta } => {
+                if let Some(sid) = surface_id.as_deref() {
+                    let surf = self
+                        .registry
+                        .surfaces
+                        .get_mut(sid)
+                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
+                    apply_json_patch(&mut surf.data_model, &delta)?;
+                    surf.revision = surf.revision.saturating_add(1);
+                    self.detached_surfaces.insert(sid.to_string());
+                } else {
+                    apply_json_patch(&mut self.shared_state, &delta)?;
+                    // Patch non-detached surfaces atomically via RFC 6902 instead of blindly overwriting!
+                    for (sid, surf) in &mut self.registry.surfaces {
+                        if !self.detached_surfaces.contains(sid)
+                            && apply_json_patch(&mut surf.data_model, &delta).is_ok()
+                        {
+                            surf.revision = surf.revision.saturating_add(1);
+                        }
+                    }
+                }
+            }
+            AguiEvent::TextMessageContent { delta, .. } => {
+                if !self.transcript_truncated {
+                    if self.transcript.len() < MAX_TRANSCRIPT_BYTES {
+                        let rem = MAX_TRANSCRIPT_BYTES - self.transcript.len();
+                        if delta.len() <= rem {
+                            self.transcript.push_str(&delta);
+                        } else {
+                            let mut end = rem;
+                            while end > 0 && !delta.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            self.transcript.push_str(&delta[..end]);
+                            self.transcript_truncated = true;
+                        }
+                    } else if !delta.is_empty() {
+                        self.transcript_truncated = true;
+                    }
+                }
+            }
+            AguiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+            } => {
+                if self.tool_calls.len() < MAX_TOOL_CALLS || self.tool_calls.contains_key(&tool_call_id)
+                {
+                    self.tool_calls.insert(
+                        tool_call_id,
+                        TrackedToolCall {
+                            name: tool_call_name,
+                            args_buf: String::new(),
+                            args_truncated: false,
+                            finished: false,
+                        },
+                    );
+                }
+            }
+            AguiEvent::ToolCallArgs {
+                tool_call_id,
+                delta,
+            } => {
+                if let Some(tc) = self.tool_calls.get_mut(&tool_call_id)
+                    && !tc.args_truncated
+                {
+                    if tc.args_buf.len().saturating_add(delta.len()) <= 65_536 {
+                        tc.args_buf.push_str(&delta);
+                    } else {
+                        tc.args_truncated = true;
+                    }
+                }
+            }
+            AguiEvent::ToolCallEnd { tool_call_id } => {
+                if let Some(tc) = self.tool_calls.get_mut(&tool_call_id) {
+                    tc.finished = true;
+                }
+            }
+            AguiEvent::Custom { name, value } => {
+                if name.eq_ignore_ascii_case("a2ui") {
+                    let messages: Vec<A2uiMessage> =
+                        if let Ok(msg) = serde_json::from_value::<A2uiMessage>(value.clone()) {
+                            vec![msg]
+                        } else if let Ok(env) = serde_json::from_value::<A2uiEnvelope>(value) {
+                            if env.version != "1.0" || env.messages.is_empty() {
+                                return Err(AguiError::A2ui(A2uiError::InvalidProtocolMessage(
+                                    String::from("invalid A2UI envelope in CUSTOM event"),
+                                )));
+                            }
+                            env.messages
+                        } else {
+                            return Err(AguiError::InvalidEventPayload(String::from(
+                                "CUSTOM a2ui value is neither an A2uiMessage nor an A2uiEnvelope",
+                            )));
+                        };
+
+                    // Apply atomically onto staged registry + detached set, hydrating from shared_state
+                    // strictly AT `CreateSurface` BEFORE subsequent envelope messages (e.g. `UpdateDataModel`)!
+                    let mut staged_reg = self.registry.clone();
+                    let mut staged_detached = self.detached_surfaces.clone();
+                    let has_shared = !self.shared_state.is_null()
+                        && self.shared_state != Value::Object(serde_json::Map::new());
+                    for msg in messages {
+                        let is_create = matches!(msg, A2uiMessage::CreateSurface { .. });
+                        let is_update_dm = matches!(msg, A2uiMessage::UpdateDataModel { .. });
+                        let is_delete = matches!(msg, A2uiMessage::DeleteSurface { .. });
+                        if let Some(sid) = staged_reg.apply_message(msg)? {
+                            if is_create {
+                                staged_detached.remove(&sid);
+                                if has_shared
+                                    && let Some(surf) = staged_reg.surfaces.get_mut(&sid)
+                                {
+                                    surf.data_model = self.shared_state.clone();
+                                }
+                            } else if is_update_dm {
+                                staged_detached.insert(sid);
+                            } else if is_delete {
+                                staged_detached.remove(&sid);
+                            }
+                        }
+                    }
+                    self.registry = staged_reg;
+                    self.detached_surfaces = staged_detached;
+                }
+            }
+        }
+        self.events_processed += 1;
+        Ok(())
+    }
+}

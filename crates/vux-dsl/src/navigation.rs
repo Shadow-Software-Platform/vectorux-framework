@@ -102,6 +102,9 @@ pub struct ViewportPointer {
     pub focused_entity: Option<String>,
     pub modal_stack: Vec<String>,
     pub transition_count: u64,
+    /// Monotonically increments ONLY on viewport transitions (`goto_viewport`/`back`/`forward`),
+    /// NOT on `push_modal`/`pop_modal`, so modal changes inside `on_leave` never abort transitions.
+    pub viewport_transition_seq: u64,
 }
 
 /// Single breadcrumb entry derived deterministically from the hierarchical viewport parent chain.
@@ -343,6 +346,7 @@ impl GlobalNavigationFsm {
             focused_entity: None,
             modal_stack: Vec::new(),
             transition_count: 0,
+            viewport_transition_seq: 0,
         };
         let history = vec![HistoryEntry {
             viewport_id: initial.clone(),
@@ -383,6 +387,7 @@ impl GlobalNavigationFsm {
                 focused_entity: None,
                 modal_stack: Vec::new(),
                 transition_count: 0,
+                viewport_transition_seq: 0,
             },
             history: vec![HistoryEntry {
                 viewport_id: sid,
@@ -610,6 +615,7 @@ impl GlobalNavigationFsm {
         self.pointer.scroll_x = 0.0;
         self.pointer.scroll_y = 0.0;
         self.pointer.transition_count = self.pointer.transition_count.saturating_add(1);
+        self.pointer.viewport_transition_seq = self.pointer.viewport_transition_seq.saturating_add(1);
 
         // Truncate forward stack & push new history entry (bounded by MAX_NAV_HISTORY)
         if self.history_cursor + 1 < self.history.len() {
@@ -695,6 +701,8 @@ impl GlobalNavigationFsm {
             self.pointer.active_route = entry.route;
             self.pointer.route_params = entry.route_params;
             self.pointer.transition_count = self.pointer.transition_count.saturating_add(1);
+            self.pointer.viewport_transition_seq =
+                self.pointer.viewport_transition_seq.saturating_add(1);
             NavigationOutcome::Transitioned {
                 from,
                 to: cfg.id.clone(),
@@ -723,6 +731,8 @@ impl GlobalNavigationFsm {
             self.pointer.active_route = entry.route;
             self.pointer.route_params = entry.route_params;
             self.pointer.transition_count = self.pointer.transition_count.saturating_add(1);
+            self.pointer.viewport_transition_seq =
+                self.pointer.viewport_transition_seq.saturating_add(1);
             NavigationOutcome::Transitioned {
                 from,
                 to: cfg.id.clone(),

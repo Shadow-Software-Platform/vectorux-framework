@@ -2015,6 +2015,7 @@ fn regression_def_rt_13_non_finite_rejected_before_degenerate_viewport_early_ret
 }
 
 #[test]
+#[ignore = "Requires global Python + Pillow + Playwright Chromium; run explicitly via `cargo test -p vux-render -- --ignored` or Studio E2E CI"]
 fn regression_def_rt_01_02_03_08_10_live_playwright_chromium_webgl2_canvas2d_and_pil_pbm() {
     use std::io::Write;
     use std::process::Command;

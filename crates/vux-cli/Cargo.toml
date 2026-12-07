@@ -1,16 +1,23 @@
 [package]
 name = "vux-cli"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUXFramework CLI, hardened LSP server, dev server, and empirical verification suite"
 
 [[bin]]
 name = "vux"
 path = "src/main.rs"
 
 [dependencies]
-vux-math = { path = "../vux-math", features = ["std"] }
-vux-font = { path = "../vux-font", features = ["std"] }
-vux-bsp = { path = "../vux-bsp", features = ["std"] }
-vux-render = { path = "../vux-render", features = ["std"] }
-vux-html = { path = "../vux-html", features = ["std"] }
-vux-dsl = { path = "../vux-dsl", features = ["std"] }
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
+vux-font = { version = "0.2.0", path = "../vux-font", features = ["std"] }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
+vux-render = { version = "0.2.0", path = "../vux-render", features = ["std"] }
+vux-html = { version = "0.2.0", path = "../vux-html", features = ["std"] }
+vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }

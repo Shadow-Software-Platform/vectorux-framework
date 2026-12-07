@@ -230,6 +230,9 @@ fn evaluate_dsl_expr_inner(
         });
     }
     match expr {
+        Expr::Literal(DslValue::Text(s), _) if s.contains("{$") => {
+            Ok(DslValue::Text(interpolate_dsl_template(s, env)))
+        }
         Expr::Literal(v, _) => Ok(v.clone()),
         Expr::TokenRef(name, _) => {
             if let Some(v) = env.vars.get(name) {
@@ -438,6 +441,55 @@ fn values_equal(a: &DslValue, b: &DslValue) -> bool {
         (DslValue::Number(x), DslValue::Number(y)) => abs_f64(x - y) <= 1.0e-9,
         _ => a == b,
     }
+}
+
+/// Interpolates `{$var}` and `{$token.path}` placeholders inside a DSL string literal using
+/// `env.vars` (live reactive runtime state) first, falling back to `env.tokens` (compile-time
+/// design tokens). Strict O(N) byte scan (defeats O(N^2) malformed `{$...{$...` DoS).
+pub fn interpolate_dsl_template(template: &str, env: &DslEvalEnv) -> String {
+    let mut out = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if i + 2 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'$' {
+            // Single-pass O(N) key scan: stop immediately on any non-key byte so repeated
+            // unclosed `{$` prefixes never trigger quadratic `.find('}')` rescans!
+            let key_start = i + 2;
+            let mut j = key_start;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'_' | b'-' | b'.'))
+            {
+                j += 1;
+            }
+            if j > key_start && j < bytes.len() && bytes[j] == b'}' {
+                let key = &template[key_start..j];
+                if let Some(val) = env.vars.get(key).or_else(|| env.tokens.get(key)) {
+                    match val {
+                        DslValue::Number(n) if n.is_finite() && abs_f64(*n) < 1.0e15 => {
+                            let rounded = vux_math::floor_f64(*n + 0.5) as i64;
+                            if abs_f64(*n - (rounded as f64)) <= 1.0e-9 {
+                                out.push_str(&format!("{}", rounded));
+                            } else {
+                                out.push_str(&val.to_display_string());
+                            }
+                        }
+                        _ => out.push_str(&val.to_display_string()),
+                    }
+                } else {
+                    out.push_str(&template[i..=j]);
+                }
+                i = j + 1;
+                continue;
+            }
+            out.push_str("{$");
+            i += 2;
+            continue;
+        }
+        let ch = template[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 // ============================================================================

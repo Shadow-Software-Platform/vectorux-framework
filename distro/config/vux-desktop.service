@@ -6,9 +6,15 @@ Conflicts=getty@tty1.service
 
 [Service]
 Type=simple
-ExecStartPre=-/bin/sh -c 'for c in /sys/class/vtconsole/vtcon*; do grep -qi "frame buffer" "$c/name" 2>/dev/null && echo 0 > "$c/bind"; done'
-ExecStartPre=-/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true'
+User=vux
+Group=vux
+SupplementaryGroups=video input audio
+ExecStartPre=+-/bin/sh -c 'for c in /sys/class/vtconsole/vtcon*; do grep -qi "frame buffer" "$c/name" 2>/dev/null && echo 0 > "$c/bind"; done'
+ExecStartPre=+-/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true'
 ExecStart=/usr/bin/vux-desktop --fb /dev/fb0
+ExecStopPost=+-/bin/sh -c 'for c in /sys/class/vtconsole/vtcon*; do grep -qi "frame buffer" "$c/name" 2>/dev/null && echo 1 > "$c/bind"; done'
+# Allow `sudo` (e.g. `sudo vux-install /dev/sda`) from interactive VUX Terminal sessions
+PrivateTmp=yes
 Restart=always
 RestartSec=1
 StandardInput=null

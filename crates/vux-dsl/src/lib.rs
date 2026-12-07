@@ -34,7 +34,7 @@ pub use ast::{
     ActionStmt, BinOp, ComponentDecl, ContextDecl, ContextMenuItemDef, DslDocument, DslEvalEnv,
     DslValue, EventHandlerDef, Expr, JourneyDecl, MAX_EXPR_DEPTH, NavTransitionDef,
     NavigationDecl, NodeDecl, PropAssign, SaltCell, ScopeLevel, ScreenDecl, TestStep, ThemeDecl,
-    TokensDecl, UnOp, ViewportDecl, evaluate_dsl_expr, parse_hex_color,
+    TokensDecl, UnOp, ViewportDecl, evaluate_dsl_expr, interpolate_dsl_template, parse_hex_color,
 };
 pub use compiler::{
     CompiledDslBundle, CompiledScreen, EntityBlueprint, KNOWN_NODE_PROPS, MAX_COMPONENT_DEPTH,
@@ -72,8 +72,8 @@ pub use navigation::{
 pub use parser::{MAX_PARSE_DEPTH, ParseOutput, is_builtin_construct, parse_dsl};
 pub use query::{MAX_SELECTOR_DEPTH, QuerySet, match_selector};
 pub use runtime::{
-    CallbackActions, Entity, MAX_PUMP_ITERATIONS, NativeEventCallback, RuntimeWorld,
-    attach_field_to_entity, translate_primitive_geom,
+    CallbackActions, Entity, HostActionCallback, MAX_PUMP_ITERATIONS, NativeEventCallback,
+    RuntimeWorld, attach_field_to_entity, translate_primitive_geom,
 };
 pub use scope::{
     ResolvedContextMenuItem, ScopeBinding, ScopeKey, ScopePath, ScopeProvenance, ScopeStore,

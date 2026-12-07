@@ -130,6 +130,7 @@ public:
 private:
 	void PushUndoSnapshot();
 	void SyncAllViews();
+	void RequestDeferredSync();
 	void RebuildLibraryList();
 	void RebuildInspector();
 	void RebuildSimPanel();
@@ -141,6 +142,8 @@ private:
 	FReply OnCycleThemeClicked();
 	FReply OnCycleHardwareClicked();
 	FReply OnResetCameraClicked();
+
+	bool bDeferredSyncScheduled = false;
 
 	TWeakObjectPtr<AVuxStageActor> StageActor;
 	FVuxLibraryCatalog Catalog;

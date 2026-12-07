@@ -130,7 +130,7 @@ impl VuxFontMetrics {
 
 impl FontMetricSource for VuxFontMetrics {
     fn glyph_advance_ed(&self, ch: char) -> Result<f64, EllipsisError> {
-        if crate::shaper::is_bidi_control(ch) {
+        if matches!(ch, '\n' | '\r') || crate::shaper::is_bidi_control(ch) {
             return Ok(0.0);
         }
         let (idx, meta, _) = lookup_glyph_mode1(ch as u32);
@@ -148,7 +148,11 @@ impl FontMetricSource for VuxFontMetrics {
     }
 
     fn pair_kern_ed(&self, prev: char, next: char) -> Result<f64, EllipsisError> {
-        if crate::shaper::is_bidi_control(prev) || crate::shaper::is_bidi_control(next) {
+        if matches!(prev, '\n' | '\r')
+            || matches!(next, '\n' | '\r')
+            || crate::shaper::is_bidi_control(prev)
+            || crate::shaper::is_bidi_control(next)
+        {
             return Ok(0.0);
         }
         let (l, _, _) = lookup_glyph_mode1(prev as u32);
@@ -269,21 +273,29 @@ pub fn truncate_with_ellipsis<M: FontMetricSource>(
         return Err(EllipsisError::InvalidWidth);
     }
 
-    // Collect grapheme byte ends & monotonic prefix widths.
+    // Collect grapheme byte ends, base chars, cross-boundary kerns & monotonic prefix widths.
     let mut byte_ends: Vec<usize> = Vec::new();
+    let mut bases: Vec<char> = Vec::new();
+    let mut boundary_kerns: Vec<f64> = Vec::new();
     let mut prefix_w: Vec<f64> = Vec::new();
     prefix_w.push(0.0);
 
     let mut running_bytes = 0usize;
     let mut running_w = 0.0_f64;
+    let mut cur_hard_line_w = 0.0_f64;
+    let mut max_hard_line_w = 0.0_f64;
     let mut prev: Option<char> = None;
 
     for cl in grapheme_clusters(text) {
-        let adv = metrics.glyph_advance_ed(cl.base)?;
+        let is_nl = matches!(cl.base, '\n' | '\r');
+        let adv = if is_nl { 0.0 } else { metrics.glyph_advance_ed(cl.base)? };
         if !adv.is_finite() || adv < 0.0 {
             return Err(EllipsisError::NonFiniteMetric);
         }
-        let step = if let Some(p) = prev {
+        let mut bk = 0.0_f64;
+        let step = if is_nl {
+            0.0
+        } else if let Some(p) = prev {
             let k = metrics.pair_kern_ed(p, cl.base)?;
             if !k.is_finite() {
                 return Err(EllipsisError::NonFiniteMetric);
@@ -293,27 +305,47 @@ pub fn truncate_with_ellipsis<M: FontMetricSource>(
             if delta < -tol {
                 return Err(EllipsisError::MonotonicityViolation);
             }
+            bk = k;
             delta.max(0.0)
         } else {
             adv
         };
         running_bytes += cl.slice.len();
         running_w += step;
-        if !running_w.is_finite() {
+        if is_nl {
+            if cur_hard_line_w > max_hard_line_w {
+                max_hard_line_w = cur_hard_line_w;
+            }
+            cur_hard_line_w = 0.0;
+            prev = None;
+        } else {
+            cur_hard_line_w += step;
+            prev = Some(cl.base);
+        }
+        if !running_w.is_finite() || !cur_hard_line_w.is_finite() {
             return Err(EllipsisError::NonFiniteMetric);
         }
         byte_ends.push(running_bytes);
+        bases.push(cl.base);
+        boundary_kerns.push(bk);
         prefix_w.push(running_w);
-        prev = Some(cl.base);
+    }
+    if cur_hard_line_w > max_hard_line_w {
+        max_hard_line_w = cur_hard_line_w;
     }
 
     let n = byte_ends.len();
-    if running_w <= max_width_ed {
+    let effective_fit_w = if matches!(policy, OverflowPolicy::Wrap) {
+        max_hard_line_w
+    } else {
+        running_w
+    };
+    if effective_fit_w <= max_width_ed {
         return Ok(EllipsisOutcome {
             text: String::from(text),
             retained_graphemes: n,
             total_graphemes: n,
-            measured_width_ed: running_w,
+            measured_width_ed: effective_fit_w,
             truncated: false,
             binary_search_probes: 0,
         });
@@ -321,6 +353,155 @@ pub fn truncate_with_ellipsis<M: FontMetricSource>(
 
     if matches!(policy, OverflowPolicy::Error) {
         return Err(EllipsisError::TextDoesNotFit);
+    }
+
+    // Distinct OverflowPolicy::Clip — binary-search maximal prefix <= max_width_ed WITHOUT "..."
+    if matches!(policy, OverflowPolicy::Clip) {
+        let mut lo = 0usize;
+        let mut hi = n;
+        let mut probes = 0usize;
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            probes += 1;
+            if prefix_w[mid] <= max_width_ed {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let cut_bytes = if lo == 0 { 0 } else { byte_ends[lo - 1] };
+        return Ok(EllipsisOutcome {
+            text: String::from(&text[..cut_bytes]),
+            retained_graphemes: lo,
+            total_graphemes: n,
+            measured_width_ed: prefix_w[lo],
+            truncated: true,
+            binary_search_probes: probes,
+        });
+    }
+
+    // Distinct OverflowPolicy::Wrap — exact line-wrapping into '\n'-delimited lines <= max_width_ed
+    // subtracting cross-line-boundary kerning (`boundary_kerns[line_start_g]`) so lines never overflow!
+    if matches!(policy, OverflowPolicy::Wrap) {
+        if max_width_ed == 0.0 {
+            return Ok(EllipsisOutcome {
+                text: String::new(),
+                retained_graphemes: 0,
+                total_graphemes: n,
+                measured_width_ed: 0.0,
+                truncated: true,
+                binary_search_probes: 0,
+            });
+        }
+        let mut wrapped = String::with_capacity(text.len() + 16);
+        let mut line_start_g = 0usize;
+        let mut max_line_w = 0.0f64;
+        let mut probes = 0usize;
+        let mut retained = 0usize;
+        let mut line_has_content = false;
+        while line_start_g < n {
+            // Respect explicit '\n', '\r', and '\r\n' hard breaks directly (never double-emitting '\n')
+            if bases[line_start_g] == '\r' {
+                wrapped.push('\r');
+                retained += 1;
+                line_start_g += 1;
+                if line_start_g < n && bases[line_start_g] == '\n' {
+                    wrapped.push('\n');
+                    retained += 1;
+                    line_start_g += 1;
+                }
+                line_has_content = false;
+                continue;
+            }
+            if bases[line_start_g] == '\n' {
+                wrapped.push('\n');
+                retained += 1;
+                line_has_content = false;
+                line_start_g += 1;
+                continue;
+            }
+            // Find end of current hard-break paragraph
+            let mut para_end = line_start_g;
+            while para_end < n && !matches!(bases[para_end], '\n' | '\r') {
+                para_end += 1;
+            }
+            let base_w = prefix_w[line_start_g];
+            let cross_kern = boundary_kerns[line_start_g];
+            let line_width = |end_g: usize| -> f64 {
+                if end_g <= line_start_g {
+                    0.0
+                } else {
+                    ((prefix_w[end_g] - base_w) - cross_kern).max(0.0)
+                }
+            };
+            let mut lo = line_start_g;
+            let mut hi = para_end;
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                probes += 1;
+                if line_width(mid) <= max_width_ed {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            // Prefer whitespace word boundary inside (line_start_g..lo) when not at paragraph end
+            let mut next_g = if lo == line_start_g {
+                // Single glyph wider than max_width_ed: emit if strictly fitting or advance cleanly
+                if line_width(line_start_g + 1) <= max_width_ed {
+                    line_start_g + 1
+                } else {
+                    // Skip unplaceable oversized glyph so INV-CONTAIN (`measured <= max_width_ed`) holds
+                    line_start_g += 1;
+                    continue;
+                }
+            } else if lo < para_end {
+                let mut ws_break = None;
+                for k in ((line_start_g + 1)..lo).rev() {
+                    if bases[k].is_whitespace() {
+                        ws_break = Some(k + 1);
+                        break;
+                    }
+                }
+                ws_break.unwrap_or(lo)
+            } else {
+                lo
+            };
+            // Avoid stranding a lone zero-width BiDi control at end of line ONLY when more glyphs follow on this paragraph
+            if next_g < para_end {
+                while next_g > line_start_g + 1
+                    && crate::shaper::is_bidi_control(bases[next_g - 1])
+                {
+                    next_g -= 1;
+                }
+            }
+            let start_b = if line_start_g == 0 {
+                0
+            } else {
+                byte_ends[line_start_g - 1]
+            };
+            let end_b = byte_ends[next_g - 1];
+            if line_has_content {
+                wrapped.push('\n');
+            }
+            wrapped.push_str(&text[start_b..end_b]);
+            line_has_content = true;
+            retained += next_g - line_start_g;
+            let lw = line_width(next_g);
+            if lw > max_line_w {
+                max_line_w = lw;
+            }
+            line_start_g = next_g;
+        }
+        let changed = wrapped != text;
+        return Ok(EllipsisOutcome {
+            text: wrapped,
+            retained_graphemes: retained,
+            total_graphemes: n,
+            measured_width_ed: max_line_w,
+            truncated: changed,
+            binary_search_probes: probes,
+        });
     }
 
     let w_ell = measure_string_monotonic(DEFAULT_ELLIPSIS, metrics)?;
@@ -425,4 +606,74 @@ pub fn rom_observed_max_advance_em(style: &FontStyle) -> f64 {
         i += 1;
     }
     max_adv + KERN_MAX_POSITIVE_EM + style.tracking.max(0.0)
+}
+
+#[cfg(test)]
+mod round2_ellipsis_tests {
+    use super::*;
+
+    struct MonoMetrics;
+    impl FontMetricSource for MonoMetrics {
+        fn glyph_advance_ed(&self, ch: char) -> Result<f64, EllipsisError> {
+            Ok(if ch == '\n' { 0.0 } else { 10.0 })
+        }
+        fn pair_kern_ed(&self, _left: char, _right: char) -> Result<f64, EllipsisError> {
+            Ok(0.0)
+        }
+    }
+
+    #[test]
+    fn wrap_explicit_newline_does_not_double_break_and_counts_retained() {
+        let out = truncate_with_ellipsis("AAAAA\nBBBBB", 50.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap succeeds");
+        assert_eq!(out.text, "AAAAA\nBBBBB", "explicit newline must not emit blank line");
+        assert_eq!(out.retained_graphemes, out.total_graphemes);
+    }
+
+    #[test]
+    fn wrap_trailing_rtl_cluster_terminates_without_infinite_loop() {
+        // Max width 15 fits 1 char (10) per line; trailing Hebrew RTL characters must advance cleanly.
+        let out = truncate_with_ellipsis("A\u{05D0}\u{05D1}", 15.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap terminates");
+        assert_eq!(out.retained_graphemes, 3);
+        assert!(out.text.contains('\u{05D0}') && out.text.contains('\u{05D1}'));
+    }
+
+    #[test]
+    fn round3_newline_zero_advance_and_per_hard_line_wrap_width() {
+        let vm = VuxFontMetrics::new(FontStyle::default(), 10.0).expect("metrics");
+        assert_eq!(vm.glyph_advance_ed('\n').unwrap(), 0.0);
+        assert_eq!(vm.glyph_advance_ed('\r').unwrap(), 0.0);
+        assert_eq!(vm.pair_kern_ed('A', '\n').unwrap(), 0.0);
+        assert_eq!(vm.pair_kern_ed('\n', 'A').unwrap(), 0.0);
+
+        // Two 50 ED hard lines fit inside max_width = 50 and 120 without false truncation or summed width!
+        let exact = truncate_with_ellipsis("AAAAA\nBBBBB", 50.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap exact");
+        assert_eq!(exact.text, "AAAAA\nBBBBB");
+        assert!(!exact.truncated, "fitting hard-broken lines must have truncated=false");
+        assert!((exact.measured_width_ed - 50.0).abs() < 1e-9);
+
+        let wide = truncate_with_ellipsis("AAAAA\nBBBBB", 120.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap wide");
+        assert_eq!(wide.text, "AAAAA\nBBBBB");
+        assert!(!wide.truncated);
+        assert!(
+            (wide.measured_width_ed - 50.0).abs() < 1e-9,
+            "measured_width_ed must be max hard line width (50.0), got {}",
+            wide.measured_width_ed
+        );
+
+        // Round 4: '\r' and '\r\n' treated consistently as hard line breaks in OverflowPolicy::Wrap!
+        let cr_w = truncate_with_ellipsis("AAA\rBB\nAA AAA AAA", 55.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap cr");
+        assert!(
+            (cr_w.measured_width_ed - 40.0).abs() < 1e-9,
+            "CR hard break must split 'AAA' and 'BB' (max 40.0), got {}",
+            cr_w.measured_width_ed
+        );
+        let cr_pres = truncate_with_ellipsis("AAA\rBBB\rCCCC", 30.0, OverflowPolicy::Wrap, &MonoMetrics)
+            .expect("wrap cr preserve");
+        assert_eq!(cr_pres.text, "AAA\rBBB\rCCC\nC");
+    }
 }

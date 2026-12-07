@@ -1,0 +1,58 @@
+{
+  "name": "vscode-vux-dsl",
+  "displayName": "VectorUX DSL (VUX-DSL v2.0)",
+  "description": "Language support, zero-dependency LSP (completion, hover, diagnostics, go-to-definition, references, outline, formatting, semantic tokens), and live preview for VectorUX DSL (.vux, .vuxdsl).",
+  "version": "0.2.0",
+  "publisher": "shadow-software-platform",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onLanguage:vuxdsl"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "vuxdsl",
+        "aliases": ["VectorUX DSL", "VUX-DSL", "vuxdsl"],
+        "extensions": [".vux", ".vuxdsl"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vuxdsl",
+        "scopeName": "source.vuxdsl",
+        "path": "./syntaxes/vuxdsl.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "vuxdsl.compilePreview",
+        "title": "VectorUX: Compile & Audit Current .vux Screen"
+      },
+      {
+        "command": "vuxdsl.restartServer",
+        "title": "VectorUX: Restart VUX-DSL Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "VectorUX DSL",
+      "properties": {
+        "vuxdsl.serverPath": {
+          "type": "string",
+          "default": "vux",
+          "description": "Path to the `vux` CLI binary (`vux dsl lsp`)."
+        }
+      }
+    }
+  }
+}

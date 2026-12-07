@@ -1,0 +1,29 @@
+[package]
+name = "vux-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX v2.0 Tier-1 Production Native UI Runtime: winit + wgpu + vello_cpu SIMD vector renderer, Taffy Flexbox/Grid layout, Parley HarfRust/OpenType multi-script text shaping, and AccessKit OS accessibility"
+
+[features]
+default = ["native-window"]
+native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster"]
+
+[dependencies]
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
+vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
+taffy = "0.16.1"
+parley = { version = "0.14.0", features = ["system", "complex-scripts"] }
+vello_cpu = { version = "0.4.0", features = ["std", "png", "text", "u8_pipeline", "multithreading"] }
+accesskit = "0.25.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+winit = { version = "0.30.5", optional = true }
+wgpu = { version = "30.0.0", optional = true }
+accesskit_winit = { version = "0.34.3", optional = true }
+pollster = { version = "0.4.0", optional = true }

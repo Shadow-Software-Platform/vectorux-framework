@@ -94,7 +94,51 @@
     overlay.classList.remove('open');
   }
 
-  if (searchBtn) searchBtn.addEventListener('click', openSearch);
+  // Mobile slide-down navigation drawer (<= 1040px)
+  const menuBtn = document.getElementById('menuBtn');
+  const mobileDrawer = document.getElementById('mobileDrawer');
+  const mobileBackdrop = document.getElementById('mobileDrawerBackdrop');
+
+  function setDrawerOpen(open) {
+    if (!mobileDrawer || !menuBtn) return;
+    mobileDrawer.classList.toggle('open', open);
+    mobileDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    menuBtn.textContent = open ? 'Close ×' : 'Menu ☰';
+    if (mobileBackdrop) mobileBackdrop.classList.toggle('open', open);
+  }
+
+  if (menuBtn && mobileDrawer) {
+    menuBtn.addEventListener('click', () => {
+      const next = !mobileDrawer.classList.contains('open');
+      if (next) closeSearch();
+      setDrawerOpen(next);
+    });
+    if (mobileBackdrop) mobileBackdrop.addEventListener('click', () => setDrawerOpen(false));
+    mobileDrawer.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => setDrawerOpen(false));
+    });
+  }
+
+  // Collapsible mobile TOC accordion on /guide/, /reference/, /whitepaper/
+  document.querySelectorAll('.toc-rail').forEach((rail) => {
+    const toggle = rail.querySelector('.toc-toggle');
+    if (!toggle) return;
+    toggle.addEventListener('click', () => {
+      const open = rail.classList.toggle('open');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    rail.querySelectorAll('.toc-list a').forEach((a) => {
+      a.addEventListener('click', () => {
+        if (window.innerWidth <= 1040) {
+          rail.classList.remove('open');
+          toggle.setAttribute('aria-expanded', 'false');
+        }
+      });
+    });
+  });
+
+  if (searchBtn) searchBtn.addEventListener('click', () => { setDrawerOpen(false); openSearch(); });
   if (closeBtn) closeBtn.addEventListener('click', closeSearch);
   if (overlay) overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSearch(); });
   if (input) input.addEventListener('input', () => renderResults(input.value));
@@ -102,9 +146,11 @@
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      setDrawerOpen(false);
       openSearch();
     } else if (e.key === 'Escape') {
       closeSearch();
+      setDrawerOpen(false);
     }
   });
 })();

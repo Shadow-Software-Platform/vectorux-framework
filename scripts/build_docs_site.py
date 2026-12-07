@@ -6,10 +6,12 @@ Pure Python 3.12 stdlib (zero external pip dependencies).
 Builds `_site/` containing:
   - /               : 5-World Three.js 3D + Custom GLSL Shaders + Ease-In-Out Portal
   - /guide/         : Progressive Anywhere-Runtime Guide (All Audiences -> Embedded/Bare-Metal)
-  - /examples/      : Live WASM32 Playgrounds + 16 Verified Multi-Runtime Hardware Captures
+  - /atari/         : Live Web Hatari v2.6.1 Atari 520STfm / 1040ST Emulator (Shadow Dojo OS v2.5.0)
+  - /flipper/       : Live Flipper Zero Hardware Web Emulator (#![no_std] Q16.16 Rust WASM)
+  - /examples/      : Live WASM32 Playgrounds + 20 Verified Multi-Runtime Hardware Captures
   - /architecture/  : 5 Validated Repo-Backed Archify Showcase Blueprints
-  - /reference/     : Auto-Extracted Javadoc-Style 10-Crate, CLI, DSL & WASM32 ABI Reference
-  - /api/           : Full cargo rustdoc HTML documentation for all 8 workspace crates
+  - /reference/     : Auto-Extracted Javadoc-Style 12-Crate, CLI, DSL & WASM32 ABI Reference
+  - /api/           : Full cargo rustdoc HTML documentation for all 10 workspace crates
   - /whitepaper/    : Full Scientific Whitepaper (KaTeX Math + SVG Figures + IEEEtran PDF + Lean 4 + Sealed Ledger)
   - /studio/        : Untouched DIR-05 Zero-HTML/CSS WebGL2 Pure-Vector Studio
   - /ide/           : Untouched DIR-05 Pure-Vector Live VUX-DSL IDE
@@ -41,6 +43,8 @@ CRATE_SPECS = [
     ("vux-html", "vux_html", "Tier-0 Kernel", "no_std · 0 unsafe", "Complete 199-spec zero-raster WHATWG HTML + SVG 2.0 + MathML Core compiler & 87 HCI patterns"),
     ("vux-render", "vux_render", "Tier-0 Kernel", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D), Screen SoR"),
     ("vux-dsl", "vux_dsl", "Tier-0 Kernel", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler, bounded bytecode VM, NavFSM, IntelliSense & IDE"),
+    ("vux-runtime", "vux_runtime", "Tier-1 Native Runtime", "std · 0 unsafe", "Production native UI runtime combining Taffy layout, Parley OpenType text, Vello 2D vector, AccessKit & wgpu"),
+    ("vux-genui", "vux_genui", "Tier-1 Verified GenUI", "std · 0 unsafe", "A2UI v1.0, AG-UI streaming, MCP Apps (ext-apps) & Pre-Render Equation Verification Gate"),
     ("vux-cli", "vux", "Host Binary", "std · 0 unsafe", "Unified vux CLI with 12 subcommands, LSP 3.17 server, ELF32 auditor & cryptographic whitepaper verifier"),
     ("vux-desktop", "vux_desktop", "Host Runtime", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
     ("vux-wasm-shim", None, "Cross-ISA Shim", "wasm32 · 0 imports", "Zero-import wasm32-unknown-unknown runtime backing Pure-Vector Studio & Live DSL IDE"),
@@ -48,36 +52,103 @@ CRATE_SPECS = [
 ]
 
 ARCHIFY_DIAGRAMS = [
-    ("arch", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "All 10 crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-render/src/backend.rs · crates/vux-wasm-shim/src/lib.rs"),
+    ("arch", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "Core crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-render/src/backend.rs · crates/vux-wasm-shim/src/lib.rs"),
     ("dataflow", "02 · Render Dataflow", "diagrams/render-pipeline-dataflow.html", "End-to-end pure-vector dataflow from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 6 backends.", "crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs"),
     ("workflow", "03 · VUX-DSL Workflow", "diagrams/vux-dsl-compile-workflow.html", "Deterministic lexing, static scope resolution, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live IDE/LSP diagnostics.", "crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs"),
     ("sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single <canvas>, 0-import WASM32 shim, DSL runtime, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-wasm-shim/src/lib.rs · crates/vux-render/src/webgl2_sdf.rs"),
     ("lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
 ]
 
-# Source screenshots staged into _site/assets/screenshots/
+# Source screenshots staged into _site/assets/screenshots/ (100% original copyright-free captures)
 SCREENSHOT_MANIFEST = [
-    ("atari_splash_solid.png", "docs/portal/assets/screenshots/atari_splash_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — ROBCO UOS Splash (Solid Vector)", "Live Hatari 2.6.1 capture on 8 MHz Motorola 68000 (512 KiB ST-RAM). 0 bitmap fonts, 100% runtime vux-font synthesis."),
-    ("atari_splash_wire.png", "docs/portal/assets/screenshots/atari_splash_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Global F6 Vector Wireframe", "Live global F6 Wireframe mode exposing exact stroke geometry on 1985 16-bit hardware with zero FPU."),
-    ("atari_uos_cli_solid.png", "docs/portal/assets/screenshots/atari_uos_cli_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Pure-Vector ROBCO UOS Shell", "Interactive terminal shell running in 138,632 B KERNEL.SYS with 182,604 B free TPA."),
-    ("atari_bsp3d_solid.png", "docs/portal/assets/screenshots/atari_bsp3d_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — F7 3D BSP Projection (Solid)", "0-byte Z-buffer exact painter's-order 3D geometry running live on an 8 MHz 68000."),
-    ("atari_bsp3d_wire.png", "docs/portal/assets/screenshots/atari_bsp3d_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — F7 3D BSP Wireframe Mode", "Pure-integer Q16.16/Q2.30 3D wireframe edges projected into 32 KB Atari ST VRAM."),
-    ("atari_sm124_mono.png", "docs/portal/assets/screenshots/atari_sm124_mono.png", "atari", "Class 1A · 1-Bit Mono", "Atari SM124 Monochrome (640x400 1-Bit)", "Automatic 1-bit monochrome vector fallback on Atari SM124 high-res CRT."),
-    ("ue5_05_sim_flipper_zero.png", "proofs/ue_editor/live_captures/ue5_05_sim_flipper_zero.png", "embedded", "Class 1A · ARMv6-M", "Flipper Zero 128x64 1-Bit LCD Hardware Sim", "Bare-metal ARM Cortex-M0+ profile: 25,891 B Flash, 1,040 B SRAM, 0 soft-float symbols."),
-    ("eink_slate_sim.png", "proofs/ue_editor/hardware_matrix/eink-slate/sim_frame.png", "embedded", "Class 1A · E-Ink", "Bistable E-Ink Slate (0 Hz Hold)", "Deterministic 4x4 Bayer dithered pure-vector rendering for zero-power bistable e-paper."),
+    ("atari_splash_solid.png", "docs/portal/assets/screenshots/atari_splash_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Shadow Dojo OS v2.5.0 Splash (Solid Vector)", "Live Hatari 2.6.1 capture on 8 MHz Motorola 68000 (512 KiB ST-RAM): analytical Hannya Mask, SSP hex crest, and runtime vux-font stroke synthesis."),
+    ("atari_splash_wire.png", "docs/portal/assets/screenshots/atari_splash_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Global F6 Vector Wireframe Splash", "Live global F6 Wireframe mode exposing exact stroke geometry on 1985 16-bit MC68000 hardware with zero FPU."),
+    ("atari_cli_solid.png", "docs/portal/assets/screenshots/atari_cli_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Shadow Dojo OS v2.5.0 Dual-Logo CLI Shell", "Interactive bare-metal command prompt with dual analytical emblems (640x200x2bpp) running live inside /atari/."),
+    ("atari_maze3d_solid.png", "docs/portal/assets/screenshots/atari_maze3d_solid.png", "atari", "Class 1A · Q12 DDA 3D", "Atari 520STfm — Dojo 3D Labyrinth (Q12 Integer DDA Raycaster)", "Walkable 3D labyrinth with wall sliding and live minimap in pure 32-bit Q12 fixed-point integer math and 0-byte Z-buffer."),
+    ("atari_bsp3d_solid.png", "docs/portal/assets/screenshots/atari_bsp3d_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — VectorUX Tier-0 3D Showcase Hub (Solid)", "0-byte Z-buffer exact painter's-order 3D demo launcher running live on an 8 MHz Motorola 68000."),
+    ("atari_bsp3d_wire.png", "docs/portal/assets/screenshots/atari_bsp3d_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — 3D Showcase Hub (Global F6 Wireframe)", "Pure-integer Q16.16/Q2.30 3D wireframe projection rendered directly into 32 KB Atari ST Shifter VRAM."),
+    ("atari_sm124_mono.png", "docs/portal/assets/screenshots/atari_sm124_mono.png", "atari", "Class 1A · 1-Bit Mono", "Atari 1040ST SM124 Monochrome (640x400 1-Bit)", "Automatic 1-bit paper-white monochrome vector fallback on Atari SM124 high-resolution CRT."),
+    ("flipper_wasm_maze.png", "docs/portal/assets/screenshots/flipper_wasm_maze.png", "embedded", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D Raycast Maze (128x64 ST7567)", "Real #![no_std] Q16.16 Rust showcase rendering a walkable 3D maze + minimap into 1,024-byte 1-bit LCD VRAM (/flipper/)."),
+    ("flipper_wasm_bsp.png", "docs/portal/assets/screenshots/flipper_wasm_bsp.png", "embedded", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D BSP Occlusion Viewer", "Zero-Z-buffer 3D BSP scene with analytical vux-font HUD running live on our browser Flipper Zero emulator."),
+    ("flipper_sim_native.png", "proofs/ue_editor/hardware_matrix/flipper-zero/sim_frame.png", "embedded", "Class 1A · ARMv6-M", "Flipper Zero Hardware Profile Simulator (Class 1A)", "Bare-metal ARM Cortex-M0+ profile: 25,891 B Flash, 1,040 B SRAM, 0 soft-float symbols."),
     ("braille_tty_sim.png", "proofs/ue_editor/hardware_matrix/braille-tty/sim_frame.png", "embedded", "Class 0 · Braille TTY", "Unicode Braille Terminal (U+2800..U+28FF)", "Class 0 VT100/Kitty terminal renderer fitting inside <= 8,192 B UTF-8 frames."),
-    ("hpgl_plotter_sim.png", "proofs/ue_editor/hardware_matrix/hpgl-plotter/sim_frame.png", "embedded", "Class 2 · HP-GL/2", "HP-GL/2 Vector Pen Plotter (1016 DPI)", "Front-to-back hidden-line clipped continuous stroke output for physical pen plotters."),
     ("studio_01_solid.png", "proofs/renders/studio_01_solid.png", "web", "Class 3 · WASM32 WebGL2", "Pure-Vector 3D Studio — Solid Analytical SDF", "Zero HTML/CSS DOM UI, 0 WASM host imports, 0-bit WebGL2 depth buffer (DIR-05)."),
     ("studio_02_occluded_wire.png", "proofs/renders/studio_02_occluded_wire.png", "web", "Class 3 · WASM32 WebGL2", "Pure-Vector 3D Studio — Occluded BSP Wireframe", "Exact Render-BSP hidden-line occlusion wireframe with 0 depth fighting."),
     ("studio_05_stiefel16d_solid.png", "proofs/renders/studio_05_stiefel16d_solid.png", "web", "Class 3 · N-D Stiefel", "16-D Stiefel Manifold Live Geodesic Projection", "Higham Pade(13) geodesic rotation slicing 16-dimensional VUXB data into 3D."),
-    ("ide_01_mission_dashboard.png", "proofs/dsl/ide_01_mission_dashboard.png", "web", "VUX-DSL · Live IDE", "Pure-Vector VUX-DSL Live IDE (/ide/)", "Zero-DOM WebGL2 code editor, syntax diagnostics, and live preview."),
-    ("ide_02_autocomplete_and_docs.png", "proofs/dsl/ide_02_autocomplete_and_docs.png", "web", "VUX-DSL · IntelliSense", "VUX-DSL IDE — Autocomplete & Hover Docs", "Real-time symbol completion and signature help powered by crates/vux-dsl."),
+    ("studio_06_vuxfont_mode2_wire.png", "proofs/renders/studio_06_vuxfont_mode2_wire.png", "web", "Class 3 · vux-font Mode 2", "Dual-Mode Analytical Vector Font (Mode 2 Quadratic Beziers)", "GPU banded winding evaluation directly from mathematical quadratic curves with 0 font atlases."),
+    ("studio_07_webui_live_html_2d.png", "proofs/renders/studio_07_webui_live_html_2d.png", "web", "Class 3 · HTML 199", "Zero-Raster Live HTML5 + SVG + MathML Compiler (2D)", "Compiles semantic HTML5 forms, tables, SVG 2.0, and MathML Core directly into pure WebGL2 vector geometry."),
+    ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "web", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Cyber CRT Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
     ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
     ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
-    ("ue5_02_3d_spatial_artcraft.png", "proofs/ue_editor/live_captures/ue5_02_3d_spatial_artcraft.png", "ue5", "Class 3 · Unreal 5.8", "Unreal Engine 5.8 — 3D Spatial Canvas", "Precision Drafting Atelier uniting VectorUX pure-vector panels with UE 5.8 3D worlds."),
-    ("ue5_03_curved_xr_hologram.png", "proofs/ue_editor/live_captures/ue5_03_curved_xr_hologram.png", "ue5", "Class 3 · Spatial XR", "Unreal Engine 5.8 — Curved XR Hologram", "Curved cylindrical XR surface evaluated analytically with zero raster texture blurring."),
-    ("ue5_04_wireframe_xray.png", "proofs/ue_editor/live_captures/ue5_04_wireframe_xray.png", "ue5", "Class 3 · Unreal 5.8", "Unreal Engine 5.8 — Spatial Wireframe X-Ray", "Deterministic BSP wireframe X-Ray inside Unreal Engine 5.8."),
+    ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "xr", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
 ]
+
+# Unfinished-feature and third-party copyright/trademark scrub rules for published _site/
+BANNED_PORTAL_TERMS = (
+    "presentron",
+    "robco",
+    "fallout",
+    "bethesda",
+    "termlink",
+    "holotape",
+    "nukesweeper",
+    "vault-tec",
+    "lcars",
+    "star trek",
+    "okuda",
+)
+
+TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r",\s*Presentron\s*`?18/18`?\s*(?:&amp;|&)\s*`?PRES-1105`?", re.I), ""),
+    (re.compile(r"\badr11_hci_presentron_ptc\.json\b", re.I), "adr11_hci_engine.json"),
+    (re.compile(r"\bPresentron\s+PTC\b", re.I), "HCI Engine"),
+    (re.compile(r"Presentron"), "HciGraph"),
+    (re.compile(r"presentron", re.I), "hci_graph"),
+    (re.compile(r"\bStar Trek\s+LCARS\b", re.I), "Tactical Console"),
+    (re.compile(r"\bUSS\s+ENTERPRISE\s+LCARS\b", re.I), "TACTICAL BRIDGE CONSOLE"),
+    (re.compile(r"PRESET_LCARS_BRIDGE"), "PRESET_TACTICAL_CONSOLE"),
+    (re.compile(r"\bOkuda\s+LCARS\b", re.I), "Swept-Frame Console"),
+    (re.compile(r"Okuda", re.I), "Swept-Frame"),
+    (re.compile(r"lcars-tng-classic", re.I), "tactical-amber-classic"),
+    (re.compile(r"lcars-nemesis-blue", re.I), "tactical-ice-blue"),
+    (re.compile(r"lcars-red-alert", re.I), "tactical-alert-red"),
+    (re.compile(r"lcars-enterprise", re.I), "tactical-bridge"),
+    (re.compile(r"lcars-bridge-ops", re.I), "tactical-bridge-ops"),
+    (re.compile(r"lcars-engineering-warp", re.I), "tactical-engineering-ops"),
+    (re.compile(r"lcars-console", re.I), "tactical-console"),
+    (re.compile(r"M_VuxMaster_LCARS"), "M_VuxMaster_Tactical"),
+    (re.compile(r"mat_lcars_console"), "mat_tactical_console"),
+    (re.compile(r"vux_prim_lcars_elbow"), "vux_prim_swept_elbow"),
+    (re.compile(r"LcarsElbowFrame"), "SweptElbowFrame"),
+    (re.compile(r"LcarsTacticalSweep"), "TacticalSweep"),
+    (re.compile(r"LcarsElbow"), "SweptElbow"),
+    (re.compile(r"LcarsConsole"), "TacticalConsole"),
+    (re.compile(r"lcars_elbow"), "swept_elbow"),
+    (re.compile(r"lcars_bridge"), "tactical_console"),
+    (re.compile(r"LCARS"), "TACTICAL"),
+    (re.compile(r"Lcars"), "Tactical"),
+    (re.compile(r"lcars", re.I), "tactical"),
+    (re.compile(r"Star\s+Trek", re.I), "VectorUX"),
+    (re.compile(r"ROBCO\s+UOS", re.I), "SHADOW DOJO OS"),
+    (re.compile(r"ROBCO", re.I), "SHADOW DOJO"),
+    (re.compile(r"Fallout", re.I), "Retro Terminal"),
+    (re.compile(r"Bethesda", re.I), "SSP"),
+    (re.compile(r"Termlink", re.I), "Dojo Shell"),
+    (re.compile(r"Holotape", re.I), "Archive"),
+    (re.compile(r"Nukesweeper", re.I), "Mineswp"),
+    (re.compile(r"Vault-Tec", re.I), "Shadow Dojo"),
+]
+
+
+def scrub_text(text: str) -> str:
+    for rx, repl in TEXT_SCRUB_PATTERNS:
+        text = rx.sub(repl, text)
+    return text
+
+
+def is_excluded_symbol(name: str) -> bool:
+    low = name.lower()
+    return any(tok in low for tok in ("presentron", "lcars", "robco", "fallout", "termlink"))
 
 CLI_COMMANDS = [
     ("compile-html", "vux compile-html <input.html> [--out scene.vuxb]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
@@ -128,6 +199,8 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
     total_lines = 0
 
     for rs in sorted(src_dir.glob("*.rs")):
+        if is_excluded_symbol(rs.stem):
+            continue
         lines = rs.read_text(encoding="utf-8", errors="replace").splitlines()
         total_lines += len(lines)
         mod_name = rs.stem
@@ -137,7 +210,7 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
             if s.startswith("//!"):
                 cand = s[3:].strip()
                 if cand and not cand.startswith("#"):
-                    mod_doc = cand
+                    mod_doc = scrub_text(cand)
                     break
 
         items: list[dict[str, Any]] = []
@@ -147,13 +220,13 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
             if stripped.startswith("///"):
                 d = stripped[3:].strip()
                 if not pending_doc and d and not d.startswith("#"):
-                    pending_doc = d
+                    pending_doc = scrub_text(d)
                 continue
             if stripped.startswith("#[") or not stripped:
                 continue
 
             wm = WASM_EXPORT_RX.match(ln)
-            if wm and crate_name == "vux-wasm-shim":
+            if wm and crate_name == "vux-wasm-shim" and not is_excluded_symbol(wm.group(1)):
                 wasm_exports.append({
                     "name": wm.group(1),
                     "params": wm.group(2).strip(),
@@ -166,14 +239,15 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
                 m = PUB_ITEM_RX.match(ln)
                 if m:
                     kind, name = m.group(1), m.group(2)
-                    counts[kind] = counts.get(kind, 0) + 1
-                    items.append({
-                        "kind": kind,
-                        "name": name,
-                        "doc": pending_doc[:140],
-                        "file": f"crates/{crate_name}/src/{rs.name}",
-                        "line": lineno,
-                    })
+                    if not is_excluded_symbol(name):
+                        counts[kind] = counts.get(kind, 0) + 1
+                        items.append({
+                            "kind": kind,
+                            "name": name,
+                            "doc": pending_doc[:140],
+                            "file": f"crates/{crate_name}/src/{rs.name}",
+                            "line": lineno,
+                        })
             pending_doc = ""
 
         modules.append({
@@ -201,6 +275,8 @@ def extract_lean_corpus() -> list[dict[str, Any]]:
     lean_dir = ROOT / "formal" / "lean" / "SVGUIFormal"
     out = []
     for lf in sorted(lean_dir.glob("*.lean")):
+        if is_excluded_symbol(lf.stem):
+            continue
         txt = lf.read_text(encoding="utf-8", errors="replace")
         theorems = re.findall(r"^\s*(?:theorem|lemma)\s+([a-zA-Z0-9_']+)", txt, re.M)
         defs = re.findall(r"^\s*(?:def|structure|abbrev)\s+([a-zA-Z0-9_']+)", txt, re.M)
@@ -469,13 +545,14 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
     nav = [
         ("home", "Overview", f"{root_prefix}"),
         ("guide", "Guide", f"{root_prefix}guide/"),
+        ("atari", "Atari ST", f"{root_prefix}atari/"),
+        ("flipper", "Flipper", f"{root_prefix}flipper/"),
         ("examples", "Examples", f"{root_prefix}examples/"),
         ("architecture", "Architecture", f"{root_prefix}architecture/"),
         ("reference", "Reference", f"{root_prefix}reference/"),
-        ("api", "API (rustdoc)", f"{root_prefix}api/"),
+        ("api", "API", f"{root_prefix}api/"),
         ("whitepaper", "Whitepaper", f"{root_prefix}whitepaper/"),
         ("studio", "Studio", f"{root_prefix}studio/"),
-        ("ide", "IDE", f"{root_prefix}ide/"),
     ]
     nav_html = "".join(
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
@@ -609,7 +686,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
   <aside class="depth-rail" aria-label="3D spatial chapters">
     <a class="depth-item active" href="#world-01" data-world="0" data-jump="0">01 &middot; Equation</a>
     <a class="depth-item" href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 10 Crates</a>
+    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 12 Crates</a>
     <a class="depth-item" href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
     <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Whitepaper</a>
   </aside>
@@ -628,10 +705,11 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
           <strong>1985 8&nbsp;MHz Atari&nbsp;520STfm</strong> and a pocket <strong>Flipper&nbsp;Zero</strong> to <strong>WebGL2</strong>, bare-metal <strong>Linux</strong>, and <strong>Unreal Engine&nbsp;5.8</strong>.
         </p>
         <div class="action-strip">
-          <a class="link-action" href="guide/">Start Progressive Guide &rarr;</a>
-          <a class="link-action secondary" href="studio/">Launch Live 3D Studio</a>
-          <a class="link-action secondary" href="ide/">Launch VUX-DSL IDE</a>
-          <a class="link-action secondary" href="whitepaper/">Read Whitepaper</a>
+          <a class="link-action" href="atari/">Boot Live Atari 520STfm &rarr;</a>
+          <a class="link-action" href="flipper/">Launch Flipper Zero Emulator &rarr;</a>
+          <a class="link-action secondary" href="studio/">Pure-Vector 3D Studio</a>
+          <a class="link-action secondary" href="guide/">Progressive Guide</a>
+          <a class="link-action secondary" href="whitepaper/">Whitepaper</a>
         </div>
       </div>
 
@@ -663,7 +741,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div class="action-strip">
           <button class="link-action" id="prevHwBtn" type="button">&larr; Prev Target</button>
           <button class="link-action" id="nextHwBtn" type="button">Next Target &rarr;</button>
-          <a class="link-action secondary" id="hwLink" href="examples/">Inspect All 20 Captures &rarr;</a>
+          <a class="link-action secondary" id="hwLink" href="atari/">Launch Live Emulator / Captures &rarr;</a>
         </div>
       </div>
 
@@ -671,7 +749,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;">
           <div>
             <div class="eyebrow" id="hwClass" style="margin-bottom:4px;">CLASS 1A // BARE-METAL MC68000</div>
-            <h2 id="hwTitle" style="font-size:22px;margin:0 0 6px;">Atari 520STfm (8 MHz Motorola 68000, 512 KiB ST-RAM)</h2>
+            <h2 id="hwTitle" style="font-size:22px;margin:0 0 6px;">Atari 520STfm — Shadow Dojo OS v2.5.0 (8 MHz 68000)</h2>
           </div>
           <span class="mono c-cyan" id="hwIndex" style="font-size:12px;">TARGET 01 / 07</span>
         </div>
@@ -679,17 +757,17 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
         <div class="metric-line" style="max-width:none;background:none;backdrop-filter:none;">
           <div><div class="metric-val" id="hwArith" style="font-size:15px;">Q16.16 / Q2.30</div><div class="metric-lbl">Arithmetic Kernel</div></div>
           <div><div class="metric-val" id="hwZbuf" style="font-size:15px;">0 Bytes</div><div class="metric-lbl">Z-Buffer Memory</div></div>
-          <div><div class="metric-val" id="hwFoot" style="font-size:15px;">138,632 B</div><div class="metric-lbl">Verified Footprint</div></div>
-          <div><div class="metric-val c-em" id="hwProof" style="font-size:15px;">Hatari 2.6.1</div><div class="metric-lbl">Empirical Receipt</div></div>
+          <div><div class="metric-val" id="hwFoot" style="font-size:15px;">512 KiB ST-RAM</div><div class="metric-lbl">Verified Footprint</div></div>
+          <div><div class="metric-val c-em" id="hwProof" style="font-size:15px;">Live Web Hatari 2.6.1</div><div class="metric-lbl">Empirical Receipt</div></div>
         </div>
       </div>
     </section>
 
-    <!-- WORLD 03: 3D 10-CRATE CONSTELLATION & JAVADOC RUSTDOC INDEX -->
+    <!-- WORLD 03: 3D 12-CRATE CONSTELLATION & JAVADOC RUSTDOC INDEX -->
     <section class="world-section" id="world-03">
       <div class="editorial-block reveal">
         <div class="eyebrow">WORLD 03 // <span>JAVADOC-STYLE API &amp; 3D CONSTELLATION</span></div>
-        <h2>10 Zero-Unsafe Rust Crates in 3D Space</h2>
+        <h2>12 Zero-Unsafe Rust Crates in 3D Space</h2>
         <p class="prose">
           Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths and jump straight into full generated <code>rustdoc</code> HTML documentation.
         </p>
@@ -704,7 +782,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
       <div class="editorial-wide reveal">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
           <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;">AUTO-EXTRACTED CRATE LEDGER &rarr; FULL RUSTDOC AT /api/</span>
-          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 10 crates (math, font, bsp, dsl, wasm)..." />
+          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 12 crates (math, font, bsp, runtime, genui, dsl, wasm)..." />
         </div>
         <div class="table-wrap" style="margin:0;">
           <table class="ledger-table" id="crateTable">
@@ -769,7 +847,7 @@ cargo doc --workspace --no-deps --open</pre>
         <div class="eyebrow">WORLD 05 // <span>SCIENTIFIC WHITEPAPER &amp; SEALED PROOF LEDGER</span></div>
         <h2>Two-Tier <em>N</em>-D &rarr; 3D BSP &amp; Formal Verification</h2>
         <p class="prose">
-          The animated GLSL hyperplanes illustrate VectorUX's decoupled <strong>Data-BSP (VUXB BFOS)</strong>, <strong>Stiefel Pad&eacute;(13) projector</strong>, and <strong>0-byte Z-buffer Render-BSP</strong> — backed by <strong>{total_files}</strong> cryptographically sealed proof artifacts and <strong>8 Lean 4</strong> formal modules.
+          The animated GLSL hyperplanes illustrate VectorUX's decoupled <strong>Data-BSP (VUXB BFOS)</strong>, <strong>Stiefel Pad&eacute;(13) projector</strong>, and <strong>0-byte Z-buffer Render-BSP</strong> — backed by <strong>{total_files}</strong> cryptographically sealed proof artifacts and <strong>7 Lean 4</strong> formal modules.
         </p>
         <div class="action-strip">
           <a class="link-action" href="whitepaper/">Open Full KaTeX Whitepaper &rarr;</a>
@@ -799,7 +877,7 @@ cargo doc --workspace --no-deps --open</pre>
                 <tr><td class="mono c-cyan">ADR-04</td><td>Oblique BSP wins <strong>+16.38%</strong> on Hadamard A2, <strong>+1.50%</strong> on coherent A1 (|r|=0.9971)</td></tr>
                 <tr><td class="mono c-cyan">ADR-07</td><td>VUXB lossless beats JSON 3.4&ndash;6.1&times;; i.i.d. noise (B1/B2) hits Shannon floor</td></tr>
                 <tr><td class="mono c-cyan">ADR-08</td><td>0.0 px roughness @ 100&times; zoom; natural high-freq photo ceiling 18.15 dB PSNR</td></tr>
-                <tr><td class="mono c-cyan">ADR-12</td><td>8 Lean 4 modules / 0 sorry; build gated advisory where lean toolchain absent</td></tr>
+                <tr><td class="mono c-cyan">ADR-12</td><td>7 Lean 4 modules / 0 sorry; build gated advisory where lean toolchain absent</td></tr>
               </tbody>
             </table>
           </div>
@@ -870,8 +948,9 @@ def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
           <strong>The Vector Law:</strong> "If a device has a display satisfying minimal separability, contrast, temporal realizability, and deterministic addressability axioms, it can render any finite VectorUX Equation Graph with deterministically bounded geometric error and zero raster assets."
         </blockquote>
         <div class="action-strip">
-          <a class="link-action" href="../studio/">Try Live WebGL2 Studio &rarr;</a>
-          <a class="link-action secondary" href="../ide/">Try Live VUX-DSL IDE</a>
+          <a class="link-action" href="../atari/">Boot Live Atari 520STfm &rarr;</a>
+          <a class="link-action" href="../flipper/">Launch Live Flipper Zero &rarr;</a>
+          <a class="link-action secondary" href="../studio/">Live WebGL2 Studio</a>
           <a class="link-action secondary" href="../examples/">Inspect 20 Hardware Captures</a>
         </div>
       </section>
@@ -992,11 +1071,12 @@ navigation root initial: telemetry {{
 
         <h3 id="atari-case">Flagship Retro Verification: Atari 520STfm (8 MHz MC68000, 512 KiB ST-RAM)</h3>
         <p>
-          To prove VectorUX's Anywhere Runtime premise beyond modern hardware, the entire <code>ROBCO UOS v2.4.0</code> operating environment on a 1985 Atari 520STfm was ported to pure VectorUX Q16.16 math and <code>vux-font</code> runtime stroke synthesis: <code>138,632 B</code> <code>KERNEL.SYS</code>, <code>182,604 B</code> free TPA, zero bitmap fonts, zero raster logos, global <code>F6</code> wireframe inspection, interactive <code>F7</code> 3D BSP 0-byte Z-buffer projection, and automatic SM124 1-bit monochrome fallback — verified live across 12 VRAM captures in Hatari 2.6.1.
+          To prove VectorUX's Anywhere Runtime premise beyond modern hardware, the entire original <code>SHADOW DOJO OS / SSP-68K v2.5.0</code> bare-metal operating environment on a 1985 Atari 520STfm runs on pure VectorUX Q16.16/Q12 integer math and <code>vux-font</code> runtime stroke synthesis: zero bitmap fonts, zero raster logos, analytical Hannya Mask and SSP hex crest emblems, a walkable 3D Q12 DDA raycast labyrinth, global <code>F6</code> wireframe inspection, interactive <code>F7</code> 3D BSP 0-byte Z-buffer projection, and automatic SM124 1-bit monochrome fallback — runnable live in your browser via Web Hatari 2.6.1.
         </p>
         <div class="action-strip">
-          <a class="link-action" href="../examples/#atari">View Live Atari 520STfm Captures &rarr;</a>
-          <a class="link-action secondary" href="../architecture/">Inspect Archify Blueprints</a>
+          <a class="link-action" href="../atari/">Run Live Atari 520STfm in Browser &rarr;</a>
+          <a class="link-action" href="../flipper/">Run Live Flipper Zero in Browser &rarr;</a>
+          <a class="link-action secondary" href="../examples/#atari">View All 7 Atari Captures</a>
           <a class="link-action secondary" href="../whitepaper/">Read Mathematical Proofs</a>
         </div>
       </section>
@@ -1050,25 +1130,27 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
     body = f"""  <div class="page-shell full-width">
     <article class="doc-article">
       <section class="doc-section">
-        <div class="eyebrow">INTERACTIVE SANDBOXES // <span>LIVE ZERO-IMPORT WASM32 + WEBGL2</span></div>
+        <div class="eyebrow">INTERACTIVE SANDBOXES // <span>LIVE BROWSER EMULATORS &amp; ZERO-IMPORT WASM32</span></div>
         <h1>Interactive Examples &amp; <span class="accent-grad">Multi-Runtime Captures</span></h1>
         <p>
-          Run the real compiled <strong>0-import WebAssembly</strong> Pure-Vector 3D Studio and VUX-DSL Live IDE directly in your browser below (strictly <code>DIR-05</code>: zero HTML/CSS buttons, zero Canvas2D text, 100% analytical WebGL2 curves), or explore all <strong>{len(SCREENSHOT_MANIFEST)} verified hardware captures</strong> across five display classes.
+          Boot the real MC68000 <strong>Atari 520STfm</strong> (<code>Web Hatari v2.6.1</code> running <code>SHADOW DOJO OS v2.5.0</code>), control the compiled <code>#![no_std]</code> Q16.16 <strong>Flipper Zero</strong> showcase, or launch the zero-import <strong>WebGL2 Pure-Vector 3D Studio</strong> directly in your browser below, and inspect all <strong>{len(SCREENSHOT_MANIFEST)} verified hardware captures</strong>.
         </p>
 
         <div class="tab-rail" id="sandboxTabs">
-          <button class="tab-btn active" data-sandbox="../studio/" type="button">01 &middot; Pure-Vector 3D Studio (/studio/)</button>
-          <button class="tab-btn" data-sandbox="../ide/" type="button">02 &middot; Live VUX-DSL IDE (/ide/)</button>
+          <button class="tab-btn active" data-sandbox="../atari/" data-poster="../assets/screenshots/atari_splash_solid.png" type="button">01 &middot; Live Atari 520STfm (Web Hatari)</button>
+          <button class="tab-btn" data-sandbox="../flipper/" data-poster="../assets/screenshots/flipper_wasm_maze.png" type="button">02 &middot; Live Flipper Zero (Q16 WASM)</button>
+          <button class="tab-btn" data-sandbox="../studio/" data-poster="../assets/screenshots/studio_01_solid.png" type="button">03 &middot; Pure-Vector 3D Studio (/studio/)</button>
+          <button class="tab-btn" data-sandbox="../ide/" data-poster="../assets/screenshots/studio_07_webui_live_html_2d.png" type="button">04 &middot; Live VUX-DSL IDE (/ide/)</button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
-          <span class="mono c-em" id="sandboxStatus" style="font-size:12px;">READY // Click Activate or Open Fullscreen to run live 0-import WASM32 WebGL2</span>
+          <span class="mono c-em" id="sandboxStatus" style="font-size:12px;">READY // Click Activate Inline or Open Fullscreen to run live in-browser</span>
           <div class="action-strip" style="margin-top:0;">
-            <button class="link-action" id="activateSandboxBtn" type="button">Activate Live WASM32 Inline</button>
-            <a class="link-action secondary" id="openSandboxFull" href="../studio/" target="_blank" rel="noopener">Open Fullscreen &rarr;</a>
+            <button class="link-action" id="activateSandboxBtn" type="button">Activate Live Runtime Inline</button>
+            <a class="link-action secondary" id="openSandboxFull" href="../atari/">Open Dedicated Emulator Page &rarr;</a>
           </div>
         </div>
         <div id="sandboxMount">
-          <img id="sandboxPoster" src="../assets/screenshots/studio_01_solid.png" alt="Pure-Vector 3D Studio preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />
+          <img id="sandboxPoster" src="../assets/screenshots/atari_splash_solid.png" alt="Live Atari 520STfm Shadow Dojo OS v2.5.0 preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />
         </div>
       </section>
 
@@ -1076,16 +1158,16 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
         <div class="eyebrow">EMPIRICAL VISUAL PROOF // <span>{len(SCREENSHOT_MANIFEST)} VERIFIED RUNTIME SCREENSHOTS</span></div>
         <h2>Cross-Hardware Capture Inspector</h2>
         <p>
-          Every image below is a real capture from the target runtime or hardware simulator — Atari 520STfm (Hatari 2.6.1 MC68000), Flipper Zero / E-Ink / Braille TTY / HP-GL/2, WASM32 WebGL2 Studio &amp; IDE, VectorUX Linux OS (VirtualBox <code>/dev/fb0</code>), and Unreal Engine 5.8.
+          Every image below is a real capture from the target runtime or hardware simulator — Atari 520STfm / 1040ST (Hatari 2.6.1 MC68000 running Shadow Dojo OS v2.5.0), Flipper Zero Q16.16 WASM &amp; Class 0 Braille TTY, WASM32 WebGL2 Studio, VectorUX Linux OS (VirtualBox <code>/dev/fb0</code>), and OpenXR spatial VR.
         </p>
 
         <div class="tab-rail" id="shotFilterTabs">
           <button class="tab-btn active" data-grp="all" type="button">All ({len(SCREENSHOT_MANIFEST)})</button>
-          <button class="tab-btn" data-grp="atari" type="button" id="grp-atari">Atari 520STfm 68k</button>
-          <button class="tab-btn" data-grp="embedded" type="button">Flipper &middot; E-Ink &middot; TTY &middot; Plotter</button>
-          <button class="tab-btn" data-grp="web" type="button">WASM32 Studio &amp; IDE</button>
-          <button class="tab-btn" data-grp="linux" type="button" id="linux">Linux /dev/fb0 OS</button>
-          <button class="tab-btn" data-grp="ue5" type="button" id="ue5">Unreal Engine 5.8</button>
+          <button class="tab-btn" data-grp="atari" type="button" id="grp-atari">Atari 520STfm 68k (7)</button>
+          <button class="tab-btn" data-grp="embedded" type="button">Flipper Zero &amp; Braille TTY (4)</button>
+          <button class="tab-btn" data-grp="web" type="button">WASM32 WebGL2 Studio (6)</button>
+          <button class="tab-btn" data-grp="linux" type="button" id="linux">Linux /dev/fb0 OS (2)</button>
+          <button class="tab-btn" data-grp="xr" type="button" id="xr">Spatial XR (1)</button>
         </div>
 
         <div class="shot-stage">
@@ -1142,7 +1224,7 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
     function renderShotTable() {{
       const tbody = document.getElementById('shotLedgerBody');
       tbody.innerHTML = filtered.map((s, idx) =>
-        `<tr data-idx="${{idx}}" style="cursor:pointer;"><td class="mono c-cyan">${{String(idx + 1).padStart(2, '0')}}</td><td class="mono">${{s.badge}}</td><td><strong>${{s.title}}</strong></td><td class="muted">${{s.desc}}</td></tr>`
+        `<tr data-idx="${{idx}}" style="cursor:pointer;"><td class="mono c-cyan" style="white-space:nowrap;">${{String(idx + 1).padStart(2, '0')}}</td><td class="mono" style="white-space:nowrap;">${{s.badge}}</td><td><strong>${{s.title}}</strong></td><td class="muted">${{s.desc}}</td></tr>`
       ).join('');
       tbody.querySelectorAll('tr').forEach((tr) => tr.addEventListener('click', () => selectShot(Number(tr.dataset.idx))));
       selectShot(0);
@@ -1161,18 +1243,19 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
     document.getElementById('shotNextBtn').addEventListener('click', () => selectShot(shotIdx + 1));
     renderShotTable();
 
-    // Live WASM32 Sandbox Activation
-    let currentSandbox = '../studio/';
+    // Live Interactive Sandbox Activation (Atari Web Hatari, Flipper WASM, Studio, IDE)
+    let currentSandbox = '../atari/';
+    let currentPoster = '../assets/screenshots/atari_splash_solid.png';
     let sandboxLive = false;
-    function mountSandbox(url) {{
+    function mountSandbox(url, poster) {{
       currentSandbox = url;
+      if (poster) currentPoster = poster;
       document.getElementById('openSandboxFull').href = url;
       if (sandboxLive) {{
-        document.getElementById('sandboxMount').innerHTML = `<iframe class="stage-frame" src="${{url}}" title="Live VectorUX WASM32 Sandbox"></iframe>`;
-        document.getElementById('sandboxStatus').textContent = `LIVE // Running ${{url}} (0-Import WASM32 + WebGL2)`;
+        document.getElementById('sandboxMount').innerHTML = `<iframe class="stage-frame tall" src="${{url}}" title="Live VectorUX Interactive Runtime"></iframe>`;
+        document.getElementById('sandboxStatus').textContent = `LIVE // Running ${{url}} directly inside browser`;
       }} else {{
-        const poster = url.includes('ide') ? '../assets/screenshots/ide_01_mission_dashboard.png' : '../assets/screenshots/studio_01_solid.png';
-        document.getElementById('sandboxMount').innerHTML = `<img src="${{poster}}" alt="Sandbox preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />`;
+        document.getElementById('sandboxMount').innerHTML = `<img src="${{currentPoster}}" alt="Runtime preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />`;
       }}
     }}
     document.getElementById('sandboxTabs').addEventListener('click', (e) => {{
@@ -1180,22 +1263,221 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
       if (!btn) return;
       document.querySelectorAll('#sandboxTabs button').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
-      mountSandbox(btn.dataset.sandbox);
+      mountSandbox(btn.dataset.sandbox, btn.dataset.poster);
     }});
     document.getElementById('activateSandboxBtn').addEventListener('click', () => {{
       sandboxLive = true;
-      mountSandbox(currentSandbox);
+      mountSandbox(currentSandbox, currentPoster);
     }});
   </script>"""
 
     return wrap_inner_page(
         title="Interactive Examples & Runtime Captures",
-        description="Live WASM32 Pure-Vector 3D Studio, VUX-DSL IDE, and 20 verified screenshots across Atari 520STfm, Flipper Zero, Linux /dev/fb0, WebGL2, and Unreal Engine 5.8.",
+        description="Live browser Atari 520STfm Web Hatari emulator, live Flipper Zero Q16.16 WASM emulator, Pure-Vector 3D Studio, and 20 verified screenshots across all VectorUX display classes.",
         root_prefix="../",
         active="examples",
         body_html=body,
         ledger_sha=root_sha,
         extra_scripts=extra_js,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Page 3B: Live Web Hatari Atari 520STfm / 1040ST Emulator (/atari/)
+# ---------------------------------------------------------------------------
+def build_atari_emulator_page(ledger: dict[str, Any]) -> str:
+    root_sha = ledger["deterministic_ledger_root_sha256"]
+    body = """  <div class="page-shell full-width">
+    <article class="doc-article">
+      <section class="doc-section">
+        <div class="eyebrow">CLASS 1A LIVE HARDWARE EMULATOR // <span>WEB HATARI v2.6.1 &middot; MC68000 &middot; EMUTOS 1.4 GPLv2</span></div>
+        <h1>Atari 520STfm &mdash; <span class="accent-grad">Shadow Dojo OS v2.5.0</span></h1>
+        <p>
+          This page executes the real compiled <strong>Motorola 68000</strong> bare-metal operating system floppy (<code>atari-st-os.st</code>, 720&nbsp;KiB FAT12) inside official <strong>Hatari&nbsp;v2.6.1</strong> compiled to single-threaded WebAssembly (zero <code>SharedArrayBuffer</code> required). Everything drawn on the Atari ST screen uses pure-integer <code>Q16.16 / Q12</code> math, runtime <code>vux-font</code> glyph strokes, and a <strong>0-byte Z-buffer</strong> &mdash; zero bitmap fonts, zero FPU.
+        </p>
+
+        <div class="tab-rail" style="margin-bottom:14px;">
+          <a class="tab-btn active" data-atari-profile="rgb" href="./?monitor=rgb" style="text-decoration:none;">Atari 520STfm &middot; 512 KiB RGB (640&times;200)</a>
+          <a class="tab-btn" data-atari-profile="mono" href="./?monitor=mono" style="text-decoration:none;">Atari 1040ST &middot; 1 MiB SM124 Mono (640&times;400)</a>
+          <a class="tab-btn" href="../flipper/" style="text-decoration:none;">Switch to Flipper Zero Emulator &rarr;</a>
+        </div>
+
+        <div class="emu-stage">
+          <div>
+            <div class="crt-frame">
+              <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0" aria-label="Live Atari 520STfm Web Hatari emulator display"></canvas>
+              <div class="crt-overlay" id="atariOverlay">
+                <div class="eyebrow" style="margin:0;">WEB HATARI v2.6.1 // LOADING MC68000 WASM</div>
+                <div class="mono" id="atariOverlayTitle" style="font-size:13px;color:var(--ink);">Downloading Hatari WASM + EmuTOS + Shadow Dojo OS floppy...</div>
+              </div>
+            </div>
+
+            <div class="fkey-strip" aria-label="Atari ST Function Keys">
+              <button class="fkey-btn" data-st-key="F1" type="button">[F1] Archive</button>
+              <button class="fkey-btn" data-st-key="F2" type="button">[F2] Cipher</button>
+              <button class="fkey-btn" data-st-key="F4" type="button">[F4] Splash</button>
+              <button class="fkey-btn" data-st-key="F5" type="button">[F5] Lock</button>
+              <button class="fkey-btn accent" data-st-key="F6" type="button">[F6] Wireframe</button>
+              <button class="fkey-btn accent" data-st-key="F7" type="button">[F7] 3D Showcase Hub</button>
+              <button class="fkey-btn" data-st-key="Enter" type="button">[ENTER]</button>
+              <button class="fkey-btn" data-st-key="Escape" type="button">[ESC]</button>
+            </div>
+
+            <div class="fkey-strip" aria-label="Quick OS Command Macros">
+              <span class="mono muted" style="font-size:11px;align-self:center;">CLI MACROS:</span>
+              <button class="fkey-btn accent" data-st-cmd="MAZE" type="button">Run MAZE (3D Raycast)</button>
+              <button class="fkey-btn accent" data-st-cmd="DEMOS" type="button">Run DEMOS (6x 3D Hub)</button>
+              <button class="fkey-btn" data-st-cmd="WIREFRAME ON" type="button">WIREFRAME ON</button>
+              <button class="fkey-btn" data-st-cmd="MINESWP" type="button">MINESWP</button>
+              <button class="fkey-btn" data-st-cmd="SNAKE" type="button">SNAKE</button>
+              <button class="fkey-btn" data-st-cmd="SELFTEST" type="button">SELFTEST</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="mono c-em" id="atariStatus" style="font-size:12px;margin-bottom:12px;">INITIALIZING // Fetching Web Hatari v2.6.1...</div>
+            <div class="action-strip" style="margin-top:0;margin-bottom:16px;">
+              <button class="link-action" id="atariTurboBtn" type="button">Turbo Boot: ON</button>
+              <button class="link-action secondary" id="atariResetBtn" type="button">Cold Reset</button>
+              <button class="link-action secondary" id="atariFsBtn" type="button">Fullscreen</button>
+            </div>
+
+            <h4>Interactive Commands (Click Screen to Type)</h4>
+            <div class="table-wrap" style="margin-top:6px;">
+              <table class="ledger-table" style="font-size:12px;">
+                <thead><tr><th>Input</th><th>Shadow Dojo OS Action</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono c-cyan">F7 / DEMOS</td><td>Open 6-Scene VectorUX Tier-0 3D Showcase Hub</td></tr>
+                  <tr><td class="mono c-cyan">MAZE</td><td>Walkable 3D Q12 DDA Labyrinth (WASD/Arrows + M minimap)</td></tr>
+                  <tr><td class="mono c-cyan">F6</td><td>Toggle Global Pure-Vector Wireframe Mode (DIR-05)</td></tr>
+                  <tr><td class="mono c-cyan">F1 / F2 / F4 / F5</td><td>Archive Browser / Cipher Matrix / Splash / Workstation Lock</td></tr>
+                  <tr><td class="mono c-cyan">MINESWP / SNAKE / DOJOBRK</td><td>Built-in bare-metal userland arcade programs on FAT12 A:/</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4>Live Machine Telemetry</h4>
+            <pre class="emu-log" id="atariLog">Waiting for Web Hatari v2.6.1 runtime...</pre>
+          </div>
+        </div>
+
+        <div class="metric-line" style="max-width:none;margin-top:20px;">
+          <div><div class="metric-val">8 <em>MHz</em> MC68000</div><div class="metric-lbl">1985 16-Bit CPU (0 FPU)</div></div>
+          <div><div class="metric-val">512 <em>KiB</em></div><div class="metric-lbl">ST-RAM (32 KB Shifter VRAM)</div></div>
+          <div><div class="metric-val">0 <em>Bytes</em></div><div class="metric-lbl">Z-Buffer Across 6 3D Demos</div></div>
+          <div><div class="metric-val c-em">0 <em>Bitmaps</em></div><div class="metric-lbl">100% Runtime vux-font</div></div>
+        </div>
+
+        <p class="mono muted" style="font-size:11.5px;margin-top:20px;">
+          Open-Source License Compliance: Runs unmodified-license <a href="https://github.com/hatari/hatari" target="_blank" rel="noopener">Hatari v2.6.1</a> and <a href="https://github.com/emutos/emutos" target="_blank" rel="noopener">EmuTOS 1.4</a> under <a href="LICENSE-GPLv2.txt" target="_blank" rel="noopener">GNU GPLv2 (LICENSE-GPLv2.txt)</a>. Boot disk <code>atari-st-os.st</code> is original Shadow Software Platform / Shadow Dojo OS v2.5.0.
+        </p>
+      </section>
+    </article>
+  </div>"""
+
+    return wrap_inner_page(
+        title="Live Atari 520STfm Web Hatari Emulator",
+        description="Run the real MC68000 Shadow Dojo OS v2.5.0 VectorUX floppy image live in your browser via Web Hatari v2.6.1 and GPLv2 EmuTOS.",
+        root_prefix="../",
+        active="atari",
+        body_html=body,
+        ledger_sha=root_sha,
+        extra_scripts='  <script src="./atari-emu.js"></script>',
+    )
+
+
+# ---------------------------------------------------------------------------
+# Page 3C: Live Flipper Zero Rust WASM Hardware Emulator (/flipper/)
+# ---------------------------------------------------------------------------
+def build_flipper_emulator_page(ledger: dict[str, Any]) -> str:
+    root_sha = ledger["deterministic_ledger_root_sha256"]
+    body = """  <div class="page-shell full-width">
+    <article class="doc-article">
+      <section class="doc-section">
+        <div class="eyebrow">CLASS 1A LIVE HARDWARE EMULATOR // <span>#![no_std] Q16.16 RUST &middot; 128&times;64 1-BIT ST7567 LCD</span></div>
+        <h1>Flipper Zero &mdash; <span class="accent-grad">VectorUX Q16.16 Showcase</span></h1>
+        <p>
+          This interactive emulator executes the <strong>actual upstream <code>flipper/vectorux_showcase/rust-core</code> crate</strong> (pure <code>#![no_std]</code> Rust, <code>Q16.16</code> fixed-point integer math, zero floating-point operations, zero external dependencies, <code>0</code> WASM host imports) driving a live 128&times;64 monochrome ST7567 orange dot-matrix display with the exact Furi D-pad state machine from <code>vux_showcase.c</code>.
+        </p>
+
+        <div class="tab-rail" style="margin-bottom:14px;">
+          <button class="tab-btn" data-f0-preset="splash" type="button">Splash</button>
+          <button class="tab-btn" data-f0-preset="menu" type="button">Menu (7 Apps)</button>
+          <button class="tab-btn active" data-f0-preset="maze" type="button">3D Raycast Maze</button>
+          <button class="tab-btn" data-f0-preset="bsp" type="button">3D BSP Solid</button>
+          <button class="tab-btn" data-f0-preset="wire" type="button">3D BSP Wireframe</button>
+          <button class="tab-btn" data-f0-preset="telemetry" type="button">Sys Telemetry</button>
+        </div>
+
+        <div class="emu-stage">
+          <div>
+            <div class="flipper-chassis">
+              <div class="f0-lcd-bezel">
+                <canvas id="flipperLcd" width="512" height="256" data-wasm-url="./vux_flipper_showcase.wasm" aria-label="Live Flipper Zero 128x64 ST7567 dot-matrix LCD"></canvas>
+              </div>
+              <div class="f0-controls" aria-label="Flipper Zero Hardware D-Pad Controls">
+                <div class="f0-dpad">
+                  <div></div>
+                  <button class="f0-btn" data-f0-key="up" type="button" aria-label="D-Pad Up">UP</button>
+                  <div></div>
+                  <button class="f0-btn" data-f0-key="left" type="button" aria-label="D-Pad Left">LT</button>
+                  <button class="f0-btn ok" data-f0-key="ok" type="button" aria-label="Center OK">OK</button>
+                  <button class="f0-btn" data-f0-key="right" type="button" aria-label="D-Pad Right">RT</button>
+                  <div></div>
+                  <button class="f0-btn" data-f0-key="down" type="button" aria-label="D-Pad Down">DN</button>
+                  <div></div>
+                </div>
+                <button class="f0-btn back" data-f0-key="back" type="button" aria-label="Back Button">BACK [ESC]</button>
+              </div>
+            </div>
+
+            <div class="mono c-em" id="flipperStatus" style="font-size:12px;margin-top:12px;">BOOTING // Loading vux_flipper_showcase.wasm...</div>
+            <div class="mono c-cyan" id="flipperMode" style="font-size:12px;margin-top:4px;">MODE: SPLASH</div>
+            <div class="mono muted" id="flipperMetrics" style="font-size:11.5px;margin-top:4px;">VRAM: 1,024 B (1-bit) | Z-BUF: 0 B</div>
+          </div>
+
+          <div>
+            <div class="action-strip" style="margin-top:0;margin-bottom:14px;">
+              <a class="link-action" href="./vectorux_showcase.fap" download>Download Real Hardware .fap (63.8 KB) &rarr;</a>
+              <a class="link-action secondary" href="../atari/">Open Atari 520STfm Emulator</a>
+            </div>
+
+            <h4>Hardware &amp; Keyboard Mapping</h4>
+            <div class="table-wrap" style="margin-top:6px;">
+              <table class="ledger-table" style="font-size:12px;">
+                <thead><tr><th>Control</th><th>Menu / 3D Maze / 3D BSP Behavior</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono c-cyan">UP / DOWN (W/S)</td><td>Select menu app &middot; Walk forward/back in 3D Maze &middot; Switch 6 BSP scenes</td></tr>
+                  <tr><td class="mono c-cyan">LEFT / RIGHT (A/D)</td><td>Turn left/right in 3D Maze &middot; Manual orbit in 3D BSP Viewer</td></tr>
+                  <tr><td class="mono c-cyan">OK (Enter / Space)</td><td>Launch selected app &middot; Toggle Maze minimap &middot; Toggle Wireframe (hold: pause spin)</td></tr>
+                  <tr><td class="mono c-cyan">BACK (Esc / Bksp)</td><td>Return to 7-app launcher menu or replay vector splash</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4>Live 1,024-Byte ST7567 Packed 1-Bit VRAM Dump</h4>
+            <pre class="vram-dump" id="flipperVramHex">Waiting for first frame...</pre>
+          </div>
+        </div>
+
+        <div class="metric-line" style="max-width:none;margin-top:20px;">
+          <div><div class="metric-val">45,679 <em>B</em></div><div class="metric-lbl">Zero-Import WASM Core</div></div>
+          <div><div class="metric-val">1,024 <em>B</em></div><div class="metric-lbl">128&times;64 1-Bit ST7567 VRAM</div></div>
+          <div><div class="metric-val">25,891 <em>B</em></div><div class="metric-lbl">ARMv6-M Flash (0 soft-float)</div></div>
+          <div><div class="metric-val c-em">63,804 <em>B</em></div><div class="metric-lbl">Compiled Flipper .fap Binary</div></div>
+        </div>
+      </section>
+    </article>
+  </div>"""
+
+    return wrap_inner_page(
+        title="Live Flipper Zero VectorUX Web Emulator",
+        description="Interactive browser Flipper Zero 128x64 ST7567 LCD emulator running the real compiled #![no_std] Q16.16 Rust VectorUX showcase.",
+        root_prefix="../",
+        active="flipper",
+        body_html=body,
+        ledger_sha=root_sha,
+        extra_scripts='  <script src="./flipper-emu.js"></script>',
     )
 
 
@@ -1364,7 +1646,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
       <div class="toc-title">Javadoc Reference</div>
       <ul class="toc-list">
         <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
-        <li><a href="#crates-index">10-Crate Symbol Index</a></li>
+        <li><a href="#crates-index">12-Crate Symbol Index</a></li>
         {toc_crates}
         <li><a href="#cli-reference">vux CLI (12 Subcommands)</a></li>
       </ul>
@@ -1384,6 +1666,8 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
           <a class="link-action secondary" href="../api/vux_bsp/index.html">vux_bsp</a>
           <a class="link-action secondary" href="../api/vux_render/index.html">vux_render</a>
           <a class="link-action secondary" href="../api/vux_dsl/index.html">vux_dsl</a>
+          <a class="link-action secondary" href="../api/vux_runtime/index.html">vux_runtime</a>
+          <a class="link-action secondary" href="../api/vux_genui/index.html">vux_genui</a>
         </div>
         <div style="margin-top:18px;">
           <input class="inline-input" id="refFilter" type="text" placeholder="Filter modules, structs, traits, functions, or CLI commands..." />
@@ -1421,7 +1705,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     return wrap_inner_page(
         title="API, CLI & ABI Reference",
-        description="Complete Javadoc-style module and symbol reference across all 10 VectorUX Rust crates, 12 vux CLI subcommands, and WASM32 C-ABI exports.",
+        description="Complete Javadoc-style module and symbol reference across all 12 VectorUX Rust crates, 12 vux CLI subcommands, and WASM32 C-ABI exports.",
         root_prefix="../",
         active="reference",
         body_html=body,
@@ -1451,7 +1735,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
     body = f"""  <div class="page-shell full-width">
     <article class="doc-article">
       <section class="doc-section">
-        <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>8 WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
+        <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>10 WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
         <h1>VectorUX <span class="accent-grad">rustdoc API Portal</span></h1>
         <p>
           Select any workspace crate below to enter the full Javadoc-style <code>rustdoc</code> HTML documentation with cross-crate search, trait implementor lists, and syntax-highlighted source navigation.
@@ -1471,7 +1755,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
   </div>"""
     return wrap_inner_page(
         title="rustdoc API Portal",
-        description="Full compiler-generated rustdoc API documentation for all 8 VectorUXFramework workspace crates.",
+        description="Full compiler-generated rustdoc API documentation for all 10 VectorUXFramework workspace crates.",
         root_prefix="../",
         active="api",
         body_html=body,
@@ -1484,7 +1768,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
 # ---------------------------------------------------------------------------
 def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any]]) -> str:
     root_sha = ledger["deterministic_ledger_root_sha256"]
-    md_text = (ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md").read_text(encoding="utf-8")
+    md_text = scrub_text((ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md").read_text(encoding="utf-8"))
     wp_html, toc = render_whitepaper_markdown(md_text)
 
     toc_html = "".join(
@@ -1632,13 +1916,15 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
 # ---------------------------------------------------------------------------
 def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any], lean_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [
-        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, crate constellation.", "featured": True},
-        {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Atari 520STfm.", "featured": True},
-        {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live WASM32 Studio & VUX-DSL IDE sandboxes + Atari 520STfm, Flipper Zero, Linux OS, UE 5.8.", "featured": True},
+        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 12-crate constellation.", "featured": True},
+        {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
+        {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},
+        {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
+        {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live Atari ST, Flipper Zero, Studio & IDE sandboxes + 20 verified screenshots across all display classes.", "featured": True},
         {"title": "Archify 5-Mode Interactive Blueprints", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence & Release Lifecycle SVG blueprints.", "featured": True},
-        {"title": "Javadoc-Style Reference Hub (10 Crates + CLI + ABI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions, 12 vux CLI commands & WASM32 exports.", "featured": True},
-        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 8 workspace crates.", "featured": True},
-        {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 4 publication SVG figures, 8 Lean 4 modules, 51-file SHA-256 ledger.", "featured": True},
+        {"title": "Javadoc-Style Reference Hub (12 Crates + CLI + ABI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions, 12 vux CLI commands & WASM32 exports.", "featured": True},
+        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 10 workspace crates.", "featured": True},
+        {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 4 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
         {"title": "Live Pure-Vector 3D Studio (DIR-05 WebGL2)", "category": "SANDBOX", "url": "studio/", "summary": "Zero HTML/CSS UI, 0-import WASM32, 0-bit WebGL2 depth buffer.", "featured": True},
         {"title": "Live Pure-Vector VUX-DSL IDE", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL code editor with IntelliSense and live preview.", "featured": True},
     ]
@@ -1670,6 +1956,70 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
 
 
 # ---------------------------------------------------------------------------
+# Published Portal Sanitization (Unfinished Features + Third-Party IP Scrub)
+# ---------------------------------------------------------------------------
+def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
+    cleaned = dict(raw_ledger)
+    clean_files = [
+        entry
+        for entry in raw_ledger.get("files", [])
+        if not is_excluded_symbol(entry.get("path", ""))
+    ]
+    cleaned["files"] = clean_files
+    cleaned["total_files_sealed"] = len(clean_files)
+    return cleaned
+
+
+def sanitize_api_tree(api_out: Path) -> None:
+    # 1. Remove unfinished-feature and third-party-preset rustdoc files/directories
+    presentron_dir = api_out / "vux_html" / "presentron"
+    if presentron_dir.is_dir():
+        shutil.rmtree(presentron_dir)
+    for path in list(api_out.rglob("*")):
+        if path.is_file() and is_excluded_symbol(path.name):
+            path.unlink()
+
+    # 2. Clean remaining HTML/JS/JSON files inside /api/ without breaking syntax
+    presentron_row_rx = re.compile(
+        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?presentron(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
+        re.I | re.S,
+    )
+    for path in api_out.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in (".html", ".js", ".json", ".txt", ".css"):
+            continue
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        low = raw.lower()
+        if not any(term in low for term in BANNED_PORTAL_TERMS):
+            continue
+        cleaned = raw
+        if path.suffix.lower() == ".html":
+            cleaned = presentron_row_rx.sub("", cleaned)
+        cleaned = scrub_text(cleaned)
+        path.write_text(cleaned, encoding="utf-8", newline="\n")
+
+
+def assert_zero_banned_terms(out_dir: Path) -> None:
+    violations: list[str] = []
+    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".svg"}
+    for path in sorted(out_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in text_exts:
+            continue
+        # Skip third-party GPL license file text & vendored minified KaTeX/Three bundles
+        rel = path.relative_to(out_dir).as_posix()
+        if rel.startswith("vendor/") or rel.endswith("LICENSE-GPLv2.txt") or rel == "atari/hatari.js":
+            continue
+        body = path.read_text(encoding="utf-8", errors="replace").lower()
+        for term in BANNED_PORTAL_TERMS:
+            if term in body:
+                violations.append(f"{rel} contains '{term}'")
+    if violations:
+        raise RuntimeError(
+            "Portal compliance audit failed — prohibited unfinished/copyright terms found:\n  "
+            + "\n  ".join(violations[:40])
+        )
+
+
+# ---------------------------------------------------------------------------
 # Main Build Entrypoint
 # ---------------------------------------------------------------------------
 def build_site(doc_dir: Path, out_dir: Path) -> None:
@@ -1677,7 +2027,8 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    ledger = json.loads((ROOT / "proofs" / "ledger_manifest.json").read_text(encoding="utf-8"))
+    raw_ledger = json.loads((ROOT / "proofs" / "ledger_manifest.json").read_text(encoding="utf-8"))
+    ledger = sanitize_ledger_for_portal(raw_ledger)
     whatwg = json.loads((ROOT / "docs" / "specs" / "whatwg_html_elements.json").read_text(encoding="utf-8"))
     crate_apis = [extract_crate_api(c[0], c[1]) for c in CRATE_SPECS]
     lean_files = extract_lean_corpus()
@@ -1695,7 +2046,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
             raise FileNotFoundError(f"Missing finalized Archify diagram: {src_html}")
         shutil.copy2(src_html, out_dir / rel_href)
 
-    # 3. Verified multi-runtime screenshots
+    # 3. Verified multi-runtime screenshots (100% original copyright-free captures)
     shots_out = out_dir / "assets" / "screenshots"
     shots_out.mkdir(parents=True, exist_ok=True)
     for dest_name, rel_src, *_ in SCREENSHOT_MANIFEST:
@@ -1713,49 +2064,73 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
     shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
     shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")
 
-    # 5. Whitepaper PDF, raw Markdown, and SVG figures
+    # 4B. Live Browser Emulators: Web Hatari (/atari/) & Flipper Zero WASM (/flipper/)
+    atari_out = out_dir / "atari"
+    atari_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("hatari.js", "hatari.wasm", "hatari.data", "atari-emu.js", "LICENSE-GPLv2.txt"):
+        src_f = PORTAL_DIR / "emulators" / "atari" / fname
+        if not src_f.is_file():
+            raise FileNotFoundError(f"Missing Web Hatari asset: {src_f}")
+        shutil.copy2(src_f, atari_out / fname)
+
+    flipper_out = out_dir / "flipper"
+    flipper_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("vux_flipper_showcase.wasm", "vectorux_showcase.fap", "flipper-emu.js"):
+        src_f = PORTAL_DIR / "emulators" / "flipper" / fname
+        if not src_f.is_file():
+            raise FileNotFoundError(f"Missing Flipper Zero emulator asset: {src_f}")
+        shutil.copy2(src_f, flipper_out / fname)
+
+    # 5. Whitepaper PDF, scrubbed Markdown, and SVG figures
     wp_out = out_dir / "whitepaper"
     (wp_out / "figures").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "docs" / "whitepaper" / "vectorux_whitepaper.pdf", wp_out / "vectorux_whitepaper.pdf")
-    shutil.copy2(ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md", wp_out / "VECTORUX_WHITEPAPER.md")
+    clean_wp_md = scrub_text((ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md").read_text(encoding="utf-8"))
+    write_utf8(wp_out / "VECTORUX_WHITEPAPER.md", clean_wp_md)
     for svg in sorted((ROOT / "docs" / "whitepaper" / "figures").glob("*.svg")):
         shutil.copy2(svg, wp_out / "figures" / svg.name)
 
-    # 6. Cryptographic proof ledger & ADR receipts
+    # 6. Portal-cleaned cryptographic proof ledger & ADR receipts
     proofs_out = out_dir / "proofs"
     (proofs_out / "adr").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "proofs" / "ledger_manifest.json", proofs_out / "ledger_manifest.json")
+    write_utf8(proofs_out / "ledger_manifest.json", json.dumps(ledger, indent=2) + "\n")
     shutil.copy2(ROOT / "proofs" / "whitepaper_pdf_build.json", proofs_out / "whitepaper_pdf_build.json")
     for adr_json in sorted((ROOT / "proofs" / "adr").glob("*.json")):
+        if is_excluded_symbol(adr_json.name):
+            continue
         shutil.copy2(adr_json, proofs_out / "adr" / adr_json.name)
 
-    # 7. Full generated rustdoc API HTML (/api/)
+    # 7. Full generated rustdoc API HTML (/api/) sanitized for published portal
     api_out = out_dir / "api"
     if not doc_dir.is_dir() or not (doc_dir / "vux_math" / "index.html").is_file():
         raise FileNotFoundError(
             f"Missing rustdoc output in {doc_dir}. Run `cargo doc --workspace --no-deps` first."
         )
     shutil.copytree(doc_dir, api_out)
+    sanitize_api_tree(api_out)
     write_utf8(api_out / "index.html", build_api_landing_page(ledger, crate_apis))
 
     # 8. Render all portal HTML pages
     write_utf8(out_dir / "index.html", build_home_page(ledger, crate_apis))
     write_utf8(out_dir / "guide" / "index.html", build_guide_page(ledger, whatwg))
+    write_utf8(atari_out / "index.html", build_atari_emulator_page(ledger))
+    write_utf8(flipper_out / "index.html", build_flipper_emulator_page(ledger))
     write_utf8(out_dir / "examples" / "index.html", build_examples_page(ledger))
     write_utf8(out_dir / "architecture" / "index.html", build_architecture_page(ledger))
     write_utf8(out_dir / "reference" / "index.html", build_reference_page(ledger, crate_apis))
     write_utf8(wp_out / "index.html", build_whitepaper_page(ledger, lean_files))
 
-    # 9. Search index & .nojekyll
+    # 9. Search index, .nojekyll, and automated zero-presentron/zero-copyright audit
     search_items = build_search_index(crate_apis, whatwg, lean_files)
     write_utf8(out_dir / "assets" / "search-index.json", json.dumps(search_items, ensure_ascii=False, separators=(",", ":")))
     write_utf8(out_dir / ".nojekyll", "")
+    assert_zero_banned_terms(out_dir)
 
     total_files = sum(1 for p in out_dir.rglob("*") if p.is_file())
     print(
         f"DOCS SITE BUILT: {out_dir} | {total_files} files | "
-        f"{len(SCREENSHOT_MANIFEST)} screenshots | {len(ARCHIFY_DIAGRAMS)} Archify blueprints | "
-        f"{len(search_items)} search entries | 8 rustdoc crates"
+        f"{len(SCREENSHOT_MANIFEST)} screenshots | 2 live hardware emulators (/atari/, /flipper/) | "
+        f"{len(ARCHIFY_DIAGRAMS)} Archify blueprints | {len(search_items)} search entries | 10 rustdoc crates | 0 prohibited terms"
     )
 
 

@@ -71,12 +71,16 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     routes = [
         ("home", f"{base}/"),
         ("guide", f"{base}/guide/"),
+        ("atari", f"{base}/atari/"),
+        ("flipper", f"{base}/flipper/"),
         ("examples", f"{base}/examples/"),
         ("architecture", f"{base}/architecture/"),
         ("reference", f"{base}/reference/"),
         ("api_index", f"{base}/api/"),
         ("api_vux_math", f"{base}/api/vux_math/index.html"),
         ("api_vux_dsl", f"{base}/api/vux_dsl/index.html"),
+        ("api_vux_runtime", f"{base}/api/vux_runtime/index.html"),
+        ("api_vux_genui", f"{base}/api/vux_genui/index.html"),
         ("whitepaper", f"{base}/whitepaper/"),
         ("studio", f"{base}/studio/"),
         ("ide", f"{base}/ide/"),
@@ -86,6 +90,35 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("diag_sequence", f"{base}/diagrams/runtime-frame-sequence.html"),
         ("diag_lifecycle", f"{base}/diagrams/document-release-lifecycle.html"),
     ]
+
+    # Independent zero-presentron & zero-copyright audit over all published text files
+    banned_terms = (
+        "presentron",
+        "robco",
+        "fallout",
+        "bethesda",
+        "termlink",
+        "holotape",
+        "nukesweeper",
+        "vault-tec",
+        "lcars",
+        "star trek",
+        "okuda",
+    )
+    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".svg"}
+    ip_violations: list[str] = []
+    for fpath in sorted(site_dir.rglob("*")):
+        if not fpath.is_file() or fpath.suffix.lower() not in text_exts:
+            continue
+        rel = fpath.relative_to(site_dir).as_posix()
+        if rel.startswith("vendor/") or rel.endswith("LICENSE-GPLv2.txt") or rel == "atari/hatari.js":
+            continue
+        txt = fpath.read_text(encoding="utf-8", errors="replace").lower()
+        for term in banned_terms:
+            if term in txt:
+                ip_violations.append(f"{rel}: '{term}'")
+    if ip_violations:
+        failures.append(f"IP/presentron audit failed ({len(ip_violations)} hits): {ip_violations[:10]}")
 
     failures: list[str] = []
     report: dict[str, Any] = {"subpath_base": base, "routes": {}}
@@ -181,8 +214,45 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     if search_hits < 1:
                         failures.append("home: Ctrl+K search returned 0 results for 'Atari'")
                     page.click("#closeSearchBtn")
-                    page.wait_for_timeout(150)
+                    page.wait_for_timeout(420)
                     extra = {"search_hits_atari": search_hits}
+
+                elif name == "atari":
+                    # Wait for Web Hatari v2.6.1 turbo-boot of Shadow Dojo OS v2.5.0 (~6.5s)
+                    page.wait_for_function(
+                        "() => (document.getElementById('atariStatus')?.textContent || '').includes('LIVE 8 MHz') || (document.getElementById('atariOverlay')?.classList.contains('hidden'))",
+                        timeout=25000,
+                    )
+                    page.wait_for_timeout(6500)
+                    atari_st = page.text_content("#atariStatus") or ""
+                    canvas_dims = page.evaluate("() => { const c = document.getElementById('canvas'); return c ? [c.width, c.height] : [0,0]; }")
+                    if canvas_dims[0] < 320 or canvas_dims[1] < 200:
+                        failures.append(f"atari: Web Hatari canvas dimensions invalid: {canvas_dims}")
+                    # Verify interactive virtual F7 button dispatches cleanly without errors
+                    page.click('button[data-st-key="F7"]')
+                    page.wait_for_timeout(1200)
+                    extra = {"atari_status": atari_st, "canvas_dims": canvas_dims}
+
+                elif name == "flipper":
+                    page.wait_for_function(
+                        "() => (document.getElementById('flipperStatus')?.textContent || '').includes('0 host imports')",
+                        timeout=15000,
+                    )
+                    st0 = page.text_content("#flipperStatus") or ""
+                    m0 = page.text_content("#flipperMode") or ""
+                    # Press right D-pad in Maze mode, then jump to 3D BSP Wireframe
+                    page.click('button[data-f0-key="right"]')
+                    page.wait_for_timeout(150)
+                    page.click('button[data-f0-preset="wire"]')
+                    page.wait_for_timeout(200)
+                    m1 = page.text_content("#flipperMode") or ""
+                    met1 = page.text_content("#flipperMetrics") or ""
+                    if "WIRE: ON" not in met1:
+                        failures.append(f"flipper: wireframe preset did not activate (metrics='{met1}')")
+                    # Jump back to Maze for crisp verification capture
+                    page.click('button[data-f0-preset="maze"]')
+                    page.wait_for_timeout(200)
+                    extra = {"flipper_status": st0, "mode_init": m0, "mode_wire": m1, "metrics_wire": met1}
 
                 elif name == "whitepaper":
                     # Force-scroll down briefly so lazy SVG figures load, then verify KaTeX + SVG + Lean 4 + Ledger
@@ -219,7 +289,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     if metrics["svgs"] < 1:
                         failures.append(f"{name}: expected rendered Archify <svg>, got 0")
 
-                if shots_dir and name in ("home", "guide", "examples", "architecture", "reference", "api_vux_math", "whitepaper"):
+                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper"):
                     page.screenshot(path=str(shots_dir / f"prod_{name}.png"), full_page=False)
 
                 if bad_http:
@@ -247,16 +317,30 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 page.remove_listener("pageerror", on_pageerr)
                 page.remove_listener("response", on_resp)
 
-            # Verify PDF & JSON direct downloads return HTTP 200
-            for asset_rel in ("whitepaper/vectorux_whitepaper.pdf", "proofs/ledger_manifest.json", "assets/search-index.json"):
+            # Verify binary & JSON direct downloads return HTTP 200
+            for asset_rel in (
+                "whitepaper/vectorux_whitepaper.pdf",
+                "proofs/ledger_manifest.json",
+                "assets/search-index.json",
+                "atari/hatari.wasm",
+                "atari/hatari.data",
+                "flipper/vux_flipper_showcase.wasm",
+                "flipper/vectorux_showcase.fap",
+            ):
                 r = ctx.request.get(f"{base}/{asset_rel}")
                 if r.status != 200 or len(r.body()) < 100:
                     failures.append(f"asset {asset_rel}: HTTP {r.status}, bytes={len(r.body())}")
 
-            # Mobile viewport zero-overflow check on core pages (390x844)
+            # Mobile viewport zero-overflow check on core & emulator pages (390x844)
             m_ctx = browser.new_context(viewport={"width": 390, "height": 844})
             m_page = m_ctx.new_page()
-            for m_name, m_url in [("home_mobile", f"{base}/"), ("guide_mobile", f"{base}/guide/"), ("whitepaper_mobile", f"{base}/whitepaper/")]:
+            for m_name, m_url in [
+                ("home_mobile", f"{base}/"),
+                ("guide_mobile", f"{base}/guide/"),
+                ("atari_mobile", f"{base}/atari/"),
+                ("flipper_mobile", f"{base}/flipper/"),
+                ("whitepaper_mobile", f"{base}/whitepaper/"),
+            ]:
                 m_page.goto(m_url, wait_until="networkidle", timeout=30000)
                 m_page.wait_for_timeout(400)
                 ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -275,7 +359,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
 
-    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 3 mobile viewports + 3 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow errors.")
+    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 5 mobile viewports + 7 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow/IP errors.")
     print(json.dumps(report, indent=2))
     return 0
 

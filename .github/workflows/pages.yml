@@ -62,6 +62,14 @@ jobs:
           test -f _site/index.html
           test -f _site/.nojekyll
           test -f _site/guide/index.html
+          test -f _site/atari/index.html
+          test -f _site/atari/hatari.js
+          test -f _site/atari/hatari.wasm
+          test -f _site/atari/hatari.data
+          test -f _site/atari/LICENSE-GPLv2.txt
+          test -f _site/flipper/index.html
+          test -f _site/flipper/vux_flipper_showcase.wasm
+          test -f _site/flipper/vectorux_showcase.fap
           test -f _site/examples/index.html
           test -f _site/architecture/index.html
           test -f _site/reference/index.html

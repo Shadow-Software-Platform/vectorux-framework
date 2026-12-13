@@ -826,8 +826,9 @@ pub fn render_splats_rgba8(input: &SplatRenderInput<'_>) -> Result<(Vec<u8>, u32
                 else {
                     continue;
                 };
+                // Envelope must cover `3.0 * sqrt(1 + 0.3^2) = 3.132` plus perspective projection margin.
                 let Some(bbox) =
-                    splat_pixel_bbox(proj.center_px, proj.inv_cov_px, 3.0, w, h)
+                    splat_pixel_bbox(proj.center_px, proj.inv_cov_px, 3.25, w, h)
                 else {
                     continue;
                 };

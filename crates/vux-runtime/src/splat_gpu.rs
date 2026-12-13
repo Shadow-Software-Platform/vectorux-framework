@@ -414,9 +414,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cyy = a * inv_det;
         out.inv_cov_px = vec3<f32>(cxx, cxy, cyy);
 
-        let k_max = max(3.0, select(3.0, u.viewport.w + 0.5, u.viewport.z > 0.5 && wire_flag == 1u));
-        let hx = k_max * sqrt(max(a, 0.0)) + select(1.5, 2.0, is_planar_disk);
-        let hy = k_max * sqrt(max(c, 0.0)) + select(1.5, 2.0, is_planar_disk);
+        let base_k = select(3.0, 3.25, is_planar_disk);
+        let k_max = max(base_k, select(base_k, u.viewport.w + 0.5, u.viewport.z > 0.5 && wire_flag == 1u));
+        let hx = k_max * sqrt(max(a, 0.0)) + select(1.5, 2.5, is_planar_disk);
+        let hy = k_max * sqrt(max(c, 0.0)) + select(1.5, 2.5, is_planar_disk);
         out.half_extents = vec2<f32>(hx, hy);
 
         if (out.center_px.x + hx < 0.0 || out.center_px.x - hx > u.viewport.x ||

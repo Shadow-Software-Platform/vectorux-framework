@@ -18,7 +18,8 @@ use vux_render::studio_app::{
     compute_ui_layout_for_state, preset_slug, studio_key_down_with_builder, studio_pointer_down,
     studio_pointer_down_with_builder, studio_pointer_move_with_builder,
     studio_pointer_up_with_builder, studio_render_frame, studio_render_frame_with_builder,
-    studio_render_frame_with_html, widget_label,
+    studio_render_frame_with_html, WIDGET_MOBILE_CLOSE, WIDGET_MOBILE_INSPECT,
+    WIDGET_MOBILE_SCENES, widget_label,
 };
 use vux_render::tessellator::{
     LiveHtmlSceneInput, Scene3DTessellator, TessRenderMode, TriBuffer, tessellate_braille_tty_preview,
@@ -848,4 +849,144 @@ fn round3_studio_wcag22_targets_keyboard_activation_and_focus_ring_contrast() {
         z_reset.y,
         z_scenes.y
     );
+}
+
+#[test]
+fn mobile_phone_studio_layout_disjoints_bars_toggles_drawers_and_preserves_words() {
+    for (vw, vh) in [(390.0f64, 844.0f64), (360.0f64, 800.0f64)] {
+        let mut st = StudioState::default();
+        assert_eq!(st.mobile_drawer, 0);
+        let f_closed = studio_render_frame(&mut st, vw as f32, vh as f32, 0.0);
+        assert!(f_closed.scene.tri_count > 100);
+        assert!(f_closed.ui.data.iter().all(|v| v.is_finite()));
+        assert!(
+            !f_closed
+                .hit_zones
+                .iter()
+                .any(|z| z.id == WIDGET_PANEL_LEFT || z.id == WIDGET_PANEL_RIGHT),
+            "Closed mobile drawer must leave 3D canvas unobstructed at {}x{}",
+            vw,
+            vh
+        );
+
+        let check_bounds_and_disjoint = |zones: &[vux_render::studio_app::UiHitZone], tag: &str| {
+            let clickables: Vec<_> = zones
+                .iter()
+                .filter(|z| z.id != WIDGET_PANEL_LEFT && z.id != WIDGET_PANEL_RIGHT)
+                .collect();
+            for z in zones {
+                assert!(
+                    z.x >= -0.01
+                        && z.y >= -0.01
+                        && (z.x + z.w) <= (vw as f32) + 0.5
+                        && (z.y + z.h) <= (vh as f32) + 0.5
+                        && z.w >= 16.0
+                        && z.h >= 16.0,
+                    "{tag}: OOB/tiny zone id={} rect=({},{},{},{}) in {}x{}",
+                    z.id,
+                    z.x,
+                    z.y,
+                    z.w,
+                    z.h,
+                    vw,
+                    vh
+                );
+            }
+            for i in 0..clickables.len() {
+                for j in (i + 1)..clickables.len() {
+                    let a = clickables[i];
+                    let b = clickables[j];
+                    let ox = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+                    let oy = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+                    assert!(
+                        ox <= 0.5 || oy <= 0.5,
+                        "{tag}: clickable overlap id={} ({:?}) vs id={} ({:?}) at {}x{}",
+                        a.id,
+                        (a.x, a.y, a.w, a.h),
+                        b.id,
+                        (b.x, b.y, b.w, b.h),
+                        vw,
+                        vh
+                    );
+                }
+            }
+        };
+
+        check_bounds_and_disjoint(&f_closed.hit_zones, "mobile_closed");
+
+        // Open SCENES drawer via real pointer tap on WIDGET_MOBILE_SCENES
+        let z_scenes = f_closed
+            .hit_zones
+            .iter()
+            .find(|z| z.id == WIDGET_MOBILE_SCENES)
+            .expect("WIDGET_MOBILE_SCENES");
+        assert_eq!(
+            studio_pointer_down(&mut st, z_scenes.x + z_scenes.w * 0.5, z_scenes.y + z_scenes.h * 0.5),
+            1
+        );
+        assert_eq!(st.mobile_drawer, 1);
+        let f_left = studio_render_frame(&mut st, vw as f32, vh as f32, 0.0);
+        assert!(f_left.hit_zones.iter().any(|z| z.id == WIDGET_PANEL_LEFT));
+        assert!(f_left.hit_zones.iter().any(|z| z.id == WIDGET_SCENE_4));
+        check_bounds_and_disjoint(&f_left.hit_zones, "mobile_drawer_1");
+
+        // Switch into Craft Builder while mobile_drawer == 1
+        let mut sess = ScreenBuilderSession::from_preset(0);
+        let z_craft = f_left
+            .hit_zones
+            .iter()
+            .find(|z| z.id == WIDGET_BUILDER_CRAFT)
+            .expect("WIDGET_BUILDER_CRAFT");
+        assert_eq!(
+            studio_pointer_down_with_builder(
+                &mut st,
+                z_craft.x + z_craft.w * 0.5,
+                z_craft.y + z_craft.h * 0.5,
+                Some(&mut sess)
+            ),
+            1
+        );
+        let f_left_builder =
+            studio_render_frame_with_builder(&mut st, vw as f32, vh as f32, 0.0, None, Some(&mut sess));
+        check_bounds_and_disjoint(&f_left_builder.hit_zones, "mobile_drawer_1_craft");
+
+        // Close drawer via top-right "X" button
+        let z_close = f_left_builder
+            .hit_zones
+            .iter()
+            .find(|z| z.id == WIDGET_MOBILE_CLOSE)
+            .expect("WIDGET_MOBILE_CLOSE");
+        assert_eq!(
+            studio_pointer_down_with_builder(
+                &mut st,
+                z_close.x + z_close.w * 0.5,
+                z_close.y + z_close.h * 0.5,
+                Some(&mut sess)
+            ),
+            1
+        );
+        assert_eq!(st.mobile_drawer, 0);
+
+        // Open INSPECT drawer via WIDGET_MOBILE_INSPECT and verify word round-trip
+        st.builder_active = false;
+        st.scene_index = 0;
+        let f_back = studio_render_frame(&mut st, vw as f32, vh as f32, 0.0);
+        let z_insp = f_back
+            .hit_zones
+            .iter()
+            .find(|z| z.id == WIDGET_MOBILE_INSPECT)
+            .expect("WIDGET_MOBILE_INSPECT");
+        assert_eq!(
+            studio_pointer_down(&mut st, z_insp.x + z_insp.w * 0.5, z_insp.y + z_insp.h * 0.5),
+            1
+        );
+        assert_eq!(st.mobile_drawer, 2);
+        let words = st.to_words();
+        assert_eq!(StudioState::from_words(&words).mobile_drawer, 2);
+
+        let f_right = studio_render_frame(&mut st, vw as f32, vh as f32, 0.0);
+        assert!(f_right.hit_zones.iter().any(|z| z.id == WIDGET_PANEL_RIGHT));
+        assert!(f_right.hit_zones.iter().any(|z| z.id == WIDGET_SL_ZOOM));
+        check_bounds_and_disjoint(&f_right.hit_zones, "mobile_drawer_2");
+    }
 }

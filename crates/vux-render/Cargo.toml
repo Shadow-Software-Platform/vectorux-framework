@@ -11,10 +11,12 @@ categories.workspace = true
 description = "VectorUXFramework Tier-0 embedded & analytical vector display backends (Mono1Bit, BrailleTTY, HPGL-2 Plotter, SVG, Canvas2D, RGB, WebGL2)"
 
 [features]
-default = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"]
+default = ["f64", "alloc", "splat", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"]
 f64 = ["vux-math/f64", "vux-font/f64", "vux-bsp/f64"]
 alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc"]
-std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std"]
+splat = ["f64", "vux-math/splat", "vux-bsp/splat"]
+splat_q16 = ["vux-math/splat_q16"]
+std = ["f64", "alloc", "splat", "vux-math/std", "vux-font/std", "vux-bsp/std"]
 font-core-ascii-ui = ["vux-font/font-core-ascii-ui"]
 font-latin1 = ["vux-font/font-latin1"]
 font-rtl = ["vux-font/font-rtl"]
@@ -25,3 +27,51 @@ font-mode2 = ["vux-font/font-mode2"]
 vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
 vux-font = { version = "0.2.0", path = "../vux-font", default-features = false }
 vux-bsp = { version = "0.2.0", path = "../vux-bsp", default-features = false }
+
+[[test]]
+name = "no_std_q16_backends"
+path = "tests/no_std_q16_backends.rs"
+
+[[test]]
+name = "splat_backends_tests"
+path = "tests/splat_backends_tests.rs"
+
+[[test]]
+name = "adversarial_pass_render"
+path = "tests/adversarial_pass_render.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "all_7_backends_verification"
+path = "tests/all_7_backends_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "catalog_hardware_sim_verification"
+path = "tests/catalog_hardware_sim_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "nre_parity_verification"
+path = "tests/nre_parity_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "perceptual_render_verification"
+path = "tests/perceptual_render_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "screen_sor_verification"
+path = "tests/screen_sor_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "studio_builder_verification"
+path = "tests/studio_builder_verification.rs"
+required-features = ["f64", "alloc"]
+
+[[test]]
+name = "v2_occlusion_and_case_verification"
+path = "tests/v2_occlusion_and_case_verification.rs"
+required-features = ["f64", "alloc"]

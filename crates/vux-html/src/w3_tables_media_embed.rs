@@ -40,9 +40,9 @@ use crate::parser::{
     NodeId, compute_styles, parse_finite_f64, parse_html_with_diagnostics,
 };
 use crate::scene_ir::{
-    ChildControl, CompileCtx, ElementEquations, SemanticElementRecord, VectorFieldKind,
-    VectorFieldNode, VuxImageAsset, VuxImagePolygon, VuxVideoAsset, VuxVideoKeyframe,
-    polygons_to_primitives,
+    ChildControl, CompileCtx, ElementEquations, HostCapabilityKind, SemanticElementRecord,
+    VectorFieldKind, VectorFieldNode, VuxImageAsset, VuxImagePolygon, VuxVideoAsset,
+    VuxVideoKeyframe, polygons_to_primitives,
 };
 use crate::tags::{HtmlTag, InteractiveApiFlag, VuxElementKind};
 use crate::vectorizer::vectorize_raster_rgba;
@@ -3878,6 +3878,31 @@ pub fn compile_iframe_portal(
                     continue;
                 }
 
+                // 2b. Cross-origin / unsame-origin sandbox bridge declaration
+                let src_lower = src.to_ascii_lowercase();
+                let is_remote_src = src_lower.starts_with("http://")
+                    || src_lower.starts_with("https://")
+                    || src_lower.starts_with("//");
+                let sandbox_blocks_same_origin = ctx
+                    .dom
+                    .get(dom_node_id)
+                    .and_then(|n| n.attr("sandbox"))
+                    .is_some_and(|s| {
+                        !s.split_ascii_whitespace()
+                            .any(|t| t.eq_ignore_ascii_case("allow-same-origin"))
+                    });
+                if is_remote_src || sandbox_blocks_same_origin {
+                    ctx.require_host_capability(
+                        HostCapabilityKind::CrossOriginIframe,
+                        dom_node_id,
+                        if is_remote_src {
+                            "cross-origin iframe requires host network/compositor bridge"
+                        } else {
+                            "sandboxed iframe without allow-same-origin requires isolated host frame"
+                        },
+                    );
+                }
+
                 // 3. Emit valid convex PortalAperture + 3D portal bezel
                 let portal_id = (ctx.portals.len() + 1) as u16;
                 let z_portal = box_3d.z + 2.0 * W3_DZ;
@@ -4224,6 +4249,17 @@ fn compile_embed(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<ChildContro
     });
 
     emit_embedded_container_visual(node.id, lbox, z_emb, mime, src, &style, ctx)?;
+    let src_lower = src.to_ascii_lowercase();
+    if src_lower.starts_with("http://")
+        || src_lower.starts_with("https://")
+        || src_lower.starts_with("//")
+    {
+        ctx.require_host_capability(
+            HostCapabilityKind::ExternalResourceFetch,
+            node.id,
+            "external <embed> resource requires host fetch bridge",
+        );
+    }
 
     let p_len = (ctx.primitives.len() as u32).saturating_sub(p_start);
     let r_len = (ctx.glyph_runs.len() as u32).saturating_sub(r_start);
@@ -4374,6 +4410,17 @@ fn compile_object(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<ChildContr
 
     let mime_str = mime.unwrap_or("application/x-vuxir");
     emit_embedded_container_visual(node.id, lbox, z_obj, mime_str, data_str, &style, ctx)?;
+    let data_lower = data_str.to_ascii_lowercase();
+    if data_lower.starts_with("http://")
+        || data_lower.starts_with("https://")
+        || data_lower.starts_with("//")
+    {
+        ctx.require_host_capability(
+            HostCapabilityKind::ExternalResourceFetch,
+            node.id,
+            "external <object> resource requires host fetch bridge",
+        );
+    }
 
     let p_len = (ctx.primitives.len() as u32).saturating_sub(p_start);
     let r_len = (ctx.glyph_runs.len() as u32).saturating_sub(r_start);

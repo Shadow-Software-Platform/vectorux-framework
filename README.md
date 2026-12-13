@@ -12,44 +12,59 @@ VectorUX v2.0 enforces a strict **3-tier boundary** (all workspace crates enforc
 
 | Tier | Crates | Dependencies | Role |
 |---|---|---|---|
-| **Tier 0 — Deterministic Kernel** | `vux-math`, `vux-font`, `vux-bsp`, `vux-render`, `vux-html`, `vux-dsl` | **Zero external runtime crates** (`#![no_std]` + `alloc` / `f64`) | Cross-ISA bit-exact math (`Q16`/`det_f64`), OKLCH/WCAG 2.1, SDFs, BSP compression (`VUXB` v1.0), 7 embedded/vector display backends, reactive VUX-DSL v2 compiler/runtime/VM |
-| **Tier 1 — Native UI Runtime** | [`crates/vux-runtime`](crates/vux-runtime) | `winit 0.30`, `wgpu 30`, `vello_cpu 0.4`, `taffy 0.16`, `parley 0.14`, `accesskit 0.25` + `accesskit_winit 0.34` | Real CSS Flexbox & CSS Grid, HarfRust/OpenType multi-script shaping (Latin, RTL Arabic, CJK, Color Emoji, UAX #9/14), SIMD+MT vector rendering, native OS Accessibility (Windows UIA / macOS NSAccessibility / Linux AT-SPI2), live GPU presentation |
-| **Tier 2 — Verified GenUI & DX** | [`crates/vux-genui`](crates/vux-genui), [`crates/vux-cli`](crates/vux-cli), [`extensions/vscode-vux-dsl`](extensions/vscode-vux-dsl) | `serde`, `serde_json`, `vux-runtime` | Google **A2UI v1.0**, CopilotKit **AG-UI** streaming + RFC 6902 JSON-Patch, **MCP Apps** (`ui://`) + Draft 2020-12 JSON Schema, **Pre-Render Equation Verification Gate** (blocks bad LLM UIs & emits self-healing repair JSON), zero-dep LSP 3.17 (`vux dsl lsp`), VS Code extension |
+| **Tier 0 — Deterministic Kernel** | `vux-math`, `vux-font`, `vux-bsp`, `vux-render`, `vux-html`, `vux-dsl` | **Zero external runtime crates** (`#![no_std]` + `alloc` / `f64`) | Cross-ISA bit-exact math (`Q16`/`det_f64`), OKLCH/WCAG 2.1, SDFs, EWA 3DGS & 2DGS Gaussian splats (`Q16` + `det_f64`), BSP compression (`VUXB` v1.0 + `.vuxs`), 7 zero-Z display backends, reactive VUX-DSL v2 compiler/VM |
+| **Tier 1 — Native Runtime & Codecs** | [`crates/vux-runtime`](crates/vux-runtime), [`crates/vux-splat`](crates/vux-splat) | `winit 0.30`, `wgpu 30`, `vello_cpu 0.4`, `taffy 0.16`, `parley 0.14`, `accesskit 0.25` (`vux-splat`: **0 external deps**) | Real CSS Flexbox & Grid, HarfRust/OpenType shaping, 4-pass `0 B` Z-buffer `wgpu 30` Gaussian Splat + UI compositor, clean-room `.ply`/`.spz` v1–v3/`KHR_gaussian_splatting` `.glb`/RFC 1951–1952 `gzip` codecs & 2DGS image fitter |
+| **Tier 2 — Verified GenUI & DX** | [`crates/vux-genui`](crates/vux-genui), [`crates/vux-cli`](crates/vux-cli), [`extensions/vscode-vux-dsl`](extensions/vscode-vux-dsl) | `serde`, `serde_json`, `vux-runtime` | Google **A2UI v1.0** (`SplatView` + `INV-SPLAT-01..04`), CopilotKit **AG-UI** streaming + RFC 6902 JSON-Patch, **MCP Apps** (`ui://`) + Draft 2020-12 JSON Schema, **Pre-Render Equation Verification Gate**, `vux splat` CLI, zero-dep LSP 3.17 (`vux dsl lsp`) |
 | **Target Shims** | `crates/vux-thumb-harness`, `crates/vux-wasm-shim` | `#![no_std]`, zero `unsafe {}` blocks | ARM Cortex-M0+ (`thumbv6m-none-eabi`) ELF audit; zero-import `wasm32-unknown-unknown` with reclaiming free-list allocator (`1,000` buttons, `0 B` frame leak) |
 | **Experimental / Lab Targets** | `crates/vux-desktop`, `distro/`, `ue_editor/`, `flipper/`, `formal/` | Linux framebuffer / UE5 / Flipper / Lean 4 | Experimental showcase & hardware targets (security-hardened; not required for core desktop/GenUI production usage) |
 
 ---
 
-## Quickstart (Runs Out-of-the-Box with Cargo)
+## Quickstart & Peer-Reviewer Reproduction (Runs Out-of-the-Box with Cargo)
 
 ```powershell
-# 1. Run full workspace test suite (zero Python/Playwright prerequisite)
+# 1. Run full workspace test suite (cap parallel jobs on KAGE; relocate target off V: if needed)
+$env:CARGO_BUILD_JOBS = "8"
 cargo test --workspace --release
 
-# 2. Launch native GPU examples (or pass --snapshot / --gpu-snapshot <file.png>)
+# 2. Gaussian Splat CLI benchmarks & 2DGS image fitting (clean-room, zero external codec crates)
+cargo run --release -p vux-cli -- splat bench --splats 1024 --width 320 --height 240
+cargo run --release -p vux-cli -- splat fit2d --synthetic --width 64 --height 64 --max-splats 1024 --iters 90 -o fit2d.vuxb
+
+# 3. Launch native GPU examples (or pass --snapshot / --gpu-snapshot <file.png>)
 cargo run -p vux-runtime --example counter_todo --release
 cargo run -p vux-genui --example genui_agent_surface --release
 cargo run -p vux-runtime --example live_dashboard_1000 --release
 
-# 3. Start the VUX-DSL Language Server (used by extensions/vscode-vux-dsl)
+# 4. Regenerate & verify Gaussian Splat ADR receipts (ADR-13 & ADR-14) + full peer-review audit
+cargo run --release -p vux-cli -- verify-adrs --out-dir proofs/adr --adr 13,14
+python scripts/audit_workflows.py
+python scripts/verify_gaussian_splats_peer_review.py
+python docs/whitepaper/build_ieee_whitepaper.py --verify
+cargo run --release -p vux-cli -- whitepaper verify
+n1 whitepaper verify --json
+
+# 5. Start the VUX-DSL Language Server (used by extensions/vscode-vux-dsl)
 cargo run -p vux-cli --release -- dsl lsp
 
-# 4. Run cross-ISA WASM bit-parity & 1,000-button zero-OOM stress test (Node.js)
+# 6. Run cross-ISA WASM bit-parity & 1,000-button zero-OOM stress test (Node.js)
 node crates/vux-wasm-shim/verify_wasm32_parity.mjs
 node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 ```
 
 ---
 
-## Verified v2.0 Empirical Proofs
+## Verified v2.0 & Gaussian Splat Empirical Proofs
 
 | Verification Gate | Measured Outcome | Proof Artifact |
 |---|---|---|
+| **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` `4,564 B` (`12/12` KNN), `7/7` display classes (`0 B` Z-buf), ARMv6-M `25,896 B` Flash (`0` float) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
+| **Clean-Room Codecs, 2DGS & `wgpu 30` (`ADR-14`)** | Clean-room `.spz` (`3.73×` / `45.27×` vs `.ply` @ 96 / 1,024 splats), `2DGS` `46.38 dB` (`34.152 dB` on `adr08` high-freq vs `18.154 dB` BFOS), `wgpu 30` RTX 4080 SUPER `66.19 dB` parity, 4-pass `0 B` Z-buf compositor, `4/4` `INV-SPLAT` | [adr14_gaussian_splat_runtime_codecs.json](proofs/adr/adr14_gaussian_splat_runtime_codecs.json) |
 | **Tier 1 Multi-Script + GPU Runtime** | Real mixed-case Latin, RTL Arabic, Japanese, Color Emoji, Gaussian shadows, 0/N modal text bleed-through, Windows `wgpu` DX12/Vulkan hardware present | [runtime_multiscript_card.png](proofs/v2/runtime_multiscript_card.png), [example_counter_todo_gpu.png](proofs/v2/example_counter_todo_gpu.png) |
 | **1,000-Widget Live CSS Grid** | `3,005` live nodes (1,000 cards + 1,000 OpenType labels + 1,000 progress bars): **`28.61 ms`** layout, **`16.27 ms`** SIMD render | [example_dashboard_1000.png](proofs/v2/example_dashboard_1000.png) |
-| **Verified GenUI (A2UI + AG-UI + Gate)** | Streams partial SSE chunks + RFC 6902 JSON-Patch; rejects low-contrast / `14×14px` / overlapping LLM UIs with machine-readable repair prompts and approves healed surfaces | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |
+| **Verified GenUI (A2UI + AG-UI + Gate)** | Streams partial SSE chunks + RFC 6902 JSON-Patch; rejects low-contrast / `14×14px` / overlapping / unsafe `SplatView` LLM UIs with machine-readable repair prompts and approves healed surfaces | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |
 | **Cross-ISA `wasm32` Parity & 1k Stress** | `100.0%` identical SHA-256 (`x86_64 -O0/-O3 == wasm32`), `0` WASM imports, `1,000` buttons across 20 frames with **`0 B`** memory leak | [wasm32_parity.json](proofs/cross_isa/wasm32_parity.json) |
-| **Bare-Metal ARM Cortex-M0+ (`thumbv6m`)** | `q16_class1a_core` **`25,891 B`** Flash, **`1,040 B`** SRAM, `0` `__aeabi_d*`, `0` alloc | [thumbv6m_elf_audit.json](proofs/cross_isa/thumbv6m_elf_audit.json) |
+| **Bare-Metal ARM Cortex-M0+ (`thumbv6m`)** | `q16_class1a_core` **`25,896 B`** Flash, **`1,040 B`** SRAM, `0` `__aeabi_d*`, `0` alloc | [thumbv6m_elf_audit.json](proofs/cross_isa/thumbv6m_elf_audit.json) |
 
 ---
 

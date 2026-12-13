@@ -16,6 +16,8 @@ native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster"]
 
 [dependencies]
 vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
+vux-splat = { version = "0.2.0", path = "../vux-splat" }
 vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
 taffy = "0.16.1"
 parley = { version = "0.14.0", features = ["system", "complex-scripts"] }
@@ -27,3 +29,6 @@ winit = { version = "0.30.5", optional = true }
 wgpu = { version = "30.0.0", optional = true }
 accesskit_winit = { version = "0.34.3", optional = true }
 pollster = { version = "0.4.0", optional = true }
+
+[dev-dependencies]
+vux-render = { version = "0.2.0", path = "../vux-render", features = ["std"] }

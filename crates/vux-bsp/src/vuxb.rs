@@ -17,7 +17,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 #[cfg(feature = "alloc")]
-use vux_math::det_f64::{ceil_f64, floor_f64, round_ties_even_f64, scalbn_f64};
+use vux_math::det_f64::{
+    ceil_f64, copysign_f64, floor_f64, hypot_f64, round_ties_even_f64, scalbn_f64,
+};
 use vux_math::det_f64::{abs_f64, require_finite, sqrt_f64};
 use vux_math::{VuxError, crc32_ieee, sha256};
 
@@ -46,7 +48,8 @@ pub const FLAG_HAS_LEAF_COV: u16 = 0x0010;
 pub const FLAG_INCOMPRESSIBLE_FALLBACK: u16 = 0x0020;
 pub const FLAG_HAS_SHA256_FOOTER: u16 = 0x0040;
 pub const FLAG_HAS_STIEFEL_INIT: u16 = 0x0080;
-pub const FLAGS_KNOWN_MASK: u16 = 0x00FF;
+pub const FLAG_HAS_LEAF_LOWRANK_COV: u16 = 0x0100;
+pub const FLAGS_KNOWN_MASK: u16 = 0x01FF;
 
 // Section 2 node tag bytes (`VUX-SPEC-03` §4.4).
 pub const NODE_TAG_LEAF: u8 = 0x00;
@@ -202,6 +205,11 @@ impl VuxbHeader {
     pub const fn has_stiefel_init(&self) -> bool {
         (self.flags & FLAG_HAS_STIEFEL_INIT) != 0
     }
+
+    #[inline]
+    pub const fn has_leaf_lowrank_cov(&self) -> bool {
+        (self.flags & FLAG_HAS_LEAF_LOWRANK_COV) != 0
+    }
 }
 
 /// Complete configuration for Tier 1 Data BSP construction & `VUXB` v1.0 encoding (`VUX-SPEC-03` §3.3.1).
@@ -221,6 +229,7 @@ pub struct DataBspConfig {
     pub store_sha256_footer: bool,
     pub store_stiefel_init: bool,
     pub store_row_ids: bool,
+    pub store_leaf_lowrank_cov: bool,
 }
 
 impl Default for DataBspConfig {
@@ -240,6 +249,7 @@ impl Default for DataBspConfig {
             store_sha256_footer: false,
             store_stiefel_init: false,
             store_row_ids: false,
+            store_leaf_lowrank_cov: false,
         }
     }
 }
@@ -304,6 +314,19 @@ pub struct LeafCellSummary {
     pub leaf_byte_offset: u64,
     pub centroid: Vec<f64>,
     pub stddevs: Vec<f64>,
+}
+
+/// Decoded rank-`<= 3` leaf covariance summary (`FLAG_HAS_LEAF_LOWRANK_COV = 0x0100`).
+#[cfg(feature = "alloc")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeafLowrankCov {
+    pub leaf_id: u32,
+    pub point_count: u32,
+    pub leaf_byte_offset: u64,
+    pub centroid: Vec<f64>,
+    pub rank: u8,
+    pub sigma_res_sq: f64,
+    pub factors: Vec<Vec<f64>>,
 }
 
 // ============================================================================
@@ -777,6 +800,8 @@ struct ParsedLeafFrame<'a> {
     stddevs_slice: Option<&'a [u8]>,
     #[cfg(feature = "alloc")]
     aabb_slice: Option<&'a [u8]>,
+    #[cfg(feature = "alloc")]
+    lowrank_cov_slice: Option<&'a [u8]>,
     residual_slice: &'a [u8],
     adaptive_desc_len: usize,
     is_const_record: bool,
@@ -795,6 +820,12 @@ impl<'a> ParsedLeafFrame<'a> {
         self.is_const_record
     }
 }
+
+#[cfg(all(feature = "alloc", feature = "splat"))]
+pub(crate) type AabbBounds3 = ([f64; 3], [f64; 3]);
+
+#[cfg(feature = "alloc")]
+pub(crate) type VuxbEncodedWithGroups = (Vec<u8>, Vec<Vec<usize>>, Vec<Vec<usize>>);
 
 impl<'a> VuxbView<'a> {
     /// Parses and exhaustively validates a `VUXB` v1.0 byte slice with **zero heap allocations**.
@@ -1420,6 +1451,8 @@ impl<'a> VuxbView<'a> {
                 stddevs_slice: None,
                 #[cfg(feature = "alloc")]
                 aabb_slice: None,
+                #[cfg(feature = "alloc")]
+                lowrank_cov_slice: None,
                 residual_slice,
                 adaptive_desc_len: 0,
                 is_const_record: false,
@@ -1507,6 +1540,35 @@ impl<'a> VuxbView<'a> {
             }
             pos = aend;
             Some(s)
+        } else {
+            None
+        };
+
+        let _lowrank_cov_slice = if self.header.has_leaf_lowrank_cov() {
+            let lr_start = pos;
+            let rank = read_u8(slice, &mut pos)?;
+            if rank > 3 {
+                return Err(VuxError::CorruptStream);
+            }
+            let sigma_res_sq = read_scalar_finite(slice, &mut pos, is_f64)?;
+            if sigma_res_sq < 0.0 {
+                return Err(VuxError::CorruptStream);
+            }
+            let factor_count = (rank as usize)
+                .checked_mul(dims)
+                .ok_or(VuxError::CorruptStream)?;
+            let factor_bytes = factor_count
+                .checked_mul(p_bytes)
+                .ok_or(VuxError::CorruptStream)?;
+            let lr_end = pos.checked_add(factor_bytes).ok_or(VuxError::CorruptStream)?;
+            if lr_end > slice.len() {
+                return Err(VuxError::CorruptStream);
+            }
+            for k in 0..factor_count {
+                let _ = read_scalar_at(slice, pos + k * p_bytes, is_f64)?;
+            }
+            pos = lr_end;
+            Some(&slice[lr_start..lr_end])
         } else {
             None
         };
@@ -1674,6 +1736,8 @@ impl<'a> VuxbView<'a> {
             stddevs_slice: _stddevs_slice,
             #[cfg(feature = "alloc")]
             aabb_slice: _aabb_slice,
+            #[cfg(feature = "alloc")]
+            lowrank_cov_slice: _lowrank_cov_slice,
             residual_slice,
             adaptive_desc_len,
             is_const_record,
@@ -3004,6 +3068,144 @@ impl<'a> VuxbView<'a> {
         }
         (mean, scale)
     }
+
+    /// Extracts decoded rank-`<= 3` leaf covariance factors (`FLAG_HAS_LEAF_LOWRANK_COV = 0x0100`)
+    /// without decoding leaf residuals, enforcing `DecodeBudget`.
+    #[cfg(feature = "alloc")]
+    pub fn leaf_lowrank_covariances(
+        &self,
+        budget: &DecodeBudget,
+    ) -> Result<Vec<LeafLowrankCov>, VuxError> {
+        let dims = self.header.dims as usize;
+        if self.header.record_count == 0 {
+            return Ok(Vec::new());
+        }
+        if !self.header.has_leaf_lowrank_cov() {
+            return Err(VuxError::InvalidFormat);
+        }
+        let is_f64 = self.header.precision() == DataPrecision::F64;
+        let p_bytes = self.header.scalar_bytes();
+        let per_leaf_heap = core::mem::size_of::<LeafLowrankCov>()
+            .saturating_add(dims.saturating_mul(4 * core::mem::size_of::<f64>()));
+
+        let mut out = Vec::new();
+        let mut stack: Vec<(&'a [u8], u64, u16)> = Vec::with_capacity(64);
+        stack.push((self.tree_slice(), self.header.tree_offset, 0));
+        let mut seen_nodes: u32 = 0;
+        let mut seen_leaves: u32 = 0;
+
+        while let Some((rem, abs_off, depth)) = stack.pop() {
+            if rem.is_empty() {
+                return Err(VuxError::CorruptStream);
+            }
+            let tag = rem[0];
+            seen_nodes = seen_nodes.saturating_add(1);
+            if tag == NODE_TAG_LEAF || tag == NODE_TAG_INCOMPRESSIBLE_RAW {
+                let leaf = self.parse_leaf_frame(rem, true)?;
+                seen_leaves = seen_leaves.saturating_add(1);
+                let next_heap = (out.len() + 1).saturating_mul(per_leaf_heap);
+                if next_heap > budget.max_alloc_bytes {
+                    return Err(VuxError::ResourceLimitExceeded {
+                        limit: budget.max_alloc_bytes,
+                        requested: next_heap,
+                    });
+                }
+
+                let mut centroid = vec![0.0; dims];
+                self.decode_leaf_centroid_into(&leaf, &mut centroid)?;
+                let lr = leaf.lowrank_cov_slice.ok_or(VuxError::CorruptStream)?;
+                let mut pos = 0usize;
+                let rank = read_u8(lr, &mut pos)?;
+                let sigma_res_sq = read_scalar_finite(lr, &mut pos, is_f64)?;
+                let mut factors = Vec::with_capacity(rank as usize);
+                for _ in 0..rank {
+                    let mut f = Vec::with_capacity(dims);
+                    for _ in 0..dims {
+                        f.push(read_scalar_at(lr, pos, is_f64)?);
+                        pos += p_bytes;
+                    }
+                    factors.push(f);
+                }
+
+                out.push(LeafLowrankCov {
+                    leaf_id: leaf.leaf_id,
+                    point_count: leaf.point_count,
+                    leaf_byte_offset: abs_off,
+                    centroid,
+                    rank,
+                    sigma_res_sq,
+                    factors,
+                });
+                continue;
+            }
+
+            if depth >= MAX_DATA_BSP_DEPTH {
+                return Err(VuxError::MaxNestingExceeded {
+                    limit: MAX_DATA_BSP_DEPTH,
+                });
+            }
+            let hdr = self.parse_internal_header(rem)?;
+            let after_hdr = &rem[hdr.header_len..];
+            let left = &after_hdr[..hdr.right_skip_bytes];
+            let right = &after_hdr[hdr.right_skip_bytes..];
+            stack.push((
+                right,
+                abs_off + (hdr.header_len + hdr.right_skip_bytes) as u64,
+                depth + 1,
+            ));
+            stack.push((left, abs_off + hdr.header_len as u64, depth + 1));
+        }
+
+        if seen_nodes != self.header.node_count || seen_leaves != self.header.leaf_count {
+            return Err(VuxError::CorruptStream);
+        }
+        Ok(out)
+    }
+
+    #[cfg(all(feature = "alloc", feature = "splat"))]
+    #[inline]
+    pub(crate) fn tree_bytes(&self) -> &'a [u8] {
+        self.tree_slice()
+    }
+
+    #[cfg(all(feature = "alloc", feature = "splat"))]
+    pub(crate) fn aabb_bounds_3(&self, aabb_slice: &[u8]) -> ([f64; 3], [f64; 3]) {
+        let mut mn = [0.0f64; 3];
+        let mut mx = [0.0f64; 3];
+        let dims = (self.header.dims as usize).min(3);
+        for j in 0..dims {
+            let mn_q = u16::from_le_bytes([aabb_slice[j * 2], aabb_slice[j * 2 + 1]]);
+            let mx_q = u16::from_le_bytes([
+                aabb_slice[(self.header.dims as usize) * 2 + j * 2],
+                aabb_slice[(self.header.dims as usize) * 2 + j * 2 + 1],
+            ]);
+            let g_min = self.global_min_at(j);
+            let g_max = self.global_max_at(j);
+            mn[j] = dequantize_scalar_u16(mn_q, g_min, g_max);
+            mx[j] = dequantize_scalar_u16(mx_q, g_min, g_max);
+        }
+        (mn, mx)
+    }
+
+    #[cfg(all(feature = "alloc", feature = "splat"))]
+    pub(crate) fn parse_internal_for_vuxs(
+        &self,
+        rem: &'a [u8],
+    ) -> Result<(usize, usize, Option<AabbBounds3>), VuxError> {
+        let hdr = self.parse_internal_header(rem)?;
+        let aabb = hdr.aabb_slice.map(|s| self.aabb_bounds_3(s));
+        Ok((hdr.header_len, hdr.right_skip_bytes, aabb))
+    }
+
+    #[cfg(all(feature = "alloc", feature = "splat"))]
+    pub(crate) fn parse_leaf_for_vuxs(
+        &self,
+        rem: &'a [u8],
+    ) -> Result<(u32, u32, Option<AabbBounds3>, usize), VuxError> {
+        let leaf = self.parse_leaf_frame(rem, true)?;
+        let aabb = leaf.aabb_slice.map(|s| self.aabb_bounds_3(s));
+        Ok((leaf.leaf_id, leaf.point_count, aabb, leaf.total_leaf_len))
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -3187,6 +3389,46 @@ pub fn encode_vuxb(
     cfg: &DataBspConfig,
     diagnostics: &mut Vec<VuxDiagnostic>,
 ) -> Result<Vec<u8>, VuxError> {
+    let (bytes, _, _) = encode_vuxb_inner(flat_records, record_count, dims, cfg, diagnostics, false)?;
+    Ok(bytes)
+}
+
+#[cfg(all(feature = "alloc", feature = "splat"))]
+pub(crate) fn encode_vuxb_spatial_for_vuxs(
+    points_flat: &[f64],
+    record_count: usize,
+    min_leaf_size: usize,
+) -> Result<VuxbEncodedWithGroups, VuxError> {
+    let cfg = DataBspConfig {
+        strategy: SplitStrategy::HybridBfos,
+        precision: DataPrecision::F32,
+        lossless: false,
+        lambda: 0.0,
+        target_rmse: None,
+        max_linf_tol: None,
+        alpha_balance: 0.15,
+        min_leaf_size: min_leaf_size.max(1),
+        store_internal_aabb: true,
+        store_internal_centroid: false,
+        store_leaf_cov: false,
+        store_sha256_footer: false,
+        store_stiefel_init: false,
+        store_row_ids: false,
+        store_leaf_lowrank_cov: false,
+    };
+    let mut diag = Vec::new();
+    encode_vuxb_inner(points_flat, record_count, 3, &cfg, &mut diag, true)
+}
+
+#[cfg(feature = "alloc")]
+fn encode_vuxb_inner(
+    flat_records: &[f64],
+    record_count: usize,
+    dims: usize,
+    cfg: &DataBspConfig,
+    diagnostics: &mut Vec<VuxDiagnostic>,
+    collect_groups: bool,
+) -> Result<VuxbEncodedWithGroups, VuxError> {
     let built = build_data_bsp(flat_records, record_count, dims, cfg, diagnostics)?;
     let is_f64 = cfg.precision == DataPrecision::F64;
     let p_bytes = if is_f64 { 8usize } else { 4usize };
@@ -3227,9 +3469,14 @@ pub fn encode_vuxb(
     if store_stiefel {
         flags |= FLAG_HAS_STIEFEL_INIT;
     }
+    if cfg.store_leaf_lowrank_cov && record_count > 0 && !built.use_raw_fallback {
+        flags |= FLAG_HAS_LEAF_LOWRANK_COV;
+    }
 
     // Reserve 64-byte header placeholder.
     let mut out = vec![0u8; VUXB_HEADER_BYTES];
+    let mut leaf_groups: Vec<Vec<usize>> = Vec::new();
+    let mut internal_groups: Vec<Vec<usize>> = Vec::new();
 
     // Section 1: Attribute Normalization & Optional Stiefel Init Frame.
     for &v in &built.global.min {
@@ -3263,6 +3510,9 @@ pub fn encode_vuxb(
             node_count = 1;
             leaf_count = 1;
             max_depth = 0;
+            if collect_groups {
+                leaf_groups.push((0..record_count).collect());
+            }
             out.push(NODE_TAG_INCOMPRESSIBLE_RAW);
             out.extend_from_slice(&(record_count as u32).to_le_bytes());
             let raw_len = (record_count as u64) * (dims as u64) * (p_bytes as u64);
@@ -3308,6 +3558,9 @@ pub fn encode_vuxb(
                         let is_internal = built.keep_split[u] && nd.split.is_some();
 
                         if is_internal {
+                            if collect_groups {
+                                internal_groups.push(nd.indices.clone());
+                            }
                             let sp = nd.split.as_ref().unwrap();
                             let tag = match &sp.hyperplane {
                                 QuantizedHyperplane::AxisAligned { .. } => NODE_TAG_AXIS_ALIGNED,
@@ -3393,6 +3646,9 @@ pub fn encode_vuxb(
                             // Leaf node (`0x00`).
                             let lid = leaf_count;
                             leaf_count = leaf_count.saturating_add(1);
+                            if collect_groups {
+                                leaf_groups.push(nd.indices.clone());
+                            }
                             let plan = &nd.leaf_residual_plan;
                             let mut leaf_flags = (plan.codec & 0x07) << 2;
                             if plan.zero_variance {
@@ -3428,6 +3684,18 @@ pub fn encode_vuxb(
                                 }
                                 for &q in &nd.aabb_max_q {
                                     out.extend_from_slice(&q.to_le_bytes());
+                                }
+                            }
+                            if cfg.store_leaf_lowrank_cov {
+                                let (rank, sigma_res_sq, factors) = compute_leaf_lowrank_cov(
+                                    &built.normalized_records,
+                                    &nd.indices,
+                                    dims,
+                                );
+                                out.push(rank);
+                                push_scalar(&mut out, sigma_res_sq, cfg.precision);
+                                for &fv in &factors {
+                                    push_scalar(&mut out, fv, cfg.precision);
                                 }
                             }
 
@@ -3703,5 +3971,303 @@ pub fn encode_vuxb(
         out.extend_from_slice(&digest);
     }
 
-    Ok(out)
+    Ok((out, leaf_groups, internal_groups))
+}
+
+#[cfg(feature = "alloc")]
+fn compute_leaf_lowrank_cov(
+    records: &[f64],
+    indices: &[usize],
+    dims: usize,
+) -> (u8, f64, Vec<f64>) {
+    let m = indices.len();
+    if m <= 1 || dims == 0 {
+        return (0, 0.0, Vec::new());
+    }
+    let inv_m = 1.0 / (m as f64);
+    let mut mean = vec![0.0f64; dims];
+    for &idx in indices {
+        let row = &records[idx * dims..(idx + 1) * dims];
+        for j in 0..dims {
+            mean[j] += row[j] * inv_m;
+        }
+    }
+
+    let mut max_abs = 0.0f64;
+    for &idx in indices {
+        let row = &records[idx * dims..(idx + 1) * dims];
+        for j in 0..dims {
+            let d = abs_f64(row[j] - mean[j]);
+            if d > max_abs {
+                max_abs = d;
+            }
+        }
+    }
+    if max_abs == 0.0 || !max_abs.is_finite() {
+        return (0, 0.0, Vec::new());
+    }
+
+    let exp = f64_power2_exp_vuxb(max_abs);
+    let inv_s = scalbn_f64(1.0, -exp);
+    let r_max = 3usize.min(dims).min(m - 1);
+
+    if dims <= 48 {
+        let mut cov = vec![0.0f64; dims * dims];
+        let mut z = vec![0.0f64; dims];
+        for &idx in indices {
+            let row = &records[idx * dims..(idx + 1) * dims];
+            for j in 0..dims {
+                z[j] = (row[j] - mean[j]) * inv_s;
+            }
+            for i in 0..dims {
+                let zi = z[i];
+                for j in i..dims {
+                    cov[i * dims + j] += zi * z[j];
+                }
+            }
+        }
+        let mut trace_scaled = 0.0f64;
+        for i in 0..dims {
+            for j in i..dims {
+                let v = cov[i * dims + j] * inv_m;
+                cov[i * dims + j] = v;
+                cov[j * dims + i] = v;
+            }
+            trace_scaled += cov[i * dims + i];
+        }
+        let (evals_scaled, evecs) = jacobi_sym_vuxb(cov, dims);
+        let mut factors = Vec::new();
+        let mut rank = 0u8;
+        let mut used_trace = 0.0f64;
+        for k in 0..r_max {
+            let lam = evals_scaled[k];
+            if lam <= 1.0e-18 * trace_scaled || !lam.is_finite() {
+                break;
+            }
+            let sigma = scalbn_f64(sqrt_f64(lam), exp);
+            if !sigma.is_finite() {
+                break;
+            }
+            used_trace += lam;
+            rank += 1;
+            for r in 0..dims {
+                factors.push(sigma * evecs[r * dims + k]);
+            }
+        }
+        let rem = (trace_scaled - used_trace).max(0.0);
+        let sigma_res_sq = if dims > (rank as usize) {
+            scalbn_f64(rem / ((dims - rank as usize) as f64), 2 * exp)
+        } else {
+            0.0
+        };
+        let sigma_res_sq = if sigma_res_sq.is_finite() { sigma_res_sq } else { 0.0 };
+        (rank, sigma_res_sq, factors)
+    } else {
+        let mut trace_scaled = 0.0f64;
+        let mut axis_var = vec![0.0f64; dims];
+        for &idx in indices {
+            let row = &records[idx * dims..(idx + 1) * dims];
+            for j in 0..dims {
+                let z = (row[j] - mean[j]) * inv_s;
+                let zz = z * z;
+                axis_var[j] += zz;
+                trace_scaled += zz;
+            }
+        }
+        trace_scaled *= inv_m;
+
+        let mut basis_vecs: Vec<Vec<f64>> = Vec::with_capacity(r_max);
+        let mut factors = Vec::new();
+        let mut used_trace = 0.0f64;
+
+        for k in 0..r_max {
+            let mut seed_ax = 0usize;
+            let mut best_v = -1.0f64;
+            for (j, &av) in axis_var.iter().enumerate() {
+                if av > best_v {
+                    best_v = av;
+                    seed_ax = j;
+                }
+            }
+            let mut w = vec![0.0f64; dims];
+            for (j, wj) in w.iter_mut().enumerate() {
+                *wj = if j == (seed_ax + k) % dims {
+                    1.0
+                } else {
+                    1.0e-3 / ((j + k + 1) as f64)
+                };
+            }
+            for prev in &basis_vecs {
+                let mut dot = 0.0;
+                for (wj, &pj) in w.iter().zip(prev.iter()) {
+                    dot += wj * pj;
+                }
+                for (wj, &pj) in w.iter_mut().zip(prev.iter()) {
+                    *wj -= dot * pj;
+                }
+            }
+            let mut wn = 0.0;
+            for &v in &w {
+                wn += v * v;
+            }
+            let wn = sqrt_f64(wn);
+            if wn <= 1.0e-12 {
+                break;
+            }
+            for v in &mut w {
+                *v /= wn;
+            }
+
+            let mut next = vec![0.0f64; dims];
+            for _ in 0..16 {
+                next.fill(0.0);
+                for &idx in indices {
+                    let row = &records[idx * dims..(idx + 1) * dims];
+                    let mut dot = 0.0;
+                    for j in 0..dims {
+                        dot += ((row[j] - mean[j]) * inv_s) * w[j];
+                    }
+                    for j in 0..dims {
+                        next[j] += dot * ((row[j] - mean[j]) * inv_s);
+                    }
+                }
+                for v in &mut next {
+                    *v *= inv_m;
+                }
+                for prev in &basis_vecs {
+                    let mut dot = 0.0;
+                    for (nj, &pj) in next.iter().zip(prev.iter()) {
+                        dot += nj * pj;
+                    }
+                    for (nj, &pj) in next.iter_mut().zip(prev.iter()) {
+                        *nj -= dot * pj;
+                    }
+                }
+                let mut n2 = 0.0;
+                for &v in &next {
+                    n2 += v * v;
+                }
+                let nrm = sqrt_f64(n2);
+                if nrm <= 1.0e-14 {
+                    break;
+                }
+                for v in &mut next {
+                    *v /= nrm;
+                }
+                w.copy_from_slice(&next);
+            }
+
+            let mut lam = 0.0f64;
+            for &idx in indices {
+                let row = &records[idx * dims..(idx + 1) * dims];
+                let mut dot = 0.0;
+                for j in 0..dims {
+                    dot += ((row[j] - mean[j]) * inv_s) * w[j];
+                }
+                lam += dot * dot;
+            }
+            lam *= inv_m;
+            if lam <= 1.0e-18 * trace_scaled || !lam.is_finite() {
+                break;
+            }
+            let sigma = scalbn_f64(sqrt_f64(lam), exp);
+            if !sigma.is_finite() {
+                break;
+            }
+            used_trace += lam;
+            for &wv in &w {
+                factors.push(sigma * wv);
+            }
+            basis_vecs.push(w);
+        }
+        let rank = basis_vecs.len() as u8;
+        let rem = (trace_scaled - used_trace).max(0.0);
+        let sigma_res_sq = if dims > (rank as usize) {
+            scalbn_f64(rem / ((dims - rank as usize) as f64), 2 * exp)
+        } else {
+            0.0
+        };
+        let sigma_res_sq = if sigma_res_sq.is_finite() { sigma_res_sq } else { 0.0 };
+        (rank, sigma_res_sq, factors)
+    }
+}
+
+#[cfg(feature = "alloc")]
+fn jacobi_sym_vuxb(mut mat: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut v = vec![0.0; n * n];
+    for i in 0..n {
+        v[i * n + i] = 1.0;
+    }
+    let mut mat_scale = 0.0f64;
+    for &x in &mat {
+        let ax = abs_f64(x);
+        if ax > mat_scale {
+            mat_scale = ax;
+        }
+    }
+    if mat_scale > 0.0 {
+        for _sweep in 0..32 {
+            let mut max_off = 0.0f64;
+            for p in 0..n {
+                for q in (p + 1)..n {
+                    let apq = abs_f64(mat[p * n + q]);
+                    if apq > max_off {
+                        max_off = apq;
+                    }
+                }
+            }
+            if max_off <= 1.0e-15 * mat_scale {
+                break;
+            }
+            for p in 0..n {
+                for q in (p + 1)..n {
+                    let apq = mat[p * n + q];
+                    if abs_f64(apq) <= 1.0e-16 * max_off {
+                        continue;
+                    }
+                    let app = mat[p * n + p];
+                    let aqq = mat[q * n + q];
+                    let tau = (aqq - app) / (2.0 * apq);
+                    let t = copysign_f64(1.0 / (abs_f64(tau) + hypot_f64(1.0, tau)), tau);
+                    let c = 1.0 / sqrt_f64(1.0 + t * t);
+                    let s = t * c;
+                    mat[p * n + p] = app - t * apq;
+                    mat[q * n + q] = aqq + t * apq;
+                    mat[p * n + q] = 0.0;
+                    mat[q * n + p] = 0.0;
+                    for k in 0..n {
+                        if k != p && k != q {
+                            let akp = mat[k * n + p];
+                            let akq = mat[k * n + q];
+                            let new_kp = c * akp - s * akq;
+                            let new_kq = s * akp + c * akq;
+                            mat[k * n + p] = new_kp;
+                            mat[p * n + k] = new_kp;
+                            mat[k * n + q] = new_kq;
+                            mat[q * n + k] = new_kq;
+                        }
+                        let vkp = v[k * n + p];
+                        let vkq = v[k * n + q];
+                        v[k * n + p] = c * vkp - s * vkq;
+                        v[k * n + q] = s * vkp + c * vkq;
+                    }
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| {
+        mat[b * n + b]
+            .total_cmp(&mat[a * n + a])
+            .then_with(|| a.cmp(&b))
+    });
+    let mut evals = Vec::with_capacity(n);
+    let mut evecs = vec![0.0; n * n];
+    for (col_out, &col_src) in order.iter().enumerate() {
+        evals.push(mat[col_src * n + col_src]);
+        for row in 0..n {
+            evecs[row * n + col_out] = v[row * n + col_src];
+        }
+    }
+    (evals, evecs)
 }

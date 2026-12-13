@@ -299,18 +299,19 @@ HW_TARGETS.forEach((hw, idx) => {
 });
 
 // =========================================================================
-// SHADER 3: World 03 10-Crate Energy-Core Fresnel Polyhedra Constellation
+// SHADER 3: World 03 11-Crate Energy-Core Fresnel Polyhedra Constellation
 // =========================================================================
 const CRATES = [
-  { id: 'vux-math', api: 'api/vux_math/index.html', stratum: 0, pos: [0, -1.6, 0], color: 0x38bdf8, info: '14 modules · no_std · 0 unsafe · Q16.16/Q2.30 & det_f64 kernel', deps: [] },
+  { id: 'vux-math', api: 'api/vux_math/index.html', stratum: 0, pos: [0, -1.6, 0], color: 0x38bdf8, info: '15 modules · no_std · 0 unsafe · Q16.16/Q2.30, det_f64, EWA/2DGS splat kernel', deps: [] },
   { id: 'vux-font', api: 'api/vux_font/index.html', stratum: 1, pos: [-2.6, 0.0, 1.2], color: 0x34d399, info: '11 modules · no_std · 486-glyph Dual-Mode ROM (6,088 B core)', deps: ['vux-math'] },
-  { id: 'vux-bsp', api: 'api/vux_bsp/index.html', stratum: 1, pos: [0.0, 0.0, 2.3], color: 0x34d399, info: '6 modules · no_std · Two-Tier VUXB Codec, Stiefel Padé(13), 0B RenderBsp', deps: ['vux-math'] },
+  { id: 'vux-bsp', api: 'api/vux_bsp/index.html', stratum: 1, pos: [0.0, 0.0, 2.3], color: 0x34d399, info: '7 modules · no_std · Two-Tier VUXB/VUXS Codec, Stiefel Padé(13), 0B RenderBsp', deps: ['vux-math'] },
   { id: 'vux-html', api: 'api/vux_html/index.html', stratum: 1, pos: [2.6, 0.0, 1.2], color: 0x34d399, info: '14 modules · no_std · 199 HTML/SVG/MathML specs, 87 HCI patterns', deps: ['vux-math', 'vux-font', 'vux-bsp'] },
-  { id: 'vux-render', api: 'api/vux_render/index.html', stratum: 1, pos: [1.8, 0.0, -2.0], color: 0x34d399, info: '18 modules · no_std · 7 Zero-Z Backends, Tessellator, 13-HW Sim', deps: ['vux-math', 'vux-font', 'vux-bsp', 'vux-html'] },
-  { id: 'vux-dsl', api: 'api/vux_dsl/index.html', stratum: 1, pos: [-1.8, 0.0, -2.0], color: 0x34d399, info: '15 modules · no_std · Compiler, Entity Runtime, EventBus, NavFSM, VM', deps: ['vux-math', 'vux-font', 'vux-render'] },
-  { id: 'vux-runtime', api: 'api/vux_runtime/index.html', stratum: 2, pos: [-2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-1 Native Runtime · Taffy + Parley + Vello + AccessKit + wgpu', deps: ['vux-math'] },
-  { id: 'vux-genui', api: 'api/vux_genui/index.html', stratum: 2, pos: [2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-2 Verified GenUI · A2UI v1.0, AG-UI, MCP Apps & Pre-Render Gate', deps: ['vux-runtime'] },
-  { id: 'vux-cli', api: 'api/vux/index.html', stratum: 2, pos: [-1.4, 1.7, -1.7], color: 0xf59e0b, info: '8 developer subcommands · std · Unified vux CLI, LSP 3.17, hardware sim & dev server', deps: ['vux-render', 'vux-dsl', 'vux-bsp'] },
+  { id: 'vux-render', api: 'api/vux_render/index.html', stratum: 1, pos: [1.8, 0.0, -2.0], color: 0x34d399, info: '19 modules · no_std · 7 Zero-Z Backends (incl. splat_render), Tessellator, 13-HW Sim', deps: ['vux-math', 'vux-font', 'vux-bsp', 'vux-html'] },
+  { id: 'vux-dsl', api: 'api/vux_dsl/index.html', stratum: 1, pos: [-1.8, 0.0, -2.0], color: 0x34d399, info: '15 modules · no_std · Compiler, Entity Runtime, splat_view, NavFSM, VM', deps: ['vux-math', 'vux-font', 'vux-render'] },
+  { id: 'vux-runtime', api: 'api/vux_runtime/index.html', stratum: 2, pos: [-2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-1 Native Runtime · Taffy + Parley + Vello + AccessKit + 4-Pass wgpu 30 Splat Compositor', deps: ['vux-math', 'vux-bsp', 'vux-render'] },
+  { id: 'vux-splat', api: 'api/vux_splat/index.html', stratum: 2, pos: [0.0, 2.35, 1.9], color: 0x38bdf8, info: 'Tier-1 Clean-Room Codecs · std · 0 ext deps · .ply/.spz/.glb/gzip + 2DGS image fitter', deps: ['vux-math', 'vux-bsp'] },
+  { id: 'vux-genui', api: 'api/vux_genui/index.html', stratum: 2, pos: [2.6, 1.7, 0.7], color: 0xf59e0b, info: 'Tier-2 Verified GenUI · A2UI v1.0 (SplatView), AG-UI, MCP Apps & INV-SPLAT Gate', deps: ['vux-runtime'] },
+  { id: 'vux-cli', api: 'api/vux/index.html', stratum: 2, pos: [-1.4, 1.7, -1.7], color: 0xf59e0b, info: '9 developer subcommands · std · Unified vux CLI (incl. splat), LSP 3.17, hardware sim', deps: ['vux-render', 'vux-dsl', 'vux-bsp', 'vux-splat'] },
   { id: 'vux-desktop', api: 'api/vux_desktop/index.html', stratum: 2, pos: [1.4, 1.7, -1.7], color: 0xf59e0b, info: 'Linux /dev/fb0 Pure-Vector OS Compositor & 8 Built-In Apps', deps: ['vux-render', 'vux-html', 'vux-font'] }
 ];
 

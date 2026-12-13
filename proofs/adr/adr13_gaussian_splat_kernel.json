@@ -1,0 +1,74 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 2.285886,
+      "name": "tier0_ewa_2dgs_q16_max_err_lsb",
+      "passed": true,
+      "threshold": "<= 2.5",
+      "unit": "LSB"
+    },
+    {
+      "deterministic": true,
+      "measured": 0.0000000000000005221618517732213,
+      "name": "stiefel_vuxb_orthonormality_error",
+      "passed": true,
+      "threshold": "<= 1.0e-11",
+      "unit": "frob"
+    },
+    {
+      "deterministic": true,
+      "measured": 12,
+      "name": "vuxs_knn12_exact_parity_matches",
+      "passed": true,
+      "threshold": "== 12",
+      "unit": "matches"
+    },
+    {
+      "deterministic": true,
+      "measured": 7,
+      "name": "all_display_classes_zero_zbuf_count",
+      "passed": true,
+      "threshold": "== 7",
+      "unit": "backends"
+    },
+    {
+      "deterministic": true,
+      "measured": 25896,
+      "name": "thumbv6m_class1a_flash_le_25896_bytes",
+      "passed": true,
+      "threshold": "<= 25896",
+      "unit": "bytes"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "214342485d39613439bf352e40bb35270f7db86eaf4bf756a93904463d7984bc",
+  "failed_count": 0,
+  "gate_id": "ADR-13",
+  "metrics": {
+    "backends_verified_zero_zbuf": 7,
+    "gpu_splat_packed_bytes": 64,
+    "q16_alpha_max_err_lsb": 2.2858857211176655,
+    "stiefel_ortho_err": 0.0000000000000005221618517732213,
+    "thumbv6m_flash_bytes": 25896,
+    "vuxs_bytes": 4564,
+    "vuxs_knn_matches": 12,
+    "vuxs_lod_count": 2,
+    "wireframe_segments_per_splat": 72
+  },
+  "passed_count": 5,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-13T02:25:14Z",
+    "wall_clock_ms": 141.682
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

@@ -251,7 +251,8 @@ fn genui_01_agui_streaming_json_patch_partial_chunks_and_png_proof() {
     let catalog = schema["$defs"]["component"]["properties"]["component"]["enum"]
         .as_array()
         .expect("catalog enum");
-    assert_eq!(catalog.len(), 13);
+    assert!(catalog.iter().any(|v| v == "SplatView"));
+    assert_eq!(catalog.len(), 14);
 }
 
 #[test]
@@ -692,11 +693,15 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     assert_eq!(r1.uri, "ui://ns/foo%2Fbar");
     assert_eq!(r1.capabilities.supported_mime_types, vec!["application/vnd.vectorux.a2ui+json"]);
 
-    // 4. Schema covers ALL 6 message variants & ALL 13 component oneOf branches with additionalProperties: false
+    // 4. Schema covers ALL 6 message variants & ALL 14 component oneOf branches (incl. SplatView) with additionalProperties: false
     let schema = export_a2ui_json_schema();
     assert_eq!(schema["properties"]["messages"]["items"]["oneOf"].as_array().unwrap().len(), 6);
+    let comp_enum = schema["$defs"]["component"]["properties"]["component"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(comp_enum.iter().any(|v| v == "SplatView"));
     let one_of = schema["$defs"]["component"]["oneOf"].as_array().unwrap();
-    assert_eq!(one_of.len(), 13);
+    assert_eq!(one_of.len(), 14);
     assert!(one_of.iter().all(|b| b["additionalProperties"] == json!(false)));
 }
 

@@ -3,7 +3,7 @@
   "checks": [
     {
       "deterministic": true,
-      "measured": 3.254293,
+      "measured": 3.751651,
       "name": "elf_q16_smaller_than_softfloat_ge_2x",
       "passed": true,
       "threshold": ">= 2.0",
@@ -96,10 +96,18 @@
       "passed": true,
       "threshold": ">= 4.0",
       "unit": "ratio"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "q16_rebased_deep_world_and_zoom_parity_ok",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
     }
   ],
   "conditional_reasons": [],
-  "deterministic_payload_sha256": "d2541731b192d9ed83a59ce4c930c7deb8b27282ab4f6a4dfb7ad480c3010276",
+  "deterministic_payload_sha256": "47800e354241a68d2ffdb31f4f502e6e8c5191ae8faeedf1d33c20cce9ad562c",
   "failed_count": 0,
   "gate_id": "ADR-03",
   "metrics": {
@@ -114,11 +122,11 @@
       "data_bytes": 0,
       "e_machine": 40,
       "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_class1a_core.elf",
-      "rodata_bytes": 483,
+      "rodata_bytes": 484,
       "rust_alloc_count": 0,
       "static_sram_bytes": 1040,
-      "text_bytes": 25408,
-      "text_plus_rodata_bytes": 25891
+      "text_bytes": 25412,
+      "text_plus_rodata_bytes": 25896
     },
     "elf_q16_dual_backend": {
       "aeabi_d_bytes": 0,
@@ -129,11 +137,11 @@
       "data_bytes": 0,
       "e_machine": 40,
       "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_q16_engine.elf",
-      "rodata_bytes": 6620,
+      "rodata_bytes": 6622,
       "rust_alloc_count": 0,
       "static_sram_bytes": 1040,
-      "text_bytes": 43900,
-      "text_plus_rodata_bytes": 50520
+      "text_bytes": 43904,
+      "text_plus_rodata_bytes": 50526
     },
     "elf_q16_math_kernel": {
       "aeabi_d_bytes": 0,
@@ -159,13 +167,13 @@
       "data_bytes": 0,
       "e_machine": 40,
       "path": "crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/audit_elves/vux_thumb_softfloat_f64_baseline.elf",
-      "rodata_bytes": 288,
+      "rodata_bytes": 416,
       "rust_alloc_count": 0,
       "static_sram_bytes": 16,
-      "text_bytes": 19420,
-      "text_plus_rodata_bytes": 19708
+      "text_bytes": 22304,
+      "text_plus_rodata_bytes": 22720
     },
-    "elf_softfloat_over_q16_flash_ratio": 3.254293,
+    "elf_softfloat_over_q16_flash_ratio": 3.751651,
     "legacy_q16_bsp_sign_flips": 0,
     "legacy_q16_depth16_drift": 0.002624613712227818,
     "legacy_q16_sdf_overflows_of_10k": 3,
@@ -177,10 +185,10 @@
     "sdf_torus_max_err": 0.000014611674316711287,
     "softfloat_model_armv6m_cycles": 3681482
   },
-  "passed_count": 12,
+  "passed_count": 13,
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T21:10:55Z",
-    "wall_clock_ms": 26.65
+    "timestamp_utc": "2026-12-13T02:23:49Z",
+    "wall_clock_ms": 32.337
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,

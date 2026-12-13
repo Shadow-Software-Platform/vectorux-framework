@@ -18,19 +18,30 @@ pub mod layout;
 pub mod renderer;
 pub mod scene;
 #[cfg(feature = "native-window")]
+pub mod splat_gpu;
+#[cfg(feature = "native-window")]
 pub mod window;
 
 pub use a11y::{
     build_accesskit_tree_update, build_accesskit_tree_update_scaled, node_id_to_accesskit,
+    splat_cluster_node_id,
 };
 pub use layout::{
     ComputedLayout, LayoutRect, TaffyLayoutEngine, UxAuditReport, UxViolation, UxViolationKind,
 };
-pub use renderer::{RenderFrame, VelloVectorRenderer};
+pub use renderer::{
+    CompositorLayersFrame, RenderFrame, SplatViewportRect, VelloVectorRenderer,
+};
 pub use scene::{
     A11yProps, AlignMode, Direction, GradientPaint, JustifyMode, LayoutStyle, PaintSpec,
-    SizeLength, TextAlignMode, TextStyle, UiEvent, UiNode, UiNodeId, UiNodeKind, UiTree,
-    oklch_to_srgb_u8,
+    SizeLength, SplatAccessibilitySummary, SplatCamera, SplatClusterLandmark, SplatSourceRef,
+    TextAlignMode, TextStyle, UiEvent, UiNode, UiNodeId, UiNodeKind, UiTree, oklch_to_srgb_u8,
+};
+#[cfg(feature = "native-window")]
+pub use splat_gpu::{
+    GpuSplatPacked, SplatAssetCache, SplatGpuCompositor, WgpuAdapterInfo, WgpuCompositorOutput,
+    WgpuSplatRenderInput, WgpuSplatRenderOutput, render_compositor_wgpu_offscreen,
+    render_splats_wgpu_offscreen,
 };
 #[cfg(feature = "native-window")]
 pub use window::{NativeAppHandler, WindowConfig, run_native_window};

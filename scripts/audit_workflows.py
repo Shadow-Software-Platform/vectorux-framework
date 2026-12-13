@@ -34,6 +34,7 @@ TIER0_KERNEL_CRATES = [
     "vux-render",
     "vux-dsl",
 ]
+ZERO_EXT_DEP_STD_CRATES = ["vux-splat"]
 BANNED_STUDIO_TOKENS = [
     "fillText",
     "strokeText",
@@ -245,6 +246,29 @@ def audit_dir02_and_dir05() -> list[str]:
                             errors,
                         )
 
+    # Zero-external-dependency std crates (e.g., vux-splat clean-room codecs)
+    allowed_cleanroom_dirs = allowed_tier0_dirs | {
+        (ROOT / "crates" / c).resolve() for c in ZERO_EXT_DEP_STD_CRATES
+    }
+    for crate in ZERO_EXT_DEP_STD_CRATES:
+        manifest_path = ROOT / "crates" / crate / "Cargo.toml"
+        data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        for table in ("dependencies", "build-dependencies", "dev-dependencies"):
+            if isinstance(data.get(table), dict):
+                _check_toml_dep_table(crate, manifest_path, table, data[table], allowed_cleanroom_dirs, errors)
+        for cfg_key, cfg_val in (data.get("target") or {}).items():
+            if isinstance(cfg_val, dict):
+                for table in ("dependencies", "build-dependencies", "dev-dependencies"):
+                    if isinstance(cfg_val.get(table), dict):
+                        _check_toml_dep_table(
+                            crate,
+                            manifest_path,
+                            f"target.{cfg_key}.{table}",
+                            cfg_val[table],
+                            allowed_cleanroom_dirs,
+                            errors,
+                        )
+
     # G-03: #![forbid(unsafe_code)] (outside comments/strings!) on every workspace crate root
     for crate_dir in ws_members:
         for entry in ("lib.rs", "main.rs"):
@@ -296,7 +320,7 @@ def main() -> int:
     wf_count = len(list(WORKFLOWS_DIR.glob("*.yml"))) + len(list(WORKFLOWS_DIR.glob("*.yaml")))
     print(
         f"GOVERNANCE & WORKFLOW AUDIT PASSED: {wf_count} SHA-pinned workflow(s) | "
-        f"ADR-19 Tier-0 tomllib zero-dep clean ({len(TIER0_KERNEL_CRATES)} kernel crates) | "
+        f"ADR-19 Tier-0 tomllib zero-dep clean ({len(TIER0_KERNEL_CRATES)} kernel + {len(ZERO_EXT_DEP_STD_CRATES)} clean-room std crates) | "
         f"G-03 lexer-verified zero unsafe constructs | DIR-05 studio banlist clean."
     )
     return 0

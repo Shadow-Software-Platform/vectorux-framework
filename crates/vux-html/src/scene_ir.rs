@@ -566,6 +566,57 @@ impl SemanticElementRecord {
     }
 }
 
+/// Explicit SVG pixel-filter compilation policy (`DIR-01` vs opt-in `DIR-07`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvgFilterPolicy {
+    /// Certified VectorUX default (`DIR-01`): unsupported SVG pixel filters emit
+    /// `VuxWarningCode::UnsupportedPixelFilter` and strictly keep `sdf_feather = 0.0`.
+    #[default]
+    StrictReject,
+    /// Opt-in non-certified analytical approximation (`DIR-07`): maps `feGaussianBlur` and
+    /// `feDropShadow` to bounded `sdf_feather` (`<= 64.0`) + offset shadow slab, emits
+    /// `VuxWarningCode::AnalyticalFilterApproximation`, records
+    /// `HostCapabilityKind::PixelFilterFallback`, and sets `SceneIr::conformance_certified = false`.
+    /// Convolution/displacement/turbulence primitives (`feConvolveMatrix`, `feDisplacementMap`,
+    /// `feTurbulence`) remain strictly rejected.
+    AnalyticalSdfFallback,
+}
+
+/// Host bridge capability required by non-analytical or external Web platform boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCapabilityKind {
+    FilePicker,
+    CrossOriginIframe,
+    ExternalResourceFetch,
+    PixelFilterFallback,
+}
+
+/// Structured host capability bridge requirement emitted deterministically during compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostCapabilityRequest {
+    pub kind: HostCapabilityKind,
+    pub dom_node_id: u32,
+    pub detail: String,
+}
+
+/// Compiler configuration options controlling display tier, scripting, and SVG filter policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompileOptions {
+    pub display_class: DisplayClass,
+    pub scripting_enabled: bool,
+    pub svg_filter_policy: SvgFilterPolicy,
+}
+
+impl Default for CompileOptions {
+    fn default() -> Self {
+        Self {
+            display_class: DisplayClass::Class3GpuSdf,
+            scripting_enabled: true,
+            svg_filter_policy: SvgFilterPolicy::StrictReject,
+        }
+    }
+}
+
 /// Complete zero-copy-compatible flat SoA 3D Scene IR (`VUX-SPEC-03` §3.4.1).
 #[derive(Debug, Clone)]
 pub struct SceneIr {
@@ -594,6 +645,9 @@ pub struct SceneIr {
     pub viewport: Viewport,
     pub time_sec: f64,
     pub diagnostics: Vec<VuxDiagnostic>,
+    pub svg_filter_policy: SvgFilterPolicy,
+    pub conformance_certified: bool,
+    pub host_capabilities: Vec<HostCapabilityRequest>,
 }
 
 /// Mutable compilation context passed to `compile_w1..compile_w5` (`CompileCtx` / `CompileContext`).
@@ -605,6 +659,9 @@ pub struct CompileCtx<'a> {
     pub time_sec: f64,
     pub display_class: DisplayClass,
     pub scripting_enabled: bool,
+    pub svg_filter_policy: SvgFilterPolicy,
+    pub conformance_certified: bool,
+    pub host_capabilities: Vec<HostCapabilityRequest>,
     pub primitives: Vec<RenderPrimitive>,
     pub top_layer_primitives: Vec<RenderPrimitive>,
     pub gradient_stops: Vec<GradientStop>,
@@ -651,6 +708,9 @@ impl<'a> CompileCtx<'a> {
             time_sec,
             display_class,
             scripting_enabled: true,
+            svg_filter_policy: SvgFilterPolicy::StrictReject,
+            conformance_certified: true,
+            host_capabilities: Vec::new(),
             primitives: Vec::new(),
             top_layer_primitives: Vec::new(),
             gradient_stops: Vec::new(),
@@ -1435,6 +1495,22 @@ impl<'a> CompileCtx<'a> {
             node_id: node_id.0,
             metric_a,
             metric_b,
+        });
+    }
+
+    /// Records a structured host-bridge capability requirement and emits
+    /// `VuxWarningCode::HostCapabilityRequired`.
+    pub fn require_host_capability(
+        &mut self,
+        kind: HostCapabilityKind,
+        node_id: NodeId,
+        detail: impl Into<String>,
+    ) {
+        self.emit_diagnostic(VuxWarningCode::HostCapabilityRequired, node_id, 0.0, 0.0);
+        self.host_capabilities.push(HostCapabilityRequest {
+            kind,
+            dom_node_id: node_id.0,
+            detail: detail.into(),
         });
     }
 }

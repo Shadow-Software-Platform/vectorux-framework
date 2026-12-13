@@ -1,0 +1,19 @@
+[package]
+name = "vux-splat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Clean-room Gaussian splat codecs (.ply, .spz v1-v3, KHR_gaussian_splatting glTF/GLB, RFC 1951/1952 gzip) and 2DGS analytical image fitter (.vux-gs2d)"
+
+[dependencies]
+vux-math = { version = "0.2.0", path = "../vux-math" }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp" }
+
+[[test]]
+name = "splat_codec_tests"
+path = "tests/splat_codec_tests.rs"

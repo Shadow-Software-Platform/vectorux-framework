@@ -8,6 +8,7 @@ crates/*/target/
 **/__pycache__/
 *.py[cod]
 .venv/
+.venv-bench/
 
 # LaTeX intermediate auxiliary artifacts (keep .tex, .bib, .pdf deliverables)
 *.aux

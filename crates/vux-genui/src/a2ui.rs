@@ -11,15 +11,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vux_math::{GaussianSplat2D, GaussianSplat3D, OklchColor, SplatRenderMode, Vec2, Vec3};
 use vux_runtime::{
-    AlignMode, Direction, GradientPaint, JustifyMode, SizeLength, UiNodeKind, UiTree,
-    scene::UiNodeId,
+    AlignMode, Direction, GradientPaint, JustifyMode, SizeLength, SplatAccessibilitySummary,
+    SplatCamera, SplatSourceRef, UiNodeKind, UiTree, scene::UiNodeId,
 };
 
 /// Maximum nesting depth of an A2UI component tree (prevents stack exhaustion).
 pub const MAX_TREE_DEPTH: usize = 64;
 /// Maximum lowered `UiTree` nodes per A2UI surface (prevents exponential expansion DoS).
 pub const MAX_LOWERED_NODES: usize = 4_096;
+/// Maximum inline Gaussian splats permitted inside a single A2UI `SplatView` payload.
+pub const MAX_INLINE_A2UI_SPLATS: usize = 4_096;
+/// Maximum Class 3 splat count permitted per `SplatView` surface (`INV-SPLAT-02`).
+pub const MAX_CLASS3_SPLATS: u64 = 2_000_000;
+/// Maximum Class 3 GPU splat VRAM budget in bytes (`256 MiB`, `INV-SPLAT-02`).
+pub const MAX_CLASS3_VRAM_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum concurrent surfaces retained in [`A2uiSurfaceRegistry`].
 pub const MAX_SURFACES: usize = 64;
 /// Maximum component records retained in a single [`A2uiSurface`].
@@ -261,6 +268,84 @@ impl A2uiTextValue {
     }
 }
 
+/// Inline 3D Gaussian splat payload in A2UI `SplatView`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiSplat3D {
+    pub center: [f64; 3],
+    pub scale: [f64; 3],
+    #[serde(alias = "rot_quat")]
+    pub rot_quat: [f64; 4],
+    pub opacity: f64,
+    #[serde(default = "default_splat_color")]
+    pub color: [f64; 4],
+}
+
+/// Inline 2D Gaussian splat payload in A2UI `SplatView`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiSplat2D {
+    pub center: [f64; 2],
+    #[serde(alias = "cov_2d")]
+    pub cov_2d: [f64; 3],
+    #[serde(default = "default_splat_color")]
+    pub color: [f64; 4],
+    pub opacity: f64,
+}
+
+/// Camera configuration DTO for A2UI `SplatView`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiSplatCamera {
+    #[serde(default = "default_cam_eye")]
+    pub eye: [f64; 3],
+    #[serde(default)]
+    pub target: [f64; 3],
+    #[serde(default = "default_cam_up")]
+    pub up: [f64; 3],
+    #[serde(default = "default_cam_fov", alias = "fov_y_rad")]
+    pub fov_y_rad: f64,
+    #[serde(default = "default_cam_near", alias = "z_near")]
+    pub z_near: f64,
+    #[serde(default = "default_cam_far", alias = "z_far")]
+    pub z_far: f64,
+    #[serde(default)]
+    pub orthographic: bool,
+}
+
+impl Default for A2uiSplatCamera {
+    fn default() -> Self {
+        Self {
+            eye: default_cam_eye(),
+            target: [0.0, 0.0, 0.0],
+            up: default_cam_up(),
+            fov_y_rad: default_cam_fov(),
+            z_near: default_cam_near(),
+            z_far: default_cam_far(),
+            orthographic: false,
+        }
+    }
+}
+
+fn default_splat_color() -> [f64; 4] {
+    [0.72, 0.14, 240.0, 1.0]
+}
+fn default_cam_eye() -> [f64; 3] {
+    [0.0, 0.0, 5.0]
+}
+fn default_cam_up() -> [f64; 3] {
+    [0.0, 1.0, 0.0]
+}
+fn default_cam_fov() -> f64 {
+    core::f64::consts::FRAC_PI_4
+}
+fn default_cam_near() -> f64 {
+    0.1
+}
+fn default_cam_far() -> f64 {
+    100.0
+}
+
 /// Strictly bounded A2UI v1.0 standard component catalog (no raw HTML/JS injection possible!).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "component", rename_all = "PascalCase")]
@@ -379,6 +464,34 @@ pub enum A2uiCatalogKind {
         open: bool,
         #[serde(default)]
         children: Vec<String>,
+    },
+    SplatView {
+        #[serde(default, rename = "sourceUri", alias = "source_uri", skip_serializing_if = "Option::is_none")]
+        source_uri: Option<String>,
+        #[serde(default, rename = "inlineSplats3d", alias = "inline_splats_3d", skip_serializing_if = "Option::is_none")]
+        inline_splats_3d: Option<Vec<A2uiSplat3D>>,
+        #[serde(default, rename = "inlineSplats2d", alias = "inline_splats_2d", skip_serializing_if = "Option::is_none")]
+        inline_splats_2d: Option<Vec<A2uiSplat2D>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        #[serde(default)]
+        wireframe: bool,
+        #[serde(default, rename = "wireframeBudget", alias = "wireframe_budget", skip_serializing_if = "Option::is_none")]
+        wireframe_budget: Option<u32>,
+        #[serde(default, rename = "maxSplats", alias = "max_splats", skip_serializing_if = "Option::is_none")]
+        max_splats: Option<u32>,
+        #[serde(default, rename = "slicePlane", alias = "slice_plane", skip_serializing_if = "Option::is_none")]
+        slice_plane: Option<Box<[f64; 4]>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<Box<A2uiSplatCamera>>,
+        #[serde(default, rename = "a11ySummary", alias = "a11y_summary")]
+        a11y_summary: String,
+        #[serde(default, rename = "overlayChildren", alias = "overlay_children")]
+        overlay_children: Vec<String>,
+        #[serde(default, rename = "overlayScrimColor", alias = "overlay_scrim_color", skip_serializing_if = "Option::is_none")]
+        overlay_scrim_color: Option<[u8; 4]>,
+        #[serde(default, rename = "peakLumaEstimate", alias = "peak_luma_estimate", skip_serializing_if = "Option::is_none")]
+        peak_luma_estimate: Option<f32>,
     },
 }
 
@@ -894,6 +1007,231 @@ impl A2uiSurface {
                     n.paint.background = Some(self.theme.surface);
                     n.paint.border_color = Some(self.theme.border);
                     n.text_style.color = self.theme.text;
+                }
+                id
+            }
+            A2uiCatalogKind::SplatView {
+                source_uri,
+                inline_splats_3d,
+                inline_splats_2d,
+                mode,
+                wireframe,
+                wireframe_budget,
+                max_splats,
+                slice_plane,
+                camera,
+                a11y_summary,
+                overlay_children,
+                overlay_scrim_color,
+                peak_luma_estimate,
+            } => {
+                child_ids = overlay_children;
+
+                // Optional AG-UI incremental data-model bindings under `/splats/<id>` or `/splats`.
+                let patch_obj = self
+                    .data_model
+                    .pointer(&format!("/splats/{}", comp.id))
+                    .or_else(|| self.data_model.pointer("/splats"))
+                    .and_then(Value::as_object);
+
+                let resolved_uri = patch_obj
+                    .and_then(|o| o.get("sourceUri").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .or_else(|| {
+                        source_uri
+                            .as_deref()
+                            .map(|s| interpolate_json_pointers(s, &self.data_model))
+                    });
+
+                let source = if let Some(s3d) = inline_splats_3d {
+                    let vec3d = s3d
+                        .iter()
+                        .map(|s| GaussianSplat3D {
+                            center: Vec3::new(s.center[0], s.center[1], s.center[2]),
+                            scale: Vec3::new(s.scale[0], s.scale[1], s.scale[2]),
+                            rot_quat: s.rot_quat,
+                            opacity: s.opacity,
+                            color: OklchColor::new(s.color[0], s.color[1], s.color[2], s.color[3]),
+                            sh_offset: 0,
+                            sh_degree: 0,
+                            cluster_id: 0,
+                        })
+                        .collect();
+                    SplatSourceRef::Procedural(vec3d)
+                } else if let Some(s2d) = inline_splats_2d {
+                    let vec2d = s2d
+                        .iter()
+                        .map(|s| GaussianSplat2D {
+                            center: Vec2::new(s.center[0], s.center[1]),
+                            inv_cov_upper: s.cov_2d,
+                            opacity: s.opacity,
+                            color: OklchColor::new(s.color[0], s.color[1], s.color[2], s.color[3]),
+                        })
+                        .collect();
+                    SplatSourceRef::Procedural2D(vec2d)
+                } else {
+                    SplatSourceRef::AssetUri(resolved_uri.unwrap_or_default())
+                };
+
+                let mode_str = patch_obj
+                    .and_then(|o| o.get("mode").and_then(Value::as_str))
+                    .or(mode.as_deref());
+                let resolved_mode = match mode_str {
+                    Some(s) => match SplatRenderMode::parse_mode(s) {
+                        Ok(m) => m,
+                        Err(_) => match s {
+                            "splat_3d" | "hybrid" => SplatRenderMode::Radiance3D,
+                            "splat_2d" => SplatRenderMode::PlanarDisk2D,
+                            "splat_point" => SplatRenderMode::DataFieldAdditive,
+                            "wireframe" => SplatRenderMode::DataFieldOit,
+                            other => {
+                                return Err(self.prop_err(
+                                    &comp.id,
+                                    format!("unknown SplatView mode '{other}'"),
+                                ));
+                            }
+                        },
+                    },
+                    None => {
+                        if inline_splats_2d.is_some() {
+                            SplatRenderMode::Image2D
+                        } else {
+                            SplatRenderMode::Radiance3D
+                        }
+                    }
+                };
+
+                let mut cam_dto = camera.as_deref().cloned().unwrap_or_default();
+                if let Some(cam_patch) = patch_obj
+                    .and_then(|o| o.get("camera"))
+                    .and_then(Value::as_object)
+                {
+                    if let Some(arr) = cam_patch.get("eye").and_then(Value::as_array)
+                        && arr.len() == 3
+                    {
+                        cam_dto.eye = [
+                            arr[0].as_f64().unwrap_or(cam_dto.eye[0]),
+                            arr[1].as_f64().unwrap_or(cam_dto.eye[1]),
+                            arr[2].as_f64().unwrap_or(cam_dto.eye[2]),
+                        ];
+                    }
+                    if let Some(arr) = cam_patch.get("target").and_then(Value::as_array)
+                        && arr.len() == 3
+                    {
+                        cam_dto.target = [
+                            arr[0].as_f64().unwrap_or(cam_dto.target[0]),
+                            arr[1].as_f64().unwrap_or(cam_dto.target[1]),
+                            arr[2].as_f64().unwrap_or(cam_dto.target[2]),
+                        ];
+                    }
+                    if let Some(arr) = cam_patch.get("up").and_then(Value::as_array)
+                        && arr.len() == 3
+                    {
+                        cam_dto.up = [
+                            arr[0].as_f64().unwrap_or(cam_dto.up[0]),
+                            arr[1].as_f64().unwrap_or(cam_dto.up[1]),
+                            arr[2].as_f64().unwrap_or(cam_dto.up[2]),
+                        ];
+                    }
+                    if let Some(fov) = cam_patch.get("fovYRad").and_then(Value::as_f64) {
+                        cam_dto.fov_y_rad = fov;
+                    }
+                    if let Some(zn) = cam_patch.get("zNear").and_then(Value::as_f64) {
+                        cam_dto.z_near = zn;
+                    }
+                    if let Some(zf) = cam_patch.get("zFar").and_then(Value::as_f64) {
+                        cam_dto.z_far = zf;
+                    }
+                    if let Some(ortho) = cam_patch.get("orthographic").and_then(Value::as_bool) {
+                        cam_dto.orthographic = ortho;
+                    }
+                }
+
+                let resolved_camera = SplatCamera {
+                    eye: cam_dto.eye,
+                    target: cam_dto.target,
+                    up: cam_dto.up,
+                    fov_y_rad: cam_dto.fov_y_rad,
+                    z_near: cam_dto.z_near,
+                    z_far: cam_dto.z_far,
+                    orthographic: cam_dto.orthographic,
+                };
+
+                let resolved_max_splats = patch_obj
+                    .and_then(|o| o.get("maxSplats").and_then(Value::as_u64))
+                    .map(|n| n.min(u32::MAX as u64) as u32)
+                    .or(*max_splats)
+                    .unwrap_or(50_000);
+                let resolved_wireframe = patch_obj
+                    .and_then(|o| o.get("wireframe").and_then(Value::as_bool))
+                    .unwrap_or(*wireframe || mode_str == Some("wireframe") || mode_str == Some("hybrid"));
+                let resolved_wireframe_budget = patch_obj
+                    .and_then(|o| o.get("wireframeBudget").and_then(Value::as_u64))
+                    .map(|n| n.min(u32::MAX as u64) as u32)
+                    .or(*wireframe_budget)
+                    .unwrap_or(128);
+                let resolved_slice_plane = patch_obj
+                    .and_then(|o| {
+                        o.get("slicePlane").or_else(|| {
+                            o.get("filter").and_then(|f| f.get("slicePlane"))
+                        })
+                    })
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        if arr.len() == 4 {
+                            Some([
+                                arr[0].as_f64()? as f32,
+                                arr[1].as_f64()? as f32,
+                                arr[2].as_f64()? as f32,
+                                arr[3].as_f64()? as f32,
+                            ])
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        slice_plane.as_deref().map(|sp| [sp[0] as f32, sp[1] as f32, sp[2] as f32, sp[3] as f32])
+                    });
+                let resolved_summary = patch_obj
+                    .and_then(|o| o.get("a11ySummary").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| interpolate_json_pointers(a11y_summary, &self.data_model));
+                let resolved_peak_luma = patch_obj
+                    .and_then(|o| o.get("peakLumaEstimate").and_then(Value::as_f64))
+                    .map(|v| v as f32)
+                    .or(*peak_luma_estimate)
+                    .unwrap_or(0.85);
+
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::SplatViewport {
+                        source,
+                        mode: resolved_mode,
+                        camera: resolved_camera,
+                        wireframe: resolved_wireframe,
+                        wireframe_budget: resolved_wireframe_budget,
+                        max_splats: resolved_max_splats,
+                        slice_plane: resolved_slice_plane,
+                        iso_contours: Vec::new(),
+                        semantics: SplatAccessibilitySummary {
+                            summary: resolved_summary.clone(),
+                            peak_luma_upper_bound: resolved_peak_luma,
+                        },
+                        clusters: Vec::new(),
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.layout.width = SizeLength::Px(480.0);
+                    n.layout.height = SizeLength::Px(320.0);
+                    n.layout.direction = Direction::Column;
+                    n.layout.padding = [12.0; 4];
+                    n.layout.gap = 8.0;
+                    n.paint.background = *overlay_scrim_color;
+                    n.paint.border_color = Some(self.theme.border);
+                    if !resolved_summary.trim().is_empty() {
+                        n.a11y.label = Some(resolved_summary);
+                    }
                 }
                 id
             }

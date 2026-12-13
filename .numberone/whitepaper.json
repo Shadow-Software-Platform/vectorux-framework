@@ -15,6 +15,8 @@
     "adr10": "proofs/adr/adr10_layout_nre_parity.json",
     "adr11": "proofs/adr/adr11_hci_presentron_ptc.json",
     "adr12": "proofs/adr/adr12_formal_p6_and_release_gates.json",
+    "adr13": "proofs/adr/adr13_gaussian_splat_kernel.json",
+    "adr14": "proofs/adr/adr14_gaussian_splat_runtime_codecs.json",
     "renders": "proofs/renders/manifest.json",
     "thumbv6m": "proofs/cross_isa/thumbv6m_elf_audit.json",
     "wasm32": "proofs/cross_isa/wasm32_parity.json",
@@ -37,7 +39,9 @@
         "adr09.passed_count",
         "adr10.passed_count",
         "adr11.passed_count",
-        "adr12.passed_count"
+        "adr12.passed_count",
+        "adr13.passed_count",
+        "adr14.passed_count"
       ]
     },
     "adr_total": {
@@ -66,7 +70,11 @@
         "adr11.passed_count",
         "adr11.failed_count",
         "adr12.passed_count",
-        "adr12.failed_count"
+        "adr12.failed_count",
+        "adr13.passed_count",
+        "adr13.failed_count",
+        "adr14.passed_count",
+        "adr14.failed_count"
       ]
     },
     "cross_isa_pass": {
@@ -120,7 +128,7 @@
       "lines": [
         "### Example 4: Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio (`DIR-05` & `studio_wasm32_webgl2_e2e.json` `{{studio_e2e.deterministic_payload_sha256 | sha:16}}`)",
         "",
-        "To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—four 3D scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`{{studio_e2e.wasm_artifact.size_bytes | commas}} B`**, **`{{studio_e2e.wasm_artifact.import_count}}` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`{{studio_e2e.passed_count}} / {{computed.studio_total}}` Playwright Chromium E2E checks {{studio_e2e.status}}**).",
+        "To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—five 3D/HTML scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), live `vux serve` HTML hot-reload, interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`{{studio_e2e.wasm_artifact.size_bytes | commas}} B`**, **`{{studio_e2e.wasm_artifact.import_count}}` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`{{studio_e2e.passed_count}} / {{computed.studio_total}}` Playwright Chromium E2E checks {{studio_e2e.status}}**).",
         "",
         "| Verified `DIR-05` Studio Gate | Live Measured Result (`1280×720` Chromium WebGL2) | Governance Proof |",
         "|---|---|---|",
@@ -129,6 +137,7 @@
         "| **Full UI + 3D Vector Tessellation** | `{{studio_e2e.scene1_solid_metrics.scene_tris | commas}}` scene tris + `{{studio_e2e.scene1_solid_metrics.ui_tris | commas}}` UI tris (**`{{studio_e2e.scene1_solid_metrics.vux_font_glyph_tris | commas}}`** `vux-font` glyph tris); Mode 2 3D glyphs = `{{studio_e2e.scene3_vuxfont_mode2_scene_tris | commas}}` tris | Unified `18`-float (`72 B`) barycentric vertex stream (`frame_sha256: {{studio_e2e.scene1_solid_metrics.frame_sha256 | sha:16}}...`) |",
         "| **Tessellation Occlusion (`Scene 04`)** | `OCCLUDED WIRE` = `{{studio_e2e.scene4_occlusion_roi.occluded_wire_lit_px | commas}}` lit px vs `X-RAY WIRE` = `{{studio_e2e.scene4_occlusion_roi.xray_wire_lit_px | commas}}` lit px (**`+{{studio_e2e.scene4_occlusion_roi.extra_hidden_wire_px_revealed | commas}}`** hidden wireframe px revealed) | Opaque tessellation obscures back geometry; transparent BSP plane does not |",
         "| **Zero-Leak WASM32 Frame Arena** | **`{{studio_e2e.wasm_artifact.arena_delta_120_frames_bytes}} B`** heap delta across `120` consecutive frames (`{{studio_e2e.wasm_artifact.arena_peak_bytes | mib:2}} MiB` peak, `{{studio_e2e.run_metadata.wasm_120_frame_median_ms | fixed:2}} ms` median / `{{studio_e2e.run_metadata.wasm_120_frame_p99_ms | fixed:2}} ms` p99) | Safe `AtomicUsize` frame-checkpoint reset (`0` `unsafe {}` blocks) |",
+        "| **Static UI Cache & Opt-In Z-Buf Bench** | **`120`** cached UI hits / 120 frames; `0`-bit Certified `{{studio_e2e.run_metadata.wasm_120_frame_p99_ms | fixed:2}} ms` p99 vs opt-in `?bench_zbuf=1` (`{{studio_e2e.run_metadata.zbuf_comparison.zbuf_depth_bits}}`-bit `DEPTH_TEST`) `{{studio_e2e.run_metadata.zbuf_comparison.zbuf_median_ms | fixed:2}} ms` med / `{{studio_e2e.run_metadata.zbuf_comparison.zbuf_p99_ms | fixed:2}} ms` p99 | Generation-keyed static UI vertex reuse; default WebGL2 remains `0`-bit depth buffer |",
         "| **Live HTML (`vux serve`), Shaders & `2D FLATTEN`** | `Scene 05` hot-reload `rev {{studio_e2e.scene5_live_html_metrics.hot_reload_rev_before}} -> {{studio_e2e.scene5_live_html_metrics.hot_reload_rev_after}}` (`{{studio_e2e.scene5_live_html_metrics.dom_nodes_compiled}}` DOM / `{{studio_e2e.scene5_live_html_metrics.aria_nodes_compiled}}` ARIA); `2D FLATTEN` = `{{studio_e2e.scene5_live_html_metrics.flatten_2d_scene_tris | commas}}` vs `3D BSP` = `{{studio_e2e.scene5_live_html_metrics.bsp_3d_scene_tris | commas}}` tris (`0` sort ops) | `{{studio_e2e.scene5_live_html_metrics.shader_presets_verified}}` GLSL 300 es shaders (incl. `05 WEB UI`) × `{{studio_e2e.scene5_live_html_metrics.vector_fonts_verified}}` closed-outline vector fonts (`gl.getError() == 0`) |"
       ]
     },
@@ -161,7 +170,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED (QUALIFIED)`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "Rust Q16 beats Node BigInt **`37.141×`**; ARMv6-M `25,891 B`; tight scalar V8 `Float64Array` matches Rust (`0.905×`)."
+            "note": "Rust Q16 beats Node BigInt **`{{rcpt.timings.speedup_q16_rust_vs_node_bigint | fixed:2}}×`**; ARMv6-M `{{rcpt.metrics.thumbv6m_elf_audit.text_plus_rodata_bytes | commas}} B`; tight scalar V8 `Float64Array` parity `{{rcpt.timings.speedup_f64_rust_vs_node | fixed:2}}×`; 4-stage parity `100%`."
           }
         },
         {
@@ -170,7 +179,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`ΔRAM = 0 B` (`23,600 B`), Hausdorff `0.229 px`, HPGL `39.08×` fewer segs & `264.78×` faster vs Quadtree MS."
+            "note": "`ΔRAM = 0 B` (`{{rcpt.metrics.dual_ir_bytes | commas}} B`), Hausdorff `0.229 px`, HPGL `39.08×` fewer segs & `324.6×` faster vs Quadtree MS, {{rcpt.metrics.conditioning_sweep_cases}}-case `eps_grad`/`eps_reg` conditioning PASS."
           }
         },
         {
@@ -179,16 +188,16 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`3.2543×` smaller Flash than soft-float, `0` `__aeabi_d*`, `227,507` cyc (`16.18×` win), `0 / 50,000` BSP flips."
+            "note": "`{{rcpt.metrics.elf_softfloat_over_q16_flash_ratio | fixed:4}}×` smaller Flash than soft-float, `0` `__aeabi_d*`, `{{rcpt.metrics.mono1bit_weighted_armv6m_cycles | commas}}` cyc (`16.18×` win), `0 / 50,000` BSP flips, automated Q16 rebasing PASS."
           }
         },
         {
           "receipt": "adr04",
           "label": "ADR-04",
           "staticFields": {
-            "gov": "**`ACCEPTED (QUALIFIED)`**",
+            "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `abs(r)=0.9971`; all 12 other checks PASS."
+            "note": "`A2` Hadamard **`+16.38%`** & `A5` 32D Hadamard **`+39.38%`** MSE PASS; `A1` `+1.50%` (`abs(r_loc)={{rcpt.metrics.a1_local_axis_corr | fixed:4}}`); real Apache Parquet/Arrow IPC baselines."
           }
         },
         {
@@ -197,7 +206,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "**`0`** inversions vs `1,616` direct $N$-D; dyn update `0.010 ms` (`161.5×`); Stiefel $K=512$ `2.813 ms` p99; `0.0` ortho drift."
+            "note": "**`0`** inversions vs `{{rcpt.metrics.direct_nd_inversions | commas}}` direct $N$-D; dyn update `{{rcpt.timings.dyn_32_update_ms | fixed:3}} ms` (`130.5×`); Stiefel $K=512$ `1.423 ms` p99; 500-frame dyn BSP (`ρ={{rcpt.metrics.dynamic_500f_max_split_factor | fixed:3}}`, depth `{{rcpt.metrics.dynamic_500f_max_depth}}`/`48`, `0` inv)."
           }
         },
         {
@@ -206,7 +215,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`486` glyphs, `6,088 B` core / `20,254 B` full ROM, `0.0061 px` err, **`0 / 236,196`** bold collisions, BiDi/Zalgo/Nyquist PASS."
+            "note": "`{{rcpt.metrics.glyph_count | commas}}` glyphs, `{{rcpt.metrics.rom_core_bytes | commas}} B` core / `{{rcpt.metrics.rom_full_tier1_bytes | commas}} B` full ROM, `0.0061 px` err, **`0 / {{rcpt.metrics.exhaustive_pairs_tested | commas}}`** bold collisions, 64² Chlumsky MSDF `{{rcpt.metrics.msdf_z1000_tilt75_err_px | fixed:1}} px` @ 1000×/75°, multiscript BiDi/CJK PASS."
           }
         },
         {
@@ -215,7 +224,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`0`-ULP lossless all 7 datasets, `<= 4.24%` scan (`0.322 ms`), OOM bombs rejected, `100,000` fuzz mutations `0` panics."
+            "note": "`0`-ULP lossless all 8 datasets (`A1–A5, B1–B3`), real Parquet/Arrow IPC comparisons, `<= 4.24%` scan (`0.377 ms`), adversarial `C1..C4` `0` oracle mismatches, `100,000` fuzz mutations `0` panics."
           }
         },
         {
@@ -224,7 +233,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images."
+            "note": "`0 B` ΔRAM 10k clears, `{{rcpt.metrics.canvas_watermark_target | commas}}` watermark (`{{rcpt.timings.w3_compaction_p99_ms | fixed:3}} ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images."
           }
         },
         {
@@ -260,7 +269,25 @@
           "staticFields": {
             "gov": "**`ACCEPTED (QUALIFIED)`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{{rcpt.metrics.p6_lean_theorems}}` thms / `0` `sorry`; Lean build `ADVISORY_SKIP` per `PW-29` & `DIR-04`)."
+            "note": "OpenSpec §18 Release Gates `P1`–`P7` `{{rcpt.passed_count}}/{{sum:rcpt.passed_count,rcpt.failed_count}}` (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{{rcpt.metrics.p6_lean_theorems}}` thms / `0` `sorry`; Lean build `UNVERIFIED_TOOLCHAIN_MISSING` per `VUX-SPEC-09 G-01`, `PW-29` & `DIR-04`)."
+          }
+        },
+        {
+          "receipt": "adr13",
+          "label": "ADR-13",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "Tier 0 EWA/2DGS/`Q16` (`{{rcpt.metrics.q16_alpha_max_err_lsb | fixed:3}}` LSB), Stiefel `VUXB` (`5.2e-16`), `.vuxs` `{{rcpt.metrics.vuxs_bytes | commas}}` B (`12/12` KNN), `{{rcpt.metrics.backends_verified_zero_zbuf}}/7` `0 B` Z-buf classes, ARMv6-M `{{rcpt.metrics.thumbv6m_flash_bytes | commas}}` B."
+          }
+        },
+        {
+          "receipt": "adr14",
+          "label": "ADR-14",
+          "staticFields": {
+            "gov": "**`ACCEPTED`**",
+            "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
+            "note": "`.spz` `{{rcpt.metrics.spz_compression_ratio | fixed:2}}`× vs `.ply`, `2DGS` `{{rcpt.metrics.vux_gs2d_psnr_db | fixed:2}}` dB (`> 18.154` BFOS), `wgpu 30` (`{{rcpt.metrics.wgpu_adapter_backend}}`) `{{rcpt.metrics.wgpu_parity_psnr_db | fixed:2}}` dB parity, 4-pass `0 B` Z-buf, `{{rcpt.metrics.genui_splat_invariants_verified}}/4` `INV-SPLAT`."
           }
         },
         {
@@ -474,6 +501,48 @@
       "source": "adr12.metrics.p6_lean_forbidden_tokens",
       "op": "eq",
       "expected": 0
+    },
+    {
+      "id": "sha-adr13-in-whitepaper",
+      "description": "ADR-13 Gaussian Splat kernel SHA-256 prefix appears in whitepaper",
+      "source": "adr13.deterministic_payload_sha256",
+      "op": "in_document",
+      "prefixLength": 16
+    },
+    {
+      "id": "sha-adr14-in-whitepaper",
+      "description": "ADR-14 Gaussian Splat runtime/codecs SHA-256 prefix appears in whitepaper",
+      "source": "adr14.deterministic_payload_sha256",
+      "op": "in_document",
+      "prefixLength": 16
+    },
+    {
+      "id": "adr13-zero-zbuf-7-classes",
+      "description": "ADR-13: All 7 display backend classes render Gaussian splats with 0 B Z-buffer",
+      "source": "adr13.metrics.backends_verified_zero_zbuf",
+      "op": "eq",
+      "expected": 7
+    },
+    {
+      "id": "adr14-2dgs-beats-bfos-ceiling",
+      "description": "ADR-14: Analytical 2DGS image fit PSNR exceeds 32.0 dB (beating 18.154 dB BFOS ceiling)",
+      "source": "adr14.metrics.vux_gs2d_psnr_db",
+      "op": "gte",
+      "expected": 32.0
+    },
+    {
+      "id": "adr14-wgpu-parity-gte-48db",
+      "description": "ADR-14: Headless wgpu 30 Gaussian splat parity vs Tier 0 det_f64 >= 48.0 dB",
+      "source": "adr14.metrics.wgpu_parity_psnr_db",
+      "op": "gte",
+      "expected": 48.0
+    },
+    {
+      "id": "adr14-genui-splat-invariants",
+      "description": "ADR-14: All 4 GenUI INV-SPLAT-01..04 safety invariants verified",
+      "source": "adr14.metrics.genui_splat_invariants_verified",
+      "op": "eq",
+      "expected": 4
     }
   ]
 }

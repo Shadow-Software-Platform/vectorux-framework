@@ -21,6 +21,13 @@ use vux_math::{
     q16_mul, q16_sub, sha256,
 };
 
+#[cfg(feature = "splat_q16")]
+use crate::mono_1bit::{MAX_Q16_SUMMARY_SPLATS, q16_splat_2sigma_ring, q16_splat_3sigma_radii};
+#[cfg(feature = "splat_q16")]
+use vux_math::ViewportQ16;
+#[cfg(feature = "splat_q16")]
+use vux_math::splat::GaussianSplat2DQ16;
+
 use crate::backend::{
     BackendId, NoStdBackend, RenderReportQ16, clamp_screen_coord_i32, clip_segment_near_q16,
     project_cam_point_q16, project_world_point_q16, q16_to_px_i32, transform_point_q16,
@@ -1219,5 +1226,252 @@ impl DisplayBackend for BrailleTtyBackend {
             report.max_bsp_depth_visited,
             Some(report.alu_counter),
         ))
+    }
+}
+
+#[cfg(feature = "splat_q16")]
+fn draw_splats_to_braille_tile(
+    tile: &mut BrailleTile<'_>,
+    splats: &[GaussianSplat2DQ16],
+    wireframe: bool,
+    counter: &mut AluCycleCounter,
+) -> Result<u32, VuxError> {
+    let min_dx = tile.col0 * 2;
+    let max_dx = min_dx + tile.tile_w * 2 - 1;
+    let min_dy = tile.row0 * 4;
+    let max_dy = min_dy + tile.tile_h * 4 - 1;
+
+    let mut drawn = 0u32;
+    let mut si = 0usize;
+    while si < splats.len() {
+        let s = &splats[si];
+        let (rx, ry) = q16_splat_3sigma_radii(s)?;
+        let cx = q16_to_px_i32(s.center.x);
+        let cy = q16_to_px_i32(s.center.y);
+        let x0 = cx.saturating_sub(rx).max(min_dx);
+        let y0 = cy.saturating_sub(ry).max(min_dy);
+        let x1 = cx.saturating_add(rx).min(max_dx);
+        let y1 = cy.saturating_add(ry).min(max_dy);
+
+        let mut dy = y0;
+        while dy <= y1 {
+            let mut dx = x0;
+            while dx <= x1 {
+                let a_q16 = s.eval_alpha_q16(Vec2Q16::new(
+                    Q16::from_int(dx),
+                    Q16::from_int(dy),
+                ))?;
+                if a_q16.0 > 0 {
+                    let eff_u16 = ((((a_q16.0 as u64) * (s.luma_u16 as u64)) + 32_768) >> 16)
+                        .min(65_535) as u16;
+                    if eff_u16 > BAYER_1BIT_THRESH[(dy as usize) & 3][(dx as usize) & 3] {
+                        tile.set_dot(dx, dy, eff_u16, counter);
+                    }
+                }
+                dx += 1;
+            }
+            dy += 1;
+        }
+
+        if wireframe {
+            let ring = q16_splat_2sigma_ring(s)?;
+            let wire_luma = s.luma_u16.max(49_152);
+            let mut e = 0usize;
+            while e < 16 {
+                let a = ring[e];
+                let b = ring[(e + 1) & 15];
+                tile.draw_line(a.0, a.1, b.0, b.1, wire_luma, counter);
+                e += 1;
+            }
+        }
+        drawn = drawn.saturating_add(1);
+        si += 1;
+    }
+    Ok(drawn)
+}
+
+#[cfg(feature = "splat_q16")]
+impl BrailleTtyBackend {
+    /// Renders up to `MAX_Q16_SUMMARY_SPLATS = 32` pure-integer `GaussianSplat2DQ16` splats
+    /// onto a Class 0 Braille/ASCII terminal grid (`2*cols x 4*rows` dots, zero floats, zero alloc).
+    pub fn render_splats_q16(
+        &self,
+        splats: &[GaussianSplat2DQ16],
+        viewport: ViewportQ16,
+        bg_luma_u16: u16,
+        wireframe: bool,
+        out_buf: &mut [u8],
+    ) -> Result<RenderReportQ16, VuxError> {
+        if splats.len() > MAX_Q16_SUMMARY_SPLATS {
+            return Err(VuxError::ResourceLimitExceeded {
+                limit: MAX_Q16_SUMMARY_SPLATS,
+                requested: splats.len(),
+            });
+        }
+        let cols = viewport.width as usize;
+        let rows = viewport.height as usize;
+        if viewport.is_degenerate_zero() || viewport.is_semantic_only() {
+            return Ok(RenderReportQ16::empty_semantic(
+                BackendId::BrailleTty,
+                cols as u32,
+                rows as u32,
+            ));
+        }
+        let min_req = self.min_bytes(cols as u32, rows as u32)?;
+        if out_buf.len() < min_req {
+            return Err(VuxError::BufferTooSmall {
+                required: min_req,
+                provided: out_buf.len(),
+            });
+        }
+
+        let mut tile_masks = [0u8; TILE_MAX_CELLS];
+        let mut tile_lumas = [0u8; TILE_MAX_CELLS];
+        let full_dot_w = (cols as i32).saturating_mul(2);
+        let full_dot_h = (rows as i32).saturating_mul(4);
+        let mut counter = AluCycleCounter::new();
+
+        if cols * rows <= TILE_MAX_CELLS {
+            let mut tile = BrailleTile {
+                masks: &mut tile_masks[..cols * rows],
+                lumas: &mut tile_lumas[..cols * rows],
+                col0: 0,
+                row0: 0,
+                tile_w: cols as i32,
+                tile_h: rows as i32,
+                full_dot_w,
+                full_dot_h,
+            };
+            tile.clear(bg_luma_u16, &mut counter);
+            let drawn = draw_splats_to_braille_tile(&mut tile, splats, wireframe, &mut counter)?;
+
+            let mut mode = if self.ascii_only {
+                BrailleAnsiMode::Mono
+            } else {
+                self.ansi_mode
+            };
+            let bytes_written = loop {
+                let limit = if mode == BrailleAnsiMode::Mono {
+                    out_buf.len()
+                } else {
+                    self.max_frame_bytes.min(out_buf.len())
+                };
+                if let Some(written) = emit_tile_rows(
+                    &tile_masks[..cols * rows],
+                    &tile_lumas[..cols * rows],
+                    cols,
+                    rows,
+                    true,
+                    self.ascii_only,
+                    mode,
+                    out_buf,
+                    0,
+                    limit,
+                ) {
+                    break written;
+                }
+                match mode.degrade() {
+                    Some(next) => mode = next,
+                    None => {
+                        return Err(VuxError::BufferTooSmall {
+                            required: min_req,
+                            provided: out_buf.len(),
+                        });
+                    }
+                }
+            };
+            let digest = sha256(&out_buf[..bytes_written]);
+            return Ok(RenderReportQ16 {
+                backend: BackendId::BrailleTty,
+                display_class: DisplayClass::Class0BrailleTty,
+                viewport_w: cols as u32,
+                viewport_h: rows as u32,
+                bytes_written,
+                sha256: digest,
+                z_buffer_bytes: 0,
+                max_bsp_depth_visited: 0,
+                inner_loop_64bit_ops: counter.inner_loop_64bit_ops,
+                alu_cycles: counter.weighted_armv6m_cycles(),
+                alu_counter: counter,
+                primitives_drawn: drawn,
+                glyphs_drawn: 0,
+                semantic_only: false,
+            });
+        }
+
+        let tile_w_step = cols.min(TILE_MAX_CELLS);
+        let tile_h_step = if cols > TILE_MAX_CELLS {
+            1usize
+        } else {
+            (TILE_MAX_CELLS / cols).max(1)
+        };
+        let mut pos = 0usize;
+        let mut drawn = 0u32;
+        let mut first_tile = true;
+
+        let mut r0 = 0usize;
+        while r0 < rows {
+            let th = (rows - r0).min(tile_h_step);
+            let mut c0 = 0usize;
+            while c0 < cols {
+                let tw = (cols - c0).min(tile_w_step);
+                let count = tw * th;
+                {
+                    let mut tile = BrailleTile {
+                        masks: &mut tile_masks[..count],
+                        lumas: &mut tile_lumas[..count],
+                        col0: c0 as i32,
+                        row0: r0 as i32,
+                        tile_w: tw as i32,
+                        tile_h: th as i32,
+                        full_dot_w,
+                        full_dot_h,
+                    };
+                    tile.clear(bg_luma_u16, &mut counter);
+                    let cnt = draw_splats_to_braille_tile(&mut tile, splats, wireframe, &mut counter)?;
+                    if first_tile {
+                        drawn = cnt;
+                        first_tile = false;
+                    }
+                }
+                let is_row_end = c0 + tw >= cols;
+                pos = emit_tile_rows(
+                    &tile_masks[..count],
+                    &tile_lumas[..count],
+                    tw,
+                    th,
+                    is_row_end,
+                    self.ascii_only,
+                    BrailleAnsiMode::Mono,
+                    out_buf,
+                    pos,
+                    out_buf.len(),
+                )
+                .ok_or(VuxError::BufferTooSmall {
+                    required: min_req,
+                    provided: out_buf.len(),
+                })?;
+                c0 += tw;
+            }
+            r0 += th;
+        }
+
+        let digest = sha256(&out_buf[..pos]);
+        Ok(RenderReportQ16 {
+            backend: BackendId::BrailleTty,
+            display_class: DisplayClass::Class0BrailleTty,
+            viewport_w: cols as u32,
+            viewport_h: rows as u32,
+            bytes_written: pos,
+            sha256: digest,
+            z_buffer_bytes: 0,
+            max_bsp_depth_visited: 0,
+            inner_loop_64bit_ops: counter.inner_loop_64bit_ops,
+            alu_cycles: counter.weighted_armv6m_cycles(),
+            alu_counter: counter,
+            primitives_drawn: drawn,
+            glyphs_drawn: 0,
+            semantic_only: false,
+        })
     }
 }

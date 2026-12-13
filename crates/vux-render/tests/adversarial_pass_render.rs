@@ -14,7 +14,7 @@
 //! - ADV2-29: `nre` clipped zero-area nodes emitting visible `1x1` primitive outside own AABB
 
 use std::time::Instant;
-use vux_font::FontStyle;
+use vux_font::{FontStyle, build_mode2_contours, lookup_glyph_mode1};
 use vux_math::{
     Aabb3D, ContourSeg2D, MaterialStyle, OklchColor, PaintStyle, PrimitiveGeom,
     RenderPrimitive, Transform3D, Vec2, Vec3, Viewport, VuxError,
@@ -26,8 +26,9 @@ use vux_render::{
     NodeStateOverride, PerceptualSceneConfig, RenderInput, RgbRasterBackend, RuntimeTarget,
     Scene3DTessellator, ScreenNode, ScreenStateDef, SimInputEvent, SimInputState, StateMachineSpec,
     StudioState, SvgPathBackend, TEMPLATES, THEMES, TessRenderMode, TriBuffer, VECTOR_FONT_COUNT,
-    VuxScreenGraph, apply_theme_to_graph, build_template_graph, export_flipper_c_source,
-    preset_app_inspector, project_screen, simulate_hardware, validate_render_input_finite,
+    VuxScreenGraph, apply_theme_to_graph, build_template_graph, ear_clip_polygon_2d,
+    export_flipper_c_source, preset_app_inspector, project_screen, simulate_hardware,
+    triangulate_closed_contours_2d, validate_render_input_finite,
 };
 
 #[test]
@@ -577,4 +578,119 @@ fn adv2_29_nre_zero_area_clipped_node_emits_no_phantom_primitive() {
         path_count, 1,
         "zero-area NRE node emitted a phantom 1x1 SVG path! path_count={path_count}"
     );
+}
+
+#[test]
+fn ws1_triangulation_stress_bowtie_spikes_4hole_swiss_cheese_and_mode2_holes() {
+    let tri_area2 = |a: Vec2, b: Vec2, c: Vec2| -> f64 {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    };
+    let assert_all_positive_finite = |tris: &[[Vec2; 3]], label: &str| -> f64 {
+        let mut total = 0.0;
+        for &[a, b, c] in tris {
+            assert!(a.x.is_finite() && a.y.is_finite() && b.x.is_finite() && b.y.is_finite() && c.x.is_finite() && c.y.is_finite(), "{label}: non-finite tri vertex");
+            let a2 = tri_area2(a, b, c);
+            assert!(a2 > 1.0e-12, "{label}: non-positive tri area2={a2}");
+            total += 0.5 * a2;
+        }
+        total
+    };
+
+    // 1. Self-intersecting bowtie (0,0)->(10,10)->(10,0)->(0,10): two 5x10 triangles => area 50.0
+    let bowtie = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(10.0, 10.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(0.0, 10.0),
+    ];
+    let bt_tris = ear_clip_polygon_2d(&bowtie);
+    assert_eq!(bt_tris.len(), 2);
+    let bt_area = assert_all_positive_finite(&bt_tris, "bowtie");
+    assert!((bt_area - 50.0).abs() < 1.0e-6, "bowtie area={bt_area}");
+    // Also works via triangulate_closed_contours_2d even though net signed area is 0
+    let bt_contour_tris = triangulate_closed_contours_2d(&[bowtie.to_vec()]);
+    assert_eq!(bt_contour_tris.len(), 2);
+
+    // 2. Figure-8 polygon with duplicate vertices & collinear spikes + NaN/Inf resilience
+    let noisy_fig8 = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(0.0, 0.0), // duplicate
+        Vec2::new(5.0, 5.0),
+        Vec2::new(10.0, 10.0),
+        Vec2::new(f64::NAN, 3.0), // non-finite skipped cleanly
+        Vec2::new(10.0, 5.0),     // collinear on right vertical edge
+        Vec2::new(10.0, 0.0),
+        Vec2::new(5.0, 5.0),
+        Vec2::new(0.0, 10.0),
+        Vec2::new(f64::INFINITY, 0.0),
+        Vec2::new(0.0, 5.0),      // collinear on left vertical edge
+    ];
+    let fig8_tris = ear_clip_polygon_2d(&noisy_fig8);
+    assert!(!fig8_tris.is_empty());
+    let fig8_area = assert_all_positive_finite(&fig8_tris, "noisy_fig8");
+    assert!((fig8_area - 50.0).abs() < 1.0e-6, "fig8 area={fig8_area}");
+
+    // 3. Zero-area degenerate spike polygon produces 0 tris and never panics
+    let spike = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(5.0, 0.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(5.0, 0.0),
+    ];
+    assert!(ear_clip_polygon_2d(&spike).is_empty());
+
+    // 4. 4-hole Swiss cheese (20x20 outer CCW minus four 2x2 CW holes => net area = 400 - 16 = 384)
+    let outer = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(20.0, 0.0),
+        Vec2::new(20.0, 20.0),
+        Vec2::new(0.0, 20.0),
+    ];
+    let cw_square = |x0: f64, y0: f64, s: f64| -> Vec<Vec2> {
+        vec![
+            Vec2::new(x0, y0),
+            Vec2::new(x0, y0 + s),
+            Vec2::new(x0 + s, y0 + s),
+            Vec2::new(x0 + s, y0),
+        ]
+    };
+    let cheese = vec![
+        outer,
+        cw_square(2.0, 2.0, 2.0),
+        cw_square(14.0, 2.0, 2.0),
+        cw_square(2.0, 14.0, 2.0),
+        cw_square(14.0, 14.0, 2.0),
+    ];
+    let cheese_tris = triangulate_closed_contours_2d(&cheese);
+    assert!(!cheese_tris.is_empty());
+    let cheese_area = assert_all_positive_finite(&cheese_tris, "swiss_cheese_4holes");
+    assert!((cheese_area - 384.0).abs() < 1.0e-6, "cheese area={cheese_area}");
+
+    // 5. Mode 2 closed glyphs containing multi-hole topologies: B, 8, O, @, e, a
+    for ch in ['B', '8', 'O', '@', 'e', 'a'] {
+        let (g_idx, _, _) = lookup_glyph_mode1(ch as u32);
+        for weight in [400u16, 900u16] {
+            let contours = build_mode2_contours(g_idx, weight);
+            let mut rings = Vec::with_capacity(contours.len());
+            for c in &contours {
+                let mut ring = Vec::new();
+                for q in &c.curves {
+                    for s in 0..6 {
+                        let t = (s as f64) / 6.0;
+                        let mt = 1.0 - t;
+                        ring.push(Vec2::new(
+                            mt * mt * q.p0.x + 2.0 * mt * t * q.p1.x + t * t * q.p2.x,
+                            mt * mt * q.p0.y + 2.0 * mt * t * q.p1.y + t * t * q.p2.y,
+                        ));
+                    }
+                }
+                if ring.len() >= 3 {
+                    rings.push(ring);
+                }
+            }
+            let g_tris = triangulate_closed_contours_2d(&rings);
+            let g_area = assert_all_positive_finite(&g_tris, &format!("mode2 '{ch}' w={weight}"));
+            assert!(g_area > 0.01, "mode2 '{ch}' w={weight} tiny area={g_area}");
+        }
+    }
 }

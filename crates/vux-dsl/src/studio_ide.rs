@@ -34,6 +34,9 @@ pub const IDE_HIT_MODE_WIRE: u32 = 1011;
 pub const IDE_HIT_MODE_XRAY: u32 = 1012;
 pub const IDE_HIT_RUN_VM: u32 = 1015;
 pub const IDE_HIT_OPEN_AC: u32 = 1016;
+pub const IDE_HIT_MOBILE_PANE_SPLIT: u32 = 1017;
+pub const IDE_HIT_MOBILE_PANE_CODE: u32 = 1018;
+pub const IDE_HIT_MOBILE_PANE_PREVIEW: u32 = 1019;
 pub const IDE_HIT_BREADCRUMB_BASE: u32 = 1020; // 1020..1027
 pub const IDE_HIT_EDITOR_AREA: u32 = 1040;
 pub const IDE_HIT_PREVIEW_AREA: u32 = 1041;
@@ -47,6 +50,9 @@ pub const IDE_HIT_CTX_ITEM_BASE: u32 = 1300; // 1300..1315
 pub struct IdeLayout {
     pub w: f64,
     pub h: f64,
+    pub mobile: bool,
+    pub show_editor: bool,
+    pub show_preview: bool,
     pub top_h: f64,
     pub crumb_h: f64,
     pub editor_x: f64,
@@ -66,7 +72,73 @@ pub struct IdeLayout {
 
 impl IdeLayout {
     pub fn compute(w: f64, h: f64) -> Self {
-        let w = if w.is_finite() { w } else { 1280.0 }.clamp(640.0, 4096.0);
+        Self::compute_for_pane(w, h, 0)
+    }
+
+    pub fn compute_for_pane(w: f64, h: f64, mobile_pane: u8) -> Self {
+        let w = if w.is_finite() { w } else { 1280.0 }.clamp(320.0, 4096.0);
+        if w < 768.0 {
+            let h = if h.is_finite() { h } else { 844.0 }.clamp(240.0, 2160.0);
+            let top_h = 72.0;
+            let crumb_h = 28.0;
+            let body_y = top_h + crumb_h + 6.0;
+            let pane_x = 8.0;
+            let pane_w = (w - 16.0).max(200.0);
+            let body_h = (h - body_y - 8.0).max(120.0);
+            let pane = mobile_pane % 3;
+
+            let (show_editor, show_preview, editor_y, editor_h, problems_y, problems_h, preview_y, preview_h) =
+                if body_h < 280.0 {
+                    if pane == 2 {
+                        (false, true, body_y, 120.0, body_y + 120.0, 48.0, body_y, body_h)
+                    } else {
+                        let ph = 56.0_f64.min(body_h * 0.34);
+                        let eh = (body_h - ph - 6.0).max(60.0);
+                        (true, false, body_y, eh, body_y + eh + 6.0, ph, body_y, body_h)
+                    }
+                } else {
+                    match pane {
+                        1 => {
+                            let ph = 112.0;
+                            let eh = (body_h - ph - 6.0).max(120.0);
+                            (true, false, body_y, eh, body_y + eh + 6.0, ph, body_y, body_h)
+                        }
+                        2 => (false, true, body_y, 160.0, body_y + 160.0, 96.0, body_y, body_h),
+                        _ => {
+                            let prev_h = ((body_h - 108.0) * 0.44).clamp(180.0, 320.0);
+                            let rem_y = body_y + prev_h + 6.0;
+                            let rem_h = (body_h - prev_h - 6.0).max(150.0);
+                            let ph = 96.0_f64.min(rem_h * 0.36);
+                            let eh = (rem_h - ph - 6.0).max(96.0);
+                            (true, true, rem_y, eh, rem_y + eh + 6.0, ph, body_y, prev_h)
+                        }
+                    }
+                };
+
+            return Self {
+                w,
+                h,
+                mobile: true,
+                show_editor,
+                show_preview,
+                top_h,
+                crumb_h,
+                editor_x: pane_x,
+                editor_y,
+                editor_w: pane_w,
+                editor_h,
+                problems_y,
+                problems_h,
+                preview_x: pane_x,
+                preview_y,
+                preview_w: pane_w,
+                preview_h,
+                line_h: 16.0,
+                font_px: 9.5,
+                gutter_w: 30.0,
+            };
+        }
+
         let h = if h.is_finite() { h } else { 800.0 }.clamp(420.0, 2160.0);
         let top_h = 44.0;
         let crumb_h = 30.0;
@@ -81,6 +153,9 @@ impl IdeLayout {
         Self {
             w,
             h,
+            mobile: false,
+            show_editor: true,
+            show_preview: true,
             top_h,
             crumb_h,
             editor_x,
@@ -164,6 +239,65 @@ fn scope_badge(level: ScopeLevel) -> &'static str {
     }
 }
 
+/// Computes preview stage origin, dimensions, and scale (`origin_x, stage_y, stage_w, stage_h, scale`).
+pub fn preview_stage_transform(session: &DslEditorSession, lay: &IdeLayout) -> (f64, f64, f64, f64, f64) {
+    let vp = session
+        .world
+        .active_compiled_screen()
+        .map(|s| s.graph.design_viewport)
+        .unwrap_or(vux_math::Viewport {
+            width: 640,
+            height: 520,
+            dpi_scale: 1.0,
+            bit_depth: 8,
+        });
+    let stage_x = lay.preview_x + 10.0;
+    let stage_y = lay.preview_y + 30.0;
+    let stage_w = (lay.preview_w - 20.0).max(120.0);
+    let stage_h = (lay.preview_h - 86.0).max(120.0);
+    if !lay.mobile {
+        let scale = (stage_w / (vp.width as f64).max(1.0))
+            .min(stage_h / (vp.height as f64).max(1.0))
+            .clamp(0.2, 2.0);
+        return (stage_x, stage_y, stage_w, stage_h, scale);
+    }
+
+    let segs = session.world.contour_segs();
+    let mut max_x = 0.0_f64;
+    let mut max_y = 0.0_f64;
+    for &eid in &session.world.entity_order {
+        let Some(ent) = session.world.entities.get(&eid) else {
+            continue;
+        };
+        if !ent.visible {
+            continue;
+        }
+        let (rx, ry, rw, rh) = ent.rect_2d(segs);
+        let right = rx + rw;
+        let bottom = ry + rh;
+        if right.is_finite() && right > max_x {
+            max_x = right;
+        }
+        if bottom.is_finite() && bottom > max_y {
+            max_y = bottom;
+        }
+    }
+
+    let eff_w = if max_x > 1.0 {
+        (max_x + 16.0).clamp(240.0, (vp.width as f64).max(240.0))
+    } else {
+        (vp.width as f64).max(1.0)
+    };
+    let eff_h = if max_y > 1.0 {
+        (max_y + 16.0).clamp(200.0, (vp.height as f64).max(200.0))
+    } else {
+        (vp.height as f64).max(1.0)
+    };
+    let scale = (stage_w / eff_w).min(stage_h / eff_h).clamp(0.2, 2.0);
+    let origin_x = stage_x + ((stage_w - eff_w * scale) * 0.5).max(0.0);
+    (origin_x, stage_y, stage_w, stage_h, scale)
+}
+
 /// Renders one complete deterministic Pure-Vector WebGL2 frame of the VSCode-grade Live DSL IDE!
 pub fn render_dsl_ide_frame(
     session: &DslEditorSession,
@@ -172,7 +306,7 @@ pub fn render_dsl_ide_frame(
     render_mode: u32,
     anim_time: f32,
 ) -> DslIdeFrame {
-    let lay = IdeLayout::compute(viewport_w, viewport_h);
+    let lay = IdeLayout::compute_for_pane(viewport_w, viewport_h, session.mobile_pane);
     // Pre-size TriBuffer up front to prevent 14 MiB -> 28 MiB Vec doubling OOM inside the
     // 64 MiB WASM32 arena on 1,000-widget visible grids!
     let est_tris = (20_000usize + session.world.entities.len().saturating_mul(220)).min(80_000);
@@ -227,141 +361,233 @@ pub fn render_dsl_ide_frame(
     };
 
     // ------------------------------------------------------------------------
-    // 1. Top IDE Command Bar (Responsive across 640px..4096px — zero overflow!)
+    // 1. Top IDE Command Bar (Desktop single row; Mobile 2-row responsive toolbar)
     // ------------------------------------------------------------------------
     emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, lay.w, lay.top_h, 0.0, c_bg_card, Some(c_border), true, LAYER_UI_PANEL, 2);
-    let compact = lay.w < 1080.0;
-    let title_str = if compact { "VUX IDE" } else { "VECTORUX DSL IDE" };
-    sans.emit_text_2d(&mut ui, title_str, 10.0, 14.0, if compact { 10.5 } else { 13.0 }, c_border_accent);
+    if lay.mobile {
+        emit_line_2d(&mut ui, 0.0, 36.0, lay.w, 36.0, 1.0, c_border, LAYER_UI_PANEL);
+        sans.emit_text_2d(&mut ui, "VUX", 8.0, 12.0, 10.5, c_border_accent);
 
-    let mut bx = if compact { 78.0 } else { 190.0 };
-    let preset_bw = if compact { 52.0 } else { 84.0 };
-    let gap = if compact { 3.0 } else { 6.0 };
-    for p_idx in 0..DSL_PRESET_COUNT {
-        let active = session.preset_index == p_idx;
-        let lbl = if compact {
-            match p_idx {
-                0 => "DASH",
-                1 => "LCARS",
-                2 => "SALT",
-                _ => "FIX",
-            }
-        } else {
-            match p_idx {
-                0 => "DASHBOARD",
-                1 => "LCARS",
-                2 => "SALT+COMP",
-                _ => "FIX LAB",
-            }
-        };
-        push_btn(
-            &mut ui,
-            &mut hit_zones,
-            &mut sans,
-            IDE_HIT_PRESET_BASE + p_idx as u32,
-            &format!("preset_{}", p_idx),
-            lbl,
-            bx,
-            8.0,
-            preset_bw,
-            28.0,
-            if active { c_active_btn } else { c_bg_panel },
-            c_text,
-        );
-        bx += preset_bw + gap;
-    }
+        let gap1 = 3.0;
+        let preset_bw = if lay.w < 360.0 { 46.0 } else { 52.0 };
+        let mut bx = 38.0;
+        for (p_idx, lbl) in [(0usize, "DASH"), (1, "LCARS"), (2, "SALT"), (3, "FIX")] {
+            let active = session.preset_index == p_idx;
+            push_btn(
+                &mut ui,
+                &mut hit_zones,
+                &mut sans,
+                IDE_HIT_PRESET_BASE + p_idx as u32,
+                &format!("preset_{}", p_idx),
+                lbl,
+                bx,
+                5.0,
+                preset_bw,
+                26.0,
+                if active { c_active_btn } else { c_bg_panel },
+                c_text,
+            );
+            bx += preset_bw + gap1;
+        }
 
-    bx += if compact { 4.0 } else { 10.0 };
-    let mode_bw = if compact { 40.0 } else { 58.0 };
-    for (mid, slug, lbl, hit_id) in [
-        (0u32, "mode_solid", if compact { "SOL" } else { "SOLID" }, IDE_HIT_MODE_SOLID),
-        (1u32, "mode_wire", if compact { "WIR" } else { "WIRE" }, IDE_HIT_MODE_WIRE),
-        (2u32, "mode_xray", if compact { "XRY" } else { "X-RAY" }, IDE_HIT_MODE_XRAY),
-    ] {
-        let active = render_mode == mid;
-        push_btn(
-            &mut ui,
-            &mut hit_zones,
-            &mut sans,
-            hit_id,
-            slug,
-            lbl,
-            bx,
-            8.0,
-            mode_bw,
-            28.0,
-            if active { c_amber } else { c_bg_panel },
-            if active { oklch_deg_to_lin_f32(0.12, 0.02, 255.0, 1.0) } else { c_text },
-        );
-        bx += mode_bw + if compact { 3.0 } else { 4.0 };
-    }
-
-    let sug_bw = if compact { 50.0 } else { 74.0 };
-    let vm_bw = if compact { 46.0 } else { 68.0 };
-    push_btn(
-        &mut ui,
-        &mut hit_zones,
-        &mut sans,
-        IDE_HIT_OPEN_AC,
-        "trigger_autocomplete",
-        if compact { "AC" } else { "SUGGEST" },
-        bx + gap,
-        8.0,
-        sug_bw,
-        28.0,
-        c_bg_panel,
-        c_border_accent,
-    );
-    bx += gap + sug_bw + gap;
-    push_btn(
-        &mut ui,
-        &mut hit_zones,
-        &mut sans,
-        IDE_HIT_RUN_VM,
-        "run_headless_vm",
-        if compact { "VM" } else { "RUN VM" },
-        bx,
-        8.0,
-        vm_bw,
-        28.0,
-        oklch_deg_to_lin_f32(0.32, 0.09, 158.0, 1.0),
-        c_emerald,
-    );
-    bx += vm_bw + gap;
-
-    // Live compile status badge on right side of top bar (clamped strictly inside lay.w)
-    let avail_status = (lay.w - bx - 8.0).max(0.0);
-    if avail_status >= 80.0 {
-        let status_pill_w = 210.0_f64.min(avail_status);
-        let status_x = (lay.w - status_pill_w - 8.0).max(bx);
-        let status_col = if session.last_compile_ok { c_emerald } else { c_red };
-        let status_txt = if session.last_compile_ok {
-            if status_pill_w < 140.0 {
-                format!("OK R{}", session.compile_revision)
+        let avail_status = (lay.w - bx - 10.0).max(0.0);
+        if avail_status >= 44.0 {
+            let status_pill_w = avail_status.min(116.0);
+            let status_x = (lay.w - status_pill_w - 6.0).max(bx + 2.0);
+            let status_col = if session.last_compile_ok { c_emerald } else { c_red };
+            let status_txt = if session.last_compile_ok {
+                if status_pill_w >= 100.0 {
+                    format!("OK R{} | {}E", session.compile_revision, session.world.entities.len())
+                } else {
+                    format!("OK R{}", session.compile_revision)
+                }
             } else {
-                format!(
-                    "LIVE OK R{} | {} ENT",
-                    session.compile_revision,
-                    session.world.entities.len()
-                )
-            }
-        } else {
-            format!("ERR: {}", session.error_count())
-        };
-        emit_rounded_rect_bordered_2d(
+                format!("ERR {}", session.error_count())
+            };
+            emit_rounded_rect_bordered_2d(
+                &mut ui,
+                status_x,
+                5.0,
+                status_pill_w,
+                26.0,
+                6.0,
+                c_bg_panel,
+                Some(status_col),
+                true,
+                LAYER_UI_WIDGET,
+                3,
+            );
+            let max_st_c = ((status_pill_w - 14.0) / 5.2).max(4.0) as usize;
+            mono.emit_text_2d(&mut ui, clip_chars(&status_txt, max_st_c), status_x + 7.0, 14.0, 8.0, status_col);
+        }
+
+        // Row 2: 8 proportionally scaled pills (`SPLIT`, `CODE`, `VIEW`, `SOL`, `WIR`, `XRY`, `AC`, `VM`)
+        let dark_fg = oklch_deg_to_lin_f32(0.12, 0.02, 255.0, 1.0);
+        let vm_bg = oklch_deg_to_lin_f32(0.32, 0.09, 158.0, 1.0);
+        let pane = session.mobile_pane % 3;
+        struct Row2Spec<'a> {
+            id: u32,
+            slug: &'a str,
+            label: &'a str,
+            active: bool,
+            act_bg: [f32; 4],
+            act_fg: [f32; 4],
+            base_w: f64,
+        }
+        let row2_specs = [
+            Row2Spec { id: IDE_HIT_MOBILE_PANE_SPLIT, slug: "pane_split", label: "SPLIT", active: pane.is_multiple_of(3), act_bg: c_active_btn, act_fg: c_text, base_w: 42.0 },
+            Row2Spec { id: IDE_HIT_MOBILE_PANE_CODE, slug: "pane_code", label: "CODE", active: pane == 1, act_bg: c_active_btn, act_fg: c_text, base_w: 40.0 },
+            Row2Spec { id: IDE_HIT_MOBILE_PANE_PREVIEW, slug: "pane_view", label: "VIEW", active: pane == 2, act_bg: c_active_btn, act_fg: c_text, base_w: 40.0 },
+            Row2Spec { id: IDE_HIT_MODE_SOLID, slug: "mode_solid", label: "SOL", active: render_mode == 0, act_bg: c_amber, act_fg: dark_fg, base_w: 33.0 },
+            Row2Spec { id: IDE_HIT_MODE_WIRE, slug: "mode_wire", label: "WIR", active: render_mode == 1, act_bg: c_amber, act_fg: dark_fg, base_w: 33.0 },
+            Row2Spec { id: IDE_HIT_MODE_XRAY, slug: "mode_xray", label: "XRY", active: render_mode == 2, act_bg: c_amber, act_fg: dark_fg, base_w: 33.0 },
+            Row2Spec { id: IDE_HIT_OPEN_AC, slug: "trigger_autocomplete", label: "AC", active: session.completion_open, act_bg: c_active_btn, act_fg: c_text, base_w: 28.0 },
+            Row2Spec { id: IDE_HIT_RUN_VM, slug: "run_headless_vm", label: "VM", active: true, act_bg: vm_bg, act_fg: c_emerald, base_w: 30.0 },
+        ];
+        let avail_row2 = (lay.w - 12.0 - 7.0 * 3.0).max(160.0);
+        let scale_r2 = avail_row2 / 279.0;
+        let mut rx2 = 6.0;
+        for spec in row2_specs {
+            let bw = spec.base_w * scale_r2;
+            let (bg, fg) = if spec.active { (spec.act_bg, spec.act_fg) } else { (c_bg_panel, spec.act_fg) };
+            let fg_use = if spec.active { fg } else { c_text };
+            push_btn(&mut ui, &mut hit_zones, &mut sans, spec.id, spec.slug, spec.label, rx2, 40.0, bw, 26.0, bg, fg_use);
+            rx2 += bw + 3.0;
+        }
+    } else {
+        let compact = lay.w < 1080.0;
+        let title_str = if compact { "VUX IDE" } else { "VECTORUX DSL IDE" };
+        sans.emit_text_2d(&mut ui, title_str, 10.0, 14.0, if compact { 10.5 } else { 13.0 }, c_border_accent);
+
+        let mut bx = if compact { 78.0 } else { 190.0 };
+        let preset_bw = if compact { 52.0 } else { 84.0 };
+        let gap = if compact { 3.0 } else { 6.0 };
+        for p_idx in 0..DSL_PRESET_COUNT {
+            let active = session.preset_index == p_idx;
+            let lbl = if compact {
+                match p_idx {
+                    0 => "DASH",
+                    1 => "LCARS",
+                    2 => "SALT",
+                    _ => "FIX",
+                }
+            } else {
+                match p_idx {
+                    0 => "DASHBOARD",
+                    1 => "LCARS",
+                    2 => "SALT+COMP",
+                    _ => "FIX LAB",
+                }
+            };
+            push_btn(
+                &mut ui,
+                &mut hit_zones,
+                &mut sans,
+                IDE_HIT_PRESET_BASE + p_idx as u32,
+                &format!("preset_{}", p_idx),
+                lbl,
+                bx,
+                8.0,
+                preset_bw,
+                28.0,
+                if active { c_active_btn } else { c_bg_panel },
+                c_text,
+            );
+            bx += preset_bw + gap;
+        }
+
+        bx += if compact { 4.0 } else { 10.0 };
+        let mode_bw = if compact { 40.0 } else { 58.0 };
+        for (mid, slug, lbl, hit_id) in [
+            (0u32, "mode_solid", if compact { "SOL" } else { "SOLID" }, IDE_HIT_MODE_SOLID),
+            (1u32, "mode_wire", if compact { "WIR" } else { "WIRE" }, IDE_HIT_MODE_WIRE),
+            (2u32, "mode_xray", if compact { "XRY" } else { "X-RAY" }, IDE_HIT_MODE_XRAY),
+        ] {
+            let active = render_mode == mid;
+            push_btn(
+                &mut ui,
+                &mut hit_zones,
+                &mut sans,
+                hit_id,
+                slug,
+                lbl,
+                bx,
+                8.0,
+                mode_bw,
+                28.0,
+                if active { c_amber } else { c_bg_panel },
+                if active { oklch_deg_to_lin_f32(0.12, 0.02, 255.0, 1.0) } else { c_text },
+            );
+            bx += mode_bw + if compact { 3.0 } else { 4.0 };
+        }
+
+        let sug_bw = if compact { 50.0 } else { 74.0 };
+        let vm_bw = if compact { 46.0 } else { 68.0 };
+        push_btn(
             &mut ui,
-            status_x,
+            &mut hit_zones,
+            &mut sans,
+            IDE_HIT_OPEN_AC,
+            "trigger_autocomplete",
+            if compact { "AC" } else { "SUGGEST" },
+            bx + gap,
             8.0,
-            status_pill_w,
+            sug_bw,
             28.0,
-            6.0,
             c_bg_panel,
-            Some(status_col),
-            true,
-            LAYER_UI_WIDGET,
-            3,
+            c_border_accent,
         );
-        mono.emit_text_2d(&mut ui, &status_txt, status_x + 8.0, 17.0, 8.5, status_col);
+        bx += gap + sug_bw + gap;
+        push_btn(
+            &mut ui,
+            &mut hit_zones,
+            &mut sans,
+            IDE_HIT_RUN_VM,
+            "run_headless_vm",
+            if compact { "VM" } else { "RUN VM" },
+            bx,
+            8.0,
+            vm_bw,
+            28.0,
+            oklch_deg_to_lin_f32(0.32, 0.09, 158.0, 1.0),
+            c_emerald,
+        );
+        bx += vm_bw + gap;
+
+        // Live compile status badge on right side of top bar (clamped strictly inside lay.w)
+        let avail_status = (lay.w - bx - 8.0).max(0.0);
+        if avail_status >= 80.0 {
+            let status_pill_w = 210.0_f64.min(avail_status);
+            let status_x = (lay.w - status_pill_w - 8.0).max(bx);
+            let status_col = if session.last_compile_ok { c_emerald } else { c_red };
+            let status_txt = if session.last_compile_ok {
+                if status_pill_w < 140.0 {
+                    format!("OK R{}", session.compile_revision)
+                } else {
+                    format!(
+                        "LIVE OK R{} | {} ENT",
+                        session.compile_revision,
+                        session.world.entities.len()
+                    )
+                }
+            } else {
+                format!("ERR: {}", session.error_count())
+            };
+            emit_rounded_rect_bordered_2d(
+                &mut ui,
+                status_x,
+                8.0,
+                status_pill_w,
+                28.0,
+                6.0,
+                c_bg_panel,
+                Some(status_col),
+                true,
+                LAYER_UI_WIDGET,
+                3,
+            );
+            mono.emit_text_2d(&mut ui, &status_txt, status_x + 8.0, 17.0, 8.5, status_col);
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -380,49 +606,95 @@ pub fn render_dsl_ide_frame(
         LAYER_UI_PANEL,
         2,
     );
-    mono.emit_text_2d(&mut ui, "NAV FSM:", 14.0, lay.top_h + 10.0, 9.0, c_muted);
     let crumbs = session.world.breadcrumbs();
-    let mut cx = 86.0;
-    for (idx, crumb) in crumbs.iter().take(8).enumerate() {
-        if idx > 0 {
-            mono.emit_text_2d(&mut ui, ">", cx, lay.top_h + 10.0, 9.5, c_muted);
-            cx += 16.0;
-        }
-        let cw = (sans.measure_text(&crumb.label, 9.0) + 18.0).max(66.0);
-        push_btn(
-            &mut ui,
-            &mut hit_zones,
-            &mut sans,
-            IDE_HIT_BREADCRUMB_BASE + idx as u32,
-            &format!("breadcrumb_{}", idx),
-            &crumb.label,
-            cx,
-            lay.top_h + 4.0,
-            cw,
-            22.0,
-            if crumb.is_current { c_active_btn } else { c_bg_card },
-            c_text,
-        );
-        cx += cw + 8.0;
-    }
     let route_lbl = format!(
         "ROUTE: {} | EVENTS: {} | STALLS: {}",
         session.world.nav.pointer.active_route,
         session.world.events.total_dispatched,
         session.world.events.internal_blocking_stalls
     );
-    mono.emit_text_2d(
-        &mut ui,
-        &route_lbl,
-        (lay.w - 310.0).max(cx + 12.0),
-        lay.top_h + 10.0,
-        8.5,
-        c_muted,
-    );
+    if lay.mobile {
+        mono.emit_text_2d(&mut ui, "NAV:", 8.0, lay.top_h + 9.5, 8.5, c_muted);
+        let mut cx = 40.0;
+        for (idx, crumb) in crumbs.iter().take(6).enumerate() {
+            if idx > 0 {
+                if cx + 14.0 + 48.0 > lay.w - 8.0 {
+                    break;
+                }
+                mono.emit_text_2d(&mut ui, ">", cx, lay.top_h + 9.5, 8.5, c_muted);
+                cx += 12.0;
+            }
+            let avail_c = (lay.w - cx - 8.0).max(0.0);
+            if avail_c < 44.0 {
+                break;
+            }
+            let lbl_clipped = clip_chars(&crumb.label, ((avail_c - 14.0) / 5.4).max(4.0) as usize);
+            let cw = (sans.measure_text(lbl_clipped, 8.5) + 14.0).clamp(48.0, avail_c);
+            push_btn(
+                &mut ui,
+                &mut hit_zones,
+                &mut sans,
+                IDE_HIT_BREADCRUMB_BASE + idx as u32,
+                &format!("breadcrumb_{}", idx),
+                lbl_clipped,
+                cx,
+                lay.top_h + 4.0,
+                cw,
+                20.0,
+                if crumb.is_current { c_active_btn } else { c_bg_card },
+                c_text,
+            );
+            cx += cw + 6.0;
+        }
+        let route_x = cx + 6.0;
+        let avail_route = lay.w - route_x - 8.0;
+        if avail_route >= 120.0 {
+            let max_rc = (avail_route / 5.4).max(10.0) as usize;
+            mono.emit_text_2d(&mut ui, clip_chars(&route_lbl, max_rc), route_x, lay.top_h + 9.5, 8.0, c_muted);
+        }
+    } else {
+        mono.emit_text_2d(&mut ui, "NAV FSM:", 14.0, lay.top_h + 10.0, 9.0, c_muted);
+        let mut cx = 86.0;
+        for (idx, crumb) in crumbs.iter().take(8).enumerate() {
+            if idx > 0 {
+                mono.emit_text_2d(&mut ui, ">", cx, lay.top_h + 10.0, 9.5, c_muted);
+                cx += 16.0;
+            }
+            let cw = (sans.measure_text(&crumb.label, 9.0) + 18.0).max(66.0);
+            push_btn(
+                &mut ui,
+                &mut hit_zones,
+                &mut sans,
+                IDE_HIT_BREADCRUMB_BASE + idx as u32,
+                &format!("breadcrumb_{}", idx),
+                &crumb.label,
+                cx,
+                lay.top_h + 4.0,
+                cw,
+                22.0,
+                if crumb.is_current { c_active_btn } else { c_bg_card },
+                c_text,
+            );
+            cx += cw + 8.0;
+        }
+        mono.emit_text_2d(
+            &mut ui,
+            &route_lbl,
+            (lay.w - 310.0).max(cx + 12.0),
+            lay.top_h + 10.0,
+            8.5,
+            c_muted,
+        );
+    }
 
     // ------------------------------------------------------------------------
-    // 3. Left Pane: Pure-Vector VSCode-Grade DSL Editor
+    // 3. Left / Code Pane: Pure-Vector VSCode-Grade DSL Editor
     // ------------------------------------------------------------------------
+    let code_top = lay.editor_y + 28.0;
+    let code_x = lay.editor_x + lay.gutter_w + 8.0;
+    let (cur_line, cur_col) = session.cursor_line_col();
+    let mut cursor_screen_xy = (code_x, code_top);
+    if lay.show_editor {
     emit_rounded_rect_bordered_2d(
         &mut ui,
         lay.editor_x,
@@ -466,18 +738,25 @@ pub fn render_dsl_ide_frame(
         LAYER_UI_PANEL,
         2,
     );
-    let (cur_line, cur_col) = session.cursor_line_col();
-    let ed_hdr = format!(
-        "{}.VUXDSL  |  LN {} COL {}  |  CTRL+SPACE SUGGEST  |  TAB ACCEPT",
-        dsl_preset_name(session.preset_index).to_ascii_uppercase(),
-        cur_line,
-        cur_col
-    );
-    mono.emit_text_2d(&mut ui, &ed_hdr, lay.editor_x + 10.0, lay.editor_y + 7.5, 8.5, c_muted);
+    let ed_hdr = if lay.mobile {
+        format!(
+            "{}.VUXDSL | LN {} COL {}",
+            dsl_preset_name(session.preset_index).to_ascii_uppercase(),
+            cur_line,
+            cur_col
+        )
+    } else {
+        format!(
+            "{}.VUXDSL  |  LN {} COL {}  |  CTRL+SPACE SUGGEST  |  TAB ACCEPT",
+            dsl_preset_name(session.preset_index).to_ascii_uppercase(),
+            cur_line,
+            cur_col
+        )
+    };
+    let max_ed_hdr = ((lay.editor_w - 20.0) / 5.4).max(16.0) as usize;
+    mono.emit_text_2d(&mut ui, clip_chars(&ed_hdr, max_ed_hdr), lay.editor_x + 10.0, lay.editor_y + 7.5, 8.5, c_muted);
 
     // Gutter separator
-    let code_top = lay.editor_y + 28.0;
-    let code_x = lay.editor_x + lay.gutter_w + 8.0;
     emit_line_2d(
         &mut ui,
         lay.editor_x + lay.gutter_w,
@@ -499,8 +778,7 @@ pub fn render_dsl_ide_frame(
     }
 
     let max_rows = ((lay.editor_h - 34.0) / lay.line_h).max(1.0) as usize;
-    let max_chars_per_line = ((lay.editor_w - lay.gutter_w - 20.0) / (lay.font_px * 0.68)).max(24.0) as usize;
-    let mut cursor_screen_xy = (code_x, code_top);
+    let max_chars_per_line = ((lay.editor_w - lay.gutter_w - 20.0) / (lay.font_px * 0.68)).max(12.0) as usize;
 
     for row in 0..max_rows {
         // Reserve triangle budget so dense code files never starve diagnostics, preview, or popups!
@@ -637,14 +915,19 @@ pub fn render_dsl_ide_frame(
                 );
             }
             if let Some(ghost) = session.ghost_text_hint() {
-                mono.emit_text_2d(
-                    &mut ui,
-                    &ghost,
-                    caret_x + 2.0,
-                    ry + 2.0,
-                    lay.font_px,
-                    oklch_deg_to_lin_f32(0.56, 0.05, 240.0, 0.85),
-                );
+                let rem_ghost_c = (((lay.editor_x + lay.editor_w - 10.0 - caret_x)
+                    / (lay.font_px * 0.68))
+                    .max(0.0)) as usize;
+                if rem_ghost_c >= 3 {
+                    mono.emit_text_2d(
+                        &mut ui,
+                        clip_chars(&ghost, rem_ghost_c),
+                        caret_x + 2.0,
+                        ry + 2.0,
+                        lay.font_px,
+                        oklch_deg_to_lin_f32(0.56, 0.05, 240.0, 0.85),
+                    );
+                }
             }
         }
     }
@@ -670,20 +953,27 @@ pub fn render_dsl_ide_frame(
         session.error_count(),
         session.compiled.warning_count()
     );
-    sans.emit_text_2d(&mut ui, &prob_hdr, lay.editor_x + 10.0, lay.problems_y + 7.0, 9.0, c_text);
+    let max_prob_hdr = ((lay.editor_w - 20.0) / 5.4).max(16.0) as usize;
+    sans.emit_text_2d(&mut ui, clip_chars(&prob_hdr, max_prob_hdr), lay.editor_x + 10.0, lay.problems_y + 7.0, 9.0, c_text);
 
+    let max_diag_chars = ((lay.editor_w - 24.0) / 5.4).max(16.0) as usize;
     if session.diagnostics().is_empty() {
+        let ok_msg = if lay.mobile {
+            "0 SYNTAX / EQUATION ERRORS — ALL INVARIANTS VERIFIED"
+        } else {
+            "0 SYNTAX OR EQUATION ERRORS — ALL ANALYTICAL INVARIANTS VERIFIED"
+        };
         mono.emit_text_2d(
             &mut ui,
-            "0 SYNTAX OR EQUATION ERRORS — ALL ANALYTICAL INVARIANTS VERIFIED",
+            clip_chars(ok_msg, max_diag_chars),
             lay.editor_x + 12.0,
-            lay.problems_y + 34.0,
-            9.0,
+            lay.problems_y + if lay.problems_h < 72.0 { 26.0 } else { 34.0 },
+            8.5,
             c_emerald,
         );
-        if let Some(ref vm) = session.last_vm_report {
+        if lay.problems_h >= 72.0 && let Some(ref vm) = session.last_vm_report {
             let vm_line = format!(
-                "HEADLESS EQUATION VM: {}/{} CASES PASS ({}/{} ASSERTIONS) SHA {}",
+                "HEADLESS VM: {}/{} PASS ({}/{} ASSERT) SHA {}",
                 vm.passed_cases,
                 vm.total_cases,
                 vm.passed_steps,
@@ -692,24 +982,25 @@ pub fn render_dsl_ide_frame(
             );
             mono.emit_text_2d(
                 &mut ui,
-                &vm_line,
+                clip_chars(&vm_line, max_diag_chars),
                 lay.editor_x + 12.0,
                 lay.problems_y + 56.0,
-                8.5,
+                8.2,
                 if vm.all_passed() { c_emerald } else { c_red },
             );
         }
     } else {
-        let max_diag_cards = (((lay.problems_h - 26.0) / 50.0) as usize).clamp(1, 4);
+        let card_h = (lay.problems_h - 28.0).clamp(26.0, 44.0);
+        let max_diag_cards = (((lay.problems_h - 26.0) / (card_h + 6.0)) as usize).clamp(1, 4);
         for (d_idx, diag) in session.diagnostics().iter().take(max_diag_cards).enumerate() {
-            let dy = lay.problems_y + 26.0 + (d_idx as f64) * 50.0;
+            let dy = lay.problems_y + 24.0 + (d_idx as f64) * (card_h + 6.0);
             let sev_col = if diag.severity == DslSeverity::Error { c_red } else { c_amber };
             emit_rounded_rect_bordered_2d(
                 &mut ui,
                 lay.editor_x + 8.0,
                 dy,
                 lay.editor_w - 16.0,
-                44.0,
+                card_h,
                 5.0,
                 c_bg_card,
                 Some(sev_col),
@@ -717,16 +1008,20 @@ pub fn render_dsl_ide_frame(
                 LAYER_UI_WIDGET,
                 2,
             );
+            let fix_reserve = if diag.suggested_fix.is_some() { 94.0 } else { 18.0 };
+            let card_chars = (((lay.editor_w - 16.0 - fix_reserve) / 5.3).max(12.0)) as usize;
             let msg = format!(
                 "L{}:C{} [{}] {}",
                 diag.span.line,
                 diag.span.col,
                 diag.code,
-                clip_chars(&diag.message, 54)
+                diag.message
             );
-            mono.emit_text_2d(&mut ui, &msg, lay.editor_x + 14.0, dy + 6.0, 8.5, sev_col);
-            let tip = format!("TIP: {}", clip_chars(&diag.tip, 56));
-            mono.emit_text_2d(&mut ui, &tip, lay.editor_x + 14.0, dy + 23.0, 8.0, c_muted);
+            mono.emit_text_2d(&mut ui, clip_chars(&msg, card_chars), lay.editor_x + 14.0, dy + 6.0, 8.2, sev_col);
+            if card_h >= 36.0 {
+                let tip = format!("TIP: {}", diag.tip);
+                mono.emit_text_2d(&mut ui, clip_chars(&tip, card_chars), lay.editor_x + 14.0, dy + 22.0, 7.8, c_muted);
+            }
 
             if diag.suggested_fix.is_some() {
                 push_btn(
@@ -737,19 +1032,21 @@ pub fn render_dsl_ide_frame(
                     &format!("apply_fix_{}", d_idx),
                     "APPLY FIX",
                     lay.editor_x + lay.editor_w - 94.0,
-                    dy + 8.0,
+                    dy + ((card_h - 24.0) * 0.5).max(3.0),
                     78.0,
-                    26.0,
+                    24.0,
                     oklch_deg_to_lin_f32(0.36, 0.12, 155.0, 1.0),
                     c_emerald,
                 );
             }
         }
     }
+    } // end if lay.show_editor
 
     // ------------------------------------------------------------------------
-    // 5. Right Pane: Real-Time Live Analytical Vector Preview Canvas!
+    // 5. Right / Preview Pane: Real-Time Live Analytical Vector Preview Canvas!
     // ------------------------------------------------------------------------
+    if lay.show_preview {
     let preview_bg = session
         .world
         .active_compiled_screen()
@@ -798,30 +1095,23 @@ pub fn render_dsl_ide_frame(
         LAYER_UI_PANEL,
         2,
     );
-    let prev_hdr = format!(
-        "LIVE VECTOR PREVIEW ({}) — CLICK TO INTERACT / RIGHT-CLICK FOR SCOPED MENU",
-        session.world.nav.pointer.viewport_id.to_ascii_uppercase()
-    );
-    mono.emit_text_2d(&mut ui, &prev_hdr, lay.preview_x + 10.0, lay.preview_y + 7.5, 8.0, c_border_accent);
+    let prev_hdr = if lay.mobile {
+        format!(
+            "LIVE PREVIEW ({}) — TAP TO INTERACT",
+            session.world.nav.pointer.viewport_id.to_ascii_uppercase()
+        )
+    } else {
+        format!(
+            "LIVE VECTOR PREVIEW ({}) — CLICK TO INTERACT / RIGHT-CLICK FOR SCOPED MENU",
+            session.world.nav.pointer.viewport_id.to_ascii_uppercase()
+        )
+    };
+    let max_prev_hdr = ((lay.preview_w - 20.0) / 5.2).max(14.0) as usize;
+    mono.emit_text_2d(&mut ui, clip_chars(&prev_hdr, max_prev_hdr), lay.preview_x + 10.0, lay.preview_y + 7.5, 8.0, c_border_accent);
 
     // Map live compiled world design_viewport into preview pane cleanly
-    let vp = session
-        .world
-        .active_compiled_screen()
-        .map(|s| s.graph.design_viewport)
-        .unwrap_or(vux_math::Viewport {
-            width: 640,
-            height: 520,
-            dpi_scale: 1.0,
-            bit_depth: 8,
-        });
+    let (origin_x, stage_y, stage_w, stage_h, scale) = preview_stage_transform(session, &lay);
     let stage_x = lay.preview_x + 10.0;
-    let stage_y = lay.preview_y + 30.0;
-    let stage_w = (lay.preview_w - 20.0).max(120.0);
-    let stage_h = (lay.preview_h - 86.0).max(120.0);
-    let scale = (stage_w / (vp.width as f64).max(1.0))
-        .min(stage_h / (vp.height as f64).max(1.0))
-        .clamp(0.2, 2.0);
 
     // Painter-sort entities by Z depth (0-byte hardware Z-buffer!)
     let segs = session.world.contour_segs();
@@ -863,7 +1153,7 @@ pub fn render_dsl_ide_frame(
             continue;
         };
         let (rx, ry, rw, rh) = ent.rect_2d(segs);
-        let sx = stage_x + rx * scale;
+        let sx = origin_x + rx * scale;
         let sy = stage_y + ry * scale;
         let sw = (rw * scale).max(4.0);
         let sh = (rh * scale).max(4.0);
@@ -942,10 +1232,19 @@ pub fn render_dsl_ide_frame(
         if let Some(ref txt) = ent.node.text {
             let fsz = (txt.style.size_em * scale * 0.78).clamp(7.5, 18.0);
             let tc = oklch_to_lin_rgba(txt.color);
-            let max_c = ((sw - 8.0) / (fsz * 0.62)).max(4.0) as usize;
-            let clipped = clip_chars(&txt.content, max_c);
-            let tx = if ent.kind == "button" || ent.kind == "badge" {
+            let is_centered_pill = ent.kind == "button" || ent.kind == "badge";
+            let clipped = if lay.mobile {
+                let pad = if is_centered_pill { 8.0 } else { 14.0 };
+                let avail_w = (sw - pad).max(6.0);
+                clip_text_to_width(&mut sans, &txt.content, fsz, avail_w, sw)
+            } else {
+                let max_c = ((sw - 8.0).max(12.0) / (fsz * 0.62)).max(2.0) as usize;
+                clip_chars(&txt.content, max_c)
+            };
+            let tx = if is_centered_pill {
                 sx + ((sw - sans.measure_text(clipped, fsz)) * 0.5).max(4.0)
+            } else if lay.mobile {
+                sx + 6.0
             } else {
                 sx + 8.0
             };
@@ -973,55 +1272,62 @@ pub fn render_dsl_ide_frame(
         LAYER_UI_PANEL,
         2,
     );
+    let max_tele_c = (((lay.preview_w - 32.0) / 5.2).max(14.0) as usize).min(76);
     mono.emit_text_2d(
         &mut ui,
-        clip_chars(&session.status_banner, 78),
+        clip_chars(&session.status_banner, max_tele_c),
         lay.preview_x + 16.0,
         tele_y + 7.0,
-        8.5,
+        8.2,
         c_text,
     );
     let scope_txt = format!(
         "SCOPE: {}",
-        clip_chars(&session.world.scope_path_for_viewport().format_chain(), 74)
+        session.world.scope_path_for_viewport().format_chain()
     );
-    mono.emit_text_2d(&mut ui, &scope_txt, lay.preview_x + 16.0, tele_y + 23.0, 8.0, c_muted);
+    mono.emit_text_2d(&mut ui, clip_chars(&scope_txt, max_tele_c), lay.preview_x + 16.0, tele_y + 23.0, 7.8, c_muted);
+    } // end if lay.show_preview
 
     // ------------------------------------------------------------------------
     // 6. Floating Parameter Documentation Card (`SignatureHelp`)
     // ------------------------------------------------------------------------
-    if let Some(ref sig) = session.signature {
-        let sig_w = 420.0_f64.min((lay.editor_w - 20.0).max(160.0));
+    if lay.show_editor && let Some(ref sig) = session.signature {
+        let sig_w = 420.0_f64.min((lay.editor_w - 16.0).max(160.0));
         let sig_h = 56.0;
-        let sig_min_x = lay.editor_x + 12.0;
+        let sig_min_x = lay.editor_x + 8.0;
         let sig_max_x = (lay.editor_x + lay.editor_w - sig_w - 8.0).max(sig_min_x);
         let sx = cursor_screen_xy.0.clamp(sig_min_x, sig_max_x);
         let sy = (cursor_screen_xy.1 - sig_h - 6.0).max(lay.editor_y + 28.0);
+        let sig_chars = (((sig_w - 20.0) / 5.1).max(14.0) as usize).min(60);
         emit_web_shadow_2d(&mut ui, sx, sy, sig_w, sig_h, 6.0);
         emit_rounded_rect_bordered_2d(&mut ui, sx, sy, sig_w, sig_h, 6.0, c_bg_popup, Some(c_border_accent), true, LAYER_UI_WIDGET, 3);
-        mono.emit_text_2d(&mut ui, clip_chars(&sig.label, 58), sx + 10.0, sy + 7.0, 8.5, c_border_accent);
+        mono.emit_text_2d(&mut ui, clip_chars(&sig.label, sig_chars), sx + 10.0, sy + 7.0, 8.5, c_border_accent);
         let param_desc = sig
             .parameters
             .get(sig.active_parameter)
             .map(|p| format!("{}: {} — {}", p.name, p.type_sig, p.description))
             .unwrap_or_else(|| sig.documentation.clone());
-        mono.emit_text_2d(&mut ui, clip_chars(&param_desc, 60), sx + 10.0, sy + 22.0, 8.0, c_text);
-        mono.emit_text_2d(&mut ui, &format!("TIP: {}", clip_chars(&sig.tip, 56)), sx + 10.0, sy + 37.0, 7.8, c_emerald);
+        mono.emit_text_2d(&mut ui, clip_chars(&param_desc, sig_chars), sx + 10.0, sy + 22.0, 8.0, c_text);
+        let tip_line = format!("TIP: {}", sig.tip);
+        mono.emit_text_2d(&mut ui, clip_chars(&tip_line, sig_chars), sx + 10.0, sy + 37.0, 7.8, c_emerald);
     }
 
     // ------------------------------------------------------------------------
     // 7. Floating VSCode-Grade Autocomplete Popup + Side Documentation Panel!
     // ------------------------------------------------------------------------
-    if session.completion_open
+    if lay.show_editor
+        && session.completion_open
         && let Some(ref comp) = session.completion
             && !comp.items.is_empty() {
                 let visible_n = comp.items.len().min(7);
                 let row_h = 22.0;
-                let list_w = 248.0;
-                let doc_w = 256.0;
+                let show_doc = lay.w >= 540.0;
+                let list_w = 248.0_f64.min((lay.w - 24.0).max(160.0));
+                let doc_w = if show_doc { 256.0 } else { 0.0 };
+                let total_pop_w = if show_doc { list_w + doc_w + 4.0 } else { list_w };
                 let pop_h = ((visible_n as f64) * row_h + 24.0).max(124.0);
-                let pop_min_x = lay.editor_x + 12.0;
-                let pop_max_x = (lay.w - (list_w + doc_w) - 16.0).max(pop_min_x);
+                let pop_min_x = lay.editor_x + 8.0;
+                let pop_max_x = (lay.w - total_pop_w - 12.0).max(12.0).max(pop_min_x);
                 let px = cursor_screen_xy.0.clamp(pop_min_x, pop_max_x);
                 let py = if cursor_screen_xy.1 + lay.line_h + pop_h < lay.h - 10.0 {
                     cursor_screen_xy.1 + lay.line_h + 4.0
@@ -1029,7 +1335,7 @@ pub fn render_dsl_ide_frame(
                     (cursor_screen_xy.1 - pop_h - 6.0).max(lay.top_h + 8.0)
                 };
 
-                emit_web_shadow_2d(&mut ui, px, py, list_w + doc_w + 4.0, pop_h, 7.0);
+                emit_web_shadow_2d(&mut ui, px, py, total_pop_w, pop_h, 7.0);
                 // Backdrop hit-zone prevents clicks on autocomplete chrome/doc card from falling through!
                 hit_zones.push((
                     UiHitZone {
@@ -1037,7 +1343,7 @@ pub fn render_dsl_ide_frame(
                         kind: 0,
                         x: px as f32,
                         y: py as f32,
-                        w: (list_w + doc_w + 4.0) as f32,
+                        w: total_pop_w as f32,
                         h: pop_h as f32,
                         track_x: 0.0,
                         track_w: 0.0,
@@ -1111,8 +1417,8 @@ pub fn render_dsl_ide_frame(
                     ));
                 }
 
-                // Side Documentation Card for selected completion item (uses `sel_clamped` so card never blanks!)
-                if let Some(sel) = comp.items.get(sel_clamped) {
+                // Side Documentation Card for selected completion item (desktop/tablet widths)
+                if show_doc && let Some(sel) = comp.items.get(sel_clamped) {
                     let dx = px + list_w + 4.0;
                     emit_rounded_rect_bordered_2d(&mut ui, dx, py, doc_w, pop_h, 7.0, c_bg_popup, Some(c_border), true, LAYER_UI_WIDGET, 3);
                     sans.emit_text_2d(&mut ui, clip_chars(&sel.label, 24), dx + 10.0, py + 8.0, 10.0, c_border_accent);
@@ -1135,7 +1441,7 @@ pub fn render_dsl_ide_frame(
     // ------------------------------------------------------------------------
     if session.context_menu_open && !session.context_menu_items.is_empty() {
         let count = session.context_menu_items.len().min(8);
-        let mw = 250.0;
+        let mw = 250.0_f64.min((lay.w - 24.0).max(160.0));
         let row_h = 24.0;
         let mh = (count as f64) * row_h + 24.0;
         let ctx_max_x = (lay.w - mw - 12.0).max(12.0);
@@ -1226,7 +1532,7 @@ pub fn handle_ide_pointer_down(
     if !mx.is_finite() || !my.is_finite() {
         return false;
     }
-    let lay = IdeLayout::compute(viewport_w, viewport_h);
+    let lay = IdeLayout::compute_for_pane(viewport_w, viewport_h, session.mobile_pane);
     let frame = render_dsl_ide_frame(session, lay.w, lay.h, *render_mode, 0.0);
 
     // Hit-test topmost floating widgets first (reverse order!)
@@ -1280,6 +1586,18 @@ pub fn handle_ide_pointer_down(
                     session.refresh_intellisense(true);
                     return true;
                 }
+                IDE_HIT_MOBILE_PANE_SPLIT => {
+                    session.mobile_pane = 0;
+                    return true;
+                }
+                IDE_HIT_MOBILE_PANE_CODE => {
+                    session.mobile_pane = 1;
+                    return true;
+                }
+                IDE_HIT_MOBILE_PANE_PREVIEW => {
+                    session.mobile_pane = 2;
+                    return true;
+                }
                 IDE_HIT_RUN_VM => {
                     let rep = crate::vm::VectorUxTestVm::run_bundle_suites(&session.compiled);
                     session.status_banner = format!(
@@ -1290,24 +1608,8 @@ pub fn handle_ide_pointer_down(
                     return true;
                 }
                 IDE_HIT_PREVIEW_AREA => {
-                    let vp = session
-                        .world
-                        .active_compiled_screen()
-                        .map(|s| s.graph.design_viewport)
-                        .unwrap_or(vux_math::Viewport {
-                            width: 640,
-                            height: 520,
-                            dpi_scale: 1.0,
-                            bit_depth: 8,
-                        });
-                    let stage_x = lay.preview_x + 10.0;
-                    let stage_y = lay.preview_y + 30.0;
-                    let stage_w = (lay.preview_w - 20.0).max(120.0);
-                    let stage_h = (lay.preview_h - 86.0).max(120.0);
-                    let scale = (stage_w / (vp.width as f64).max(1.0))
-                        .min(stage_h / (vp.height as f64).max(1.0))
-                        .clamp(0.2, 2.0);
-                    let vx = ((mx as f64) - stage_x) / scale;
+                    let (origin_x, stage_y, _, _, scale) = preview_stage_transform(session, &lay);
+                    let vx = ((mx as f64) - origin_x) / scale;
                     let vy = ((my as f64) - stage_y) / scale;
                     if is_right_click {
                         session.preview_right_click(vx, vy, mx, my);
@@ -1359,4 +1661,32 @@ fn clip_chars(s: &str, max_chars: usize) -> &str {
         }
     }
     s
+}
+
+fn clip_text_to_width<'a>(
+    font: &mut GlyphMeshCache,
+    s: &'a str,
+    fsz: f64,
+    avail_w: f64,
+    box_w: f64,
+) -> &'a str {
+    if s.is_empty() {
+        return "";
+    }
+    if font.measure_text(s, fsz) <= avail_w {
+        return s;
+    }
+    let first_end = s.char_indices().nth(1).map(|(i, _)| i).unwrap_or(s.len());
+    if font.measure_text(&s[..first_end], fsz) > box_w - 4.0 {
+        return "";
+    }
+    let mut best_end = first_end;
+    for (idx, _) in s.char_indices().skip(1) {
+        if font.measure_text(&s[..idx], fsz) <= avail_w {
+            best_end = idx;
+        } else {
+            break;
+        }
+    }
+    &s[..best_end]
 }

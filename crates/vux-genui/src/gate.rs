@@ -16,13 +16,16 @@
 
 use accesskit::Role;
 use serde::{Deserialize, Serialize};
-use vux_math::Sha256Hasher;
+use vux_math::{Sha256Hasher, srgb_to_linear_channel};
 use vux_runtime::{
     ComputedLayout, TaffyLayoutEngine, UiTree, UxAuditReport, UxViolation, UxViolationKind,
     build_accesskit_tree_update,
 };
 
-use crate::a2ui::{A2uiError, A2uiSurface};
+use crate::a2ui::{
+    A2uiCatalogKind, A2uiError, A2uiSurface, MAX_CLASS3_SPLATS, MAX_CLASS3_VRAM_BYTES,
+    MAX_INLINE_A2UI_SPLATS,
+};
 
 /// Single structured repair directive emitted for one UX equation failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +136,13 @@ impl GenUiVerificationGate {
         if !a11y_directives.is_empty() {
             audit.passed = false;
             directives.extend(a11y_directives);
+        }
+
+        // Gaussian Splat mathematical, memory-budget, overlay WCAG, and a11y summary invariants (`INV-SPLAT-01..04`)
+        let splat_directives = audit_splat_viewports(surface, &tree, &layout);
+        if !splat_directives.is_empty() {
+            audit.passed = false;
+            directives.extend(splat_directives);
         }
 
         if !audit.passed || !directives.is_empty() {
@@ -396,4 +406,374 @@ fn hash_computed_layout(surface_id: &str, rev: u64, layout: &ComputedLayout) -> 
         hex.push_str(&format!("{b:02x}"));
     }
     hex
+}
+
+fn linear_rgb_from_srgb8(c: [u8; 4]) -> ([f64; 3], f64) {
+    (
+        [
+            srgb_to_linear_channel((c[0] as f64) / 255.0),
+            srgb_to_linear_channel((c[1] as f64) / 255.0),
+            srgb_to_linear_channel((c[2] as f64) / 255.0),
+        ],
+        (c[3] as f64) / 255.0,
+    )
+}
+
+#[inline]
+fn alpha_blend_linear(fg: [f64; 3], alpha: f64, bg: [f64; 3]) -> [f64; 3] {
+    let a = alpha.clamp(0.0, 1.0);
+    [
+        fg[0] * a + bg[0] * (1.0 - a),
+        fg[1] * a + bg[1] * (1.0 - a),
+        fg[2] * a + bg[2] * (1.0 - a),
+    ]
+}
+
+#[inline]
+fn relative_luminance_linear(rgb: [f64; 3]) -> f64 {
+    (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn rects_intersect(a: vux_runtime::LayoutRect, b: vux_runtime::LayoutRect) -> bool {
+    a.w > 0.0
+        && a.h > 0.0
+        && b.w > 0.0
+        && b.h > 0.0
+        && a.x < b.x + b.w
+        && a.x + a.w > b.x
+        && a.y < b.y + b.h
+        && a.y + a.h > b.y
+}
+
+fn audit_splat_viewports(
+    surface: &A2uiSurface,
+    tree: &UiTree,
+    layout: &ComputedLayout,
+) -> Vec<GenUiRepairDirective> {
+    use vux_runtime::{SplatSourceRef, UiNodeKind};
+
+    let mut out = Vec::new();
+    for node in tree.nodes.values() {
+        let UiNodeKind::SplatViewport {
+            source,
+            camera,
+            wireframe,
+            wireframe_budget,
+            max_splats,
+            slice_plane,
+            semantics,
+            ..
+        } = &node.kind
+        else {
+            continue;
+        };
+        if !node.visible {
+            continue;
+        }
+        let cid = &node.key;
+        let comp_meta = surface.components.get(cid);
+
+        // INV-SPLAT-04: Mandatory non-empty accessibility summary
+        if semantics.summary.trim().is_empty() {
+            out.push(GenUiRepairDirective {
+                component_id: cid.clone(),
+                violation_kind: String::from("INV-SPLAT-04"),
+                detail: format!(
+                    "SplatView '{cid}' is missing a non-empty `a11ySummary` for AccessKit / Braille TTY narration"
+                ),
+                suggested_fix: format!(
+                    "Set `a11ySummary` on SplatView '{cid}' to a concise semantic description of the splat subject and clusters."
+                ),
+            });
+        }
+
+        // INV-SPLAT-01: Camera, slice_plane, and per-splat finite SPD/quaternion/opacity checks
+        let cam_valid = camera.eye.iter().all(|v| v.is_finite())
+            && camera.target.iter().all(|v| v.is_finite())
+            && camera.up.iter().all(|v| v.is_finite())
+            && camera.z_near.is_finite()
+            && camera.z_far.is_finite()
+            && camera.z_near > 0.0
+            && camera.z_far > camera.z_near
+            && (camera.orthographic
+                || (camera.fov_y_rad.is_finite()
+                    && camera.fov_y_rad > 0.0
+                    && camera.fov_y_rad < core::f64::consts::PI));
+        if !cam_valid {
+            out.push(GenUiRepairDirective {
+                component_id: cid.clone(),
+                violation_kind: String::from("INV-SPLAT-01"),
+                detail: format!("SplatView '{cid}' has invalid camera parameters ({camera:?})"),
+                suggested_fix: format!(
+                    "Ensure finite eye/target/up, 0 < zNear < zFar, and 0 < fovYRad < pi on '{cid}'."
+                ),
+            });
+        }
+        if let Some(sp) = slice_plane {
+            let norm_sq =
+                (sp[0] as f64) * (sp[0] as f64) + (sp[1] as f64) * (sp[1] as f64) + (sp[2] as f64) * (sp[2] as f64);
+            if !sp.iter().all(|v| v.is_finite()) || norm_sq <= 1.0e-12 {
+                out.push(GenUiRepairDirective {
+                    component_id: cid.clone(),
+                    violation_kind: String::from("INV-SPLAT-01"),
+                    detail: format!("SplatView '{cid}' has degenerate or non-finite slicePlane {sp:?}"),
+                    suggested_fix: format!(
+                        "Provide finite slicePlane [nx, ny, nz, d] with nonzero normal on '{cid}'."
+                    ),
+                });
+            }
+        }
+
+        match source {
+            SplatSourceRef::Procedural(splats) => {
+                if splats.len() > MAX_INLINE_A2UI_SPLATS {
+                    out.push(GenUiRepairDirective {
+                        component_id: cid.clone(),
+                        violation_kind: String::from("INV-SPLAT-02"),
+                        detail: format!(
+                            "SplatView '{cid}' has {} inline 3D splats (> {MAX_INLINE_A2UI_SPLATS} inline A2UI cap)",
+                            splats.len()
+                        ),
+                        suggested_fix: format!(
+                            "Cap `inlineSplats3d` <= {MAX_INLINE_A2UI_SPLATS} or stream from a `.vuxs` asset via `sourceUri`."
+                        ),
+                    });
+                }
+                let mut invalid_idx: Option<(usize, String)> = None;
+                for (i, s) in splats.iter().enumerate() {
+                    let finite = s.center.x.is_finite()
+                        && s.center.y.is_finite()
+                        && s.center.z.is_finite()
+                        && s.scale.x.is_finite()
+                        && s.scale.y.is_finite()
+                        && s.scale.z.is_finite()
+                        && s.rot_quat.iter().all(|v| v.is_finite())
+                        && s.opacity.is_finite()
+                        && s.color.l.is_finite()
+                        && s.color.c.is_finite()
+                        && s.color.h.is_finite()
+                        && s.color.a.is_finite();
+                    if !finite {
+                        invalid_idx = Some((i, String::from("non-finite coordinate, scale, quaternion, or opacity")));
+                        break;
+                    }
+                    if s.scale.x <= 0.0 || s.scale.y <= 0.0 || s.scale.z <= 0.0 {
+                        invalid_idx = Some((i, format!("non-positive SPD scale {:?}", [s.scale.x, s.scale.y, s.scale.z])));
+                        break;
+                    }
+                    let qn = (s.rot_quat[0] * s.rot_quat[0]
+                        + s.rot_quat[1] * s.rot_quat[1]
+                        + s.rot_quat[2] * s.rot_quat[2]
+                        + s.rot_quat[3] * s.rot_quat[3])
+                        .sqrt();
+                    if (qn - 1.0).abs() > 1.0e-4 {
+                        invalid_idx = Some((i, format!("non-unit quaternion ||q||={qn:.6} (must satisfy | ||q|| - 1 | <= 1e-4)")));
+                        break;
+                    }
+                    if !(0.0..=1.0).contains(&s.opacity) {
+                        invalid_idx = Some((i, format!("opacity {} outside [0, 1]", s.opacity)));
+                        break;
+                    }
+                }
+                if let Some((idx, reason)) = invalid_idx {
+                    out.push(GenUiRepairDirective {
+                        component_id: cid.clone(),
+                        violation_kind: String::from("INV-SPLAT-01"),
+                        detail: format!("SplatView '{cid}' inlineSplats3d[{idx}] invalid: {reason}"),
+                        suggested_fix: format!(
+                            "Normalize `rotQuat` to unit length, ensure positive scales > 0, and clamp opacity to [0, 1] on '{cid}'."
+                        ),
+                    });
+                }
+            }
+            SplatSourceRef::Procedural2D(splats2d) => {
+                if splats2d.len() > MAX_INLINE_A2UI_SPLATS {
+                    out.push(GenUiRepairDirective {
+                        component_id: cid.clone(),
+                        violation_kind: String::from("INV-SPLAT-02"),
+                        detail: format!(
+                            "SplatView '{cid}' has {} inline 2D splats (> {MAX_INLINE_A2UI_SPLATS} inline A2UI cap)",
+                            splats2d.len()
+                        ),
+                        suggested_fix: format!(
+                            "Cap `inlineSplats2d` <= {MAX_INLINE_A2UI_SPLATS} or externalize to a `.vuxb` asset via `sourceUri`."
+                        ),
+                    });
+                }
+                let mut invalid_idx: Option<(usize, String)> = None;
+                for (i, s) in splats2d.iter().enumerate() {
+                    let finite = s.center.x.is_finite()
+                        && s.center.y.is_finite()
+                        && s.inv_cov_upper.iter().all(|v| v.is_finite())
+                        && s.opacity.is_finite()
+                        && s.color.l.is_finite()
+                        && s.color.c.is_finite()
+                        && s.color.h.is_finite()
+                        && s.color.a.is_finite();
+                    if !finite {
+                        invalid_idx = Some((i, String::from("non-finite 2D splat center, covariance, or opacity")));
+                        break;
+                    }
+                    let [cxx, cxy, cyy] = s.inv_cov_upper;
+                    let det = cxx * cyy - cxy * cxy;
+                    if cxx <= 0.0 || cyy <= 0.0 || det <= 0.0 {
+                        invalid_idx = Some((i, format!("non-SPD 2D covariance [{cxx}, {cxy}, {cyy}] (det={det})")));
+                        break;
+                    }
+                    if !(0.0..=1.0).contains(&s.opacity) {
+                        invalid_idx = Some((i, format!("opacity {} outside [0, 1]", s.opacity)));
+                        break;
+                    }
+                }
+                if let Some((idx, reason)) = invalid_idx {
+                    out.push(GenUiRepairDirective {
+                        component_id: cid.clone(),
+                        violation_kind: String::from("INV-SPLAT-01"),
+                        detail: format!("SplatView '{cid}' inlineSplats2d[{idx}] invalid: {reason}"),
+                        suggested_fix: format!(
+                            "Ensure strictly SPD 2D covariance (cxx > 0, det > 0) and opacity in [0, 1] on '{cid}'."
+                        ),
+                    });
+                }
+            }
+            SplatSourceRef::AssetUri(_) => {}
+        }
+
+        // INV-SPLAT-02: Class 3 count (<= 2,000,000) & VRAM budget (<= 256 MiB)
+        let count_from_patch = surface
+            .data_model
+            .pointer(&format!("/splats/{cid}/splatCount"))
+            .or_else(|| surface.data_model.pointer("/splats/splatCount"))
+            .and_then(serde_json::Value::as_u64);
+        let vram_from_patch = surface
+            .data_model
+            .pointer(&format!("/splats/{cid}/vramBytes"))
+            .or_else(|| surface.data_model.pointer("/splats/vramBytes"))
+            .and_then(serde_json::Value::as_u64);
+        let inline_len = match source {
+            SplatSourceRef::Procedural(v) => v.len() as u64,
+            SplatSourceRef::Procedural2D(v) => v.len() as u64,
+            SplatSourceRef::AssetUri(_) => 0,
+        };
+        let declared_count = (*max_splats as u64)
+            .max(inline_len)
+            .max(count_from_patch.unwrap_or(0));
+        // Each Class 3 GPU splat consumes ~144 B worst case (96 B packed GPU + sort/LOD/SH buffers),
+        // or >= 256 MiB if `declared_count > 2_000_000`.
+        let est_vram_bytes = vram_from_patch.unwrap_or_else(|| declared_count.saturating_mul(128));
+        if declared_count > MAX_CLASS3_SPLATS || est_vram_bytes > MAX_CLASS3_VRAM_BYTES {
+            out.push(GenUiRepairDirective {
+                component_id: cid.clone(),
+                violation_kind: String::from("INV-SPLAT-02"),
+                detail: format!(
+                    "SplatView '{cid}' budget exceeded: count={declared_count} (cap {MAX_CLASS3_SPLATS}), est_vram={} MiB (cap {} MiB)",
+                    est_vram_bytes / (1024 * 1024),
+                    MAX_CLASS3_VRAM_BYTES / (1024 * 1024)
+                ),
+                suggested_fix: format!(
+                    "Reduce `maxSplats` <= {MAX_CLASS3_SPLATS} (and keep GPU VRAM <= 256 MiB via `.vuxs` LOD) on '{cid}'."
+                ),
+            });
+        }
+        if *wireframe && *wireframe_budget > 250_000 {
+            out.push(GenUiRepairDirective {
+                component_id: cid.clone(),
+                violation_kind: String::from("INV-SPLAT-02"),
+                detail: format!(
+                    "SplatView '{cid}' wireframeBudget {} exceeds 250,000 analytical wireframe cap",
+                    wireframe_budget
+                ),
+                suggested_fix: format!("Set `wireframeBudget` <= 250000 on '{cid}'."),
+            });
+        }
+
+        // INV-SPLAT-03: Correlate every overlay child LayoutRect inside SplatViewport against
+        // alpha_blend(overlay_scrim_or_child_bg, peak_luma_estimate) and require WCAG >= 4.5:1 / >= 3.0:1 large-text
+        if !semantics.peak_luma_upper_bound.is_finite()
+            || !(0.0..=1.0).contains(&semantics.peak_luma_upper_bound)
+        {
+            out.push(GenUiRepairDirective {
+                component_id: cid.clone(),
+                violation_kind: String::from("INV-SPLAT-03"),
+                detail: format!(
+                    "SplatView '{cid}' peakLumaEstimate ({}) must be finite in [0.0, 1.0]",
+                    semantics.peak_luma_upper_bound
+                ),
+                suggested_fix: format!("Set `peakLumaEstimate` to a finite value in [0.0, 1.0] on '{cid}'."),
+            });
+            continue;
+        }
+
+        let Some(&vp_rect) = layout.rects.get(&node.id) else {
+            continue;
+        };
+        let peak_l = semantics.peak_luma_upper_bound as f64;
+        let mut base_bg_linear = [peak_l, peak_l, peak_l];
+        let scrim_opt = comp_meta
+            .and_then(|c| match &c.kind {
+                A2uiCatalogKind::SplatView {
+                    overlay_scrim_color,
+                    ..
+                } => *overlay_scrim_color,
+                _ => None,
+            })
+            .or(node.paint.background);
+        if let Some(scrim) = scrim_opt {
+            let (s_lin, s_a) = linear_rgb_from_srgb8(scrim);
+            base_bg_linear = alpha_blend_linear(s_lin, s_a, base_bg_linear);
+        }
+
+        // Traverse overlay children subtree preserving hierarchical container backgrounds.
+        let mut stack: Vec<(u64, [f64; 3])> = node
+            .children
+            .iter()
+            .map(|&ch| (ch, base_bg_linear))
+            .collect();
+        while let Some((child_id, parent_lin_bg)) = stack.pop() {
+            let Some(child) = tree.get(child_id) else {
+                continue;
+            };
+            if !child.visible {
+                continue;
+            }
+            let mut cur_bg = parent_lin_bg;
+            if let Some(bg) = child.paint.background {
+                let (c_lin, c_a) = linear_rgb_from_srgb8(bg);
+                cur_bg = alpha_blend_linear(c_lin, c_a * (child.paint.opacity as f64), cur_bg);
+            }
+            if let Some(&child_rect) = layout.rects.get(&child_id)
+                && rects_intersect(child_rect, vp_rect)
+                && (child.display_text().is_some_and(|t| !t.trim().is_empty())
+                    || matches!(child.kind, UiNodeKind::Input { .. }))
+            {
+                let (fg_lin_raw, fg_a) = linear_rgb_from_srgb8(child.text_style.color);
+                let eff_fg = alpha_blend_linear(fg_lin_raw, fg_a * (child.paint.opacity as f64), cur_bg);
+                let l_fg = relative_luminance_linear(eff_fg);
+                let l_bg = relative_luminance_linear(cur_bg);
+                let contrast = (l_fg.max(l_bg) + 0.05) / (l_fg.min(l_bg) + 0.05);
+                let is_large = child.text_style.font_size >= 24.0
+                    || (child.text_style.font_size >= 18.66 && child.text_style.weight >= 700.0);
+                let min_req = if is_large { 3.0 } else { 4.5 };
+                if !contrast.is_finite() || contrast < min_req {
+                    out.push(GenUiRepairDirective {
+                        component_id: child.key.clone(),
+                        violation_kind: String::from("INV-SPLAT-03"),
+                        detail: format!(
+                            "Overlay child '{}' inside SplatView '{cid}' achieves WCAG contrast {contrast:.2}:1 (< {min_req:.1}:1 required) against peak_luma={peak_l:.2}",
+                            child.key
+                        ),
+                        suggested_fix: format!(
+                            "Add a dark `overlayScrimColor` (e.g. [10, 14, 24, 225]) on SplatView '{cid}' or give '{}' an opaque high-contrast background/text color.",
+                            child.key
+                        ),
+                    });
+                }
+            }
+            for &gc in &child.children {
+                stack.push((gc, cur_bg));
+            }
+        }
+    }
+    out
 }

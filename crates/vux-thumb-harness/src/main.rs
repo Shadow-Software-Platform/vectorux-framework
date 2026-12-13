@@ -26,7 +26,8 @@ use core::panic::PanicInfo;
 #[cfg(any(
     feature = "q16_engine",
     feature = "q16_class1a_core",
-    feature = "q16_class1a_with_font"
+    feature = "q16_class1a_with_font",
+    feature = "q16_splat_summary"
 ))]
 use core::sync::atomic::AtomicU8;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -37,7 +38,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
         feature = "q16_engine",
         feature = "q16_class1a_core",
         feature = "q16_class1a_with_font",
-        feature = "q16_math_kernel"
+        feature = "q16_math_kernel",
+        feature = "q16_splat_summary"
     )
 ))]
 compile_error!("Enable `softfloat_f64_baseline` exclusively from Q16 profiles.");
@@ -46,7 +48,8 @@ compile_error!("Enable `softfloat_f64_baseline` exclusively from Q16 profiles.")
 #[cfg(any(
     feature = "q16_engine",
     feature = "q16_class1a_core",
-    feature = "q16_class1a_with_font"
+    feature = "q16_class1a_with_font",
+    feature = "q16_splat_summary"
 ))]
 static OLED_VRAM_128X64: [AtomicU8; 1_024] = [const { AtomicU8::new(0) }; 1_024];
 
@@ -63,7 +66,8 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
 #[cfg(any(
     feature = "q16_engine",
     feature = "q16_class1a_core",
-    feature = "q16_class1a_with_font"
+    feature = "q16_class1a_with_font",
+    feature = "q16_splat_summary"
 ))]
 fn fold_oled_vram_bss(oled_buf: &[u8; 1_024]) -> u32 {
     for (slot, &byte) in OLED_VRAM_128X64.iter().zip(oled_buf.iter()) {
@@ -542,12 +546,68 @@ fn run_softfloat_f64_baseline() -> [u32; 4] {
     ]
 }
 
+#[cfg(feature = "q16_splat_summary")]
+fn run_q16_splat_summary() -> [u32; 4] {
+    use vux_math::splat::GaussianSplat2DQ16;
+    use vux_math::{Q16, Q16_ZERO, Vec2Q16, ViewportQ16};
+    use vux_render::{BrailleTtyBackend, Mono1BitBackend};
+
+    let splats = [
+        GaussianSplat2DQ16 {
+            center: Vec2Q16::new(Q16::from_int(32), Q16::from_int(24)),
+            inv_cov_q16: [Q16(1_024), Q16(256), Q16(2_048)],
+            luma_u16: u16::MAX,
+            alpha_u16: 58_982,
+        },
+        GaussianSplat2DQ16 {
+            center: Vec2Q16::new(Q16::from_int(84), Q16::from_int(36)),
+            inv_cov_q16: [Q16(1_536), Q16(-384), Q16(1_536)],
+            luma_u16: 49_152,
+            alpha_u16: 52_428,
+        },
+        GaussianSplat2DQ16 {
+            center: Vec2Q16::new(Q16::from_int(60), Q16::from_int(44)),
+            inv_cov_q16: [Q16(2_048), Q16_ZERO, Q16(1_024)],
+            luma_u16: 40_000,
+            alpha_u16: 45_000,
+        },
+    ];
+
+    let mut oled_buf = [0u8; 1_024];
+    let mono_res = Mono1BitBackend::packed_vram()
+        .render_splats_q16(&splats, ViewportQ16::new(128, 64, 1), 0, true, &mut oled_buf)
+        .ok();
+    let vram_fold = fold_oled_vram_bss(&oled_buf);
+    let h_mono = match mono_res {
+        Some(r) => {
+            u32::from_le_bytes([r.sha256[0], r.sha256[1], r.sha256[2], r.sha256[3]])
+                ^ r.primitives_drawn
+        }
+        None => 0,
+    };
+
+    let mut tty_buf = [0u8; 1_536];
+    let tty_res = BrailleTtyBackend::mono()
+        .render_splats_q16(&splats, ViewportQ16::new(32, 12, 1), 0, true, &mut tty_buf)
+        .ok();
+    let h_tty = match tty_res {
+        Some(r) => {
+            u32::from_le_bytes([r.sha256[0], r.sha256[1], r.sha256[2], r.sha256[3]])
+                ^ (r.bytes_written as u32)
+        }
+        None => 0,
+    };
+
+    [h_mono, h_tty, vram_fold, splats.len() as u32]
+}
+
 #[cfg(not(any(
     feature = "q16_engine",
     feature = "q16_class1a_core",
     feature = "q16_class1a_with_font",
     feature = "q16_math_kernel",
-    feature = "softfloat_f64_baseline"
+    feature = "softfloat_f64_baseline",
+    feature = "q16_splat_summary"
 )))]
 fn run_minimal_default() -> [u32; 4] {
     use vux_math::{Q16, q16_add};
@@ -580,12 +640,25 @@ pub extern "C" fn _start() -> ! {
     #[cfg(feature = "softfloat_f64_baseline")]
     let out = run_softfloat_f64_baseline();
 
+    #[cfg(all(
+        feature = "q16_splat_summary",
+        not(any(
+            feature = "q16_engine",
+            feature = "q16_class1a_core",
+            feature = "q16_class1a_with_font",
+            feature = "q16_math_kernel",
+            feature = "softfloat_f64_baseline"
+        ))
+    ))]
+    let out = run_q16_splat_summary();
+
     #[cfg(not(any(
         feature = "q16_engine",
         feature = "q16_class1a_core",
         feature = "q16_class1a_with_font",
         feature = "q16_math_kernel",
-        feature = "softfloat_f64_baseline"
+        feature = "softfloat_f64_baseline",
+        feature = "q16_splat_summary"
     )))]
     let out = run_minimal_default();
 

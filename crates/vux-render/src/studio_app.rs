@@ -130,6 +130,9 @@ pub const WIDGET_NODE_5: u32 = 72;
 pub const WIDGET_NEXT_TARGET: u32 = 73;
 pub const WIDGET_CANVAS_HANDLE_MOVE: u32 = 80;
 pub const WIDGET_CANVAS_HANDLE_RESIZE: u32 = 81;
+pub const WIDGET_MOBILE_SCENES: u32 = 82;
+pub const WIDGET_MOBILE_INSPECT: u32 = 83;
+pub const WIDGET_MOBILE_CLOSE: u32 = 84;
 pub const WIDGET_PANEL_LEFT: u32 = 100;
 pub const WIDGET_PANEL_RIGHT: u32 = 101;
 
@@ -218,6 +221,9 @@ pub fn widget_label(id: u32) -> &'static str {
         WIDGET_NEXT_TARGET => "next_preview_target",
         WIDGET_CANVAS_HANDLE_MOVE => "canvas_handle_move",
         WIDGET_CANVAS_HANDLE_RESIZE => "canvas_handle_resize",
+        WIDGET_MOBILE_SCENES => "mobile_drawer_scenes",
+        WIDGET_MOBILE_INSPECT => "mobile_drawer_inspect",
+        WIDGET_MOBILE_CLOSE => "mobile_drawer_close",
         WIDGET_PANEL_LEFT => "panel_left_dock",
         WIDGET_PANEL_RIGHT => "panel_right_dock",
         _ => "widget",
@@ -342,6 +348,7 @@ pub struct StudioState {
     pub active_snap: u8,
     pub active_layout: u8,
     pub builder_active: bool,
+    pub mobile_drawer: u8,
 }
 
 impl Default for StudioState {
@@ -395,6 +402,7 @@ impl Default for StudioState {
             active_snap: 0,
             active_layout: 0,
             builder_active: false,
+            mobile_drawer: 0,
         }
     }
 }
@@ -411,6 +419,7 @@ impl StudioState {
             | (((self.active_snap as u32) & 0x7) << 19)
             | (((self.active_layout as u32) & 0x3) << 22)
             | (u32::from(self.builder_active) << 24)
+            | (((self.mobile_drawer as u32).min(2) & 0x3) << 25)
             | (1u32 << 31);
         [
             self.render_mode,
@@ -513,6 +522,7 @@ impl StudioState {
             active_snap: if has_pb { ((pb >> 19) & 0x7) as u8 } else { 0 },
             active_layout: if has_pb { ((pb >> 22) & 0x3).min(2) as u8 } else { 0 },
             builder_active: if has_pb { ((pb >> 24) & 1) != 0 } else { scene_index == 5 },
+            mobile_drawer: if has_pb { ((pb >> 25) & 0x3).min(2) as u8 } else { 0 },
         }
     }
 }
@@ -1046,6 +1056,140 @@ pub fn compute_graph_stage_scale(graph: &VuxScreenGraph) -> f64 {
 }
 
 /// Complete output of one pure-Rust VectorUX Studio frame.
+/// Persistent metadata for static Studio UI triangle prefix caching (`<= 16.0 ms` WebGL2 frames).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StudioUiStaticCacheMeta {
+    pub valid: bool,
+    pub key_sha256: [u8; 32],
+    pub static_sha256: [u8; 32],
+    pub static_floats: u32,
+    pub static_tris: u32,
+    pub static_opaque_tris: u32,
+    pub static_trans_tris: u32,
+    pub static_glyph_tris: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DynRightDockCoords {
+    stiefel_ry: f64,
+    non_builder_rows_ry: [f64; 3],
+    eng_tris_ry: f64,
+}
+
+#[inline]
+const fn dyn_right_dock_coords_for(dock_y: f64) -> DynRightDockCoords {
+    let ry0 = dock_y + 10.0;
+    let stiefel_ry = ry0 + 16.0 + 32.0 * 3.0;
+    let audit_row0 = ry0 + 16.0 + 32.0 * 5.0 + 34.0 + 10.0 + 16.0;
+    let non_builder_rows_ry = [
+        audit_row0 + 4.0 * 20.0,
+        audit_row0 + 5.0 * 20.0,
+        audit_row0 + 6.0 * 20.0,
+    ];
+    let eng_audit_row0 = ry0 + 16.0 + 32.0 * 4.0 + 34.0 + 28.0 + 28.0 + 10.0;
+    let eng_tris_ry = eng_audit_row0 + 10.0 * 18.0;
+    DynRightDockCoords {
+        stiefel_ry,
+        non_builder_rows_ry,
+        eng_tris_ry,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MobilePanelGeom {
+    drawer_x: f64,
+    drawer_y: f64,
+    drawer_w: f64,
+    drawer_h: f64,
+}
+
+#[inline]
+fn mobile_panel_geom(w: f64, h: f64) -> MobilePanelGeom {
+    let drawer_w = (w - 20.0).clamp(240.0, 330.0).min((w - 8.0).max(200.0));
+    let drawer_x = ((w - drawer_w) * 0.5).max(4.0);
+    let drawer_y = 52.0;
+    let drawer_h = (h - 104.0).clamp(40.0, (h - 100.0).max(40.0));
+    MobilePanelGeom {
+        drawer_x,
+        drawer_y,
+        drawer_w,
+        drawer_h,
+    }
+}
+
+#[inline]
+fn mobile_close_rect(g: MobilePanelGeom) -> (f64, f64, f64, f64) {
+    (g.drawer_x + g.drawer_w - 36.0, g.drawer_y + 3.0, 28.0, 20.0)
+}
+
+#[inline]
+fn mobile_bottom_btn_w(w: f64) -> f64 {
+    ((w - 16.0 - 18.0).max(160.0)) * 0.25
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_ui_static_key_sha256(
+    state: &StudioState,
+    w: f64,
+    h: f64,
+    sort_bypassed: bool,
+    in_builder: bool,
+    sess_ref: Option<&ScreenBuilderSession>,
+) -> [u8; 32] {
+    let mut hsh = Sha256Hasher::new();
+    hsh.update(&w.to_bits().to_le_bytes());
+    hsh.update(&h.to_bits().to_le_bytes());
+    hsh.update(&state.render_mode.to_le_bytes());
+    hsh.update(&state.scene_index.to_le_bytes());
+    hsh.update(&state.shader_preset.to_le_bytes());
+    hsh.update(&state.font_style.to_le_bytes());
+    hsh.update(&state.tess_level.to_le_bytes());
+    hsh.update(&state.hover_id.to_le_bytes());
+    hsh.update(&state.active_slider.to_le_bytes());
+    hsh.update(&state.depth_bits.to_le_bytes());
+    hsh.update(&state.wasm_imports.to_le_bytes());
+    hsh.update(&state.live_html_rev.to_le_bytes());
+    hsh.update(&state.live_dom_nodes.to_le_bytes());
+    hsh.update(&state.live_aria_nodes.to_le_bytes());
+    hsh.update(&[
+        u8::from(state.flatten_2d),
+        u8::from(state.wire_all_tris),
+        u8::from(state.show_bsp_planes),
+        u8::from(state.auto_orbit),
+        u8::from(state.show_aria),
+        u8::from(sort_bypassed),
+        u8::from(in_builder),
+    ]);
+    hsh.update(&state.zoom.to_bits().to_le_bytes());
+    hsh.update(&state.z_explode.to_bits().to_le_bytes());
+    hsh.update(&state.wire_width.to_bits().to_le_bytes());
+    hsh.update(&state.builder_mode.to_le_bytes());
+    hsh.update(&state.preview_target.to_le_bytes());
+    hsh.update(&state.active_preset.to_le_bytes());
+    hsh.update(&state.selected_node_id.to_le_bytes());
+    hsh.update(&[
+        state.active_state_id,
+        state.active_swatch,
+        state.active_stamp,
+        state.active_snap,
+        state.active_layout,
+        state.mobile_drawer,
+    ]);
+    if in_builder && let Some(s) = sess_ref {
+        hsh.update(&s.last_sor_sha256);
+        hsh.update(&s.last_sor_json_bytes.to_le_bytes());
+        hsh.update(&(s.graph.nodes.len() as u64).to_le_bytes());
+        hsh.update(&(s.graph.snap_blocks.len() as u64).to_le_bytes());
+        hsh.update(&s.last_diagnostics.min_wcag_contrast.to_bits().to_le_bytes());
+        hsh.update(&(s.last_diagnostics.wcag_aa_failures as u64).to_le_bytes());
+        hsh.update(&(s.last_diagnostics.nyquist_warnings as u64).to_le_bytes());
+        hsh.update(&s.last_braille_bytes.to_le_bytes());
+        hsh.update(&[u8::from(s.last_diagnostics.dq_in_bounds)]);
+        hsh.update(&(s.last_diagnostics.bsp_max_depth as u64).to_le_bytes());
+    }
+    hsh.finalize()
+}
+
 #[derive(Debug, Clone)]
 pub struct StudioFrameOutput {
     pub scene: TriBuffer,
@@ -1057,6 +1201,9 @@ pub struct StudioFrameOutput {
     pub bsp_max_depth: u32,
     pub sort_bypassed: bool,
     pub frame_sha256: [u8; 32],
+    pub ui_static_floats: u32,
+    pub ui_cache_hit: bool,
+    pub ui_static_meta: StudioUiStaticCacheMeta,
 }
 
 #[inline]
@@ -1435,250 +1582,173 @@ pub fn compute_ui_layout(w: f64, h: f64) -> Vec<UiHitZone> {
     compute_ui_layout_for_state(&StudioState::default(), w, h)
 }
 
-/// Computes exact hit-zone layout for `(state, W, H)` so pointer events and rendering
-/// share identical pixel coordinates across legacy scenes and all 3 Visual Builder modes.
-pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<UiHitZone> {
-    let w = clamp_finite_f64(w, 320.0, 8192.0, 1280.0);
-    let h = clamp_finite_f64(h, 240.0, 8192.0, 720.0);
-    let mut zones = Vec::with_capacity(64);
-    let pad = 14.0;
-    let dock_y = 58.0;
-    let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
-
-    // Top bar builder mode pills (`Play` / `Craft` / `Engineer`) — always reachable
-    let b_widths = [52.0, 58.0, 74.0];
-    let b_ids = [
-        (WIDGET_BUILDER_PLAY, HIT_KIND_BUILDER_PLAY),
-        (WIDGET_BUILDER_CRAFT, HIT_KIND_BUILDER_CRAFT),
-        (WIDGET_BUILDER_ENG, HIT_KIND_BUILDER_ENGINEER),
-    ];
-    let mut bx_mode = 124.0;
-    for (i, (id, kind)) in b_ids.into_iter().enumerate() {
-        push_btn_zone(&mut zones, id, kind, bx_mode, 11.0, b_widths[i], 28.0);
-        bx_mode += b_widths[i] + 5.0;
+#[inline]
+fn push_builder_left_dock_zones(
+    zones: &mut Vec<UiHitZone>,
+    builder_mode: u32,
+    dock_y: f64,
+    lx: f64,
+    lw: f64,
+) {
+    let mut cy = dock_y + 25.0;
+    let col_w = (lw - 8.0) * 0.5;
+    for (i, id) in [
+        WIDGET_PRESET_0,
+        WIDGET_PRESET_1,
+        WIDGET_PRESET_2,
+        WIDGET_PRESET_3,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+        let ry = cy + ((i / 2) as f64) * 26.0;
+        push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
     }
-
-    // Top bar centered render mode pills + 2D FLATTEN pill
-    let mode_w = [78.0, 102.0, 82.0];
-    let flat_w = 134.0;
-    let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
-    let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
-    for (i, id) in [WIDGET_MODE_0, WIDGET_MODE_1, WIDGET_MODE_2].iter().enumerate() {
-        push_btn_zone(&mut zones, *id, HIT_KIND_BUTTON, mx, 11.0, mode_w[i], 28.0);
-        mx += mode_w[i] + 6.0;
-    }
-    mx += 6.0;
-    push_btn_zone(&mut zones, WIDGET_BTN_FLATTEN, HIT_KIND_BUTTON, mx, 11.0, flat_w, 28.0);
-
-    // Left dock (strictly x < W/2)
-    let left_w = 236.0;
-    push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, pad, dock_y, left_w, dock_h);
-
-    let lx = pad + 10.0;
-    let lw = left_w - 20.0;
-    let in_builder = state.builder_active || state.scene_index == 5;
-
-    if !in_builder {
-        let mut cy = dock_y + 21.0;
-        for id in [
-            WIDGET_SCENE_0,
-            WIDGET_SCENE_1,
-            WIDGET_SCENE_2,
-            WIDGET_SCENE_3,
-            WIDGET_SCENE_4,
-            WIDGET_SCENE_5,
-        ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-            cy += 26.0;
-        }
-        cy += 17.0;
-        for id in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-            cy += 26.0;
-        }
-        cy += 17.0;
-        for id in [
-            WIDGET_SHADER_0,
-            WIDGET_SHADER_1,
-            WIDGET_SHADER_2,
-            WIDGET_SHADER_3,
-            WIDGET_SHADER_4,
-        ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-            cy += 26.0;
-        }
-        cy += 17.0;
-        for id in [
-            WIDGET_TOG_FLATTEN,
-            WIDGET_TOG_ALLTRIS,
-            WIDGET_TOG_BSP,
-            WIDGET_TOG_ORBIT,
-            WIDGET_TOG_ARIA,
-        ] {
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-            cy += 26.0;
-        }
-    } else {
-        let mut cy = dock_y + 25.0;
-        let col_w = (lw - 8.0) * 0.5;
-        for (i, id) in [
-            WIDGET_PRESET_0,
-            WIDGET_PRESET_1,
-            WIDGET_PRESET_2,
-            WIDGET_PRESET_3,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-            let ry = cy + ((i / 2) as f64) * 26.0;
-            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-        }
-        cy += 52.0 + 20.0;
-        match state.builder_mode % 3 {
-            0 => {
-                // Play Mode: Stamps + SnapBlocks + OKLCH Swatches + Next Target (all >= 24px WCAG 2.2)
-                let stamps = [
-                    WIDGET_STAMP_0,
-                    WIDGET_STAMP_1,
-                    WIDGET_STAMP_2,
-                    WIDGET_STAMP_3,
-                    WIDGET_STAMP_4,
-                    WIDGET_STAMP_5,
-                ];
-                for (i, id) in stamps.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 20.0;
-                let snaps = [
-                    WIDGET_SNAP_0,
-                    WIDGET_SNAP_1,
-                    WIDGET_SNAP_2,
-                    WIDGET_SNAP_3,
-                    WIDGET_SNAP_4,
-                    WIDGET_SNAP_5,
-                ];
-                for (i, id) in snaps.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 20.0;
-                let swatches = [
-                    WIDGET_SWATCH_0,
-                    WIDGET_SWATCH_1,
-                    WIDGET_SWATCH_2,
-                    WIDGET_SWATCH_3,
-                    WIDGET_SWATCH_4,
-                    WIDGET_SWATCH_5,
-                ];
-                for (i, id) in swatches.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 12.0;
-                push_btn_zone(&mut zones, WIDGET_NEXT_TARGET, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+    cy += 52.0 + 20.0;
+    match builder_mode % 3 {
+        0 => {
+            let stamps = [
+                WIDGET_STAMP_0,
+                WIDGET_STAMP_1,
+                WIDGET_STAMP_2,
+                WIDGET_STAMP_3,
+                WIDGET_STAMP_4,
+                WIDGET_STAMP_5,
+            ];
+            for (i, id) in stamps.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
             }
-            1 => {
-                // Craft Mode: Preview Targets + Layout Rules + Swatches + StateFlip + Node list (all >= 24px WCAG 2.2)
-                let targets = [
-                    WIDGET_TARGET_0,
-                    WIDGET_TARGET_1,
-                    WIDGET_TARGET_2,
-                    WIDGET_TARGET_3,
-                    WIDGET_TARGET_4,
-                    WIDGET_TARGET_5,
-                ];
-                for (i, id) in targets.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 20.0;
-                let lw3 = (lw - 8.0) / 3.0;
-                for (i, id) in [WIDGET_LAYOUT_0, WIDGET_LAYOUT_1, WIDGET_LAYOUT_2]
-                    .into_iter()
-                    .enumerate()
-                {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 24.0);
-                }
-                cy += 26.0 + 20.0;
-                let swatches = [
-                    WIDGET_SWATCH_0,
-                    WIDGET_SWATCH_1,
-                    WIDGET_SWATCH_2,
-                    WIDGET_SWATCH_3,
-                    WIDGET_SWATCH_4,
-                    WIDGET_SWATCH_5,
-                ];
-                for (i, id) in swatches.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 10.0;
-                push_btn_zone(&mut zones, WIDGET_STATE_FLIP, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                cy += 26.0 + 18.0;
-                for id in [
-                    WIDGET_NODE_0,
-                    WIDGET_NODE_1,
-                    WIDGET_NODE_2,
-                    WIDGET_NODE_3,
-                    WIDGET_NODE_4,
-                    WIDGET_NODE_5,
-                ] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                    cy += 26.0;
-                }
+            cy += 78.0 + 20.0;
+            let snaps = [
+                WIDGET_SNAP_0,
+                WIDGET_SNAP_1,
+                WIDGET_SNAP_2,
+                WIDGET_SNAP_3,
+                WIDGET_SNAP_4,
+                WIDGET_SNAP_5,
+            ];
+            for (i, id) in snaps.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
             }
-            _ => {
-                // Engineer Mode: Preview Targets + Shaders + Toggles + Export (all >= 24px WCAG 2.2)
-                let targets = [
-                    WIDGET_TARGET_0,
-                    WIDGET_TARGET_1,
-                    WIDGET_TARGET_2,
-                    WIDGET_TARGET_3,
-                    WIDGET_TARGET_4,
-                    WIDGET_TARGET_5,
-                ];
-                for (i, id) in targets.into_iter().enumerate() {
-                    let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
-                    let ry = cy + ((i / 2) as f64) * 26.0;
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
-                }
-                cy += 78.0 + 20.0;
-                for id in [
-                    WIDGET_SHADER_0,
-                    WIDGET_SHADER_1,
-                    WIDGET_SHADER_2,
-                    WIDGET_SHADER_3,
-                    WIDGET_SHADER_4,
-                ] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                    cy += 26.0;
-                }
-                cy += 18.0;
-                for id in [WIDGET_TOG_FLATTEN, WIDGET_TOG_ALLTRIS, WIDGET_TOG_BSP] {
-                    push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                    cy += 26.0;
-                }
-                cy += 8.0;
-                push_btn_zone(&mut zones, WIDGET_EXPORT_VUX, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 78.0 + 20.0;
+            let swatches = [
+                WIDGET_SWATCH_0,
+                WIDGET_SWATCH_1,
+                WIDGET_SWATCH_2,
+                WIDGET_SWATCH_3,
+                WIDGET_SWATCH_4,
+                WIDGET_SWATCH_5,
+            ];
+            for (i, id) in swatches.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+            }
+            cy += 78.0 + 12.0;
+            push_btn_zone(zones, WIDGET_NEXT_TARGET, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+        }
+        1 => {
+            let targets = [
+                WIDGET_TARGET_0,
+                WIDGET_TARGET_1,
+                WIDGET_TARGET_2,
+                WIDGET_TARGET_3,
+                WIDGET_TARGET_4,
+                WIDGET_TARGET_5,
+            ];
+            for (i, id) in targets.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+            }
+            cy += 78.0 + 20.0;
+            let lw3 = (lw - 8.0) / 3.0;
+            for (i, id) in [WIDGET_LAYOUT_0, WIDGET_LAYOUT_1, WIDGET_LAYOUT_2]
+                .into_iter()
+                .enumerate()
+            {
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 24.0);
+            }
+            cy += 26.0 + 20.0;
+            let swatches = [
+                WIDGET_SWATCH_0,
+                WIDGET_SWATCH_1,
+                WIDGET_SWATCH_2,
+                WIDGET_SWATCH_3,
+                WIDGET_SWATCH_4,
+                WIDGET_SWATCH_5,
+            ];
+            for (i, id) in swatches.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+            }
+            cy += 78.0 + 10.0;
+            push_btn_zone(zones, WIDGET_STATE_FLIP, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+            cy += 26.0 + 18.0;
+            for id in [
+                WIDGET_NODE_0,
+                WIDGET_NODE_1,
+                WIDGET_NODE_2,
+                WIDGET_NODE_3,
+                WIDGET_NODE_4,
+                WIDGET_NODE_5,
+            ] {
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
             }
         }
+        _ => {
+            let targets = [
+                WIDGET_TARGET_0,
+                WIDGET_TARGET_1,
+                WIDGET_TARGET_2,
+                WIDGET_TARGET_3,
+                WIDGET_TARGET_4,
+                WIDGET_TARGET_5,
+            ];
+            for (i, id) in targets.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 8.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+            }
+            cy += 78.0 + 20.0;
+            for id in [
+                WIDGET_SHADER_0,
+                WIDGET_SHADER_1,
+                WIDGET_SHADER_2,
+                WIDGET_SHADER_3,
+                WIDGET_SHADER_4,
+            ] {
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+            cy += 18.0;
+            for id in [WIDGET_TOG_FLATTEN, WIDGET_TOG_ALLTRIS, WIDGET_TOG_BSP] {
+                push_btn_zone(zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+            cy += 8.0;
+            push_btn_zone(zones, WIDGET_EXPORT_VUX, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+        }
     }
+}
 
-    // Right dock (strictly x > W/2)
-    let right_w = 242.0;
-    let rx0 = w - pad - right_w;
-    push_btn_zone(&mut zones, WIDGET_PANEL_RIGHT, HIT_KIND_PANEL, rx0, dock_y, right_w, dock_h);
-    let rx = rx0 + 10.0;
-    let rw = right_w - 20.0;
+#[inline]
+fn push_right_dock_zones(
+    zones: &mut Vec<UiHitZone>,
+    builder_mode: u32,
+    in_builder: bool,
+    dock_y: f64,
+    rx: f64,
+    rw: f64,
+) {
     let mut ry: f64 = dock_y + 26.0;
-
     if !in_builder {
         let sliders = [
             (WIDGET_SL_TESS, 1.0f32, 4.0f32),
@@ -1688,29 +1758,29 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             (WIDGET_SL_WIRE_W, 0.8f32, 2.6f32),
         ];
         for (id, min_v, max_v) in sliders {
-            push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
+            push_slider_zone(zones, id, rx, ry, rw, min_v, max_v);
             ry += 32.0;
         }
-        push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 24.0);
+        push_btn_zone(zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry + 2.0, rw, 24.0);
     } else {
-        match state.builder_mode % 3 {
+        match builder_mode % 3 {
             0 => {
-                push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
+                push_slider_zone(zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
                 ry += 34.0;
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
             1 => {
-                push_slider_zone(&mut zones, WIDGET_SL_EXPLODE, rx, ry, rw, 0.15, 3.0);
+                push_slider_zone(zones, WIDGET_SL_EXPLODE, rx, ry, rw, 0.15, 3.0);
                 ry += 32.0;
-                push_slider_zone(&mut zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
+                push_slider_zone(zones, WIDGET_SL_ZOOM, rx, ry, rw, 0.5, 6.0);
                 ry += 32.0;
-                push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
             _ => {
                 let sliders = [
@@ -1720,15 +1790,233 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                     (WIDGET_SL_WIRE_W, 0.8f32, 2.6f32),
                 ];
                 for (id, min_v, max_v) in sliders {
-                    push_slider_zone(&mut zones, id, rx, ry, rw, min_v, max_v);
+                    push_slider_zone(zones, id, rx, ry, rw, min_v, max_v);
                     ry += 32.0;
                 }
                 ry += 2.0;
-                push_btn_zone(&mut zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_BTN_RESET, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
                 ry += 28.0;
-                push_btn_zone(&mut zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
+                push_btn_zone(zones, WIDGET_SCENE_0, HIT_KIND_BUTTON, rx, ry, rw, 24.0);
             }
         }
+    }
+}
+
+/// Computes exact hit-zone layout for `(state, W, H)` so pointer events and rendering
+/// share identical pixel coordinates across desktop, phone drawers, and all 3 Visual Builder modes.
+pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<UiHitZone> {
+    let w = clamp_finite_f64(w, 320.0, 8192.0, 1280.0);
+    let h = clamp_finite_f64(h, 240.0, 8192.0, 720.0);
+    let mut zones = Vec::with_capacity(64);
+    let in_builder = state.builder_active || state.scene_index == 5;
+
+    if w < 768.0 {
+        // Mobile top navbar: builder pills (`PLAY`, `CRAFT`, `ENG`) + right-aligned render pills (`SOL`, `WIR`, `XRY`)
+        let b_defs = [
+            (WIDGET_BUILDER_PLAY, HIT_KIND_BUILDER_PLAY, 44.0),
+            (WIDGET_BUILDER_CRAFT, HIT_KIND_BUILDER_CRAFT, 50.0),
+            (WIDGET_BUILDER_ENG, HIT_KIND_BUILDER_ENGINEER, 40.0),
+        ];
+        let mut bx = 44.0;
+        for (id, kind, bw) in b_defs {
+            push_btn_zone(&mut zones, id, kind, bx, 9.0, bw, 28.0);
+            bx += bw + 4.0;
+        }
+        for (idx, id) in [WIDGET_MODE_0, WIDGET_MODE_1, WIDGET_MODE_2].into_iter().enumerate() {
+            let mx = w - 114.0 + (idx as f64) * 37.0;
+            push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, mx, 9.0, 34.0, 28.0);
+        }
+
+        // Mobile bottom action bar (`SCENES`/`BUILDER`, `INSPECT`, `2D/3D`, `RESET`)
+        let bw = mobile_bottom_btn_w(w);
+        let by = (h - 39.0).max(42.0);
+        for (idx, id) in [
+            WIDGET_MOBILE_SCENES,
+            WIDGET_MOBILE_INSPECT,
+            WIDGET_BTN_FLATTEN,
+            WIDGET_BTN_RESET,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            push_btn_zone(
+                &mut zones,
+                id,
+                HIT_KIND_BUTTON,
+                8.0 + (idx as f64) * (bw + 6.0),
+                by,
+                bw,
+                32.0,
+            );
+        }
+
+        match state.mobile_drawer % 3 {
+            1 => {
+                let g = mobile_panel_geom(w, h);
+                push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, g.drawer_x, g.drawer_y, g.drawer_w, g.drawer_h);
+                let (cx_btn, cy_btn, cw_btn, ch_btn) = mobile_close_rect(g);
+                push_btn_zone(&mut zones, WIDGET_MOBILE_CLOSE, HIT_KIND_BUTTON, cx_btn, cy_btn, cw_btn, ch_btn);
+                let lx = g.drawer_x + 10.0;
+                let lw = g.drawer_w - 20.0;
+                if !in_builder {
+                    let col_w = (lw - 6.0) * 0.5;
+                    let mut cy = g.drawer_y + 27.0;
+                    for (i, id) in [
+                        WIDGET_SCENE_0,
+                        WIDGET_SCENE_1,
+                        WIDGET_SCENE_2,
+                        WIDGET_SCENE_3,
+                        WIDGET_SCENE_4,
+                        WIDGET_SCENE_5,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                        let ry = cy + ((i / 2) as f64) * 26.0;
+                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+                    }
+                    cy += 78.0 + 20.0;
+                    for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                        let ry = cy + ((i / 2) as f64) * 26.0;
+                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+                    }
+                    cy += 52.0 + 20.0;
+                    for (i, id) in [
+                        WIDGET_SHADER_0,
+                        WIDGET_SHADER_1,
+                        WIDGET_SHADER_2,
+                        WIDGET_SHADER_3,
+                        WIDGET_SHADER_4,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                        let ry = cy + ((i / 2) as f64) * 26.0;
+                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+                    }
+                    cy += 78.0 + 20.0;
+                    for id in [
+                        WIDGET_TOG_FLATTEN,
+                        WIDGET_TOG_ALLTRIS,
+                        WIDGET_TOG_BSP,
+                        WIDGET_TOG_ORBIT,
+                        WIDGET_TOG_ARIA,
+                    ] {
+                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                        cy += 26.0;
+                    }
+                } else {
+                    push_builder_left_dock_zones(&mut zones, state.builder_mode, g.drawer_y, lx, lw);
+                }
+            }
+            2 => {
+                let g = mobile_panel_geom(w, h);
+                push_btn_zone(&mut zones, WIDGET_PANEL_RIGHT, HIT_KIND_PANEL, g.drawer_x, g.drawer_y, g.drawer_w, g.drawer_h);
+                let (cx_btn, cy_btn, cw_btn, ch_btn) = mobile_close_rect(g);
+                push_btn_zone(&mut zones, WIDGET_MOBILE_CLOSE, HIT_KIND_BUTTON, cx_btn, cy_btn, cw_btn, ch_btn);
+                push_right_dock_zones(
+                    &mut zones,
+                    state.builder_mode,
+                    in_builder,
+                    g.drawer_y,
+                    g.drawer_x + 10.0,
+                    g.drawer_w - 20.0,
+                );
+            }
+            _ => {}
+        }
+    } else {
+        let pad = 14.0;
+        let dock_y = 58.0;
+        let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+
+        // Top bar builder mode pills (`Play` / `Craft` / `Engineer`) — always reachable
+        let b_widths = [52.0, 58.0, 74.0];
+        let b_ids = [
+            (WIDGET_BUILDER_PLAY, HIT_KIND_BUILDER_PLAY),
+            (WIDGET_BUILDER_CRAFT, HIT_KIND_BUILDER_CRAFT),
+            (WIDGET_BUILDER_ENG, HIT_KIND_BUILDER_ENGINEER),
+        ];
+        let mut bx_mode = 124.0;
+        for (i, (id, kind)) in b_ids.into_iter().enumerate() {
+            push_btn_zone(&mut zones, id, kind, bx_mode, 11.0, b_widths[i], 28.0);
+            bx_mode += b_widths[i] + 5.0;
+        }
+
+        // Top bar centered render mode pills + 2D FLATTEN pill
+        let mode_w = [78.0, 102.0, 82.0];
+        let flat_w = 134.0;
+        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
+        let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+        for (i, id) in [WIDGET_MODE_0, WIDGET_MODE_1, WIDGET_MODE_2].iter().enumerate() {
+            push_btn_zone(&mut zones, *id, HIT_KIND_BUTTON, mx, 11.0, mode_w[i], 28.0);
+            mx += mode_w[i] + 6.0;
+        }
+        mx += 6.0;
+        push_btn_zone(&mut zones, WIDGET_BTN_FLATTEN, HIT_KIND_BUTTON, mx, 11.0, flat_w, 28.0);
+
+        // Left dock (strictly x < W/2)
+        let left_w = 236.0;
+        push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, pad, dock_y, left_w, dock_h);
+
+        let lx = pad + 10.0;
+        let lw = left_w - 20.0;
+
+        if !in_builder {
+            let mut cy = dock_y + 21.0;
+            for id in [
+                WIDGET_SCENE_0,
+                WIDGET_SCENE_1,
+                WIDGET_SCENE_2,
+                WIDGET_SCENE_3,
+                WIDGET_SCENE_4,
+                WIDGET_SCENE_5,
+            ] {
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+            cy += 17.0;
+            for id in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3] {
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+            cy += 17.0;
+            for id in [
+                WIDGET_SHADER_0,
+                WIDGET_SHADER_1,
+                WIDGET_SHADER_2,
+                WIDGET_SHADER_3,
+                WIDGET_SHADER_4,
+            ] {
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+            cy += 17.0;
+            for id in [
+                WIDGET_TOG_FLATTEN,
+                WIDGET_TOG_ALLTRIS,
+                WIDGET_TOG_BSP,
+                WIDGET_TOG_ORBIT,
+                WIDGET_TOG_ARIA,
+            ] {
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
+                cy += 26.0;
+            }
+        } else {
+            push_builder_left_dock_zones(&mut zones, state.builder_mode, dock_y, lx, lw);
+        }
+
+        // Right dock (strictly x > W/2)
+        let right_w = 242.0;
+        let rx0 = w - pad - right_w;
+        push_btn_zone(&mut zones, WIDGET_PANEL_RIGHT, HIT_KIND_PANEL, rx0, dock_y, right_w, dock_h);
+        push_right_dock_zones(&mut zones, state.builder_mode, in_builder, dock_y, rx0 + 10.0, right_w - 20.0);
     }
 
     let vw = w as f32;
@@ -1921,6 +2209,15 @@ fn activate_widget_id(
                 state.yaw = 0.0;
                 state.pitch = 0.0;
             }
+        }
+        WIDGET_MOBILE_SCENES => {
+            state.mobile_drawer = if state.mobile_drawer == 1 { 0 } else { 1 };
+        }
+        WIDGET_MOBILE_INSPECT => {
+            state.mobile_drawer = if state.mobile_drawer == 2 { 0 } else { 2 };
+        }
+        WIDGET_MOBILE_CLOSE => {
+            state.mobile_drawer = 0;
         }
         sid @ (WIDGET_SL_TESS | WIDGET_SL_EXPLODE | WIDGET_SL_ZOOM | WIDGET_SL_STIEFEL | WIDGET_SL_WIRE_W) => {
             step_slider_widget(state, sid, 1.0, true);
@@ -2301,10 +2598,21 @@ fn compute_mvp_3d(state: &StudioState, w: f64, h: f64, eye: Vec3) -> [f32; 16] {
     let aspect = vw / vh;
     let zoom_c = clamp_finite_f64(state.zoom as f64, 0.5, 6.0, 1.0);
     if state.flatten_2d {
-        let half_h = 2.28 / zoom_c;
-        mat4_ortho_world_col_major(half_h * aspect, half_h)
+        if aspect < 1.0 {
+            let half_w = 2.45 / zoom_c;
+            let half_h = half_w / aspect;
+            mat4_ortho_world_col_major(half_w, half_h)
+        } else {
+            let half_h = 2.28 / zoom_c;
+            mat4_ortho_world_col_major(half_h * aspect, half_h)
+        }
     } else {
-        let proj = mat4_perspective_col_major(PI / 4.2, aspect, 0.1, 100.0);
+        let fov_y = if aspect < 0.85 {
+            ((PI / 4.2) * (0.85 / aspect)).clamp(PI / 4.2, 1.48)
+        } else {
+            PI / 4.2
+        };
+        let proj = mat4_perspective_col_major(fov_y, aspect, 0.1, 100.0);
         let view = mat4_look_at_col_major(eye, Vec3::ZERO, Vec3::Y);
         mat4_mul_col_major(&proj, &view)
     }
@@ -3242,7 +3550,22 @@ pub fn studio_render_frame_with_builder(
     height: f32,
     dt_sec: f32,
     live_html: Option<&LiveHtmlSceneInput<'_>>,
+    builder: Option<&mut ScreenBuilderSession>,
+) -> StudioFrameOutput {
+    studio_render_frame_with_ui_cache(state, width, height, dt_sec, live_html, builder, None)
+}
+
+/// Renders one complete Studio frame, optionally caching the static UI triangle prefix in
+/// caller-owned persistent metadata (`StudioUiStaticCacheMeta`). When `ui_cache` hits,
+/// `out.ui` contains ONLY the dynamic tail (`ui_dyn`) so WebGL2 uploads via `gl.bufferSubData`.
+pub fn studio_render_frame_with_ui_cache(
+    state: &mut StudioState,
+    width: f32,
+    height: f32,
+    dt_sec: f32,
+    live_html: Option<&LiveHtmlSceneInput<'_>>,
     mut builder: Option<&mut ScreenBuilderSession>,
+    ui_cache: Option<&mut StudioUiStaticCacheMeta>,
 ) -> StudioFrameOutput {
     let w = clamp_finite_f64(width as f64, 320.0, 8192.0, 1280.0);
     let h = clamp_finite_f64(height as f64, 240.0, 8192.0, 720.0);
@@ -3531,13 +3854,27 @@ pub fn studio_render_frame_with_builder(
         }
     };
 
-    // 2. Tessellate 100% Pure-Vector Studio UI
-    let mut ui = TriBuffer::with_capacity_tris(8192);
-    let mut hit_zones = compute_ui_layout_for_state(state, w, h);
-    let c_segs = if state.flatten_2d { 2 } else { 4 };
+    // 2. Tessellate 100% Pure-Vector Studio UI (Static Prefix Cached + Dynamic Tail)
+    let mobile = w < 768.0;
+    let mob_geom = mobile_panel_geom(w, h);
     let pad = 14.0;
     let dock_y = 58.0;
     let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+    let right_dock_y = if mobile { mob_geom.drawer_y } else { dock_y };
+    let dyn_coords = dyn_right_dock_coords_for(right_dock_y);
+    let sess_for_key = if in_builder {
+        builder.as_deref().or(fallback_session.as_ref())
+    } else {
+        None
+    };
+    let static_key_sha = compute_ui_static_key_sha256(state, w, h, sort_bypassed, in_builder, sess_for_key);
+    let cache_hit = ui_cache
+        .as_deref()
+        .is_some_and(|c| c.valid && c.key_sha256 == static_key_sha);
+
+    let mut ui = TriBuffer::with_capacity_tris(if cache_hit { 512 } else { 8192 });
+    let mut hit_zones = compute_ui_layout_for_state(state, w, h);
+    let c_segs = if state.flatten_2d { 2 } else { 4 };
 
     let draw_btn = |ui_buf: &mut TriBuffer,
                     gcache: &mut GlyphMeshCache,
@@ -3623,75 +3960,136 @@ pub fn studio_render_frame_with_builder(
         emit_circle_2d(ui_buf, kx, ty + th * 0.5, rad, 8, pal.thumb, true, LAYER_UI_WIDGET);
     };
 
-    // A. TOP NAVBAR
-    if web_mode {
-        if state.render_mode == 0 {
-            emit_rounded_rect_2d(&mut ui, 0.0, 50.0, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
+    // Static UI chrome pass (skipped completely on warm cache hit)
+    if !cache_hit {
+
+    if mobile {
+        // A-MOBILE. Compact Top Navbar + Bottom Touch Dock + Optional Single Drawer
+        let nav_h = 46.0;
+        if web_mode && state.render_mode == 0 {
+            emit_rounded_rect_2d(&mut ui, 0.0, nav_h, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
         }
-        emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
-        emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
-        glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_bright);
+        emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, nav_h, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, nav_h, w, nav_h, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        let brand_col = if web_mode { pal.text_bright } else { pal.text_accent };
+        glyphs.emit_text_2d(&mut ui, "VUX", 8.0, 15.0, 11.0, brand_col);
+
+        let b_tabs = [
+            (WIDGET_BUILDER_PLAY, 0u32, 44.0, "PLAY", pal.btn_active_flat),
+            (WIDGET_BUILDER_CRAFT, 1u32, 50.0, "CRAFT", pal.btn_active),
+            (WIDGET_BUILDER_ENG, 2u32, 40.0, "ENG", pal.btn_active_font),
+        ];
+        let mut bx_m = 44.0;
+        for (id, bm, bw_b, lbl, acol) in b_tabs {
+            let is_act = in_builder && (state.builder_mode % 3) == bm;
+            draw_btn(&mut ui, &mut glyphs, id, bx_m, 9.0, bw_b, 28.0, lbl, is_act, acol, true);
+            bx_m += bw_b + 4.0;
+        }
+
+        let m_tabs = [
+            (WIDGET_MODE_0, 0u32, "SOL", pal.btn_active),
+            (WIDGET_MODE_1, 1u32, "WIR", pal.btn_active_wire),
+            (WIDGET_MODE_2, 2u32, "XRY", pal.btn_active_xray),
+        ];
+        for (idx, (id, m_idx, lbl, acol)) in m_tabs.into_iter().enumerate() {
+            let mx = w - 114.0 + (idx as f64) * 37.0;
+            draw_btn(&mut ui, &mut glyphs, id, mx, 9.0, 34.0, 28.0, lbl, state.render_mode == m_idx, acol, true);
+        }
+
+        let by = (h - 39.0).max(42.0);
+        let bar_y = (by - 7.0).max(nav_h);
+        emit_rounded_rect_bordered_2d(&mut ui, 0.0, bar_y, w, (h - bar_y).max(0.0), 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, bar_y, w, bar_y, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        let b_bw = mobile_bottom_btn_w(w);
+        let scenes_lbl = if in_builder { "BUILDER" } else { "SCENES" };
+        let flat_short = if state.flatten_2d { "2D: ON" } else { "3D: ON" };
+        for (idx, (id, lbl, active, acol)) in [
+            (WIDGET_MOBILE_SCENES, scenes_lbl, (state.mobile_drawer % 3) == 1, pal.btn_active),
+            (WIDGET_MOBILE_INSPECT, "INSPECT", (state.mobile_drawer % 3) == 2, pal.btn_active_font),
+            (WIDGET_BTN_FLATTEN, flat_short, state.flatten_2d, pal.btn_active_flat),
+            (WIDGET_BTN_RESET, "RESET", false, pal.btn_active),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            draw_btn(&mut ui, &mut glyphs, id, 8.0 + (idx as f64) * (b_bw + 6.0), by, b_bw, 32.0, lbl, active, acol, true);
+        }
     } else {
-        emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
-        emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.4, pal.panel_border, LAYER_UI_WIDGET);
-        glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_accent);
+        // A. DESKTOP TOP NAVBAR
+        if web_mode {
+            if state.render_mode == 0 {
+                emit_rounded_rect_2d(&mut ui, 0.0, 50.0, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
+            }
+            emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+            emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+            glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_bright);
+        } else {
+            emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
+            emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.4, pal.panel_border, LAYER_UI_WIDGET);
+            glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_accent);
+        }
+
+        // Builder progressive disclosure tabs (PLAY / CRAFT / ENGINEER)
+        let b_tabs = [
+            (WIDGET_BUILDER_PLAY, 0u32, 52.0, "PLAY", pal.btn_active_flat),
+            (WIDGET_BUILDER_CRAFT, 1u32, 58.0, "CRAFT", pal.btn_active),
+            (WIDGET_BUILDER_ENG, 2u32, 74.0, "ENGINEER", pal.btn_active_font),
+        ];
+        let mut bx_m = 124.0;
+        for (id, bm, bw, lbl, acol) in b_tabs {
+            let is_act = in_builder && (state.builder_mode % 3) == bm;
+            draw_btn(&mut ui, &mut glyphs, id, bx_m, 11.0, bw, 28.0, lbl, is_act, acol, true);
+            bx_m += bw + 5.0;
+        }
+
+        // Center render mode pills + 2D FLATTEN MAX-PERF pill
+        let mode_w = [78.0, 102.0, 82.0];
+        let flat_w = 134.0;
+        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
+        let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+        let mode_defs = [
+            (WIDGET_MODE_0, 0u32, "01 SOLID", pal.btn_active),
+            (WIDGET_MODE_1, 1u32, "02 OCCLUDED", pal.btn_active_wire),
+            (WIDGET_MODE_2, 2u32, "03 X-RAY", pal.btn_active_xray),
+        ];
+        for (i, (id, m_idx, lbl, acol)) in mode_defs.into_iter().enumerate() {
+            draw_btn(&mut ui, &mut glyphs, id, mx, 11.0, mode_w[i], 28.0, lbl, state.render_mode == m_idx, acol, true);
+            mx += mode_w[i] + 6.0;
+        }
+        mx += 6.0;
+        let flat_lbl = if state.flatten_2d { "2D FLATTEN: ON" } else { "2D FLATTEN: OFF" };
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_FLATTEN, mx, 11.0, flat_w, 28.0, flat_lbl, state.flatten_2d, pal.btn_active_flat, true);
+
+        // Top-right live status badge
+        let badge_str = format!(
+            "REV #{} | 0 DOM UI | {}B Z-BUF | {} IMP",
+            state.live_html_rev, state.depth_bits, state.wasm_imports
+        );
+        let badge_w = glyphs.measure_text(&badge_str, 7.8) + 20.0;
+        let bx = w - badge_w - pad;
+        if bx > mx + flat_w + 12.0 {
+            let b_bd = if state.render_mode == 0 { Some(pal.badge_border) } else { None };
+            emit_rounded_rect_bordered_2d(&mut ui, bx, 12.0, badge_w, 26.0, 13.0, pal.badge_bg, b_bd, true, LAYER_UI_WIDGET, c_segs);
+            glyphs.emit_text_2d(&mut ui, &badge_str, bx + 10.0, 21.0, 7.8, pal.badge_text);
+        }
     }
 
-    // Builder progressive disclosure tabs (PLAY / CRAFT / ENGINEER)
-    let b_tabs = [
-        (WIDGET_BUILDER_PLAY, 0u32, 52.0, "PLAY", pal.btn_active_flat),
-        (WIDGET_BUILDER_CRAFT, 1u32, 58.0, "CRAFT", pal.btn_active),
-        (WIDGET_BUILDER_ENG, 2u32, 74.0, "ENGINEER", pal.btn_active_font),
-    ];
-    let mut bx_m = 124.0;
-    for (id, bm, bw, lbl, acol) in b_tabs {
-        let is_act = in_builder && (state.builder_mode % 3) == bm;
-        draw_btn(&mut ui, &mut glyphs, id, bx_m, 11.0, bw, 28.0, lbl, is_act, acol, true);
-        bx_m += bw + 5.0;
-    }
-
-    // Center render mode pills + 2D FLATTEN MAX-PERF pill
-    let mode_w = [78.0, 102.0, 82.0];
-    let flat_w = 134.0;
-    let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
-    let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
-    let mode_defs = [
-        (WIDGET_MODE_0, 0u32, "01 SOLID", pal.btn_active),
-        (WIDGET_MODE_1, 1u32, "02 OCCLUDED", pal.btn_active_wire),
-        (WIDGET_MODE_2, 2u32, "03 X-RAY", pal.btn_active_xray),
-    ];
-    for (i, (id, m_idx, lbl, acol)) in mode_defs.into_iter().enumerate() {
-        draw_btn(&mut ui, &mut glyphs, id, mx, 11.0, mode_w[i], 28.0, lbl, state.render_mode == m_idx, acol, true);
-        mx += mode_w[i] + 6.0;
-    }
-    mx += 6.0;
-    let flat_lbl = if state.flatten_2d { "2D FLATTEN: ON" } else { "2D FLATTEN: OFF" };
-    draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_FLATTEN, mx, 11.0, flat_w, 28.0, flat_lbl, state.flatten_2d, pal.btn_active_flat, true);
-
-    // Top-right live status badge
-    let badge_str = format!(
-        "REV #{} | 0 DOM UI | {}B Z-BUF | {} IMP",
-        state.live_html_rev, state.depth_bits, state.wasm_imports
-    );
-    let badge_w = glyphs.measure_text(&badge_str, 7.8) + 20.0;
-    let bx = w - badge_w - pad;
-    if bx > mx + flat_w + 12.0 {
-        let b_bd = if state.render_mode == 0 { Some(pal.badge_border) } else { None };
-        emit_rounded_rect_bordered_2d(&mut ui, bx, 12.0, badge_w, 26.0, 13.0, pal.badge_bg, b_bd, true, LAYER_UI_WIDGET, c_segs);
-        glyphs.emit_text_2d(&mut ui, &badge_str, bx + 10.0, 21.0, 7.8, pal.badge_text);
-    }
-
-    // B. LEFT DOCK
-    let left_w = 236.0;
+    // B. LEFT DOCK (Desktop always; Mobile only when drawer == 1)
+    if !mobile || (state.mobile_drawer % 3) == 1 {
+    let (left_x, left_dy, left_w, left_h) = if mobile {
+        (mob_geom.drawer_x, mob_geom.drawer_y, mob_geom.drawer_w, mob_geom.drawer_h)
+    } else {
+        (pad, dock_y, 236.0, dock_h)
+    };
     if web_mode && state.render_mode == 0 {
-        emit_web_shadow_2d(&mut ui, pad, dock_y, left_w, dock_h, 10.0);
+        emit_web_shadow_2d(&mut ui, left_x, left_dy, left_w, left_h, 10.0);
     }
     emit_rounded_rect_bordered_2d(
         &mut ui,
-        pad,
-        dock_y,
+        left_x,
+        left_dy,
         left_w,
-        dock_h,
+        left_h,
         10.0,
         pal.panel_bg,
         if state.render_mode == 0 { Some(pal.panel_border) } else { None },
@@ -3699,15 +4097,15 @@ pub fn studio_render_frame_with_builder(
         LAYER_UI_PANEL,
         c_segs,
     );
+    if mobile {
+        let (cx_b, cy_b, cw_b, ch_b) = mobile_close_rect(mob_geom);
+        draw_btn(&mut ui, &mut glyphs, WIDGET_MOBILE_CLOSE, cx_b, cy_b, cw_b, ch_b, "X", false, pal.btn_active, true);
+    }
 
-    let lx = pad + 10.0;
+    let lx = left_x + 10.0;
     let lw = left_w - 20.0;
 
     if !in_builder {
-        let mut cy = dock_y + 8.0;
-        glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 13.0;
-
         let scene_defs = [
             (WIDGET_SCENE_0, 0u32, "01 3D UI + SDF"),
             (WIDGET_SCENE_1, 1u32, "02 STIEFEL 16D"),
@@ -3716,63 +4114,123 @@ pub fn studio_render_frame_with_builder(
             (WIDGET_SCENE_4, 4u32, "05 LIVE HTML -> 3D"),
             (WIDGET_SCENE_5, 5u32, "06 SCREEN BUILDER"),
         ];
-        for (id, idx, lbl) in scene_defs {
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
+        if mobile {
+            let col_w = (lw - 6.0) * 0.5;
+            glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, left_dy + 10.0, 7.6, pal.text_muted);
+            let mut cy = left_dy + 27.0;
+            for (i, (id, idx, lbl)) in scene_defs.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
+            }
+            cy += 78.0 + 3.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 5.0;
+            glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 12.0;
+            for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
+                let m = VectorFontMaster::from_id(i as u32);
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+            }
+            cy += 52.0 + 3.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 5.0;
+            glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 12.0;
+            for (i, id) in [
+                WIDGET_SHADER_0,
+                WIDGET_SHADER_1,
+                WIDGET_SHADER_2,
+                WIDGET_SHADER_3,
+                WIDGET_SHADER_4,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let sh = ShaderPreset::from_u32(i as u32);
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+            }
+            cy += 78.0 + 3.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 5.0;
+            glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 12.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
             cy += 26.0;
-        }
-
-        cy += 2.0;
-        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 4.0;
-        glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 11.0;
-        for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
-            let m = VectorFontMaster::from_id(i as u32);
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
             cy += 26.0;
-        }
-
-        cy += 2.0;
-        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 4.0;
-        glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 11.0;
-        for (i, id) in [
-            WIDGET_SHADER_0,
-            WIDGET_SHADER_1,
-            WIDGET_SHADER_2,
-            WIDGET_SHADER_3,
-            WIDGET_SHADER_4,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let sh = ShaderPreset::from_u32(i as u32);
-            draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
             cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
+            cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
+        } else {
+            let mut cy = left_dy + 8.0;
+            glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 13.0;
+
+            for (id, idx, lbl) in scene_defs {
+                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
+                cy += 26.0;
+            }
+
+            cy += 2.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 4.0;
+            glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 11.0;
+            for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
+                let m = VectorFontMaster::from_id(i as u32);
+                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+                cy += 26.0;
+            }
+
+            cy += 2.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 4.0;
+            glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 11.0;
+            for (i, id) in [
+                WIDGET_SHADER_0,
+                WIDGET_SHADER_1,
+                WIDGET_SHADER_2,
+                WIDGET_SHADER_3,
+                WIDGET_SHADER_4,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let sh = ShaderPreset::from_u32(i as u32);
+                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+                cy += 26.0;
+            }
+
+            cy += 2.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            cy += 4.0;
+            glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
+            cy += 11.0;
+
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
+            cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
+            cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
+            cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
+            cy += 26.0;
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
         }
-
-        cy += 2.0;
-        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        cy += 4.0;
-        glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
-        cy += 11.0;
-
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
-        cy += 26.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
-        cy += 26.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
-        cy += 26.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
-        cy += 26.0;
-        draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
     } else {
         let sess_ref = builder
             .as_deref()
             .or(fallback_session.as_ref())
             .expect("builder session present");
-        let mut cy = dock_y + 10.0;
+        let mut cy = left_dy + 10.0;
         glyphs.emit_text_2d(&mut ui, "EMBLEMATIC PRESETS", lx + 2.0, cy, 7.6, pal.text_muted);
         cy += 15.0;
         let col_w = (lw - 8.0) * 0.5;
@@ -3938,19 +4396,25 @@ pub fn studio_render_frame_with_builder(
             }
         }
     }
+    } // end if show_left
 
-    // C. RIGHT DOCK
-    let right_w = 242.0;
-    let rx0 = w - pad - right_w;
+    // C. RIGHT DOCK (Desktop always; Mobile only when drawer == 2)
+    if !mobile || (state.mobile_drawer % 3) == 2 {
+    let (rx0, right_w, right_h) = if mobile {
+        (mob_geom.drawer_x, mob_geom.drawer_w, mob_geom.drawer_h)
+    } else {
+        let rw_desk = 242.0;
+        (w - pad - rw_desk, rw_desk, dock_h)
+    };
     if web_mode && state.render_mode == 0 {
-        emit_web_shadow_2d(&mut ui, rx0, dock_y, right_w, dock_h, 10.0);
+        emit_web_shadow_2d(&mut ui, rx0, right_dock_y, right_w, right_h, 10.0);
     }
     emit_rounded_rect_bordered_2d(
         &mut ui,
         rx0,
-        dock_y,
+        right_dock_y,
         right_w,
-        dock_h,
+        right_h,
         10.0,
         pal.panel_bg,
         if state.render_mode == 0 { Some(pal.panel_border) } else { None },
@@ -3958,9 +4422,13 @@ pub fn studio_render_frame_with_builder(
         LAYER_UI_PANEL,
         c_segs,
     );
+    if mobile {
+        let (cx_b, cy_b, cw_b, ch_b) = mobile_close_rect(mob_geom);
+        draw_btn(&mut ui, &mut glyphs, WIDGET_MOBILE_CLOSE, cx_b, cy_b, cw_b, ch_b, "X", false, pal.btn_active, true);
+    }
     let rx = rx0 + 10.0;
     let rw = right_w - 20.0;
-    let mut ry = dock_y + 10.0;
+    let mut ry = right_dock_y + 10.0;
 
     if !in_builder {
         glyphs.emit_text_2d(&mut ui, "VIEWPORT & COMPILER", rx + 2.0, ry, 7.8, pal.text_muted);
@@ -3974,8 +4442,8 @@ pub fn studio_render_frame_with_builder(
         let s_zoom = format!("{:.2}X", state.zoom);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
         ry += 32.0;
-        let s_stief = format!("{:.2}R", state.stiefel_t);
-        draw_slider(&mut ui, &mut glyphs, WIDGET_SL_STIEFEL, rx, ry, rw, "STIEFEL GEODESIC", &s_stief, state.stiefel_t as f64 / (2.0 * PI));
+        // WIDGET_SL_STIEFEL is emitted in the dynamic UI tail (`ui_dyn`) so Scene 01 orbit keeps the static prefix valid.
+        debug_assert!((ry - dyn_coords.stiefel_ry).abs() < 1.0e-9);
         ry += 32.0;
         let s_wire = format!("{:.2}PX", state.wire_width);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
@@ -3989,32 +4457,40 @@ pub fn studio_render_frame_with_builder(
 
         let pipe_str = if state.flatten_2d { "2D FLAT O(N)" } else { "3D BSP SORT" };
         let sort_str = if sort_bypassed { "0 (BYPASSED)" } else { "N LOG N" };
-        let r_scene_tris = format!("{}", scene.tri_count);
-        let r_opq_trn = format!("{} / {}", scene.opaque_tris, scene.trans_tris);
-        let r_bsp = if sort_bypassed { String::from("FLAT (LAYER)") } else { format!("DEPTH {}", bsp_max_depth) };
         let r_zbuf = format!("{} (0 B Z-BUF)", state.depth_bits);
         let r_wasm = format!("{} IMPORTS", state.wasm_imports);
         let r_dom_n = format!("{}", state.live_dom_nodes);
         let r_aria_n = format!("{}", state.live_aria_nodes);
 
-        let audit_rows = [
-            ("PIPELINE", pipe_str, if state.flatten_2d { pal.text_emerald } else { pal.text_bright }),
-            ("SHADER", shader.short_label(), pal.text_accent),
-            ("FONT", font_master.short_name, pal.text_bright),
-            ("SORT OPS", sort_str, if sort_bypassed { pal.text_emerald } else { pal.text_bright }),
-            ("3D TRIS", r_scene_tris.as_str(), pal.text_bright),
-            ("OPQ / TRN", r_opq_trn.as_str(), pal.text_bright),
-            ("TIER-2 BSP", r_bsp.as_str(), pal.text_accent),
-            ("DOM / ARIA", if state.live_dom_nodes > 0 { r_dom_n.as_str() } else { "READY" }, pal.text_bright),
-            ("ARIA NODES", if state.live_aria_nodes > 0 { r_aria_n.as_str() } else { "0" }, pal.text_bright),
-            ("DEPTH BITS", r_zbuf.as_str(), pal.text_emerald),
-            ("WASM32 ABI", r_wasm.as_str(), pal.text_emerald),
-            ("DOM UI ELS", "0 (PURE VECTOR)", pal.text_emerald),
+        // Rows with `Some(v)` emit both key and value into static UI; rows with `None`
+        // (`3D TRIS`, `OPQ / TRN`, `TIER-2 BSP`) emit their dynamic value in `ui_dyn`.
+        let audit_static_rows: [(&str, Option<&str>, [f32; 4]); 12] = [
+            ("PIPELINE", Some(pipe_str), if state.flatten_2d { pal.text_emerald } else { pal.text_bright }),
+            ("SHADER", Some(shader.short_label()), pal.text_accent),
+            ("FONT", Some(font_master.short_name), pal.text_bright),
+            ("SORT OPS", Some(sort_str), if sort_bypassed { pal.text_emerald } else { pal.text_bright }),
+            ("3D TRIS", None, pal.text_bright),
+            ("OPQ / TRN", None, pal.text_bright),
+            ("TIER-2 BSP", None, pal.text_accent),
+            ("DOM / ARIA", Some(if state.live_dom_nodes > 0 { r_dom_n.as_str() } else { "READY" }), pal.text_bright),
+            ("ARIA NODES", Some(if state.live_aria_nodes > 0 { r_aria_n.as_str() } else { "0" }), pal.text_bright),
+            ("DEPTH BITS", Some(r_zbuf.as_str()), pal.text_emerald),
+            ("WASM32 ABI", Some(r_wasm.as_str()), pal.text_emerald),
+            ("DOM UI ELS", Some("0 (PURE VECTOR)"), pal.text_emerald),
         ];
-        for (k, v, vc) in audit_rows {
+        for (row_idx, (k, maybe_v, vc)) in audit_static_rows.into_iter().enumerate() {
+            if row_idx == 4 {
+                debug_assert!((ry - dyn_coords.non_builder_rows_ry[0]).abs() < 1.0e-9);
+            } else if row_idx == 5 {
+                debug_assert!((ry - dyn_coords.non_builder_rows_ry[1]).abs() < 1.0e-9);
+            } else if row_idx == 6 {
+                debug_assert!((ry - dyn_coords.non_builder_rows_ry[2]).abs() < 1.0e-9);
+            }
             glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.6, pal.text_muted);
-            let vw = glyphs.measure_text(v, 7.6);
-            glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.6, vc);
+            if let Some(v) = maybe_v {
+                let vw = glyphs.measure_text(v, 7.6);
+                glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.6, vc);
+            }
             ry += 20.0;
         }
     } else {
@@ -4143,41 +4619,154 @@ pub fn studio_render_frame_with_builder(
                     sess_ref.last_sor_sha256[3]
                 );
                 let vux_b = format!("{} B", sess_ref.last_sor_json_bytes);
-                let scene_t = format!("{}", scene.tri_count);
 
-                for (k, v, vc) in [
-                    ("GEOM", geom_lbl, pal.text_accent),
-                    ("SPRING", spring_str.as_str(), pal.text_bright),
-                    ("D_Q Q16", dq_str, if diag.dq_in_bounds { pal.text_emerald } else { pal.solid_coral }),
-                    ("NYQUIST", nyq_str.as_str(), pal.text_bright),
-                    ("BRAILLE", br_str.as_str(), pal.text_bright),
-                    ("WCAG AA", wcag_str.as_str(), pal.text_emerald),
-                    ("TIER-2 BSP", bsp_str.as_str(), pal.text_accent),
-                    ("DEPTH BITS", zbuf_str.as_str(), pal.text_emerald),
-                    ("SOR SHA", sha_prefix.as_str(), pal.text_accent),
-                    (".VUX JSON", vux_b.as_str(), pal.text_bright),
-                    ("3D TRIS", scene_t.as_str(), pal.text_bright),
-                ] {
+                for (row_idx, (k, maybe_v, vc)) in [
+                    ("GEOM", Some(geom_lbl), pal.text_accent),
+                    ("SPRING", Some(spring_str.as_str()), pal.text_bright),
+                    ("D_Q Q16", Some(dq_str), if diag.dq_in_bounds { pal.text_emerald } else { pal.solid_coral }),
+                    ("NYQUIST", Some(nyq_str.as_str()), pal.text_bright),
+                    ("BRAILLE", Some(br_str.as_str()), pal.text_bright),
+                    ("WCAG AA", Some(wcag_str.as_str()), pal.text_emerald),
+                    ("TIER-2 BSP", Some(bsp_str.as_str()), pal.text_accent),
+                    ("DEPTH BITS", Some(zbuf_str.as_str()), pal.text_emerald),
+                    ("SOR SHA", Some(sha_prefix.as_str()), pal.text_accent),
+                    (".VUX JSON", Some(vux_b.as_str()), pal.text_bright),
+                    ("3D TRIS", None, pal.text_bright),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if row_idx == 10 {
+                        debug_assert!((ry - dyn_coords.eng_tris_ry).abs() < 1.0e-9);
+                    }
                     glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.2, pal.text_muted);
-                    let vw = glyphs.measure_text(v, 7.2);
-                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.2, vc);
+                    if let Some(v) = maybe_v {
+                        let vw = glyphs.measure_text(v, 7.2);
+                        glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.2, vc);
+                    }
                     ry += 18.0;
                 }
             }
         }
     }
+    } // end if show_right
+
+    // D. DESKTOP BOTTOM SHORTCUT PILL (desktop only; mobile uses bottom touch bar)
+    if !mobile {
+        let hint = if in_builder {
+            "N: NEW SHAPE | DRAG: MOVE/RESIZE | B: SNAP BLOCK | T: TARGET | 1-3: PLAY/CRAFT/ENG | W: WIRE"
+        } else {
+            "KEY F: 2D FLATTEN | 1-6: SCENES | W: WIRE | S: SHADER | Y: FONT | T: PREVIEW | ZERO DOM UI"
+        };
+        let hw = glyphs.measure_text(hint, 7.6) + 24.0;
+        let hx = ((w - hw) * 0.5).max(pad);
+        let hy = h - 30.0;
+        if web_mode && state.render_mode == 0 {
+            emit_web_shadow_2d(&mut ui, hx, hy, hw, 22.0, 11.0);
+        }
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            hx,
+            hy,
+            hw,
+            22.0,
+            11.0,
+            pal.panel_bg,
+            if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+            true,
+            LAYER_UI_PANEL,
+            3,
+        );
+        glyphs.emit_text_2d(&mut ui, hint, hx + 12.0, hy + 7.2, 7.6, pal.text_muted);
+    }
+    } // end if !cache_hit
+
+    let mut active_meta = if cache_hit {
+        *ui_cache.as_deref().expect("cache hit has meta")
+    } else {
+        let mut sh = Sha256Hasher::new();
+        for &f in &ui.data {
+            sh.update(&f.to_bits().to_le_bytes());
+        }
+        StudioUiStaticCacheMeta {
+            valid: true,
+            key_sha256: static_key_sha,
+            static_sha256: sh.finalize(),
+            static_floats: ui.data.len() as u32,
+            static_tris: ui.tri_count,
+            static_opaque_tris: ui.opaque_tris,
+            static_trans_tris: ui.trans_tris,
+            static_glyph_tris: ui.glyph_tris,
+        }
+    };
+    active_meta.valid = true;
+    let dyn_start_floats = ui.data.len();
+
+    // Dynamic UI tail (`ui_dyn`): right-dock live counters + STIEFEL slider + builder gizmo + Tab focus ring
+    if !mobile || (state.mobile_drawer % 3) == 2 {
+        let (rx0, right_w) = if mobile {
+            (mob_geom.drawer_x, mob_geom.drawer_w)
+        } else {
+            let rw_desk = 242.0;
+            (w - pad - rw_desk, rw_desk)
+        };
+        let rx = rx0 + 10.0;
+        let rw = right_w - 20.0;
+        if !in_builder {
+            let s_stief = format!("{:.2}R", state.stiefel_t);
+            draw_slider(
+                &mut ui,
+                &mut glyphs,
+                WIDGET_SL_STIEFEL,
+                rx,
+                dyn_coords.stiefel_ry,
+                rw,
+                "STIEFEL GEODESIC",
+                &s_stief,
+                state.stiefel_t as f64 / (2.0 * PI),
+            );
+            let r_scene_tris = format!("{}", scene.tri_count);
+            let r_opq_trn = format!("{} / {}", scene.opaque_tris, scene.trans_tris);
+            let r_bsp = if sort_bypassed {
+                String::from("FLAT (LAYER)")
+            } else {
+                format!("DEPTH {}", bsp_max_depth)
+            };
+            let dyn_rows = [
+                (dyn_coords.non_builder_rows_ry[0], r_scene_tris.as_str(), pal.text_bright),
+                (dyn_coords.non_builder_rows_ry[1], r_opq_trn.as_str(), pal.text_bright),
+                (dyn_coords.non_builder_rows_ry[2], r_bsp.as_str(), pal.text_accent),
+            ];
+            for (row_y, val, col) in dyn_rows {
+                let vw = glyphs.measure_text(val, 7.6);
+                glyphs.emit_text_2d(&mut ui, val, rx + rw - vw - 2.0, row_y, 7.6, col);
+            }
+        } else if (state.builder_mode % 3) == 2 {
+            let scene_t = format!("{}", scene.tri_count);
+            let vw = glyphs.measure_text(&scene_t, 7.2);
+            glyphs.emit_text_2d(
+                &mut ui,
+                &scene_t,
+                rx + rw - vw - 2.0,
+                dyn_coords.eng_tris_ry,
+                7.2,
+                pal.text_bright,
+            );
+        }
+    }
 
     // Selection gizmo & corner resize handle in Scene 06 Visual Builder
-    if in_builder {
+    if in_builder && (!mobile || state.mobile_drawer.is_multiple_of(3)) {
         let sess_ref = builder
             .as_deref()
             .or(fallback_session.as_ref())
             .expect("builder session present");
         if let Some((x0, y0, x1, y1)) = projected_node_screen_rect(state, &sess_ref.graph, state.selected_node_id) {
-            let min_cx = 256.0_f32;
-            let max_cx = (w as f32) - 262.0;
-            let min_cy = 56.0_f32;
-            let max_cy = (h as f32) - 36.0;
+            let (min_cx, max_cx, min_cy, max_cy) = if mobile {
+                (10.0_f32, (w as f32) - 10.0, 50.0_f32, (h as f32) - 50.0)
+            } else {
+                (256.0_f32, (w as f32) - 262.0, 56.0_f32, (h as f32) - 36.0)
+            };
             if max_cx > min_cx + 4.0 && max_cy > min_cy + 4.0 {
                 let cx0 = clamp_finite_f32(x0, min_cx, max_cx, min_cx) as f64;
                 let cx1 = clamp_finite_f32(x1, min_cx, max_cx, max_cx) as f64;
@@ -4218,39 +4807,41 @@ pub fn studio_render_frame_with_builder(
         emit_line_2d(&mut ui, fx0, fy1, fx0, fy0, 3.0, fcol, LAYER_BSP_ACCENT);
     }
 
-    // D. BOTTOM SHORTCUT PILL
-    let hint = if in_builder {
-        "N: NEW SHAPE | DRAG: MOVE/RESIZE | B: SNAP BLOCK | T: TARGET | 1-3: PLAY/CRAFT/ENG | W: WIRE"
+    let dyn_tris = if cache_hit {
+        ui.tri_count
     } else {
-        "KEY F: 2D FLATTEN | 1-6: SCENES | W: WIRE | S: SHADER | Y: FONT | T: PREVIEW | ZERO DOM UI"
+        ui.tri_count.saturating_sub(active_meta.static_tris)
     };
-    let hw = glyphs.measure_text(hint, 7.6) + 24.0;
-    let hx = ((w - hw) * 0.5).max(pad);
-    let hy = h - 30.0;
-    if web_mode && state.render_mode == 0 {
-        emit_web_shadow_2d(&mut ui, hx, hy, hw, 22.0, 11.0);
+    let dyn_opaque = if cache_hit {
+        ui.opaque_tris
+    } else {
+        ui.opaque_tris.saturating_sub(active_meta.static_opaque_tris)
+    };
+    let dyn_trans = if cache_hit {
+        ui.trans_tris
+    } else {
+        ui.trans_tris.saturating_sub(active_meta.static_trans_tris)
+    };
+    let dyn_glyph = if cache_hit {
+        ui.glyph_tris
+    } else {
+        ui.glyph_tris.saturating_sub(active_meta.static_glyph_tris)
+    };
+    let total_ui_tris = active_meta.static_tris.saturating_add(dyn_tris);
+    let total_ui_opaque = active_meta.static_opaque_tris.saturating_add(dyn_opaque);
+    let total_ui_trans = active_meta.static_trans_tris.saturating_add(dyn_trans);
+    let total_ui_glyph = active_meta.static_glyph_tris.saturating_add(dyn_glyph);
+
+    if let Some(cache_out) = ui_cache {
+        *cache_out = active_meta;
     }
-    emit_rounded_rect_bordered_2d(
-        &mut ui,
-        hx,
-        hy,
-        hw,
-        22.0,
-        11.0,
-        pal.panel_bg,
-        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
-        true,
-        LAYER_UI_PANEL,
-        3,
-    );
-    glyphs.emit_text_2d(&mut ui, hint, hx + 12.0, hy + 7.2, 7.6, pal.text_muted);
 
     // Update persistent telemetry stats
     state.last_scene_tris = scene.tri_count;
-    state.last_ui_tris = ui.tri_count;
-    state.last_opaque_tris = scene.opaque_tris.saturating_add(ui.opaque_tris);
-    state.last_trans_tris = scene.trans_tris.saturating_add(ui.trans_tris);
-    state.last_glyph_tris = ui.glyph_tris;
+    state.last_ui_tris = total_ui_tris;
+    state.last_opaque_tris = scene.opaque_tris.saturating_add(total_ui_opaque);
+    state.last_trans_tris = scene.trans_tris.saturating_add(total_ui_trans);
+    state.last_glyph_tris = total_ui_glyph;
     state.last_bsp_depth = bsp_max_depth;
     state.frame_count = state.frame_count.saturating_add(1);
 
@@ -4258,16 +4849,19 @@ pub fn studio_render_frame_with_builder(
     let mvp_ui = mat4_ortho_2d_col_major(w, h);
 
     // Compute deterministic SHA-256 over emitted vertices + matrices for cross-ISA parity!
+    // Uses `active_meta.static_sha256` on both warm hit and cold miss so warm cached frames
+    // produce the exact same 256-bit digest while skipping ~3.8 MB static UI re-hashing.
     let mut hsh = Sha256Hasher::new();
     hsh.update(&scene.tri_count.to_le_bytes());
-    hsh.update(&ui.tri_count.to_le_bytes());
+    hsh.update(&total_ui_tris.to_le_bytes());
     for &f in &mvp_3d {
         hsh.update(&f.to_bits().to_le_bytes());
     }
     for &f in &scene.data {
         hsh.update(&f.to_bits().to_le_bytes());
     }
-    for &f in &ui.data {
+    hsh.update(&active_meta.static_sha256);
+    for &f in &ui.data[dyn_start_floats..] {
         hsh.update(&f.to_bits().to_le_bytes());
     }
     let frame_sha256 = hsh.finalize();
@@ -4282,6 +4876,9 @@ pub fn studio_render_frame_with_builder(
         bsp_max_depth,
         sort_bypassed,
         frame_sha256,
+        ui_static_floats: active_meta.static_floats,
+        ui_cache_hit: cache_hit,
+        ui_static_meta: active_meta,
     }
 }
 
@@ -4385,5 +4982,94 @@ mod tests {
 
         studio_key_down(&mut st, b'\t' as u32);
         assert_ne!(st.focused_id, first_focus, "second Tab must advance focus");
+    }
+
+    #[test]
+    fn studio_ui_static_cache_hits_and_matches_uncached_bit_for_bit() {
+        for scene_idx in [0u32, 1, 5] {
+            let mut st_uncached = StudioState {
+                scene_index: scene_idx,
+                auto_orbit: true,
+                builder_active: scene_idx == 5,
+                ..StudioState::default()
+            };
+            let mut st_cached = st_uncached;
+            let mut cache = StudioUiStaticCacheMeta::default();
+
+            let cold = studio_render_frame_with_ui_cache(
+                &mut st_cached,
+                1280.0,
+                720.0,
+                0.016,
+                None,
+                None,
+                Some(&mut cache),
+            );
+            assert!(!cold.ui_cache_hit, "first frame must be a cache miss");
+            assert!(cache.valid);
+            assert!(cold.ui_static_floats > 0);
+
+            let ref_f0 = studio_render_frame_with_builder(&mut st_uncached, 1280.0, 720.0, 0.016, None, None);
+            assert_eq!(cold.frame_sha256, ref_f0.frame_sha256);
+            assert_eq!(cold.ui.data, ref_f0.ui.data);
+
+            // Advance several animated frames: static UI cache must HIT while producing exact same SHA-256 & concatenated UI buffer!
+            for _ in 0..5 {
+                let warm = studio_render_frame_with_ui_cache(
+                    &mut st_cached,
+                    1280.0,
+                    720.0,
+                    0.016,
+                    None,
+                    None,
+                    Some(&mut cache),
+                );
+                let ref_fn = studio_render_frame_with_builder(&mut st_uncached, 1280.0, 720.0, 0.016, None, None);
+                assert!(warm.ui_cache_hit, "animated frame on scene {} must hit static UI cache", scene_idx);
+                assert_eq!(warm.ui_static_floats, cold.ui_static_floats);
+                assert_eq!(warm.frame_sha256, ref_fn.frame_sha256);
+                assert_eq!(warm.hit_zones.len(), ref_fn.hit_zones.len());
+                assert_eq!(st_cached.last_ui_tris, st_uncached.last_ui_tris);
+                let sf = warm.ui_static_floats as usize;
+                let mut reconstructed = cold.ui.data[..sf].to_vec();
+                reconstructed.extend_from_slice(&warm.ui.data);
+                assert_eq!(reconstructed, ref_fn.ui.data, "concatenated [ui_static | ui_dyn] must match uncached bit-for-bit");
+            }
+        }
+
+        // Changing discrete UI chrome invalidates static cache cleanly; Tab focus change hits cache cleanly!
+        let mut st = StudioState {
+            auto_orbit: false,
+            ..StudioState::default()
+        };
+        let mut cache = StudioUiStaticCacheMeta::default();
+        let _ = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        let f_hit = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(f_hit.ui_cache_hit);
+
+        // Tab focus ring lives in ui_dyn -> cache STILL HITS!
+        studio_key_down(&mut st, b'\t' as u32);
+        let f_tab = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(f_tab.ui_cache_hit, "Tab focus change must preserve static UI cache hit");
+
+        // Changing render mode invalidates static UI cache!
+        st.render_mode = 1;
+        let f_mode = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(!f_mode.ui_cache_hit, "render_mode change must invalidate static UI cache");
+
+        let _ = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        st.shader_preset = (st.shader_preset + 1) % SHADER_PRESET_COUNT;
+        let f_shader = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(!f_shader.ui_cache_hit, "shader_preset change must invalidate static UI cache");
+
+        let _ = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        st.hover_id = WIDGET_MODE_0;
+        let f_hover = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(!f_hover.ui_cache_hit, "hover_id change must invalidate static UI cache");
+
+        let _ = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        st.zoom = 1.75;
+        let f_zoom = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
+        assert!(!f_zoom.ui_cache_hit, "zoom change must invalidate static UI cache");
     }
 }

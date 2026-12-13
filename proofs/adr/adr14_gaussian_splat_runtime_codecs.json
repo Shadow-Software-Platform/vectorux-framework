@@ -1,0 +1,77 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "deterministic": true,
+      "measured": 3.725174,
+      "name": "codecs_spz_compression_ratio_vs_ply",
+      "passed": true,
+      "threshold": ">= 2.0",
+      "unit": "x"
+    },
+    {
+      "deterministic": true,
+      "measured": 46.376257,
+      "name": "vux_gs2d_psnr_beats_bfos_18_154_db",
+      "passed": true,
+      "threshold": ">= 32.0",
+      "unit": "dB"
+    },
+    {
+      "deterministic": true,
+      "measured": 66.192603,
+      "name": "wgpu30_offscreen_parity_vs_det_f64",
+      "passed": true,
+      "threshold": ">= 48.0",
+      "unit": "dB"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
+      "name": "four_pass_compositor_zero_zbuf",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 4,
+      "name": "genui_inv_splat_01_to_04_and_dsl_a11y",
+      "passed": true,
+      "threshold": "== 4",
+      "unit": "invariants"
+    }
+  ],
+  "conditional_reasons": [],
+  "deterministic_payload_sha256": "1f3cc9d48966e04f59963635b7080cbb3c678976315701d179a5302e5968ccde",
+  "failed_count": 0,
+  "gate_id": "ADR-14",
+  "metrics": {
+    "genui_splat_invariants_verified": 4,
+    "glb_bytes": 6644,
+    "max_spz_pos_err": 0.00018806677267558183,
+    "modal_bleed_pixels": 0,
+    "ply_bytes": 6940,
+    "spz_bytes": 1863,
+    "spz_compression_ratio": 3.725174449812131,
+    "vux_gs2d_psnr_db": 46.376257417726606,
+    "vuxs_bytes": 2084,
+    "wgpu_adapter_backend": "Vulkan",
+    "wgpu_adapter_name": "NVIDIA GeForce RTX 4080 SUPER",
+    "wgpu_parity_psnr_db": 66.19260334851796
+  },
+  "passed_count": 5,
+  "run_metadata": {
+    "timestamp_utc": "2026-12-13T02:25:19Z",
+    "wall_clock_ms": 5195.601
+  },
+  "schema_version": "vux-proof-v1",
+  "seed": 20261127,
+  "timings": {},
+  "toolchain": {
+    "host_arch": "x86_64",
+    "host_os": "windows",
+    "profile": "release"
+  },
+  "verdict": "PASS"
+}

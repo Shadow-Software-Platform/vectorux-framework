@@ -10,7 +10,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 157,
-      "render_ms": 0.896,
+      "render_ms": 0.914,
       "sha256": "5e83cf894ff83869693361a0d1b6ba78031df518e1b50ace0b053af20529ceae",
       "width": 80,
       "z_buffer_bytes": 0
@@ -24,7 +24,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 157,
-      "render_ms": 0.826,
+      "render_ms": 0.78,
       "sha256": "2840db33c6a031df6e23542348435bca566eb9dd567814b02a7d71de1ff85fa5",
       "width": 128,
       "z_buffer_bytes": 0
@@ -38,8 +38,8 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 65,
-      "render_ms": 9700.116,
-      "sha256": "959256f46016201275d3ebd058b93792647070903df4fd74ae77cd8d36002dda",
+      "render_ms": 249.911,
+      "sha256": "b950baf902c25349a003088d9857787657a20d3f26ce7561eb161a1e14a9de00",
       "width": 640,
       "z_buffer_bytes": 0
     },
@@ -52,7 +52,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 65,
-      "render_ms": 40.724,
+      "render_ms": 33.55,
       "sha256": "045072d302e71d749b1997cf08a57f5b883264dd89efbf120c360dec9422f27f",
       "width": 640,
       "z_buffer_bytes": 0
@@ -66,7 +66,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 65,
-      "render_ms": 550.137,
+      "render_ms": 818.956,
       "sha256": "b97cd8384a1921fea9401d1958469162256c1f283136f2af03ed326f9e23ffb1",
       "width": 640,
       "z_buffer_bytes": 0
@@ -80,7 +80,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 65,
-      "render_ms": 40.317,
+      "render_ms": 32.647,
       "sha256": "d3f8d97747a7eb3998702a3deb3e21cb084cd97d79196b4f2db8e6a97caf3dff",
       "width": 640,
       "z_buffer_bytes": 0
@@ -94,7 +94,7 @@
       "js_banlist_clean": true,
       "max_bsp_depth_visited": 14,
       "primitives_drawn": 65,
-      "render_ms": 44.955,
+      "render_ms": 44.347,
       "sha256": "d6efd72afb44b224edffb0803c49e5fb14e8c7ba608aa20bfac1997b7e545ef8",
       "width": 640,
       "z_buffer_bytes": 0

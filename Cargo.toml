@@ -4,6 +4,7 @@ members = [
     "crates/vux-math",
     "crates/vux-font",
     "crates/vux-bsp",
+    "crates/vux-splat",
     "crates/vux-render",
     "crates/vux-html",
     "crates/vux-dsl",

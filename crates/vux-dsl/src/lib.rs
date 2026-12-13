@@ -80,9 +80,11 @@ pub use scope::{
 };
 pub use studio_ide::{
     DslIdeFrame, IDE_HIT_AC_ITEM_BASE, IDE_HIT_BREADCRUMB_BASE, IDE_HIT_CTX_ITEM_BASE,
-    IDE_HIT_EDITOR_AREA, IDE_HIT_MODE_SOLID, IDE_HIT_MODE_WIRE, IDE_HIT_MODE_XRAY, IDE_HIT_OPEN_AC,
-    IDE_HIT_PRESET_BASE, IDE_HIT_PREVIEW_AREA, IDE_HIT_QUICKFIX_BASE, IDE_HIT_RUN_VM, IdeLayout,
-    handle_ide_pointer_down, render_dsl_ide_frame,
+    IDE_HIT_EDITOR_AREA, IDE_HIT_MOBILE_PANE_CODE, IDE_HIT_MOBILE_PANE_PREVIEW,
+    IDE_HIT_MOBILE_PANE_SPLIT, IDE_HIT_MODE_SOLID, IDE_HIT_MODE_WIRE, IDE_HIT_MODE_XRAY,
+    IDE_HIT_OPEN_AC, IDE_HIT_PRESET_BASE, IDE_HIT_PREVIEW_AREA, IDE_HIT_QUICKFIX_BASE,
+    IDE_HIT_RUN_VM, IdeLayout, handle_ide_pointer_down, preview_stage_transform,
+    render_dsl_ide_frame,
 };
 pub use vm::{
     VectorUxTestVm, VmCaseReport, VmStepReport, VmSuiteReport, bytes_hex, finalize_suite_report,

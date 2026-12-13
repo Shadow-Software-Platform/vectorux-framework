@@ -20,6 +20,8 @@ use vux_math::{
     Aabb3D, MaterialStyle, OklchColor, PaintStyle, PrimitiveGeom, RenderPrimitive, Transform3D,
     Vec3, VuxError, algebraic_bijection, oklch_data_cylinder,
 };
+#[cfg(feature = "splat")]
+use vux_math::GaussianSplat3D;
 
 /// Orthonormal 3-frame `Y in V_3(R^P)` (`P = max(3, N)`) bridging Tier 1 `N`-D Data BSP
 /// into Tier 2 3D visualization (`VUX-SPEC-03` §3.3.2).
@@ -48,6 +50,16 @@ pub struct ProjectedLeafVisual {
     /// Unit 3D glyph orientation vector encoded from higher residual dimensions.
     pub glyph_dir: Vec3,
     /// Normalized nested slice coordinate in `(0, 1)`.
+    pub slice_coord: f64,
+}
+
+/// Projected 3D Gaussian splat representation of a compressed Tier 1 BSP leaf cell
+/// with rank-`<= 3` covariance factors (`FLAG_HAS_LEAF_LOWRANK_COV = 0x0100`).
+#[cfg(feature = "splat")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedLeafSplat {
+    pub leaf_id: u32,
+    pub splat: GaussianSplat3D,
     pub slice_coord: f64,
 }
 
@@ -445,23 +457,29 @@ impl StiefelFrame {
             return Err(VuxError::InvalidDimension);
         }
 
-        let mut centered = vec![0.0; n];
-        let mut standardized = vec![0.0; n];
+        let mut pos_x = 0.0f64;
+        let mut pos_y = 0.0f64;
+        let mut pos_z = 0.0f64;
+        let mut resid_stack = [0.0f64; 32];
+        let mut resid_heap = if n > 32 { vec![0.0f64; n] } else { Vec::new() };
+        let resid: &mut [f64] = if n <= 32 { &mut resid_stack[..n] } else { &mut resid_heap };
         for j in 0..n {
             require_finite(centroid[j])?;
             require_finite(stddevs[j])?;
             require_finite(global_mean[j])?;
             require_finite(global_scale[j])?;
             let diff = centroid[j] - global_mean[j];
-            centered[j] = diff;
-            standardized[j] = if global_scale[j] > 1.0e-300 {
+            pos_x += self.basis[j][0] * diff;
+            pos_y += self.basis[j][1] * diff;
+            pos_z += self.basis[j][2] * diff;
+            resid[j] = if global_scale[j] > 1.0e-300 {
                 diff / global_scale[j]
             } else {
                 0.0
             };
         }
 
-        let position_3d = self.project_3d(&centered)?;
+        let position_3d = Vec3::new(pos_x, pos_y, pos_z).require_finite()?;
 
         // Projected leaf standard deviations along the 3 Stiefel basis axes (overflow-safe & zero-NaN).
         let mut proj_std = [0.0f64; 3];
@@ -509,7 +527,6 @@ impl StiefelFrame {
 
         // Residual coordinates orthogonal to the active 3-frame Y(t) using Kahan-Parlett
         // twice-orthogonalization (eliminates cancellation leakage on nearly collinear vectors).
-        let mut resid = standardized.clone();
         for _ in 0..2 {
             let mut ytr = [0.0; 3];
             for (j, &rv) in resid.iter().enumerate() {
@@ -590,6 +607,209 @@ impl StiefelFrame {
             glyph_dir,
             slice_coord,
         })
+    }
+
+    /// Projects a compressed Tier 1 BSP leaf cell with rank-`<= 3` covariance factors
+    /// `Sigma_k = U_k U_k^T + residual_var * I_N` into an exact 3D marginal Gaussian splat:
+    /// `mu_3d = Y^T (centroid - global_mean)`, `Sigma_3d = (Y^T U_k)(Y^T U_k)^T + residual_var * I_3`.
+    #[cfg(feature = "splat")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn project_leaf_splat(
+        &self,
+        leaf_id: u32,
+        centroid: &[f64],
+        lowrank_factors: &[&[f64]],
+        residual_var: f64,
+        global_mean: &[f64],
+        global_scale: &[f64],
+        density_alpha: f64,
+    ) -> Result<ProjectedLeafSplat, VuxError> {
+        let n = self.dims;
+        if centroid.len() != n
+            || global_mean.len() != n
+            || global_scale.len() != n
+            || lowrank_factors.len() > 3
+        {
+            return Err(VuxError::InvalidDimension);
+        }
+        require_finite(residual_var)?;
+        require_finite(density_alpha)?;
+        if residual_var < 0.0 || !(0.0..=1.0).contains(&density_alpha) {
+            return Err(VuxError::InvalidDimension);
+        }
+        for &f in lowrank_factors {
+            if f.len() != n {
+                return Err(VuxError::InvalidDimension);
+            }
+            for &v in f {
+                require_finite(v)?;
+            }
+        }
+
+        let mut pos_x = 0.0f64;
+        let mut pos_y = 0.0f64;
+        let mut pos_z = 0.0f64;
+        let mut resid_stack = [0.0f64; 32];
+        let mut resid_heap = if n > 32 { vec![0.0f64; n] } else { Vec::new() };
+        let resid: &mut [f64] = if n <= 32 {
+            &mut resid_stack[..n]
+        } else {
+            &mut resid_heap
+        };
+        for j in 0..n {
+            require_finite(centroid[j])?;
+            require_finite(global_mean[j])?;
+            require_finite(global_scale[j])?;
+            let diff = centroid[j] - global_mean[j];
+            pos_x += self.basis[j][0] * diff;
+            pos_y += self.basis[j][1] * diff;
+            pos_z += self.basis[j][2] * diff;
+            resid[j] = if global_scale[j] > 1.0e-300 {
+                diff / global_scale[j]
+            } else {
+                0.0
+            };
+        }
+        let position_3d = Vec3::new(pos_x, pos_y, pos_z).require_finite()?;
+
+        // Residual color channels orthogonal to Y(t) (matches project_leaf_visual).
+        for _ in 0..2 {
+            let mut ytr = [0.0; 3];
+            for (j, &rv) in resid.iter().enumerate() {
+                for (c, acc) in ytr.iter_mut().enumerate() {
+                    *acc += self.basis[j][c] * rv;
+                }
+            }
+            for (j, r) in resid.iter_mut().enumerate().take(n) {
+                *r -= self.basis[j][0] * ytr[0]
+                    + self.basis[j][1] * ytr[1]
+                    + self.basis[j][2] * ytr[2];
+            }
+        }
+        let mut channels = [0.0_f64; 8];
+        let mut ch_counts = [0.0_f64; 8];
+        for (j, &rv) in resid.iter().enumerate() {
+            let bucket = if j < 3 { j } else { (j - 3) % 8 };
+            let sign = if ((j / 8) & 1) == 0 { 1.0 } else { -1.0 };
+            channels[bucket] += sign * rv;
+            ch_counts[bucket] += 1.0;
+        }
+        for k in 0..8 {
+            if ch_counts[k] > 1.0 {
+                channels[k] /= sqrt_f64(ch_counts[k]);
+            }
+        }
+        let u_l = if n > 3 { channels[0] } else { resid[0] };
+        let u_c = if n > 4 { channels[1] } else { 0.0 };
+        let u_h = if n > 5 {
+            channels[2]
+        } else if n > 3 {
+            channels[0]
+        } else {
+            0.0
+        };
+        let color = oklch_data_cylinder(u_l, u_c, u_h)?;
+        let slice_coord = algebraic_bijection(u_l)?;
+
+        // Exact 3x3 marginal covariance: Sigma_3d = (Y^T U_k)(Y^T U_k)^T + residual_var * I_3.
+        let mut cov3 = vec![0.0f64; 9];
+        cov3[0] = residual_var;
+        cov3[4] = residual_var;
+        cov3[8] = residual_var;
+        for &f in lowrank_factors {
+            let mut p = [0.0f64; 3];
+            for (j, &fj) in f.iter().enumerate().take(n) {
+                p[0] += self.basis[j][0] * fj;
+                p[1] += self.basis[j][1] * fj;
+                p[2] += self.basis[j][2] * fj;
+            }
+            for r in 0..3 {
+                for c in 0..3 {
+                    cov3[r * 3 + c] += p[r] * p[c];
+                }
+            }
+        }
+        for &v in &cov3 {
+            require_finite(v)?;
+        }
+
+        let (evals, mut evecs) = jacobi_symmetric_eigen(cov3, 3);
+        let scale = Vec3::new(
+            sqrt_f64(evals[0].max(1.0e-4)),
+            sqrt_f64(evals[1].max(1.0e-4)),
+            sqrt_f64(evals[2].max(1.0e-4)),
+        );
+
+        // Enforce proper SO(3) rotation (det(V) = +1) before quaternion extraction.
+        let det = evecs[0] * (evecs[4] * evecs[8] - evecs[5] * evecs[7])
+            - evecs[1] * (evecs[3] * evecs[8] - evecs[5] * evecs[6])
+            + evecs[2] * (evecs[3] * evecs[7] - evecs[4] * evecs[6]);
+        if det < 0.0 {
+            evecs[2] = -evecs[2];
+            evecs[5] = -evecs[5];
+            evecs[8] = -evecs[8];
+        }
+
+        let m = [
+            [evecs[0], evecs[1], evecs[2]],
+            [evecs[3], evecs[4], evecs[5]],
+            [evecs[6], evecs[7], evecs[8]],
+        ];
+        let rot_quat = rot3_to_unit_quat(m);
+        let splat = GaussianSplat3D::new_normalized(
+            position_3d,
+            scale,
+            rot_quat,
+            density_alpha,
+            color,
+            0,
+            0,
+            leaf_id,
+        )?;
+
+        Ok(ProjectedLeafSplat {
+            leaf_id,
+            splat,
+            slice_coord,
+        })
+    }
+}
+
+#[cfg(feature = "splat")]
+fn rot3_to_unit_quat(m: [[f64; 3]; 3]) -> [f64; 4] {
+    let tr = m[0][0] + m[1][1] + m[2][2];
+    if tr > 0.0 {
+        let s = 2.0 * sqrt_f64((1.0 + tr).max(1.0e-30));
+        [
+            0.25 * s,
+            (m[2][1] - m[1][2]) / s,
+            (m[0][2] - m[2][0]) / s,
+            (m[1][0] - m[0][1]) / s,
+        ]
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = 2.0 * sqrt_f64((1.0 + m[0][0] - m[1][1] - m[2][2]).max(1.0e-30));
+        [
+            (m[2][1] - m[1][2]) / s,
+            0.25 * s,
+            (m[0][1] + m[1][0]) / s,
+            (m[0][2] + m[2][0]) / s,
+        ]
+    } else if m[1][1] > m[2][2] {
+        let s = 2.0 * sqrt_f64((1.0 + m[1][1] - m[0][0] - m[2][2]).max(1.0e-30));
+        [
+            (m[0][2] - m[2][0]) / s,
+            (m[0][1] + m[1][0]) / s,
+            0.25 * s,
+            (m[1][2] + m[2][1]) / s,
+        ]
+    } else {
+        let s = 2.0 * sqrt_f64((1.0 + m[2][2] - m[0][0] - m[1][1]).max(1.0e-30));
+        [
+            (m[1][0] - m[0][1]) / s,
+            (m[0][2] + m[2][0]) / s,
+            (m[1][2] + m[2][1]) / s,
+            0.25 * s,
+        ]
     }
 }
 

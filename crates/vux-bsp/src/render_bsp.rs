@@ -972,6 +972,7 @@ fn find_best_axis_candidate(
     entries: &[BuildEntry],
     bins: usize,
     prefer_zero_split: bool,
+    events: &mut Vec<(f64, i8)>,
 ) -> Option<SplitCandidateEval> {
     let len = entries.len();
     if len <= 1 {
@@ -997,9 +998,8 @@ fn find_best_axis_candidate(
         }
 
         if len <= 64 {
-            // Exact O(len log len) sweep-line over interval start/end events:
-            // locates EVERY exact 0-split gap plane in linear sweep time!
-            let mut events: Vec<(f64, i8)> = Vec::with_capacity(len * 2);
+            // Exact O(len log len) sweep-line over interval start/end events reusing caller buffer.
+            events.clear();
             for e in entries {
                 let emin = vec3_axis(e.aabb.min, axis);
                 let emax = vec3_axis(e.aabb.max, axis);
@@ -1218,37 +1218,7 @@ impl RenderBsp3D {
     /// Fast `O(K log K)` Tier 2 Render BSP builder optimized for live Stiefel-orbiting
     /// superquadric leaf hulls (`<= 4.0 ms` for `K = 512`).
     pub fn build_stiefel_leaves(prims: &[RenderPrimitive]) -> Result<Self, VuxError> {
-        if prims.is_empty() {
-            return Ok(Self {
-                nodes: Vec::new(),
-                coplanar_prim_refs: Vec::new(),
-                root: INVALID_NODE_IDX,
-                max_depth: 0,
-                split_expansion_ratio: 1.0,
-            });
-        }
-
-        let mut entries = Vec::with_capacity(prims.len());
-        for (i, p) in prims.iter().enumerate() {
-            p.aabb.min.require_finite()?;
-            p.aabb.max.require_finite()?;
-            if p.aabb.min.x > p.aabb.max.x
-                || p.aabb.min.y > p.aabb.max.y
-                || p.aabb.min.z > p.aabb.max.z
-            {
-                return Err(VuxError::InvalidDimension);
-            }
-            entries.push(BuildEntry {
-                prim_idx: i as u32,
-                aabb: p.aabb,
-                planar_verts: None,
-                own_plane: None,
-            });
-        }
-
-        // Fast 3-axis 8-bin SAH without oblique scan; allow modest 1.5x split factor for overlaps.
-        let max_extra_splits = prims.len() / 2;
-        Self::build_internal(entries, prims.len(), max_extra_splits, false, 8, false)
+        build_stiefel_aabb_internal(prims)
     }
 
     fn build_internal(
@@ -1278,6 +1248,7 @@ impl RenderBsp3D {
 
         let mut root_idx: u32 = INVALID_NODE_IDX;
         let mut work = Vec::with_capacity(64);
+        let mut sweep_events: Vec<(f64, i8)> = Vec::with_capacity(128);
         work.push(WorkItem {
             entries: root_entries,
             depth: 0,
@@ -1340,7 +1311,12 @@ impl RenderBsp3D {
 
             // Select best splitting plane: axis SAH + optional planar primitive auto-partitioning.
             let prefer_zero_split = prefer_zero_split_root && item.depth < 32;
-            let mut best = find_best_axis_candidate(&entries, sah_bins, prefer_zero_split);
+            let mut best = find_best_axis_candidate(
+                &entries,
+                sah_bins,
+                prefer_zero_split,
+                &mut sweep_events,
+            );
 
             let need_oblique = allow_oblique_planes
                 && best.is_none_or(|b| b.splits > 0 || entries.len() <= 24);
@@ -1899,6 +1875,20 @@ impl RenderBsp3D {
     pub fn quantize_to_q30(
         &self,
     ) -> Result<(Vec<RenderBspNodeQ30>, Vec<u16>, u16, u8), VuxError> {
+        self.quantize_to_q30_rebased(Vec3::ZERO, 1.0)
+    }
+
+    /// Rebased variant of [`Self::quantize_to_q30`] mapping planes into `p' = (p - origin) * inv_scale`
+    /// with `dist_rebased = (plane.dist - plane.normal.dot(origin)) * inv_scale`.
+    pub fn quantize_to_q30_rebased(
+        &self,
+        origin: Vec3,
+        inv_scale: f64,
+    ) -> Result<(Vec<RenderBspNodeQ30>, Vec<u16>, u16, u8), VuxError> {
+        origin.require_finite()?;
+        if !inv_scale.is_finite() || inv_scale <= 0.0 {
+            return Err(VuxError::InvalidDimension);
+        }
         if self.nodes.len() >= INVALID_NODE_U16 as usize
             || self.coplanar_prim_refs.len() >= INVALID_NODE_U16 as usize
         {
@@ -1910,7 +1900,8 @@ impl RenderBsp3D {
             let nx = q30_from_f64_checked(node.plane.normal.x)?;
             let ny = q30_from_f64_checked(node.plane.normal.y)?;
             let nz = q30_from_f64_checked(node.plane.normal.z)?;
-            let dist = q16_from_f64_checked(node.plane.dist)?;
+            let dist_rebased = (node.plane.dist - node.plane.normal.dot(origin)) * inv_scale;
+            let dist = q16_from_f64_checked(dist_rebased)?;
             let neg_child = if node.neg_child == INVALID_NODE_IDX {
                 INVALID_NODE_U16
             } else {
@@ -1951,6 +1942,806 @@ impl RenderBsp3D {
         };
         Ok((q_nodes, q_refs, q_root, self.max_depth))
     }
+
+    /// Coalesces duplicate-primitive and (above bucket cap) adjacent/overlapping same-layer dynamic slabs.
+    pub fn coalesce_dynamic_slabs(dynamics: &mut Vec<DynamicSlab>) -> usize {
+        const DYNAMIC_BUCKET_THRESHOLD: usize = 32;
+        const ADJACENT_GAP_TOL: f64 = 1.0e-3;
+
+        let mut coalesced = 0usize;
+
+        // Pass 1: Deduplicate identical `(prim_index, is_top_layer, layer_order)` fragments deterministically.
+        let mut i = 0usize;
+        while i < dynamics.len() {
+            let mut j = i + 1;
+            while j < dynamics.len() {
+                if dynamics[j].prim_index == dynamics[i].prim_index
+                    && dynamics[j].is_top_layer == dynamics[i].is_top_layer
+                    && dynamics[j].layer_order == dynamics[i].layer_order
+                {
+                    dynamics[i].aabb = dynamics[i].aabb.union(&dynamics[j].aabb);
+                    dynamics.remove(j);
+                    coalesced += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+
+        // Pass 2: When normal dynamic buckets exceed threshold, coalesce overlapping/adjacent same-layer slabs.
+        while dynamics.len() > DYNAMIC_BUCKET_THRESHOLD {
+            let mut merged_any = false;
+            let mut a = 0usize;
+            'outer: while a < dynamics.len() {
+                let mut b = a + 1;
+                while b < dynamics.len() {
+                    if dynamics[b].is_top_layer == dynamics[a].is_top_layer
+                        && dynamics[b].layer_order == dynamics[a].layer_order
+                        && aabb_intersects_or_adjacent(
+                            &dynamics[a].aabb,
+                            &dynamics[b].aabb,
+                            ADJACENT_GAP_TOL,
+                        )
+                    {
+                        dynamics[a].aabb = dynamics[a].aabb.union(&dynamics[b].aabb);
+                        if dynamics[b].prim_index < dynamics[a].prim_index {
+                            dynamics[a].prim_index = dynamics[b].prim_index;
+                        }
+                        dynamics.remove(b);
+                        coalesced += 1;
+                        merged_any = true;
+                        break 'outer;
+                    }
+                    b += 1;
+                }
+                a += 1;
+            }
+            if !merged_any {
+                break;
+            }
+        }
+
+        coalesced
+    }
+
+    /// Maintains bounded split-expansion (`<= max_split_factor`) and tree depth (`<= max_depth_limit`)
+    /// across multi-frame Two-Level dynamic updates (`ADR-05`).
+    pub fn maintain_dynamic_stability(
+        &mut self,
+        static_prims: &[RenderPrimitive],
+        dynamics: &mut Vec<DynamicSlab>,
+        max_split_factor: f64,
+        max_depth_limit: u8,
+        stats: &mut DynamicBspStats,
+    ) -> Result<bool, VuxError> {
+        if !max_split_factor.is_finite() || max_split_factor < 1.0 || max_depth_limit == 0 {
+            return Err(VuxError::InvalidDimension);
+        }
+
+        let coalesced = Self::coalesce_dynamic_slabs(dynamics);
+        stats.coalesced_count += coalesced;
+        stats.frames_processed += 1;
+
+        let mut rebuilt = false;
+        if self.split_expansion_ratio > max_split_factor || self.max_depth > max_depth_limit {
+            *self = Self::build_static(static_prims, max_split_factor)?;
+            stats.rebuild_count += 1;
+            rebuilt = true;
+        }
+
+        let (dyn_placements, dyn_max_depth) = self.measure_dynamic_placements(dynamics);
+        let effective_depth = self.max_depth.max(dyn_max_depth);
+        let effective_split_factor = if dynamics.is_empty() {
+            self.split_expansion_ratio
+        } else {
+            let total_refs = self.coplanar_prim_refs.len().saturating_add(dyn_placements) as f64;
+            let total_inputs = static_prims.len().saturating_add(dynamics.len()).max(1) as f64;
+            self.split_expansion_ratio.max(total_refs / total_inputs)
+        };
+
+        if effective_split_factor > stats.max_split_factor {
+            stats.max_split_factor = effective_split_factor;
+        }
+        if effective_depth > stats.max_depth {
+            stats.max_depth = effective_depth;
+        }
+
+        Ok(rebuilt)
+    }
+
+    fn measure_dynamic_placements(&self, dynamics: &[DynamicSlab]) -> (usize, u8) {
+        let mut placements = 0usize;
+        let mut max_depth_seen = 0u8;
+
+        if self.nodes.is_empty() || self.root == INVALID_NODE_IDX {
+            for d in dynamics {
+                if d.aabb.min.is_finite() && d.aabb.max.is_finite() {
+                    placements += 1;
+                }
+            }
+            return (placements, 0);
+        }
+
+        let mut desc_stack: Vec<(u32, Aabb3D, u8)> = Vec::with_capacity(16);
+        for d in dynamics {
+            if !d.aabb.min.is_finite() || !d.aabb.max.is_finite() {
+                continue;
+            }
+            if d.is_top_layer {
+                placements += 1;
+                continue;
+            }
+            desc_stack.clear();
+            desc_stack.push((self.root, d.aabb, 0));
+            let mut split_count = 0u8;
+
+            while let Some((node_idx, cur_aabb, depth)) = desc_stack.pop() {
+                let idx = node_idx as usize;
+                if idx >= self.nodes.len() || (depth as usize) >= MAX_RENDER_BSP_DEPTH {
+                    continue;
+                }
+                let level = depth.saturating_add(1);
+                if level > max_depth_seen {
+                    max_depth_seen = level;
+                }
+                let node = &self.nodes[idx];
+                let eps = 1.0e-6 * (1.0 + abs_f64(node.plane.dist));
+                let (s_min, s_max) = aabb_signed_range(&cur_aabb, &node.plane);
+
+                if s_max <= eps && s_min >= -eps {
+                    placements += 1;
+                } else if s_max <= eps {
+                    if node.neg_child != INVALID_NODE_IDX {
+                        desc_stack.push((node.neg_child, cur_aabb, level));
+                    } else {
+                        placements += 1;
+                    }
+                } else if s_min >= -eps {
+                    if node.pos_child != INVALID_NODE_IDX {
+                        desc_stack.push((node.pos_child, cur_aabb, level));
+                    } else {
+                        placements += 1;
+                    }
+                } else if split_count < 4 {
+                    split_count += 1;
+                    let (naabb, paabb) = split_aabb_by_plane(&cur_aabb, &node.plane, eps);
+                    if node.neg_child != INVALID_NODE_IDX {
+                        desc_stack.push((node.neg_child, naabb, level));
+                    } else {
+                        placements += 1;
+                    }
+                    if node.pos_child != INVALID_NODE_IDX {
+                        desc_stack.push((node.pos_child, paabb, level));
+                    } else {
+                        placements += 1;
+                    }
+                } else {
+                    let sc = node.plane.signed_distance(cur_aabb.center());
+                    if sc < 0.0 {
+                        if node.neg_child != INVALID_NODE_IDX {
+                            desc_stack.push((node.neg_child, cur_aabb, level));
+                        } else {
+                            placements += 1;
+                        }
+                    } else if node.pos_child != INVALID_NODE_IDX {
+                        desc_stack.push((node.pos_child, cur_aabb, level));
+                    } else {
+                        placements += 1;
+                    }
+                }
+            }
+        }
+
+        (placements, max_depth_seen)
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[derive(Clone, Copy)]
+struct StiefelAabbEntry {
+    prim_idx: u32,
+    aabb: Aabb3D,
+}
+
+#[cfg(feature = "alloc")]
+#[derive(Clone, Copy)]
+struct StiefelSplitEval {
+    axis: usize,
+    pos: f64,
+    coplanar: usize,
+    splits: usize,
+    score: f64,
+}
+
+#[cfg(feature = "alloc")]
+#[inline]
+fn eval_stiefel_axis_pos(
+    entries: &[StiefelAabbEntry],
+    axis: usize,
+    pos: f64,
+) -> Option<StiefelSplitEval> {
+    let eps = 1.0e-6 * (1.0 + abs_f64(pos));
+    let mut neg = 0usize;
+    let mut pos_cnt = 0usize;
+    let mut coplanar = 0usize;
+    let mut splits = 0usize;
+
+    for e in entries {
+        let (emin, emax) = match axis {
+            0 => (e.aabb.min.x, e.aabb.max.x),
+            1 => (e.aabb.min.y, e.aabb.max.y),
+            _ => (e.aabb.min.z, e.aabb.max.z),
+        };
+        if emax - pos <= eps && emin - pos >= -eps {
+            coplanar += 1;
+        } else if emax - pos <= eps {
+            neg += 1;
+        } else if emin - pos >= -eps {
+            pos_cnt += 1;
+        } else {
+            splits += 1;
+        }
+    }
+
+    let len = entries.len();
+    if coplanar == len {
+        return Some(StiefelSplitEval {
+            axis,
+            pos,
+            coplanar,
+            splits: 0,
+            score: -1.0e9,
+        });
+    }
+    let left_total = neg + splits;
+    let right_total = pos_cnt + splits;
+    if left_total >= len || right_total >= len {
+        return None;
+    }
+
+    let split_penalty = (splits as f64) * 6.0;
+    let imbalance = left_total.abs_diff(right_total) as f64;
+    let empty_side_penalty = if left_total == 0 || right_total == 0 {
+        (len as f64) * 0.25
+    } else {
+        0.0
+    };
+    let score = split_penalty + imbalance * 0.35 + empty_side_penalty - (coplanar as f64) * 0.5;
+    Some(StiefelSplitEval {
+        axis,
+        pos,
+        coplanar,
+        splits,
+        score,
+    })
+}
+
+#[cfg(feature = "alloc")]
+fn find_best_stiefel_axis_split(
+    entries: &[StiefelAabbEntry],
+    events: &mut Vec<(f64, i8)>,
+) -> Option<StiefelSplitEval> {
+    let len = entries.len();
+    if len <= 1 {
+        return None;
+    }
+
+    let mut scene_min = entries[0].aabb.min;
+    let mut scene_max = entries[0].aabb.max;
+    for e in &entries[1..] {
+        scene_min = scene_min.min(e.aabb.min);
+        scene_max = scene_max.max(e.aabb.max);
+    }
+
+    let mut best: Option<StiefelSplitEval> = None;
+    for axis in 0..3usize {
+        let (lo, hi) = match axis {
+            0 => (scene_min.x, scene_max.x),
+            1 => (scene_min.y, scene_max.y),
+            _ => (scene_min.z, scene_max.z),
+        };
+        let half_span = 0.5 * hi - 0.5 * lo;
+        if half_span <= 0.5e-12 || !half_span.is_finite() {
+            continue;
+        }
+
+        if len <= 8 {
+            events.clear();
+            for e in entries {
+                let (emin, emax) = match axis {
+                    0 => (e.aabb.min.x, e.aabb.max.x),
+                    1 => (e.aabb.min.y, e.aabb.max.y),
+                    _ => (e.aabb.min.z, e.aabb.max.z),
+                };
+                events.push((emin, 1));
+                events.push((emax, -1));
+            }
+            events.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+            let mut started = 0usize;
+            let mut ended = 0usize;
+            let mut best_sweep_score = f64::INFINITY;
+            let mut best_sweep_pos: Option<f64> = None;
+            let mut i = 0usize;
+            while i < events.len() {
+                let c = events[i].0;
+                while i < events.len() && abs_f64(events[i].0 - c) <= 1.0e-12 && events[i].1 < 0 {
+                    ended += 1;
+                    i += 1;
+                }
+                let neg = ended;
+                let pos = len.saturating_sub(started);
+                let splits = started.saturating_sub(ended);
+                let left = neg + splits;
+                let right = pos + splits;
+                if left < len && right < len {
+                    let score = (splits as f64) * 6.0
+                        + (left.abs_diff(right) as f64) * 0.35
+                        + if left == 0 || right == 0 {
+                            (len as f64) * 0.25
+                        } else {
+                            0.0
+                        };
+                    if score < best_sweep_score {
+                        best_sweep_score = score;
+                        best_sweep_pos = Some(c);
+                    }
+                }
+                while i < events.len() && abs_f64(events[i].0 - c) <= 1.0e-12 {
+                    if events[i].1 > 0 {
+                        started += 1;
+                    } else {
+                        ended += 1;
+                    }
+                    i += 1;
+                }
+                if i < events.len() {
+                    let next_c = events[i].0;
+                    if 0.5 * next_c - 0.5 * c > 0.5e-9 {
+                        let mid = 0.5 * c + 0.5 * next_c;
+                        let neg_m = ended;
+                        let pos_m = len.saturating_sub(started);
+                        let splits_m = started.saturating_sub(ended);
+                        let left_m = neg_m + splits_m;
+                        let right_m = pos_m + splits_m;
+                        if left_m < len && right_m < len {
+                            let score = (splits_m as f64) * 6.0
+                                + (left_m.abs_diff(right_m) as f64) * 0.35
+                                + if left_m == 0 || right_m == 0 {
+                                    (len as f64) * 0.25
+                                } else {
+                                    0.0
+                                };
+                            if score < best_sweep_score {
+                                best_sweep_score = score;
+                                best_sweep_pos = Some(mid);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(pos_val) = best_sweep_pos
+                && let Some(ev) = eval_stiefel_axis_pos(entries, axis, pos_val)
+                && best.is_none_or(|b| ev.score < b.score)
+            {
+                best = Some(ev);
+            }
+        } else {
+            const BINS: usize = 8;
+            let mut end_counts = [0usize; BINS];
+            let mut start_counts = [0usize; BINS];
+            for e in entries {
+                let (emin, emax) = match axis {
+                    0 => (e.aabb.min.x, e.aabb.max.x),
+                    1 => (e.aabb.min.y, e.aabb.max.y),
+                    _ => (e.aabb.min.z, e.aabb.max.z),
+                };
+                let f0 = ((0.5 * emin - 0.5 * lo) / half_span) * (BINS as f64);
+                let f1 = ((0.5 * emax - 0.5 * lo) / half_span) * (BINS as f64);
+                let b0 = (f0 as isize).clamp(0, (BINS - 1) as isize) as usize;
+                let b1 = (f1 as isize).clamp(0, (BINS - 1) as isize) as usize;
+                start_counts[b0] += 1;
+                end_counts[b1] += 1;
+            }
+            let mut best_bin = 1usize;
+            let mut best_bin_score = f64::INFINITY;
+            let mut ended_before = 0usize;
+            let mut started_before = 0usize;
+            for b in 1..BINS {
+                ended_before += end_counts[b - 1];
+                started_before += start_counts[b - 1];
+                let neg = ended_before;
+                let pos = len.saturating_sub(started_before);
+                let splits = started_before.saturating_sub(ended_before);
+                let left = neg + splits;
+                let right = pos + splits;
+                if left < len && right < len {
+                    let score = (splits as f64) * 6.0 + (left.abs_diff(right) as f64) * 0.35;
+                    if score < best_bin_score {
+                        best_bin_score = score;
+                        best_bin = b;
+                    }
+                }
+            }
+            let t_bin = (best_bin as f64) / (BINS as f64);
+            let split_pos = lo * (1.0 - t_bin) + hi * t_bin;
+            if let Some(ev) = eval_stiefel_axis_pos(entries, axis, split_pos)
+                && best.is_none_or(|b| ev.score < b.score)
+            {
+                best = Some(ev);
+            }
+            let mid = 0.5 * lo + 0.5 * hi;
+            if let Some(ev) = eval_stiefel_axis_pos(entries, axis, mid)
+                && best.is_none_or(|b| ev.score < b.score)
+            {
+                best = Some(ev);
+            }
+        }
+    }
+
+    best
+}
+
+#[cfg(feature = "alloc")]
+fn build_stiefel_aabb_internal(prims: &[RenderPrimitive]) -> Result<RenderBsp3D, VuxError> {
+    if prims.is_empty() {
+        return Ok(RenderBsp3D {
+            nodes: Vec::new(),
+            coplanar_prim_refs: Vec::new(),
+            root: INVALID_NODE_IDX,
+            max_depth: 0,
+            split_expansion_ratio: 1.0,
+        });
+    }
+
+    let orig_prim_count = prims.len();
+    let mut pool: Vec<StiefelAabbEntry> = Vec::with_capacity(orig_prim_count.saturating_mul(2));
+    for (i, p) in prims.iter().enumerate() {
+        p.aabb.min.require_finite()?;
+        p.aabb.max.require_finite()?;
+        if p.aabb.min.x > p.aabb.max.x
+            || p.aabb.min.y > p.aabb.max.y
+            || p.aabb.min.z > p.aabb.max.z
+        {
+            return Err(VuxError::InvalidDimension);
+        }
+        pool.push(StiefelAabbEntry {
+            prim_idx: i as u32,
+            aabb: p.aabb,
+        });
+    }
+
+    enum ParentLink {
+        Root,
+        Neg(u32),
+        Pos(u32),
+    }
+
+    struct WorkRange {
+        start: usize,
+        len: usize,
+        depth: u8,
+        link: ParentLink,
+    }
+
+    let mut nodes: Vec<RenderBspNode> = Vec::with_capacity(orig_prim_count.saturating_mul(2));
+    let mut coplanar_prim_refs: Vec<u32> = Vec::with_capacity(orig_prim_count);
+    let mut remaining_split_budget = orig_prim_count / 2;
+    let mut max_depth_seen: u8 = 0;
+    let mut next_leaf_id: u32 = 0;
+    let mut root_idx: u32 = INVALID_NODE_IDX;
+
+    let mut work: Vec<WorkRange> = Vec::with_capacity(64);
+    work.push(WorkRange {
+        start: 0,
+        len: orig_prim_count,
+        depth: 0,
+        link: ParentLink::Root,
+    });
+
+    let mut events_buf: Vec<(f64, i8)> = Vec::with_capacity(32);
+    let mut neg_tmp: Vec<StiefelAabbEntry> = Vec::with_capacity(orig_prim_count);
+    let mut pos_tmp: Vec<StiefelAabbEntry> = Vec::with_capacity(orig_prim_count);
+
+    while let Some(item) = work.pop() {
+        if item.len == 0 {
+            continue;
+        }
+        let level = item.depth.saturating_add(1);
+        if level > max_depth_seen {
+            max_depth_seen = level;
+        }
+
+        let node_idx = nodes.len() as u32;
+        match item.link {
+            ParentLink::Root => root_idx = node_idx,
+            ParentLink::Neg(p) => nodes[p as usize].neg_child = node_idx,
+            ParentLink::Pos(p) => nodes[p as usize].pos_child = node_idx,
+        }
+
+        if item.len == 1 || (item.depth as usize + 1) >= MAX_RENDER_BSP_DEPTH {
+            let c = pool[item.start].aabb.center();
+            let plane = Plane3D {
+                normal: Vec3::Z,
+                dist: c.z,
+            };
+            let start = u32::try_from(coplanar_prim_refs.len()).map_err(|_| {
+                VuxError::ResourceLimitExceeded {
+                    limit: u32::MAX as usize,
+                    requested: coplanar_prim_refs.len(),
+                }
+            })?;
+            let count = u16::try_from(item.len).map_err(|_| {
+                VuxError::ResourceLimitExceeded {
+                    limit: u16::MAX as usize,
+                    requested: item.len,
+                }
+            })?;
+            for e in &pool[item.start..item.start + item.len] {
+                coplanar_prim_refs.push(e.prim_idx);
+            }
+            let leaf_id = next_leaf_id;
+            next_leaf_id = next_leaf_id.saturating_add(1);
+            nodes.push(RenderBspNode::new(
+                plane,
+                INVALID_NODE_IDX,
+                INVALID_NODE_IDX,
+                start,
+                count,
+                leaf_id,
+            ));
+            continue;
+        }
+
+        let best = {
+            let slice = &pool[item.start..item.start + item.len];
+            find_best_stiefel_axis_split(slice, &mut events_buf)
+        };
+        let chosen = match best {
+            Some(ev) if ev.splits <= remaining_split_budget => Some(ev),
+            _ => None,
+        };
+
+        if let Some(ev) = chosen {
+            let plane = axis_plane(ev.axis, ev.pos);
+            if ev.coplanar == item.len {
+                let start = u32::try_from(coplanar_prim_refs.len()).map_err(|_| {
+                    VuxError::ResourceLimitExceeded {
+                        limit: u32::MAX as usize,
+                        requested: coplanar_prim_refs.len(),
+                    }
+                })?;
+                let count = u16::try_from(item.len).map_err(|_| {
+                    VuxError::ResourceLimitExceeded {
+                        limit: u16::MAX as usize,
+                        requested: item.len,
+                    }
+                })?;
+                for e in &pool[item.start..item.start + item.len] {
+                    coplanar_prim_refs.push(e.prim_idx);
+                }
+                let leaf_id = next_leaf_id;
+                next_leaf_id = next_leaf_id.saturating_add(1);
+                nodes.push(RenderBspNode::new(
+                    plane,
+                    INVALID_NODE_IDX,
+                    INVALID_NODE_IDX,
+                    start,
+                    count,
+                    leaf_id,
+                ));
+                continue;
+            }
+
+            remaining_split_budget = remaining_split_budget.saturating_sub(ev.splits);
+            let eps = 1.0e-6 * (1.0 + abs_f64(ev.pos));
+            neg_tmp.clear();
+            pos_tmp.clear();
+            let c_start = coplanar_prim_refs.len();
+            for i in 0..item.len {
+                let e = pool[item.start + i];
+                let (emin, emax) = match ev.axis {
+                    0 => (e.aabb.min.x, e.aabb.max.x),
+                    1 => (e.aabb.min.y, e.aabb.max.y),
+                    _ => (e.aabb.min.z, e.aabb.max.z),
+                };
+                if emax - ev.pos <= eps && emin - ev.pos >= -eps {
+                    coplanar_prim_refs.push(e.prim_idx);
+                } else if emax - ev.pos <= eps {
+                    neg_tmp.push(e);
+                } else if emin - ev.pos >= -eps {
+                    pos_tmp.push(e);
+                } else {
+                    let (naabb, paabb) = split_aabb_by_plane(&e.aabb, &plane, eps);
+                    neg_tmp.push(StiefelAabbEntry {
+                        prim_idx: e.prim_idx,
+                        aabb: naabb,
+                    });
+                    pos_tmp.push(StiefelAabbEntry {
+                        prim_idx: e.prim_idx,
+                        aabb: paabb,
+                    });
+                }
+            }
+
+            let c_len = coplanar_prim_refs.len() - c_start;
+            let c_start_u32 = u32::try_from(c_start).map_err(|_| {
+                VuxError::ResourceLimitExceeded {
+                    limit: u32::MAX as usize,
+                    requested: c_start,
+                }
+            })?;
+            let c_count_u16 = u16::try_from(c_len).map_err(|_| {
+                VuxError::ResourceLimitExceeded {
+                    limit: u16::MAX as usize,
+                    requested: c_len,
+                }
+            })?;
+            let leaf_id = if neg_tmp.is_empty() && pos_tmp.is_empty() {
+                let id = next_leaf_id;
+                next_leaf_id = next_leaf_id.saturating_add(1);
+                id
+            } else {
+                INVALID_NODE_IDX
+            };
+            nodes.push(RenderBspNode::new(
+                plane,
+                INVALID_NODE_IDX,
+                INVALID_NODE_IDX,
+                c_start_u32,
+                c_count_u16,
+                leaf_id,
+            ));
+
+            let n_len = neg_tmp.len();
+            let p_len = pos_tmp.len();
+            let (neg_start, pos_start) = if n_len + p_len <= item.len {
+                let ns = item.start;
+                if n_len > 0 {
+                    pool[ns..ns + n_len].copy_from_slice(&neg_tmp);
+                }
+                let ps = ns + n_len;
+                if p_len > 0 {
+                    pool[ps..ps + p_len].copy_from_slice(&pos_tmp);
+                }
+                (ns, ps)
+            } else {
+                let ns = pool.len();
+                pool.extend_from_slice(&neg_tmp);
+                let ps = pool.len();
+                pool.extend_from_slice(&pos_tmp);
+                (ns, ps)
+            };
+
+            if p_len > 0 {
+                work.push(WorkRange {
+                    start: pos_start,
+                    len: p_len,
+                    depth: item.depth + 1,
+                    link: ParentLink::Pos(node_idx),
+                });
+            }
+            if n_len > 0 {
+                work.push(WorkRange {
+                    start: neg_start,
+                    len: n_len,
+                    depth: item.depth + 1,
+                    link: ParentLink::Neg(node_idx),
+                });
+            }
+        } else {
+            let slice = &mut pool[item.start..item.start + item.len];
+            let c0 = slice[0].aabb.center();
+            let mut c_min = c0;
+            let mut c_max = c0;
+            for e in &slice[1..] {
+                let c = e.aabb.center();
+                c_min = c_min.min(c);
+                c_max = c_max.max(c);
+            }
+            let span = c_max - c_min;
+            let axis = if span.x >= span.y && span.x >= span.z {
+                0usize
+            } else if span.y >= span.z {
+                1usize
+            } else {
+                2usize
+            };
+            let axis_span = vec3_axis(span, axis);
+            if axis_span > 1.0e-12 && item.len >= 2 {
+                let mid = item.len / 2;
+                slice.select_nth_unstable_by(mid, |a, b| {
+                    vec3_axis(a.aabb.center(), axis)
+                        .total_cmp(&vec3_axis(b.aabb.center(), axis))
+                });
+                let split_d = 0.5
+                    * (vec3_axis(slice[mid - 1].aabb.center(), axis)
+                        + vec3_axis(slice[mid].aabb.center(), axis));
+                nodes.push(RenderBspNode::new(
+                    axis_plane(axis, split_d),
+                    INVALID_NODE_IDX,
+                    INVALID_NODE_IDX,
+                    0,
+                    0,
+                    INVALID_NODE_IDX,
+                ));
+                work.push(WorkRange {
+                    start: item.start + mid,
+                    len: item.len - mid,
+                    depth: item.depth + 1,
+                    link: ParentLink::Pos(node_idx),
+                });
+                work.push(WorkRange {
+                    start: item.start,
+                    len: mid,
+                    depth: item.depth + 1,
+                    link: ParentLink::Neg(node_idx),
+                });
+            } else {
+                let plane = Plane3D {
+                    normal: Vec3::Z,
+                    dist: c0.z,
+                };
+                let start = u32::try_from(coplanar_prim_refs.len()).map_err(|_| {
+                    VuxError::ResourceLimitExceeded {
+                        limit: u32::MAX as usize,
+                        requested: coplanar_prim_refs.len(),
+                    }
+                })?;
+                let count = u16::try_from(item.len).map_err(|_| {
+                    VuxError::ResourceLimitExceeded {
+                        limit: u16::MAX as usize,
+                        requested: item.len,
+                    }
+                })?;
+                for e in slice.iter() {
+                    coplanar_prim_refs.push(e.prim_idx);
+                }
+                let leaf_id = next_leaf_id;
+                next_leaf_id = next_leaf_id.saturating_add(1);
+                nodes.push(RenderBspNode::new(
+                    plane,
+                    INVALID_NODE_IDX,
+                    INVALID_NODE_IDX,
+                    start,
+                    count,
+                    leaf_id,
+                ));
+            }
+        }
+    }
+
+    let ratio = (coplanar_prim_refs.len() as f64) / (orig_prim_count.max(1) as f64);
+    Ok(RenderBsp3D {
+        nodes,
+        coplanar_prim_refs,
+        root: root_idx,
+        max_depth: max_depth_seen,
+        split_expansion_ratio: ratio,
+    })
+}
+
+/// Cumulative stability telemetry for 500+ frame Two-Level Dynamic BSP updates (`ADR-05`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DynamicBspStats {
+    pub frames_processed: usize,
+    pub max_split_factor: f64,
+    pub max_depth: u8,
+    pub coalesced_count: usize,
+    pub rebuild_count: usize,
+    pub total_depth_inversions: usize,
+}
+
+#[cfg(feature = "alloc")]
+#[inline]
+fn aabb_intersects_or_adjacent(a: &Aabb3D, b: &Aabb3D, tol: f64) -> bool {
+    a.min.x <= b.max.x + tol
+        && a.max.x + tol >= b.min.x
+        && a.min.y <= b.max.y + tol
+        && a.max.y + tol >= b.min.y
+        && a.min.z <= b.max.z + tol
+        && a.max.z + tol >= b.min.z
 }
 
 /// Locally sorts a bucket of multiple dynamic slabs residing in the same static BSP leaf/slot.

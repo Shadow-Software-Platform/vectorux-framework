@@ -19,6 +19,8 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod backend;
 pub mod braille_tty;
@@ -41,6 +43,8 @@ pub mod nre;
 pub mod plotter_hpgl;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod rgb_raster;
+#[cfg(all(feature = "splat", feature = "alloc"))]
+pub mod splat_render;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub mod studio_app;
 #[cfg(all(feature = "f64", feature = "alloc"))]
@@ -58,6 +62,8 @@ pub use backend::{
 };
 pub use braille_tty::{BRAILLE_MAX_FRAME_BYTES, BrailleAnsiMode, BrailleTtyBackend};
 pub use mono_1bit::{Mono1BitBackend, MonoOutputFormat};
+#[cfg(feature = "splat_q16")]
+pub use mono_1bit::MAX_Q16_SUMMARY_SPLATS;
 pub use perceptual::{PerceptualConfigQ16, PerceptualNodeSampleQ16, sample_node_perceptual_q16};
 pub use screen_sor::{
     BuilderMode, RuntimeTarget, ScreenDiagnosticsQ16, ScreenProjectionQ16, SpringPreset,
@@ -72,8 +78,8 @@ pub use png_encoder::{PNG_SIGNATURE, adler32, decode_and_verify_png, encode_rgba
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use backend::{
     CameraRig, DisplayBackend, RenderInput, RenderOutput, checked_subslice, collect_bsp_order,
-    eval_paint_style, oklch_lerp, quantize_scene_to_q16, quantize_scene_to_q16_with_glyph_grid,
-    rem_euclid_f64, validate_render_input_finite,
+    eval_paint_style, oklch_lerp, quantize_scene_to_q16, quantize_scene_to_q16_rebased,
+    quantize_scene_to_q16_with_glyph_grid, rem_euclid_f64, validate_render_input_finite,
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use canvas2d_js::{BANNED_JS_TOKENS, Canvas2dJsBackend, audit_js_banlist};
@@ -158,4 +164,17 @@ pub use webgl2_sdf::{
     RebasedCameraF32, RebasedPrimitiveF32, RebasedScenePayload, RebasedSlugGlyphF32,
     WEBGL2_FRAGMENT_SHADER_300_ES, WEBGL2_VERTEX_SHADER_300_ES, Webgl2OutputFormat,
     Webgl2SdfBackend,
+};
+#[cfg(all(feature = "splat", feature = "alloc"))]
+pub use splat_render::{
+    DEFAULT_WIREFRAME_BUDGET, EWA_LOW_PASS_EPS, ProjectedSplatItem, SplatRenderInput,
+    camera_rig_to_camera3d, clamp_data_cylinder_color, eval_splat_sh_linear_rgb,
+    map_density_to_data_cylinder, project_and_sort_splats, render_splats_canvas2d,
+    render_splats_hpgl, render_splats_rgb_raster, render_splats_rgb_raster_with_format,
+    render_splats_rgba8, render_splats_svg, render_splats_webgl2, validate_splat_render_input,
+};
+#[cfg(all(feature = "splat", feature = "alloc"))]
+pub use webgl2_sdf::{
+    RebasedSplatF32, RebasedSplatScenePayload, WEBGL2_SPLAT_FRAGMENT_SHADER_300_ES,
+    WEBGL2_SPLAT_VERTEX_SHADER_300_ES,
 };

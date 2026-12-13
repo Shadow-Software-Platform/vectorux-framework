@@ -18,25 +18,25 @@
     "q16_class1a_core": {
       "e_machine": 40,
       "e_entry_hex": "0x080003a1",
-      "load_image_sha256": "03e4c8cb57ea3cb2a9973dd02a39804214741185491365dfc4d1923bbdf58818",
+      "load_image_sha256": "9402ce7c0137e389f1df69b1fa0b44be016bbfbc65bba6dc4e919be3eb382faa",
       "sections": {
-        "text_bytes": 25408,
-        "rodata_bytes": 483,
+        "text_bytes": 25412,
+        "rodata_bytes": 484,
         "data_bytes": 0,
         "bss_bytes": 1040,
-        "text_plus_rodata_bytes": 25891,
-        "text_plus_rodata_excl_font_rom_bytes": 25891,
-        "flash_total_bytes": 25891,
+        "text_plus_rodata_bytes": 25896,
+        "text_plus_rodata_excl_font_rom_bytes": 25896,
+        "flash_total_bytes": 25896,
         "ram_total_bytes": 1040,
         "font_core_rom_bytes": 0,
         "all_alloc_sections": {
           ".text": {
             "addr_hex": "0x08000000",
-            "size_bytes": 25408
+            "size_bytes": 25412
           },
           ".rodata": {
-            "addr_hex": "0x08006340",
-            "size_bytes": 483
+            "addr_hex": "0x08006344",
+            "size_bytes": 484
           },
           ".bss": {
             "addr_hex": "0x20000000",
@@ -108,25 +108,25 @@
     "q16_class1a_with_font": {
       "e_machine": 40,
       "e_entry_hex": "0x080003a1",
-      "load_image_sha256": "7d1a30a21022f959036817f703b76dcfcd27b9ecf52b26636090de7857cfeb5d",
+      "load_image_sha256": "86f282760eb8e5cdf34c9eb2f4d83d58b66189421d370144319be8e6318ee499",
       "sections": {
-        "text_bytes": 32124,
-        "rodata_bytes": 6568,
+        "text_bytes": 32132,
+        "rodata_bytes": 6570,
         "data_bytes": 0,
         "bss_bytes": 1040,
-        "text_plus_rodata_bytes": 38692,
-        "text_plus_rodata_excl_font_rom_bytes": 32604,
-        "flash_total_bytes": 38692,
+        "text_plus_rodata_bytes": 38702,
+        "text_plus_rodata_excl_font_rom_bytes": 32614,
+        "flash_total_bytes": 38702,
         "ram_total_bytes": 1040,
         "font_core_rom_bytes": 6088,
         "all_alloc_sections": {
           ".text": {
             "addr_hex": "0x08000000",
-            "size_bytes": 32124
+            "size_bytes": 32132
           },
           ".rodata": {
-            "addr_hex": "0x08007d7c",
-            "size_bytes": 6568
+            "addr_hex": "0x08007d84",
+            "size_bytes": 6570
           },
           ".bss": {
             "addr_hex": "0x20000000",
@@ -202,25 +202,25 @@
     "q16_engine": {
       "e_machine": 40,
       "e_entry_hex": "0x080003a1",
-      "load_image_sha256": "0a85a6b1d128a92d5bb642e67cde3aab1c8cd9b327ea9ef4bfebcb4c7c165aa3",
+      "load_image_sha256": "68f8abda4b57a349ee49dd4c5ea6c13414693c7339b095d1826f6bfb78086564",
       "sections": {
-        "text_bytes": 43900,
-        "rodata_bytes": 6620,
+        "text_bytes": 43904,
+        "rodata_bytes": 6622,
         "data_bytes": 0,
         "bss_bytes": 1040,
-        "text_plus_rodata_bytes": 50520,
-        "text_plus_rodata_excl_font_rom_bytes": 44432,
-        "flash_total_bytes": 50520,
+        "text_plus_rodata_bytes": 50526,
+        "text_plus_rodata_excl_font_rom_bytes": 44438,
+        "flash_total_bytes": 50526,
         "ram_total_bytes": 1040,
         "font_core_rom_bytes": 6088,
         "all_alloc_sections": {
           ".text": {
             "addr_hex": "0x08000000",
-            "size_bytes": 43900
+            "size_bytes": 43904
           },
           ".rodata": {
-            "addr_hex": "0x0800ab7c",
-            "size_bytes": 6620
+            "addr_hex": "0x0800ab80",
+            "size_bytes": 6622
           },
           ".bss": {
             "addr_hex": "0x20000000",
@@ -229,7 +229,7 @@
         }
       },
       "symbols": {
-        "defined_symbol_count": 366,
+        "defined_symbol_count": 370,
         "aeabi_d_count": 0,
         "aeabi_d_symbols": [],
         "aeabi_d_total_bytes": 0,
@@ -357,26 +357,26 @@
     },
     "softfloat_f64_baseline": {
       "e_machine": 40,
-      "e_entry_hex": "0x08000561",
-      "load_image_sha256": "55dfa4cc3c3f94eab3fcaaaaadfb5dde7cb5354cc664d2fdf12d287d392d2a76",
+      "e_entry_hex": "0x080005e9",
+      "load_image_sha256": "1fee19e08eea81be7b97030514e295bb2910b2a76df721ee0cd8f61d8dfc7c3b",
       "sections": {
-        "text_bytes": 19420,
-        "rodata_bytes": 288,
+        "text_bytes": 22304,
+        "rodata_bytes": 416,
         "data_bytes": 0,
         "bss_bytes": 16,
-        "text_plus_rodata_bytes": 19708,
-        "text_plus_rodata_excl_font_rom_bytes": 19708,
-        "flash_total_bytes": 19708,
+        "text_plus_rodata_bytes": 22720,
+        "text_plus_rodata_excl_font_rom_bytes": 22720,
+        "flash_total_bytes": 22720,
         "ram_total_bytes": 16,
         "font_core_rom_bytes": 0,
         "all_alloc_sections": {
           ".text": {
             "addr_hex": "0x08000000",
-            "size_bytes": 19420
+            "size_bytes": 22304
           },
           ".rodata": {
-            "addr_hex": "0x08004be0",
-            "size_bytes": 288
+            "addr_hex": "0x08005720",
+            "size_bytes": 416
           },
           ".bss": {
             "addr_hex": "0x20000000",
@@ -385,7 +385,7 @@
         }
       },
       "symbols": {
-        "defined_symbol_count": 211,
+        "defined_symbol_count": 235,
         "aeabi_d_count": 15,
         "aeabi_d_symbols": [
           {
@@ -501,13 +501,13 @@
     }
   },
   "comparisons": {
-    "softfloat_f64_over_q16_math_kernel_flash_ratio": 3.2543,
+    "softfloat_f64_over_q16_math_kernel_flash_ratio": 3.7517,
     "softfloat_f64_aeabi_d_symbol_count": 15,
     "softfloat_f64_total_float_runtime_symbols": 18,
     "softfloat_f64_total_float_runtime_bytes": 3894,
-    "q16_class1a_core_headroom_to_32kb_bytes": 6877,
-    "q16_class1a_with_font_excl_rom_headroom_to_32kb_bytes": 164,
-    "q16_dual_backend_headroom_to_64kb_bytes": 15016
+    "q16_class1a_core_headroom_to_32kb_bytes": 6872,
+    "q16_class1a_with_font_excl_rom_headroom_to_32kb_bytes": 154,
+    "q16_dual_backend_headroom_to_64kb_bytes": 15010
   },
   "checks": [
     {
@@ -526,7 +526,7 @@
     },
     {
       "name": "adr01_q16_class1a_core_flash_le_32kb",
-      "measured": 25891,
+      "measured": 25896,
       "threshold": "<= 32768",
       "unit": "bytes",
       "passed": true
@@ -554,14 +554,14 @@
     },
     {
       "name": "adr01_q16_class1a_with_font_excl_rom_le_32kb",
-      "measured": 32604,
+      "measured": 32614,
       "threshold": "<= 32768",
       "unit": "bytes",
       "passed": true
     },
     {
       "name": "spec51_q16_class1a_with_font_total_flash_le_64kb",
-      "measured": 38692,
+      "measured": 38702,
       "threshold": "<= 65536",
       "unit": "bytes",
       "passed": true
@@ -575,7 +575,7 @@
     },
     {
       "name": "q16_engine_dual_backend_flash_le_64kb_mcu",
-      "measured": 50520,
+      "measured": 50526,
       "threshold": "<= 65536",
       "unit": "bytes",
       "passed": true
@@ -603,7 +603,7 @@
     },
     {
       "name": "adr03_softfloat_f64_vs_q16_math_kernel_flash_ratio_ge_2x",
-      "measured": 3.2543,
+      "measured": 3.7517,
       "threshold": ">= 2.0",
       "unit": "ratio",
       "passed": true
@@ -625,9 +625,9 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "target_audited": "thumbv6m-none-eabi"
   },
-  "deterministic_payload_sha256": "7fef4c5291eb047c8ad1286bb1e77efbcafb145d523ff2c1721524c122a0fb64",
+  "deterministic_payload_sha256": "b17d13f632cfb3fcef04f04543251e40da9840b62561ec420daf5cc416b9bac4",
   "run_metadata": {
-    "timestamp_utc": "2026-11-27T21:25:11Z",
-    "wall_clock_ms": 4424.3
+    "timestamp_utc": "2026-12-07T22:07:25Z",
+    "wall_clock_ms": 3972.4
   }
 }

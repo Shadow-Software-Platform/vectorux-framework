@@ -18,6 +18,9 @@ path = "src/main.rs"
 vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
 vux-font = { version = "0.2.0", path = "../vux-font", features = ["std"] }
 vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
-vux-render = { version = "0.2.0", path = "../vux-render", features = ["std"] }
+vux-render = { version = "0.2.0", path = "../vux-render", features = ["std", "splat_q16"] }
 vux-html = { version = "0.2.0", path = "../vux-html", features = ["std"] }
 vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
+vux-splat = { version = "0.2.0", path = "../vux-splat" }
+vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
+vux-genui = { version = "0.2.0", path = "../vux-genui" }

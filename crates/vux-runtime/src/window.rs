@@ -13,8 +13,9 @@ use winit::window::{Window, WindowId};
 
 use crate::a11y::build_accesskit_tree_update_scaled;
 use crate::layout::{ComputedLayout, TaffyLayoutEngine};
-use crate::renderer::{MAX_RENDER_DIM, VelloVectorRenderer};
+use crate::renderer::{CompositorLayersFrame, MAX_RENDER_DIM, VelloVectorRenderer};
 use crate::scene::{UiEvent, UiNodeKind, UiTree};
+use crate::splat_gpu::{SplatAssetCache, SplatGpuCompositor};
 
 /// Configuration for a native OS desktop window.
 #[derive(Debug, Clone)]
@@ -95,6 +96,8 @@ struct GpuSurfaceState {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     cached_upload: Option<CachedUpload>,
+    compositor: SplatGpuCompositor,
+    asset_cache: SplatAssetCache,
 }
 
 impl GpuSurfaceState {
@@ -121,8 +124,7 @@ impl GpuSurfaceState {
         .map_err(|e| format!("wgpu request_adapter (hw+fallback) failed: {e}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("vux-runtime-device"),
-            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits()),
+            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         }))
         .map_err(|e| format!("wgpu request_device failed: {e}"))?;
@@ -226,6 +228,8 @@ impl GpuSurfaceState {
             ..Default::default()
         });
 
+        let compositor = SplatGpuCompositor::new_for_device(&device, Some(format))?;
+
         Ok(Self {
             surface,
             device,
@@ -237,6 +241,8 @@ impl GpuSurfaceState {
             bind_group_layout,
             sampler,
             cached_upload: None,
+            compositor,
+            asset_cache: SplatAssetCache::new(),
         })
     }
 
@@ -386,6 +392,107 @@ impl GpuSurfaceState {
             self.surface.configure(&self.device, &self.config);
         }
         Ok(true)
+    }
+
+    /// Presents a [`CompositorLayersFrame`] using the unified 4-pass `wgpu 30` compositor
+    /// (`SplatBackPass -> UiLayerPass -> SplatFrontPass -> ModalScrimPass`, `depth_stencil: None`).
+    fn present_compositor(
+        &mut self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        layers: &CompositorLayersFrame,
+    ) -> Result<bool, String> {
+        let cw = (layers.width as u32).clamp(1, self.max_tex_dim);
+        let ch = (layers.height as u32).clamp(1, self.max_tex_dim);
+        if self.config.width != cw || self.config.height != ch {
+            self.resize(cw, ch);
+        }
+
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(tex) => (tex, true),
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.device, &self.config);
+                match self.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
+                    wgpu::CurrentSurfaceTexture::Suboptimal(tex) => (tex, true),
+                    wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                        return Ok(false);
+                    }
+                    other => {
+                        return Err(format!("wgpu surface retry failed: {other:?}"));
+                    }
+                }
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(false);
+            }
+            other => {
+                return Err(format!("wgpu get_current_texture failed: {other:?}"));
+            }
+        };
+
+        let target_view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.compositor.render_compositor(
+            &self.device,
+            &self.queue,
+            tree,
+            computed,
+            layers,
+            &mut self.asset_cache,
+            Some(&target_view),
+        )?;
+        self.queue.present(frame);
+        if suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
+        Ok(true)
+    }
+
+    fn snapshot_compositor_png(
+        &mut self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        layers: &CompositorLayersFrame,
+    ) -> Result<Vec<u8>, String> {
+        let w = (layers.width as u32).clamp(1, self.max_tex_dim);
+        let h = (layers.height as u32).clamp(1, self.max_tex_dim);
+        self.compositor.render_compositor(
+            &self.device,
+            &self.queue,
+            tree,
+            computed,
+            layers,
+            &mut self.asset_cache,
+            None,
+        )?;
+        let rgba8 = self
+            .compositor
+            .readback_resolve_rgba8(&self.device, &self.queue, w, h)?;
+        let mut pixmap = vello_cpu::Pixmap::new(w as u16, h as u16);
+        let (dst_chunks, _) = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>();
+        let (src_chunks, _) = rgba8.as_chunks::<4>();
+        for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+            let a = src[3];
+            if a == 255 {
+                *dst = *src;
+            } else if a == 0 {
+                *dst = [0, 0, 0, 0];
+            } else {
+                let af = a as f32 / 255.0;
+                *dst = [
+                    ((src[0] as f32 * af).round()).clamp(0.0, 255.0) as u8,
+                    ((src[1] as f32 * af).round()).clamp(0.0, 255.0) as u8,
+                    ((src[2] as f32 * af).round()).clamp(0.0, 255.0) as u8,
+                    a,
+                ];
+            }
+        }
+        pixmap
+            .into_png()
+            .map_err(|e| format!("GPU compositor PNG encode failed: {e}"))
     }
 }
 
@@ -697,7 +804,7 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 let computed = self
                     .layout_engine
                     .compute(self.handler.tree(), logical_w, logical_h);
-                let frame = self.renderer.render_scaled(
+                let layers = self.renderer.render_compositor_layers_scaled(
                     self.handler.tree(),
                     &computed,
                     phys_w,
@@ -707,7 +814,19 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
 
                 let mut presented = false;
                 if let Some(gpu) = &mut self.gpu {
-                    match gpu.present_rgba8(&frame.rgba8, phys_w as u32, phys_h as u32) {
+                    let res = if layers.splat_viewports.is_empty() && self.config.snapshot_and_exit_path.is_some() {
+                        let frame = self.renderer.render_scaled(
+                            self.handler.tree(),
+                            &computed,
+                            phys_w,
+                            phys_h,
+                            sf as f32,
+                        );
+                        gpu.present_rgba8(&frame.rgba8, phys_w as u32, phys_h as u32)
+                    } else {
+                        gpu.present_compositor(self.handler.tree(), &computed, &layers)
+                    };
+                    match res {
                         Ok(did_present) => presented = did_present,
                         Err(e) => {
                             if self.config.snapshot_and_exit_path.is_some() {
@@ -723,24 +842,39 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                         build_accesskit_tree_update_scaled(self.handler.tree(), &computed, sf);
                     adapter.update_if_active(|| update);
                 }
-                self.last_layout = Some(computed);
 
                 if let Some(snap_path) = &self.config.snapshot_and_exit_path {
                     if !presented && self.snapshot_retries < 5 {
                         self.snapshot_retries += 1;
+                        self.last_layout = Some(computed);
                         if let Some(w) = &self.window {
                             w.request_redraw();
                         }
                         return;
                     }
                     if !presented {
+                        self.last_layout = Some(computed);
                         self.fatal_error = Some(String::from(
                             "GPU snapshot aborted: swapchain remained Occluded/Timeout after retries",
                         ));
                         event_loop.exit();
                         return;
                     }
-                    match frame.to_png_bytes() {
+                    let png_res = if layers.splat_viewports.is_empty() {
+                        let frame = self.renderer.render_scaled(
+                            self.handler.tree(),
+                            &computed,
+                            phys_w,
+                            phys_h,
+                            sf as f32,
+                        );
+                        frame.to_png_bytes()
+                    } else if let Some(gpu) = &mut self.gpu {
+                        gpu.snapshot_compositor_png(self.handler.tree(), &computed, &layers)
+                    } else {
+                        Err(String::from("GPU compositor unavailable for SplatViewport snapshot"))
+                    };
+                    match png_res {
                         Ok(png_bytes) => {
                             if let Some(parent) = snap_path.parent() {
                                 let _ = std::fs::create_dir_all(parent);
@@ -753,8 +887,11 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                             self.fatal_error = Some(e);
                         }
                     }
+                    self.last_layout = Some(computed);
                     event_loop.exit();
+                    return;
                 }
+                self.last_layout = Some(computed);
             }
             _ => {}
         }

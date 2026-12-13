@@ -382,3 +382,118 @@ pub fn eval_glyph_3d_sdf_f64(
     require_finite(res)?;
     Ok(res)
 }
+
+#[cfg(all(feature = "f64", feature = "alloc"))]
+#[inline]
+fn stroke_segment_aabb_em(seg: StrokeSegmentF64) -> [f64; 4] {
+    match seg {
+        StrokeSegmentF64::Line { p0, p1 } => [
+            p0.x.min(p1.x),
+            p0.y.min(p1.y),
+            p0.x.max(p1.x),
+            p0.y.max(p1.y),
+        ],
+        StrokeSegmentF64::Quad { p0, p1, p2 } => [
+            p0.x.min(p1.x).min(p2.x),
+            p0.y.min(p1.y).min(p2.y),
+            p0.x.max(p1.x).max(p2.x),
+            p0.y.max(p1.y).max(p2.y),
+        ],
+        StrokeSegmentF64::Arc { p0, p1, bulge } => {
+            let d = p1 - p0;
+            let chord = d.length();
+            if chord <= 1.0e-12 || abs_f64(bulge) <= 1.0e-9 {
+                [
+                    p0.x.min(p1.x),
+                    p0.y.min(p1.y),
+                    p0.x.max(p1.x),
+                    p0.y.max(p1.y),
+                ]
+            } else {
+                let mid = Vec2::new(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
+                let n = Vec2::new(-d.y / chord, d.x / chord);
+                let h = chord * (1.0 - bulge * bulge) / (4.0 * bulge);
+                let center = mid + n * h;
+                let r = (p0 - center).length();
+                [
+                    p0.x.min(p1.x).min(center.x - r),
+                    p0.y.min(p1.y).min(center.y - r),
+                    p0.x.max(p1.x).max(center.x + r),
+                    p0.y.max(p1.y).max(center.y + r),
+                ]
+            }
+        }
+    }
+}
+
+/// Precompiled per-glyph Mode 1 stroke table with exact conservative 2D segment AABBs,
+/// accelerating repeated pixel evaluations without per-pixel ROM decoding or redundant curve solves.
+#[cfg(all(feature = "f64", feature = "alloc"))]
+#[derive(Debug, Clone)]
+pub struct CompiledMode1Glyph {
+    pub bbox_em: Option<[f64; 4]>,
+    strokes: alloc::vec::Vec<(StrokeSegmentF64, [f64; 4])>,
+}
+
+#[cfg(all(feature = "f64", feature = "alloc"))]
+impl CompiledMode1Glyph {
+    /// Decodes and caches all Mode 1 centerline segments and tight AABBs for `glyph_idx`.
+    pub fn compile(glyph_idx: u16) -> Self {
+        let mut strokes = alloc::vec::Vec::new();
+        let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for_each_stroke_f64(glyph_idx, |seg| {
+            let sbb = stroke_segment_aabb_em(seg);
+            bb[0] = bb[0].min(sbb[0]);
+            bb[1] = bb[1].min(sbb[1]);
+            bb[2] = bb[2].max(sbb[2]);
+            bb[3] = bb[3].max(sbb[3]);
+            strokes.push((seg, sbb));
+        });
+        let bbox_em = if strokes.is_empty() { None } else { Some(bb) };
+        Self { bbox_em, strokes }
+    }
+
+    /// Evaluates exact Mode 1 2D SDF at em-space `p` with segment AABB lower-bound pruning.
+    pub fn eval_sdf(&self, p: Vec2, radius_em: f64) -> Result<f64, VuxError> {
+        p.require_finite()?;
+        require_finite(radius_em)?;
+        if radius_em < 0.0 {
+            return Err(VuxError::InvalidDimension);
+        }
+        if self.strokes.is_empty() {
+            return Ok(f64::INFINITY);
+        }
+        let mut d_min = f64::INFINITY;
+        let mut prune_sq = f64::INFINITY;
+        for &(seg, sbb) in &self.strokes {
+            let dx = if p.x < sbb[0] {
+                sbb[0] - p.x
+            } else if p.x > sbb[2] {
+                p.x - sbb[2]
+            } else {
+                0.0
+            };
+            let dy = if p.y < sbb[1] {
+                sbb[1] - p.y
+            } else if p.y > sbb[3] {
+                p.y - sbb[3]
+            } else {
+                0.0
+            };
+            if dx * dx + dy * dy > prune_sq {
+                continue;
+            }
+            let d = match seg {
+                StrokeSegmentF64::Line { p0, p1 } => dist_segment_2d_f64(p, p0, p1),
+                StrokeSegmentF64::Quad { p0, p1, p2 } => sdf_quad_bezier_2d_f64(p, p0, p1, p2)?,
+                StrokeSegmentF64::Arc { p0, p1, bulge } => dist_arc_2d_f64(p, p0, p1, bulge),
+            };
+            if d < d_min {
+                d_min = d;
+                let s = d * (1.0 + 1.0e-12);
+                prune_sq = s * s;
+            }
+        }
+        Ok(d_min - radius_em)
+    }
+}

@@ -10,11 +10,12 @@ Builds `_site/` containing:
   - /flipper/       : Live Flipper Zero Hardware Web Emulator (#![no_std] Q16.16 Rust WASM)
   - /examples/      : Live WASM32 Playgrounds + 20 Verified Multi-Runtime Hardware Captures
   - /architecture/  : 5 Validated Repo-Backed Archify Showcase Blueprints
-  - /reference/     : Auto-Extracted Document Reference (10 Public Crates + 8 CLI Subcommands)
-  - /api/           : Full cargo rustdoc HTML documentation for all 10 workspace crates
+  - /reference/     : Auto-Extracted Document Reference (11 Public Crates + 9 CLI Subcommands)
+  - /api/           : Full cargo rustdoc HTML documentation for all 11 workspace crates
   - /whitepaper/    : Full Scientific Whitepaper (KaTeX Math + SVG Figures + IEEEtran PDF + Lean 4 + Sealed Ledger)
   - /studio/        : Untouched DIR-05 Zero-HTML/CSS WebGL2 Pure-Vector Studio
   - /ide/           : Untouched DIR-05 Pure-Vector Live VUX-DSL IDE
+  - /splats/        : Live 4-Layer Planetary Gaussian Splat Observatory (Zero-CDN WebGL2 HDR16F, 0 B Z-Buf)
   - /diagrams/      : Finalized standalone Archify interactive blueprints
   - /proofs/        : Cryptographic proof ledger & ADR receipts
 """
@@ -37,15 +38,16 @@ REPO_URL = "https://github.com/Shadow-Software-Platform/vectorux-framework"
 PAGES_URL = "https://shadow-software-platform.github.io/vectorux-framework/"
 
 CRATE_SPECS = [
-    ("vux-math", "vux_math", "Tier-0 Kernel", "no_std · 0 unsafe", "Q16.16/Q2.30 fixed-point, pure-Rust det_f64, SDFs, RK4, kinematics, OKLCH, SHA-256"),
+    ("vux-math", "vux_math", "Tier-0 Kernel", "no_std · 0 unsafe", "Q16.16/Q2.30 fixed-point, pure-Rust det_f64, SDFs, EWA/2DGS Gaussian splats, RK4, kinematics, OKLCH, SHA-256"),
     ("vux-font", "vux_font", "Tier-0 Kernel", "no_std · 0 unsafe", "486-glyph Dual-Mode analytical vector font (6,088 B Mode 1 ROM + Mode 2 Beziers, BiDi)"),
-    ("vux-bsp", "vux_bsp", "Tier-0 Kernel", "no_std · 0 unsafe", "Two-Tier N-D VUXB BFOS rate-distortion codec, Stiefel Pade(13) projector, 0 B Render BSP"),
+    ("vux-bsp", "vux_bsp", "Tier-0 Kernel", "no_std · 0 unsafe", "Two-Tier N-D VUXB BFOS rate-distortion codec, .vuxs spatial splat tree, Stiefel Pade(13) projector, 0 B Render BSP"),
     ("vux-html", "vux_html", "Tier-0 Kernel", "no_std · 0 unsafe", "Complete 199-spec zero-raster WHATWG HTML + SVG 2.0 + MathML Core compiler & 87 HCI patterns"),
-    ("vux-render", "vux_render", "Tier-0 Kernel", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D), Screen SoR"),
-    ("vux-dsl", "vux_dsl", "Tier-0 Kernel", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler, bounded bytecode VM, NavFSM, IntelliSense & IDE"),
-    ("vux-runtime", "vux_runtime", "Tier-1 Native Runtime", "std · 0 unsafe", "Production native UI runtime combining Taffy layout, Parley OpenType text, Vello 2D vector, AccessKit & wgpu"),
-    ("vux-genui", "vux_genui", "Tier-2 Verified GenUI", "std · 0 unsafe", "A2UI v1.0, AG-UI streaming, MCP Apps (ext-apps) & Pre-Render Equation Verification Gate"),
-    ("vux-cli", "vux", "Tier-2 Developer CLI", "std · 0 unsafe", "Unified vux developer CLI (8 subcommands), LSP 3.17 language server, hardware simulator & dev server"),
+    ("vux-render", "vux_render", "Tier-0 Kernel", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D) incl. splat_render, Screen SoR"),
+    ("vux-dsl", "vux_dsl", "Tier-0 Kernel", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler (incl. splat_view), bounded bytecode VM, NavFSM, IntelliSense & IDE"),
+    ("vux-runtime", "vux_runtime", "Tier-1 Native Runtime", "std · 0 unsafe", "Production native UI runtime combining Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splat/UI compositor"),
+    ("vux-splat", "vux_splat", "Tier-1 Clean-Room Codecs", "std · 0 external deps · 0 unsafe", "Clean-room .ply, .spz v1–v3, ratified KHR_gaussian_splatting .glb, RFC 1951/1952 gzip & 2DGS image fitter (.vux-gs2d)"),
+    ("vux-genui", "vux_genui", "Tier-2 Verified GenUI", "std · 0 unsafe", "A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
+    ("vux-cli", "vux", "Tier-2 Developer CLI", "std · 0 unsafe", "Unified vux developer CLI (9 subcommands incl. splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Host Runtime", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]
 
@@ -87,6 +89,8 @@ SCREENSHOT_MANIFEST = [
     ("studio_06_vuxfont_mode2_wire.png", "proofs/renders/studio_06_vuxfont_mode2_wire.png", "web", "Class 3 · vux-font Mode 2", "Dual-Mode Analytical Vector Font (Mode 2 Quadratic Beziers)", "GPU banded winding evaluation directly from mathematical quadratic curves with 0 font atlases."),
     ("studio_07_webui_live_html_2d.png", "proofs/renders/studio_07_webui_live_html_2d.png", "web", "Class 3 · HTML 199", "Zero-Raster Live HTML5 + SVG + MathML Compiler (2D)", "Compiles semantic HTML5 forms, tables, SVG 2.0, and MathML Core directly into pure WebGL2 vector geometry."),
     ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "web", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Cyber CRT Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
+    ("splats_multimodal_global.png", "docs/portal/assets/screenshots/splats_multimodal_global.png", "web", "Class 3 · Gaussian Splats", "4-Layer Planetary Gaussian Splat Observatory (Globe 3D)", "Zero-CDN HDR16F 0-byte Z-buffer WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 observatory laser beacons (/splats/)."),
+    ("splats_cross_section_slab.png", "docs/portal/assets/screenshots/splats_cross_section_slab.png", "web", "Class 3 · Gaussian Splats", "Above-Sky Aurora vs. Below-Crust Seismic Cross-Section Slab", "Interactive 0-byte Z-buffer cross-section showing skyward aurora curtains & observatory sightline lasers above 0 km crust and inward -652 km subduction needles below (/splats/)."),
     ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
     ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
     ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "xr", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
@@ -147,6 +151,8 @@ TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"Holotape", re.I), "Archive"),
     (re.compile(r"Nukesweeper", re.I), "Mineswp"),
     (re.compile(r"Vault-Tec", re.I), "Shadow Dojo"),
+    (re.compile(r"\bJavadoc\b"), "Document Reference"),
+    (re.compile(r"javadoc", re.I), "document reference"),
 ]
 
 
@@ -161,14 +167,15 @@ def is_excluded_symbol(name: str) -> bool:
     return any(tok in low for tok in ("presentron", "lcars", "robco", "fallout", "termlink"))
 
 CLI_COMMANDS = [
-    ("compile-html", "vux compile-html <input.html> [--out scene.vuxb]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
-    ("render", "vux render showcase --backend <all|rgb|mono|braille|svg|hpgl|webgl2>", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
-    ("bsp", "vux bsp <build|query|compress> <dataset.csv>", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
-    ("screen", "vux screen <inspect|diff> <capture>", "Inspect Screen System-of-Record (SoR) frame telemetry and verify geometric invariants."),
-    ("dsl", "vux dsl <check|run|test|lsp|ide>", "Compile, execute, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
-    ("library", "vux library <list|inspect>", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
-    ("sim", "vux sim --hardware <flipper-zero|eink-slate|braille-tty|...>", "Simulate any of the 13 hardware profiles with exact display axioms and quantization."),
-    ("serve", "vux serve [--port 8080]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
+    ("compile-html", "vux compile-html <in.html> [--out|-o <out.json>] [--aria <aria.json>]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
+    ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
+    ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
+    ("screen", "vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]", "Inspect Screen System-of-Record (SoR) frame telemetry and verify geometric invariants."),
+    ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]", "Compile, check, autofix, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
+    ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
+    ("sim", "vux sim <profiles|run|export-flipper> [args]", "Simulate any of the 13 hardware profiles with exact display axioms and quantization."),
+    ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
+    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
 ]
 
 
@@ -559,6 +566,7 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
         ("reference", "Reference", f"{root_prefix}reference/"),
         ("api", "API", f"{root_prefix}api/"),
         ("whitepaper", "Whitepaper", f"{root_prefix}whitepaper/"),
+        ("splats", "Splats", f"{root_prefix}splats/"),
         ("studio", "Studio", f"{root_prefix}studio/"),
     ]
     nav_html = "".join(
@@ -584,7 +592,7 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
         <div class="mobile-worlds-grid">
           <a href="#world-01" class="active" data-world="0" data-jump="0">01 &middot; Equation</a>
           <a href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-          <a href="#world-03" data-world="2" data-jump="2">03 &middot; 10 Crates</a>
+          <a href="#world-03" data-world="2" data-jump="2">03 &middot; 11 Crates</a>
           <a href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
           <a href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
         </div>
@@ -662,6 +670,7 @@ def wrap_inner_page(
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>{esc(title)} — VectorUX Framework v{VERSION}</title>
   <meta name="description" content="{esc(description)}" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="{root_prefix}styles.css" />
   {extra_head}
 </head>
@@ -715,6 +724,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>VectorUX Framework v{VERSION} — Vectorized UI &amp; Data Runtime for Anywhere</title>
   <meta name="description" content="One pure-vector mathematical equation graph running identically on 8 MHz Atari 520STfm, ARMv6-M Flipper Zero, zero-import WASM32 WebGL2, bare-metal Linux, and Unreal Engine 5.8." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body class="has-mobile-world-bar">
@@ -725,7 +735,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
   <aside class="depth-rail" aria-label="3D spatial chapters">
     <a class="depth-item active" href="#world-01" data-world="0" data-jump="0">01 &middot; Equation</a>
     <a class="depth-item" href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 10 Crates</a>
+    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 11 Crates</a>
     <a class="depth-item" href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
     <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
   </aside>
@@ -758,6 +768,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
           <strong>1985 8&nbsp;MHz Atari&nbsp;520STfm</strong> and a pocket <strong>Flipper&nbsp;Zero</strong> to <strong>WebGL2</strong>, bare-metal <strong>Linux</strong>, and <strong>Unreal Engine&nbsp;5.8</strong>.
         </p>
         <div class="action-strip">
+          <a class="link-action" href="splats/">Explore 4-Layer Splat Observatory &rarr;</a>
           <a class="link-action" href="atari/">Boot Live Atari 520STfm &rarr;</a>
           <a class="link-action" href="flipper/">Launch Flipper Zero Emulator &rarr;</a>
           <a class="link-action secondary" href="guide/#why-bsp">Why BSP?</a>
@@ -816,11 +827,11 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
       </div>
     </section>
 
-    <!-- WORLD 03: 3D 10-CRATE CONSTELLATION & DOCUMENT REFERENCE RUSTDOC INDEX -->
+    <!-- WORLD 03: 3D 11-CRATE CONSTELLATION & DOCUMENT REFERENCE RUSTDOC INDEX -->
     <section class="world-section" id="world-03">
       <div class="editorial-block reveal">
         <div class="eyebrow">WORLD 03 // <span>DOCUMENT REFERENCE API &amp; 3D CONSTELLATION</span></div>
-        <h2>10 Public Zero-Unsafe Rust Crates in 3D Space</h2>
+        <h2>11 Public Zero-Unsafe Rust Crates in 3D Space</h2>
         <p class="prose">
           Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths across the public framework crates and jump straight into full generated <code>rustdoc</code> HTML documentation.
         </p>
@@ -835,7 +846,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
       <div class="editorial-wide reveal">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
           <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;">AUTO-EXTRACTED PUBLIC CRATE LEDGER &rarr; FULL RUSTDOC AT /api/</span>
-          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 10 public crates (math, font, bsp, html, render, dsl, runtime, genui)..." />
+          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 11 public crates (math, font, bsp, html, render, dsl, runtime, splat, genui)..." />
         </div>
         <div class="table-wrap" style="margin:0;">
           <table class="ledger-table" id="crateTable">
@@ -1160,7 +1171,7 @@ let render_tree = RenderBsp3D::build_static(&amp;prims, 2.0)?; // 0 B Z-buffer e
         <div class="eyebrow">TIER 4 // <span>FOR APPLICATION &amp; WEB DEVELOPERS</span></div>
         <h2>Public Rust Workspace &amp; Live Developer Tooling</h2>
         <p>
-          Every public crate enforces <code>#![forbid(unsafe_code)]</code>. Tier-0 core kernel crates (<code>vux-math</code>, <code>vux-font</code>, <code>vux-bsp</code>, <code>vux-html</code>, <code>vux-render</code>, <code>vux-dsl</code>) carry <strong>zero external runtime dependencies</strong>, while Tier-1/2 host crates (<code>vux-runtime</code>, <code>vux-genui</code>) add production native GPU rendering, OpenType shaping, OS accessibility, and Verified GenUI protocols.
+          Every public crate enforces <code>#![forbid(unsafe_code)]</code>. Tier-0 core kernel crates (<code>vux-math</code>, <code>vux-font</code>, <code>vux-bsp</code>, <code>vux-html</code>, <code>vux-render</code>, <code>vux-dsl</code>) and the clean-room codec crate (<code>vux-splat</code>) carry <strong>zero external runtime dependencies</strong>, while Tier-1/2 host crates (<code>vux-runtime</code>, <code>vux-genui</code>) add production native GPU rendering, 4-pass <code>0 B</code> Z-buffer Gaussian splatting, OpenType shaping, OS accessibility, and Verified GenUI protocols.
         </p>
 
         <h3 id="quickstart">Quick Start</h3>
@@ -1173,8 +1184,9 @@ cargo test --workspace --release
 cargo run -p vux-runtime --example counter_todo --release
 cargo run -p vux-genui --example genui_agent_surface --release
 
-# Render all 7 zero-Z display backends or launch the VUX-DSL Language Server
+# Render all 7 zero-Z display backends, benchmark Gaussian splats, or start LSP
 cargo run --release -p vux-cli -- render showcase --backend all
+cargo run --release -p vux-cli -- splat bench --splats 1024 --width 320 --height 240
 cargo run --release -p vux-cli -- dsl lsp
 cargo run --release -p vux-cli -- serve --port 8080</code></pre>
 
@@ -1315,6 +1327,7 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
           <button class="tab-btn" data-sandbox="../flipper/" data-poster="../assets/screenshots/flipper_wasm_maze.png" type="button">02 &middot; Live Flipper Zero (Q16 WASM)</button>
           <button class="tab-btn" data-sandbox="../studio/" data-poster="../assets/screenshots/studio_01_solid.png" type="button">03 &middot; Pure-Vector 3D Studio (/studio/)</button>
           <button class="tab-btn" data-sandbox="../ide/" data-poster="../assets/screenshots/studio_07_webui_live_html_2d.png" type="button">04 &middot; Live VUX-DSL IDE (/ide/)</button>
+          <button class="tab-btn" data-sandbox="../splats/" data-poster="../assets/screenshots/splats_multimodal_global.png" type="button">05 &middot; 4-Layer Gaussian Splat Observatory (/splats/)</button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
           <span class="mono c-em" id="sandboxStatus" style="font-size:12px;">READY // Click Activate Inline or Open Fullscreen to run live in-browser</span>
@@ -1339,7 +1352,7 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
           <button class="tab-btn active" data-grp="all" type="button">All ({len(SCREENSHOT_MANIFEST)})</button>
           <button class="tab-btn" data-grp="atari" type="button" id="grp-atari">Atari 520STfm 68k (7)</button>
           <button class="tab-btn" data-grp="embedded" type="button">Flipper Zero &amp; Braille TTY (4)</button>
-          <button class="tab-btn" data-grp="web" type="button">WASM32 WebGL2 Studio (6)</button>
+          <button class="tab-btn" data-grp="web" type="button">WebGL2 Studio &amp; Splats (8)</button>
           <button class="tab-btn" data-grp="linux" type="button" id="linux">Linux /dev/fb0 OS (2)</button>
           <button class="tab-btn" data-grp="xr" type="button" id="xr">Spatial XR (1)</button>
         </div>
@@ -1841,18 +1854,18 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
       </button>
       <ul class="toc-list">
         <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
-        <li><a href="#crates-index">10-Crate Symbol Index</a></li>
+        <li><a href="#crates-index">{len(CRATE_SPECS)}-Crate Symbol Index</a></li>
         {toc_crates}
-        <li><a href="#cli-reference">vux CLI (8 Subcommands)</a></li>
+        <li><a href="#cli-reference">vux CLI ({len(CLI_COMMANDS)} Subcommands)</a></li>
       </ul>
     </aside>
 
     <article class="doc-article">
       <section class="doc-section" id="rustdoc-gateway">
-        <div class="eyebrow">DOCUMENT REFERENCE API // <span>10 PUBLIC CRATES + FULL RUSTDOC</span></div>
+        <div class="eyebrow">DOCUMENT REFERENCE API // <span>{len(CRATE_SPECS)} PUBLIC CRATES + FULL RUSTDOC</span></div>
         <h1>Complete Crate &amp; <span class="accent-grad">CLI Reference</span></h1>
         <p>
-          This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>10 public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
+          This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>{len(CRATE_SPECS)} public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
         </p>
         <div class="action-strip">
           <a class="link-action" href="../api/">Browse Full rustdoc Index (/api/) &rarr;</a>
@@ -1862,6 +1875,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
           <a class="link-action secondary" href="../api/vux_render/index.html">vux_render</a>
           <a class="link-action secondary" href="../api/vux_dsl/index.html">vux_dsl</a>
           <a class="link-action secondary" href="../api/vux_runtime/index.html">vux_runtime</a>
+          <a class="link-action secondary" href="../api/vux_splat/index.html">vux_splat</a>
           <a class="link-action secondary" href="../api/vux_genui/index.html">vux_genui</a>
         </div>
         <div style="margin-top:18px;">
@@ -1875,7 +1889,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
       <section class="doc-section" id="cli-reference">
         <div class="eyebrow">UNIFIED HOST TOOLING // <span>crates/vux-cli/src/main.rs</span></div>
-        <h2><code>vux</code> Command-Line Interface (8 Subcommands)</h2>
+        <h2><code>vux</code> Command-Line Interface ({len(CLI_COMMANDS)} Subcommands)</h2>
         <div class="table-wrap">
           <table class="ledger-table">
             <thead><tr><th>Subcommand</th><th>Invocation</th><th>Capability</th></tr></thead>
@@ -1900,7 +1914,7 @@ def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]
 
     return wrap_inner_page(
         title="API & CLI Reference",
-        description="Complete document reference of modules and symbols across all 10 public VectorUX Rust crates and 8 vux developer CLI subcommands.",
+        description=f"Complete document reference of modules and symbols across all {len(CRATE_SPECS)} public VectorUX Rust crates and {len(CLI_COMMANDS)} vux developer CLI subcommands.",
         root_prefix="../",
         active="reference",
         body_html=body,
@@ -1930,7 +1944,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
     body = f"""  <div class="page-shell full-width">
     <article class="doc-article">
       <section class="doc-section">
-        <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>10 WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
+        <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>{len(CRATE_SPECS)} WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
         <h1>VectorUX <span class="accent-grad">rustdoc API Portal</span></h1>
         <p>
           Select any workspace crate below to enter the full document reference <code>rustdoc</code> HTML documentation with cross-crate search, trait implementor lists, and syntax-highlighted source navigation.
@@ -1950,7 +1964,7 @@ def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, An
   </div>"""
     return wrap_inner_page(
         title="rustdoc API Portal",
-        description="Full compiler-generated rustdoc API documentation for all 10 VectorUXFramework workspace crates.",
+        description=f"Full compiler-generated rustdoc API documentation for all {len(CRATE_SPECS)} VectorUXFramework workspace crates.",
         root_prefix="../",
         active="api",
         body_html=body,
@@ -1977,6 +1991,7 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
         ("figures/fig2_rate_distortion_curves.svg", "Figure 2 — Closed-Loop BFOS Rate-Distortion Pareto Frontier Across Corpora"),
         ("figures/fig3_zoom_ram_scaling.svg", "Figure 3 — Analytical Zoom RAM Scaling (0 B Growth vs. 962.67x Mesh Explosion)"),
         ("figures/fig4_armv6m_flash_footprint.svg", "Figure 4 — Bare-Metal ARMv6-M (thumbv6m) Flash & SRAM Footprint Audit"),
+        ("figures/fig5_gaussian_splat_benchmarks.svg", "Figure 5 — Clean-Room Gaussian Splat Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity"),
     ]
     figs_html = "".join(
         f'<figure class="wp-figure"><img src="{src}" alt="{esc(cap)}" loading="lazy" /><figcaption>{esc(cap)}</figcaption></figure>'
@@ -2004,6 +2019,7 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
         for f in ledger.get("files", [])
     )
 
+    pdf_mb = (ROOT / "docs" / "whitepaper" / "vectorux_whitepaper.pdf").stat().st_size / (1024 * 1024)
     body = f"""  <div class="page-shell">
     <aside class="toc-rail" aria-label="Whitepaper table of contents">
       <button class="toc-toggle" type="button" aria-expanded="false">
@@ -2022,7 +2038,7 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:18px;border-bottom:1px solid var(--hairline);margin-bottom:24px;">
         <div class="mono c-em" style="font-size:11.5px;">VERIFIED PUBLICATION READER // KATEX MATH + IEEEtran PDF + LEAN 4 + SHA-256 LEDGER</div>
         <div class="action-strip" style="margin-top:0;">
-          <a class="link-action" href="vectorux_whitepaper.pdf">Download IEEEtran PDF (1.59 MB)</a>
+          <a class="link-action" href="vectorux_whitepaper.pdf">Download IEEEtran PDF ({pdf_mb:.2f} MiB)</a>
           <a class="link-action secondary" href="VECTORUX_WHITEPAPER.md">Raw Markdown</a>
           <a class="link-action secondary" href="../proofs/ledger_manifest.json">Proof Manifest JSON</a>
         </div>
@@ -2032,7 +2048,7 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
 
       <section class="doc-section" id="publication-figures">
         <div class="eyebrow">VECTOR PUBLICATION PLATES // <span>NATIVE SVG FIGURES</span></div>
-        <h2>Empirical Benchmark Figures (Fig. 1&ndash;4)</h2>
+        <h2>Empirical Benchmark Figures (Fig. 1&ndash;5)</h2>
         {figs_html}
       </section>
 
@@ -2114,16 +2130,18 @@ def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any
 # ---------------------------------------------------------------------------
 def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any], lean_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [
-        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 10-crate constellation.", "featured": True},
+        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 11-crate constellation.", "featured": True},
+        {"title": "Gaussian Splatting (ADR-13 & ADR-14) — EWA, 2DGS, .vuxs & Clean-Room Codecs", "category": "GAUSSIAN SPLATS", "url": "reference/#crate-vux-splat", "summary": "Zero-external-dep vux-splat (.ply/.spz/.glb/gzip + 2DGS fitter), Stiefel VUXB marginals, 4-pass 0 B Z-buf wgpu 30 compositor.", "featured": True},
+        {"title": "Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "GAUSSIAN SPLATS", "url": "splats/", "summary": "Interactive 0 B Z-buf HDR16F WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 dark-sky observatory laser beacons.", "featured": True},
         {"title": "Why BSP? — Zero-Z Visibility, Compressed O(h) Queries & Two-Tier Innovation", "category": "ARCHITECTURE", "url": "guide/#why-bsp", "summary": "Why VectorUX uses decoupled Two-Tier BSP (VUXB + 0 B Z-buffer Render-BSP + Stiefel Padé(13) + 0.010 ms dynamic slabs).", "featured": True},
         {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
         {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},
         {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
         {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live Atari ST, Flipper Zero, Studio & IDE sandboxes + 20 verified screenshots across all display classes.", "featured": True},
         {"title": "Archify 5-Mode Interactive Blueprints", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence & Release Lifecycle SVG blueprints.", "featured": True},
-        {"title": "Document Reference Hub (10 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 8 vux developer CLI commands.", "featured": True},
-        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 10 public workspace crates.", "featured": True},
-        {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 4 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
+        {"title": "Document Reference Hub (11 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 9 vux developer CLI commands.", "featured": True},
+        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 11 public workspace crates.", "featured": True},
+        {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 5 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
         {"title": "Live Pure-Vector 3D Studio (DIR-05 WebGL2)", "category": "SANDBOX", "url": "studio/", "summary": "Zero HTML/CSS UI, 0-import WASM32, 0-bit WebGL2 depth buffer.", "featured": True},
         {"title": "Live Pure-Vector VUX-DSL IDE", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL code editor with IntelliSense and live preview.", "featured": True},
     ]
@@ -2318,6 +2336,15 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
             raise FileNotFoundError(f"Missing Flipper Zero emulator asset: {src_f}")
         shutil.copy2(src_f, flipper_out / fname)
 
+    # 4C. Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)
+    splats_out = out_dir / "splats"
+    splats_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("index.html", "observatory_data.js"):
+        src_f = PORTAL_DIR / "splats" / fname
+        if not src_f.is_file():
+            raise FileNotFoundError(f"Missing Gaussian Splat demo asset: {src_f}")
+        shutil.copy2(src_f, splats_out / fname)
+
     # 5. Whitepaper PDF, scrubbed Markdown, and SVG figures
     wp_out = out_dir / "whitepaper"
     (wp_out / "figures").mkdir(parents=True, exist_ok=True)
@@ -2367,7 +2394,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
     print(
         f"DOCS SITE BUILT: {out_dir} | {total_files} files | "
         f"{len(SCREENSHOT_MANIFEST)} screenshots | 2 live hardware emulators (/atari/, /flipper/) | "
-        f"{len(ARCHIFY_DIAGRAMS)} Archify blueprints | {len(search_items)} search entries | 10 rustdoc crates | 0 prohibited terms"
+        f"{len(ARCHIFY_DIAGRAMS)} Archify blueprints | {len(search_items)} search entries | {len(CRATE_SPECS)} rustdoc crates | 0 prohibited terms"
     )
 
 

@@ -328,12 +328,12 @@ fn vuxb_oom_bombs_and_def_p3_03_hardening() {
 
     // Attack 3: Unknown header flag bit -> UnsupportedFlags.
     let mut bad_flags = bomb.clone();
-    bad_flags[6..8].copy_from_slice(&(flags | 0x0100).to_le_bytes());
+    bad_flags[6..8].copy_from_slice(&(flags | 0x0200).to_le_bytes());
     let hc = crc32_ieee(&bad_flags[0..60]);
     bad_flags[60..64].copy_from_slice(&hc.to_le_bytes());
     assert_eq!(
         VuxbView::parse(&bad_flags).unwrap_err(),
-        VuxError::UnsupportedFlags(flags | 0x0100)
+        VuxError::UnsupportedFlags(flags | 0x0200)
     );
 
     // Attack 4: max_depth = 65 -> MaxNestingExceeded { limit: 64 }.
@@ -3401,4 +3401,215 @@ fn lossy_i8_normals_closed_loop_parity_and_hadamard_rd_dominance() {
         best_gain_pct >= 15.0,
         "HybridBfos with i8 normals + 4-dir PCA/Voronoi must beat KD-BSP by >= 15% MSE at matched rate on 16D Hadamard manifold, got {best_gain_pct:.2}% (hyb={rd_hyb:?} vs kd={rd_kd:?})"
     );
+}
+
+#[test]
+fn dynamic_bsp_500_frames_bounded_split_depth_and_zero_inversions() {
+    // Coalescing unit checks: duplicate-prim merging + above-threshold same-layer overlapping merging.
+    let mut coalesce_vec = vec![
+        DynamicSlab {
+            prim_index: 7,
+            aabb: Aabb3D::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.1)).unwrap(),
+            is_top_layer: false,
+            layer_order: 0,
+        },
+        DynamicSlab {
+            prim_index: 7,
+            aabb: Aabb3D::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 0.1)).unwrap(),
+            is_top_layer: false,
+            layer_order: 0,
+        },
+    ];
+    let merged_dup = RenderBsp3D::coalesce_dynamic_slabs(&mut coalesce_vec);
+    assert_eq!(merged_dup, 1, "duplicate prim fragment must coalesce");
+    assert_eq!(coalesce_vec.len(), 1);
+    assert!((coalesce_vec[0].aabb.max.x - 2.0).abs() <= 1.0e-12);
+
+    let mut overflow_vec = Vec::with_capacity(40);
+    for i in 0..40u32 {
+        let ox = (i as f64) * 0.1;
+        overflow_vec.push(DynamicSlab {
+            prim_index: 500 + i,
+            aabb: Aabb3D::new(Vec3::new(ox, 0.0, 0.0), Vec3::new(ox + 0.5, 1.0, 0.2)).unwrap(),
+            is_top_layer: false,
+            layer_order: 0,
+        });
+    }
+    let merged_overflow = RenderBsp3D::coalesce_dynamic_slabs(&mut overflow_vec);
+    assert!(merged_overflow >= 8, "overflow same-layer bucket should coalesce down to threshold");
+    assert!(overflow_vec.len() <= 32);
+
+    // Static scene with interior corridor [-1.25, +1.25] so dynamic quads oscillate cleanly across
+    // static splitting planes (z = -0.8, 0.0, +0.9) without physically intersecting static geometry.
+    let static_quads: Vec<[Vec3; 4]> = vec![
+        // S0: full backplane behind dynamic sweep
+        [Vec3::new(-3.2, -2.0, -2.2), Vec3::new(3.2, -2.0, -2.2), Vec3::new(3.2, 2.0, -2.2), Vec3::new(-3.2, 2.0, -2.2)],
+        // S1: left wing defining z = -0.8 plane
+        [Vec3::new(-3.2, -2.0, -0.8), Vec3::new(-1.35, -2.0, -0.8), Vec3::new(-1.35, 2.0, -0.8), Vec3::new(-3.2, 2.0, -0.8)],
+        // S2: right wing defining z = 0.0 plane
+        [Vec3::new(1.35, -2.0, 0.0), Vec3::new(3.2, -2.0, 0.0), Vec3::new(3.2, 2.0, 0.0), Vec3::new(1.35, 2.0, 0.0)],
+        // S3: left wing defining z = +0.9 plane
+        [Vec3::new(-3.2, -2.0, 0.9), Vec3::new(-1.35, -2.0, 0.9), Vec3::new(-1.35, 2.0, 0.9), Vec3::new(-3.2, 2.0, 0.9)],
+        // S4 & S5: front left/right aperture framing
+        [Vec3::new(-3.2, -2.0, 2.4), Vec3::new(-1.5, -2.0, 2.4), Vec3::new(-1.5, 2.0, 2.4), Vec3::new(-3.2, 2.0, 2.4)],
+        [Vec3::new(1.5, -2.0, 2.4), Vec3::new(3.2, -2.0, 2.4), Vec3::new(3.2, 2.0, 2.4), Vec3::new(1.5, 2.0, 2.4)],
+    ];
+    let static_prims: Vec<RenderPrimitive> = static_quads
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| make_quad_panel(i as u32, c, 0.0))
+        .collect();
+
+    let mut bsp = RenderBsp3D::build_static(&static_prims, 2.5).expect("build_static");
+    let mut stats = DynamicBspStats::default();
+    let mut btf_order = Vec::with_capacity(16);
+    let mut ftb_order = Vec::with_capacity(16);
+    let mut missing_hits = 0usize;
+    let mut ray_checks = 0usize;
+
+    for frame in 0..500usize {
+        let phase = (frame as f64) * 0.075;
+        let z_base = 0.95 * sin_f64(phase);
+        let x_wobble = 0.14 * cos_f64(phase * 1.3);
+        let dyn_z = [z_base - 0.55, z_base, z_base + 0.55];
+
+        let mut dyn_quads: [(u32, [Vec3; 4]); 3] = [
+            (100, [Vec3::ZERO; 4]),
+            (101, [Vec3::ZERO; 4]),
+            (102, [Vec3::ZERO; 4]),
+        ];
+        let mut dynamics = Vec::with_capacity(4);
+        for k in 0..3usize {
+            let pid = 100 + k as u32;
+            let z = dyn_z[k];
+            let x0 = x_wobble - 1.05;
+            let x1 = x_wobble + 1.05;
+            let y0 = -0.85;
+            let y1 = 0.85;
+            let corners = [
+                Vec3::new(x0, y0, z),
+                Vec3::new(x1, y0, z),
+                Vec3::new(x1, y1, z),
+                Vec3::new(x0, y1, z),
+            ];
+            dyn_quads[k] = (pid, corners);
+            dynamics.push(DynamicSlab {
+                prim_index: pid,
+                aabb: Aabb3D::new(
+                    Vec3::new(x0, y0, z - 0.01),
+                    Vec3::new(x1, y1, z + 0.01),
+                )
+                .unwrap(),
+                is_top_layer: false,
+                layer_order: 0,
+            });
+        }
+        // Inject a duplicate fragment every 10th frame to exercise coalescing across the 500-frame run.
+        if frame % 10 == 0 {
+            let mut dup = dynamics[0];
+            dup.aabb.max.x += 0.0005;
+            dynamics.push(dup);
+        }
+
+        bsp.maintain_dynamic_stability(&static_prims, &mut dynamics, 2.5, 48, &mut stats)
+            .expect("maintain_dynamic_stability");
+
+        // Evaluate 4 multi-angle camera eyes per frame (upper-right front, lower-left front, back, oblique)
+        let eyes = [
+            Vec3::new(2.2, 1.4, 9.5),
+            Vec3::new(-2.1, -1.2, 9.0),
+            Vec3::new(1.8, -1.3, -9.5),
+            Vec3::new(-2.4, 1.5, -9.0),
+        ];
+        for &eye in &eyes {
+            bsp.update_dynamic_primitives(
+                eye,
+                BspTraverseOrder::BackToFront,
+                &static_prims,
+                &dynamics,
+                &mut btf_order,
+            );
+            bsp.update_dynamic_primitives(
+                eye,
+                BspTraverseOrder::FrontToBack,
+                &static_prims,
+                &dynamics,
+                &mut ftb_order,
+            );
+
+            for gx in -1..=1 {
+                for gy in -1..=1 {
+                    let target = Vec3::new(gx as f64 * 0.55, gy as f64 * 0.45, 0.0);
+                    let dir = (target - eye).try_normalize().unwrap();
+
+                    let mut orig_hits: Vec<(f64, u32)> = Vec::new();
+                    for (sid, corners) in static_quads.iter().enumerate() {
+                        if let Some(t) = ray_poly_intersect(eye, dir, corners) {
+                            orig_hits.push((t, sid as u32));
+                        }
+                    }
+                    for &(did, ref corners) in &dyn_quads {
+                        if let Some(t) = ray_poly_intersect(eye, dir, corners) {
+                            orig_hits.push((t, did));
+                        }
+                    }
+                    if orig_hits.len() < 2 {
+                        continue;
+                    }
+                    ray_checks += 1;
+
+                    let lookup_t = |pid: u32| -> Option<f64> {
+                        orig_hits.iter().find(|&&(_, id)| id == pid).map(|&(t, _)| t)
+                    };
+
+                    for &(_, id) in &orig_hits {
+                        if !btf_order.contains(&id) || !ftb_order.contains(&id) {
+                            missing_hits += 1;
+                        }
+                    }
+
+                    let btf_hit_t: Vec<f64> = btf_order.iter().filter_map(|&id| lookup_t(id)).collect();
+                    for w in btf_hit_t.windows(2) {
+                        if w[1] > w[0] + 1.0e-4 {
+                            stats.total_depth_inversions += 1;
+                        }
+                    }
+
+                    let ftb_hit_t: Vec<f64> = ftb_order.iter().filter_map(|&id| lookup_t(id)).collect();
+                    for w in ftb_hit_t.windows(2) {
+                        if w[1] + 1.0e-4 < w[0] {
+                            stats.total_depth_inversions += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(stats.frames_processed, 500);
+    assert!(
+        stats.max_split_factor <= 2.5,
+        "max_split_factor exceeded 2.5: {}",
+        stats.max_split_factor
+    );
+    assert!(stats.max_depth <= 48, "max_depth exceeded 48: {}", stats.max_depth);
+    assert!(stats.coalesced_count >= 50, "expected >= 50 coalesced slabs, got {}", stats.coalesced_count);
+    assert_eq!(missing_hits, 0, "dynamic BSP dropped ray-hit geometry");
+    assert!(ray_checks >= 5000, "expected thorough ray oracle checks, got {ray_checks}");
+    assert_eq!(
+        stats.total_depth_inversions, 0,
+        "500-frame dynamic BSP had {} depth inversions",
+        stats.total_depth_inversions
+    );
+
+    // Bounded rebuild path check when initial tree has inflated split_expansion_ratio > 2.5.
+    let mut degraded = bsp;
+    degraded.split_expansion_ratio = 3.25;
+    let mut rebuild_dynamics = Vec::new();
+    let rebuilt = degraded
+        .maintain_dynamic_stability(&static_prims, &mut rebuild_dynamics, 2.5, 48, &mut stats)
+        .expect("rebuild");
+    assert!(rebuilt, "exceeding max_split_factor must trigger bounded rebuild");
+    assert!(stats.rebuild_count >= 1);
+    assert!(degraded.split_expansion_ratio <= 2.5);
 }

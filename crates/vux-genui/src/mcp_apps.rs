@@ -96,7 +96,7 @@ pub fn mcp_resource_for_surface(namespace: &str, surface: &A2uiSurface) -> McpAp
 }
 
 /// Exports a complete, strict **JSON Schema Draft 2020-12** for the VectorUX A2UI v1.0 catalog
-/// covering ALL 6 `A2uiMessage` types and ALL 13 `A2uiCatalogKind` component variants with
+/// covering ALL 6 `A2uiMessage` types and ALL 14 `A2uiCatalogKind` component variants with
 /// `additionalProperties: false` per branch so constrained-decoding LLMs cannot hallucinate fields.
 pub fn export_a2ui_json_schema() -> Value {
     let message_variants = vec![
@@ -356,6 +356,50 @@ pub fn export_a2ui_json_schema() -> Value {
                 "layout": { "$ref": "#/$defs/layoutOverride" }
             }
         }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "SplatView" },
+                "sourceUri": { "type": "string", "maxLength": 16384 },
+                "inlineSplats3d": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "items": { "$ref": "#/$defs/splat3d" }
+                },
+                "inlineSplats2d": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "items": { "$ref": "#/$defs/splat2d" }
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "data_field_additive", "data_field_oit", "radiance_3d",
+                        "image_2d", "planar_disk_2d", "splat_3d", "splat_2d",
+                        "splat_point", "wireframe", "hybrid"
+                    ]
+                },
+                "wireframe": { "type": "boolean" },
+                "wireframeBudget": { "type": "integer", "minimum": 0, "maximum": 250000 },
+                "maxSplats": { "type": "integer", "minimum": 1, "maximum": 2000000 },
+                "slicePlane": {
+                    "type": "array",
+                    "minItems": 4,
+                    "maxItems": 4,
+                    "items": { "type": "number" }
+                },
+                "camera": { "$ref": "#/$defs/splatCamera" },
+                "a11ySummary": { "type": "string", "minLength": 1, "maxLength": 16384 },
+                "overlayChildren": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "overlayScrimColor": { "$ref": "#/$defs/rgba8" },
+                "peakLumaEstimate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
     ];
 
     json!({
@@ -422,6 +466,42 @@ pub fn export_a2ui_json_schema() -> Value {
                     "background": { "$ref": "#/$defs/rgba8" }
                 }
             },
+            "splat3d": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["center", "scale", "rotQuat", "opacity"],
+                "properties": {
+                    "center": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                    "scale": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "exclusiveMinimum": 0 } },
+                    "rotQuat": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "color": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } }
+                }
+            },
+            "splat2d": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["center", "cov2d", "opacity"],
+                "properties": {
+                    "center": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+                    "cov2d": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                    "color": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                }
+            },
+            "splatCamera": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "eye": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                    "target": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                    "up": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                    "fovYRad": { "type": "number", "exclusiveMinimum": 0.0, "maximum": core::f64::consts::PI },
+                    "zNear": { "type": "number", "exclusiveMinimum": 0.0 },
+                    "zFar": { "type": "number", "exclusiveMinimum": 0.0 },
+                    "orthographic": { "type": "boolean" }
+                }
+            },
             "component": {
                 "type": "object",
                 "required": ["id", "component"],
@@ -431,7 +511,7 @@ pub fn export_a2ui_json_schema() -> Value {
                         "enum": [
                             "Column", "Row", "Grid", "Card", "Text", "Badge",
                             "Button", "CheckBox", "TextField", "Slider",
-                            "Progress", "Divider", "Modal"
+                            "Progress", "Divider", "Modal", "SplatView"
                         ]
                     },
                     "visible": { "type": "boolean" },

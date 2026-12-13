@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VectorUX DSL IDE — Zero-DOM WASM32 + WebGL2 Live Equation Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <style>
     html, body {
       margin: 0;
@@ -181,8 +182,8 @@ const KEY_CTRL_Y = 0x2004;
 
 ex.wasm_dsl_ide_init(DEPTH_BITS, wasmImports.length);
 
-let cssW = Math.max(640, window.innerWidth || 1280);
-let cssH = Math.max(420, window.innerHeight || 800);
+let cssW = Math.max(320, window.innerWidth || 1280);
+let cssH = Math.max(240, window.innerHeight || 800);
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 let animTime = 0;
 let lastTs = performance.now();
@@ -190,8 +191,8 @@ let lastRenderMs = 0;
 let needsRedraw = true;
 
 function resizeCanvas() {
-  cssW = Math.max(640, window.innerWidth || 1280);
-  cssH = Math.max(420, window.innerHeight || 800);
+  cssW = Math.max(320, window.innerWidth || 1280);
+  cssH = Math.max(240, window.innerHeight || 800);
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   const bw = Math.round(cssW * dpr);
   const bh = Math.round(cssH * dpr);

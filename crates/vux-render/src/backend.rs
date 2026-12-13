@@ -32,11 +32,12 @@ use vux_bsp::{BspTraverseOrder, DynamicSlab, PortalAperture, RenderBsp3D};
 use vux_font::{GlyphRunSpan, PositionedGlyph};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 use vux_math::{
-    Camera3D, ContourSeg2D, GradientStop, LinearRgba, OklchColor, PI, PaintStyle, PrimitiveGeom,
-    RenderPrimitive, Srgb8, TAU, Transform3D, Vec2, Vec3, Viewport, abs_f64, floor_f64,
-    linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped, q16_from_f64_checked, q30_from_f64_checked,
-    quantize_primitive_to_q16, require_finite, round_ties_even_f64, sqrt_f64, tan_f64,
-    wcag_relative_luminance,
+    Aabb3D, Camera3D, ContourSeg2D, GradientStop, LinearRgba, OklchColor, PI, PaintStyle,
+    PrimitiveGeom, Q16RebaseTransform, RenderPrimitive, Srgb8, TAU, Transform3D, Vec2, Vec3,
+    Viewport, abs_f64, floor_f64, linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped,
+    q16_from_f64_checked, q30_from_f64_checked, quantize_primitive_to_q16,
+    rebase_camera_to_q16_domain, rebase_primitive_to_q16_domain, require_finite, round_ties_even_f64,
+    sqrt_f64, tan_f64, wcag_relative_luminance,
 };
 
 /// Canonical identifier for all 7 independent "Vector Law" display backends.
@@ -1511,17 +1512,8 @@ pub fn collect_bsp_order(
 // Host `f64` -> Class 0/1A Pure-Integer `OwnedRenderInputQ16` Bridge
 // ============================================================================
 
-/// Quantizes a host `RenderInput<'_>` into a verified pure-integer `OwnedRenderInputQ16`
-/// projecting 3D glyph runs into the target 2D integer grid (`glyph_grid_w x glyph_grid_h`).
 #[cfg(all(feature = "f64", feature = "alloc"))]
-pub fn quantize_scene_to_q16_with_glyph_grid(
-    input: &RenderInput<'_>,
-    glyph_grid_w: f64,
-    glyph_grid_h: f64,
-) -> Result<OwnedRenderInputQ16, VuxError> {
-    let rig = CameraRig::from_camera(input.camera, input.viewport)?;
-
-    // Build CameraQ30 matching CameraRig's orthonormal basis.
+fn build_camera_q30(rig: &CameraRig) -> Result<CameraQ30, VuxError> {
     // Right-handed camera convention: row 0 = right, row 1 = up, row 2 = -forward (so -cam.z == forward depth).
     let rows = [
         [
@@ -1555,30 +1547,33 @@ pub fn quantize_scene_to_q16_with_glyph_grid(
         q16_from_f64_checked(rig.eye.y.clamp(-128.0, 128.0))?,
         q16_from_f64_checked(rig.eye.z.clamp(-128.0, 128.0))?,
     );
-    let camera_q30 = CameraQ30 {
+    Ok(CameraQ30 {
         eye: eye_q16,
         view_rot: vux_math::Mat3Q30 { rows },
         focal_x: q16_from_f64_checked(focal_x_f)?,
         focal_y: q16_from_f64_checked(focal_y_f)?,
         z_near: q16_from_f64_checked(rig.z_near.clamp(0.001, 128.0))?,
         orthographic: rig.orthographic,
-    };
+    })
+}
 
-    let mut primitives = Vec::with_capacity(input.primitives.len());
-    for p in input.primitives {
-        primitives.push(quantize_primitive_to_q16(p)?);
-    }
-
-    // Project 3D positioned glyph runs cleanly onto the Class 0/1A 2D integer grid.
+#[cfg(all(feature = "f64", feature = "alloc"))]
+fn project_glyphs_to_q16(
+    rig: &CameraRig,
+    positioned_glyphs: &[PositionedGlyph],
+    runs_in: &[GlyphRunSpan],
+    glyph_grid_w: f64,
+    glyph_grid_h: f64,
+) -> Result<(Vec<PositionedGlyphQ16>, Vec<GlyphRunSpanQ16>), VuxError> {
     let scale_x_grid = glyph_grid_w / rig.width;
     let scale_y_grid = glyph_grid_h / rig.height;
-    let mut glyphs = Vec::with_capacity(input.positioned_glyphs.len());
-    let mut glyph_runs = Vec::with_capacity(input.glyph_runs.len());
-    for run in input.glyph_runs {
+    let mut glyphs = Vec::with_capacity(positioned_glyphs.len());
+    let mut glyph_runs = Vec::with_capacity(runs_in.len());
+    for run in runs_in {
         let start_src = run.start as usize;
         let end_src = start_src
             .saturating_add(run.len as usize)
-            .min(input.positioned_glyphs.len());
+            .min(positioned_glyphs.len());
         if start_src >= end_src {
             continue;
         }
@@ -1587,7 +1582,7 @@ pub fn quantize_scene_to_q16_with_glyph_grid(
             .clamp(0.0, 65_535.0) as u16;
         let run_start = glyphs.len().min(u16::MAX as usize) as u16;
         let mut run_len = 0u16;
-        for g in &input.positioned_glyphs[start_src..end_src] {
+        for g in &positioned_glyphs[start_src..end_src] {
             let p_base = run
                 .transform
                 .transform_point(Vec3::new(g.pen_x, g.pen_y, g.pen_z));
@@ -1622,6 +1617,32 @@ pub fn quantize_scene_to_q16_with_glyph_grid(
             });
         }
     }
+    Ok((glyphs, glyph_runs))
+}
+
+/// Quantizes a host `RenderInput<'_>` into a verified pure-integer `OwnedRenderInputQ16`
+/// projecting 3D glyph runs into the target 2D integer grid (`glyph_grid_w x glyph_grid_h`).
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub fn quantize_scene_to_q16_with_glyph_grid(
+    input: &RenderInput<'_>,
+    glyph_grid_w: f64,
+    glyph_grid_h: f64,
+) -> Result<OwnedRenderInputQ16, VuxError> {
+    let rig = CameraRig::from_camera(input.camera, input.viewport)?;
+    let camera_q30 = build_camera_q30(&rig)?;
+
+    let mut primitives = Vec::with_capacity(input.primitives.len());
+    for p in input.primitives {
+        primitives.push(quantize_primitive_to_q16(p)?);
+    }
+
+    let (glyphs, glyph_runs) = project_glyphs_to_q16(
+        &rig,
+        input.positioned_glyphs,
+        input.glyph_runs,
+        glyph_grid_w,
+        glyph_grid_h,
+    )?;
 
     let (bsp_nodes, bsp_coplanar_refs, bsp_root, bsp_max_depth) = if let Some(bsp) = input.bsp {
         bsp.quantize_to_q30()?
@@ -1661,6 +1682,77 @@ pub fn quantize_scene_to_q16(input: &RenderInput<'_>) -> Result<OwnedRenderInput
         input.viewport.width as f64,
         input.viewport.height as f64,
     )
+}
+
+/// Domain-rebased host `f64 -> Q16.16 / Q2.30` bridge supporting deep-world (`±1e6+`) and
+/// ultra-deep-zoom (`<< 1.0`) scenes losslessly inside `D_Q = [-128, +128]`.
+#[cfg(all(feature = "f64", feature = "alloc"))]
+pub fn quantize_scene_to_q16_rebased(
+    input: &RenderInput<'_>,
+) -> Result<(OwnedRenderInputQ16, Q16RebaseTransform), VuxError> {
+    let rig_orig = CameraRig::from_camera(input.camera, input.viewport)?;
+    let bounds = if let Some(first) = input.primitives.first() {
+        let mut b = first.aabb;
+        for p in &input.primitives[1..] {
+            b = b.union(&p.aabb);
+        }
+        b
+    } else {
+        Aabb3D::from_point(input.camera.target)
+    };
+    let xf = Q16RebaseTransform::from_bounds(bounds, input.camera.eye)?;
+    if xf == Q16RebaseTransform::IDENTITY {
+        return Ok((quantize_scene_to_q16(input)?, xf));
+    }
+
+    let cam_rebased = rebase_camera_to_q16_domain(input.camera, &xf)?;
+    let rig_q = CameraRig::from_camera(cam_rebased, input.viewport)?;
+    let camera_q30 = build_camera_q30(&rig_q)?;
+
+    let mut primitives = Vec::with_capacity(input.primitives.len());
+    for p in input.primitives {
+        let rp = rebase_primitive_to_q16_domain(p, &xf)?;
+        primitives.push(quantize_primitive_to_q16(&rp)?);
+    }
+
+    let (glyphs, glyph_runs) = project_glyphs_to_q16(
+        &rig_orig,
+        input.positioned_glyphs,
+        input.glyph_runs,
+        input.viewport.width as f64,
+        input.viewport.height as f64,
+    )?;
+
+    let (bsp_nodes, bsp_coplanar_refs, bsp_root, bsp_max_depth) = if let Some(bsp) = input.bsp {
+        bsp.quantize_to_q30_rebased(xf.origin, xf.inv_scale)?
+    } else {
+        (Vec::new(), Vec::new(), INVALID_NODE_U16, 0)
+    };
+    let bsp_planes: Vec<Plane3DQ30> = bsp_nodes.iter().map(|n| n.plane).collect();
+
+    let bg_luma = wcag_relative_luminance(input.background)?;
+    let bg_luma_u16 = round_ties_even_f64(bg_luma.clamp(0.0, 1.0) * 65_535.0)
+        .clamp(0.0, 65_535.0) as u16;
+
+    let vw = u16::try_from(input.viewport.width).map_err(|_| VuxError::DomainOverflow)?;
+    let vh = u16::try_from(input.viewport.height).map_err(|_| VuxError::DomainOverflow)?;
+
+    Ok((
+        OwnedRenderInputQ16 {
+            primitives,
+            glyphs,
+            glyph_runs,
+            bsp_planes,
+            bsp_nodes,
+            bsp_coplanar_refs,
+            bsp_root,
+            bsp_max_depth,
+            camera: camera_q30,
+            viewport: ViewportQ16::new(vw, vh, input.viewport.bit_depth.clamp(1, 4)),
+            bg_luma_u16,
+        },
+        xf,
+    ))
 }
 
 // ============================================================================

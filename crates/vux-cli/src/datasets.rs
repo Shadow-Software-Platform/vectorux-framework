@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use vux_math::{PI, TAU, VuxError, cos_f64, ln_f64, sin_cos_f64, sin_f64, sqrt_f64};
+use vux_math::{PI, TAU, VuxError, cos_f64, exp_f64, ln_f64, sin_cos_f64, sin_f64, sqrt_f64};
 
 use crate::codec_io::{JsonVal, sha256_hex};
 
@@ -414,6 +414,46 @@ pub fn generate_a4(seed: u64) -> BenchmarkDataset {
     }
 }
 
+/// **A5**: 32D Sylvester-Hadamard Non-Axis-Aligned Manifold (`M=20,000, N=32, d_eff=4`) —
+/// 6 strictly non-overlapping curved 4D ribbons transformed by the exact dense `32x32` Sylvester-Hadamard
+/// matrix (`H_32 / sqrt(32)`), providing the high-dimensional coordinate-incoherent counterpart to `A1`.
+pub fn generate_a5(seed: u64) -> BenchmarkDataset {
+    let m = 20_000usize;
+    let n = 32usize;
+    let mut rng = DetRng::new(seed ^ 0xA505_2026_0005);
+
+    let mut data = vec![0.0; m * n];
+    let mut tmp = vec![0.0; n];
+
+    for i in 0..m {
+        let branch = (i % 6) as f64;
+        let t = rng.next_uniform(0.0, 1.0);
+        let s = rng.next_uniform(-1.0, 1.0);
+        let angle = (PI / 3.0) * (branch + 0.45 * t);
+
+        for slot in &mut tmp {
+            *slot = 0.004 * rng.next_normal();
+        }
+        tmp[0] += (2.8 + 1.35 * t) * cos_f64(angle) + 0.03 * rng.next_normal();
+        tmp[1] += (2.8 + 1.35 * t) * sin_f64(angle) + 0.03 * rng.next_normal();
+        tmp[2] += 1.95 * s + 0.42 * sin_f64(2.0 * angle) + 0.03 * rng.next_normal();
+        tmp[3] += 0.45 * cos_f64(angle) * s + 0.025 * rng.next_normal();
+
+        hadamard_transform_in_place(&mut tmp);
+        data[i * n..(i + 1) * n].copy_from_slice(&tmp);
+    }
+
+    BenchmarkDataset {
+        id: "A5",
+        label: "Rotated Hadamard Non-Axis-Aligned Manifold (4D->32D Sylvester-Hadamard)",
+        class: DatasetClass::ClassA,
+        record_count: m,
+        dims: n,
+        intrinsic_dim: 4,
+        data_f64: data,
+    }
+}
+
 /// **B1**: Adversarial High-Entropy Uniform Random Noise (`M=10,000, N=16`, i.i.d. `Unif([-1, 1]^16)`).
 pub fn generate_b1(seed: u64) -> BenchmarkDataset {
     let m = 10_000usize;
@@ -477,20 +517,21 @@ pub fn generate_b3() -> BenchmarkDataset {
     }
 }
 
-/// Generates all 7 deterministic benchmark datasets (`A1`, `A2`, `A3`, `A4`, `B1`, `B2`, `B3`).
+/// Generates all 8 deterministic benchmark datasets (`A1`, `A2`, `A3`, `A4`, `A5`, `B1`, `B2`, `B3`).
 pub fn generate_all_datasets(seed: u64) -> Vec<BenchmarkDataset> {
     vec![
         generate_a1(seed),
         generate_a2(seed),
         generate_a3(seed),
         generate_a4(seed),
+        generate_a5(seed),
         generate_b1(seed),
         generate_b2(seed),
         generate_b3(),
     ]
 }
 
-/// Dumps all 7 datasets as exact LE `.f32.bin`, `.f64.bin`, and `datasets_manifest.json`
+/// Dumps all 8 datasets as exact LE `.f32.bin`, `.f64.bin`, and `datasets_manifest.json`
 /// so external Python C-backed `zlib`/`brotli`/`lz4` scripts audit the identical binaries.
 pub fn dump_all_datasets(out_dir: &Path, seed: u64) -> Result<String, VuxError> {
     std::fs::create_dir_all(out_dir).map_err(|_| VuxError::ParseFailure)?;
@@ -588,6 +629,342 @@ print(f"{z} {b} {l}")
     })
 }
 
+/// Real C++ Apache Parquet (Zstd/Snappy) and Arrow IPC (uncompressed/LZ4/Zstd) baselines
+/// measured via `pyarrow` (`ARROW` C++ shared libraries) in `.venv-bench`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HostParquetArrowMetrics {
+    pub parquet_zstd_bytes: usize,
+    pub parquet_snappy_bytes: usize,
+    pub arrow_ipc_uncompressed_bytes: usize,
+    pub arrow_ipc_lz4_bytes: usize,
+    pub arrow_ipc_zstd_bytes: usize,
+    pub row_groups_total: usize,
+    pub row_groups_scanned: usize,
+    pub range_matches: usize,
+    pub parquet_zstd_write_ms: f64,
+    pub parquet_zstd_read_ms: f64,
+    pub arrow_ipc_zstd_write_ms: f64,
+    pub parquet_zstd_range_ms: f64,
+}
+
+fn find_bench_python() -> &'static str {
+    if Path::new(".venv-bench/Scripts/python.exe").is_file() {
+        ".venv-bench/Scripts/python.exe"
+    } else if Path::new(".venv-bench/bin/python").is_file() {
+        ".venv-bench/bin/python"
+    } else {
+        "python"
+    }
+}
+
+/// Measures genuine C++ Apache Parquet (`zstd` level 3 + `snappy`, `row_group_size=1024`,
+/// `write_statistics=True`, `store_schema=True`, `use_dictionary=True`), Arrow IPC sizes,
+/// and optional Parquet row-group min/max statistics pruning via `pyarrow` over column-major stdin.
+pub fn measure_host_parquet_arrow_baselines(
+    data_f64: &[f64],
+    m: usize,
+    n: usize,
+    f32_wire: bool,
+    range_box: Option<(&[f64], &[f64])>,
+) -> Option<HostParquetArrowMetrics> {
+    if m == 0 || n == 0 || data_f64.len() != m * n {
+        return None;
+    }
+
+    const PY_SCRIPT: &str = r#"
+import sys, time
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pyarrow.ipc as ipc
+
+m = int(sys.argv[1])
+n = int(sys.argv[2])
+f32_wire = int(sys.argv[3]) != 0
+range_arg = sys.argv[4] if len(sys.argv) > 4 else ""
+
+raw = sys.stdin.buffer.read()
+dtype = pa.float32() if f32_wire else pa.float64()
+elem = 4 if f32_wire else 8
+stride = m * elem
+if len(raw) != n * stride:
+    sys.exit(2)
+
+mv = memoryview(raw)
+arrs = [pa.Array.from_buffers(dtype, m, [None, pa.py_buffer(mv[c * stride:(c + 1) * stride])]) for c in range(n)]
+names = [f"c{c}" for c in range(n)]
+tbl = pa.table(arrs, names=names)
+
+t0 = time.perf_counter()
+b_pz = pa.BufferOutputStream()
+pq.write_table(
+    tbl,
+    b_pz,
+    compression="zstd",
+    compression_level=3,
+    row_group_size=1024,
+    write_statistics=True,
+    store_schema=True,
+    use_dictionary=True,
+)
+pz_w_ms = (time.perf_counter() - t0) * 1000.0
+pz_buf = b_pz.getvalue()
+
+t1 = time.perf_counter()
+_ = pq.read_table(pa.BufferReader(pz_buf))
+pz_r_ms = (time.perf_counter() - t1) * 1000.0
+
+b_ps = pa.BufferOutputStream()
+pq.write_table(
+    tbl,
+    b_ps,
+    compression="snappy",
+    row_group_size=1024,
+    write_statistics=True,
+    store_schema=True,
+    use_dictionary=True,
+)
+ps_len = len(b_ps.getvalue())
+
+b_ipc0 = pa.BufferOutputStream()
+with ipc.new_stream(b_ipc0, tbl.schema) as w:
+    w.write_table(tbl)
+ipc0_len = len(b_ipc0.getvalue())
+
+b_ipcl = pa.BufferOutputStream()
+with ipc.new_stream(b_ipcl, tbl.schema, options=ipc.IpcWriteOptions(compression="lz4")) as w:
+    w.write_table(tbl)
+ipcl_len = len(b_ipcl.getvalue())
+
+t2 = time.perf_counter()
+b_ipcz = pa.BufferOutputStream()
+with ipc.new_stream(b_ipcz, tbl.schema, options=ipc.IpcWriteOptions(compression="zstd")) as w:
+    w.write_table(tbl)
+ipc_w_ms = (time.perf_counter() - t2) * 1000.0
+ipcz_len = len(b_ipcz.getvalue())
+
+pf = pq.ParquetFile(pa.BufferReader(pz_buf))
+rg_tot = pf.num_row_groups
+rg_scan = rg_tot
+rng_m = 0
+pq_rng_ms = 0.0
+
+if range_arg:
+    preds = []
+    filters = []
+    for tok in range_arg.split(";"):
+        if not tok:
+            continue
+        ax_s, lo_s, hi_s = tok.split(":")
+        ax = int(ax_s)
+        lo = float(lo_s)
+        hi = float(hi_s)
+        preds.append((ax, lo, hi))
+        filters.append((f"c{ax}", ">=", lo))
+        filters.append((f"c{ax}", "<=", hi))
+    rg_scan = 0
+    for rg in range(rg_tot):
+        md = pf.metadata.row_group(rg)
+        keep = True
+        for ax, lo, hi in preds:
+            st = md.column(ax).statistics
+            if st is not None and st.has_min_max:
+                if st.max < lo or st.min > hi:
+                    keep = False
+                    break
+        if keep:
+            rg_scan += 1
+    t3 = time.perf_counter()
+    res_tbl = pq.read_table(pa.BufferReader(pz_buf), filters=filters)
+    pq_rng_ms = (time.perf_counter() - t3) * 1000.0
+    rng_m = res_tbl.num_rows
+
+print(f"{len(pz_buf)} {ps_len} {ipc0_len} {ipcl_len} {ipcz_len} {rg_tot} {rg_scan} {rng_m} {pz_w_ms:.6f} {pz_r_ms:.6f} {ipc_w_ms:.6f} {pq_rng_ms:.6f}")
+"#;
+
+    let elem_bytes = if f32_wire { 4 } else { 8 };
+    let mut col_bytes = Vec::with_capacity(m * n * elem_bytes);
+    for c in 0..n {
+        for r in 0..m {
+            let v = data_f64[r * n + c];
+            if f32_wire {
+                col_bytes.extend_from_slice(&(v as f32).to_le_bytes());
+            } else {
+                col_bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+
+    let range_arg = match range_box {
+        Some((bmin, bmax)) => {
+            let count = n.min(bmin.len()).min(bmax.len());
+            let mut s = String::new();
+            for j in 0..count {
+                if !s.is_empty() {
+                    s.push(';');
+                }
+                s.push_str(&format!("{}:{:.17e}:{:.17e}", j, bmin[j], bmax[j]));
+            }
+            s
+        }
+        None => String::new(),
+    };
+
+    let mut child = Command::new(find_bench_python())
+        .args([
+            "-c",
+            PY_SCRIPT,
+            &m.to_string(),
+            &n.to_string(),
+            if f32_wire { "1" } else { "0" },
+            &range_arg,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(&col_bytes).ok()?;
+    }
+    let output = child.wait_with_output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut parts = text.split_whitespace();
+    Some(HostParquetArrowMetrics {
+        parquet_zstd_bytes: parts.next()?.parse().ok()?,
+        parquet_snappy_bytes: parts.next()?.parse().ok()?,
+        arrow_ipc_uncompressed_bytes: parts.next()?.parse().ok()?,
+        arrow_ipc_lz4_bytes: parts.next()?.parse().ok()?,
+        arrow_ipc_zstd_bytes: parts.next()?.parse().ok()?,
+        row_groups_total: parts.next()?.parse().ok()?,
+        row_groups_scanned: parts.next()?.parse().ok()?,
+        range_matches: parts.next()?.parse().ok()?,
+        parquet_zstd_write_ms: parts.next()?.parse().ok()?,
+        parquet_zstd_read_ms: parts.next()?.parse().ok()?,
+        arrow_ipc_zstd_write_ms: parts.next()?.parse().ok()?,
+        parquet_zstd_range_ms: parts.next()?.parse().ok()?,
+    })
+}
+
+/// **C1**: 32D Isotropic `N(0, 1)` Gaussian Noise (`M=10,000, N=32, intrinsic_dim=32`).
+/// Explicitly exposes curse-of-dimensionality BSP/VUXB high scan fractions where axis/oblique pruning loses selectivity.
+pub fn generate_c1_isotropic_32d(seed: u64) -> BenchmarkDataset {
+    let m = 10_000usize;
+    let n = 32usize;
+    let mut rng = DetRng::new(seed ^ 0xC101_2026_0001);
+    let mut data = Vec::with_capacity(m * n);
+    for _ in 0..(m * n) {
+        data.push(rng.next_normal());
+    }
+    BenchmarkDataset {
+        id: "C1",
+        label: "Adversarial 32D Isotropic N(0,1) Gaussian",
+        class: DatasetClass::ClassBNoise,
+        record_count: m,
+        dims: n,
+        intrinsic_dim: 32,
+        data_f64: data,
+    }
+}
+
+/// **C2**: 32D 20-Cluster Gaussian Mixture (`M=10,000, N=32, sigma=0.35`, centers in `[-8, 8]^32`).
+pub fn generate_c2_gmm_32d(seed: u64) -> BenchmarkDataset {
+    let m = 10_000usize;
+    let n = 32usize;
+    let k_clusters = 20usize;
+    let mut rng = DetRng::new(seed ^ 0xC202_2026_0002);
+    let mut centers = vec![0.0; k_clusters * n];
+    for c in &mut centers {
+        *c = rng.next_uniform(-8.0, 8.0);
+    }
+    let mut data = Vec::with_capacity(m * n);
+    for i in 0..m {
+        let cid = i % k_clusters;
+        let base = &centers[cid * n..(cid + 1) * n];
+        for &mu in base {
+            data.push(mu + 0.35 * rng.next_normal());
+        }
+    }
+    BenchmarkDataset {
+        id: "C2",
+        label: "32D 20-Cluster Gaussian Mixture (sigma=0.35)",
+        class: DatasetClass::ClassA,
+        record_count: m,
+        dims: n,
+        intrinsic_dim: 32,
+        data_f64: data,
+    }
+}
+
+/// **C3**: 16D Zipfian Heavy-Tail Signed Pareto (`M=10,000, N=16`, clamped to `[-1e4, 1e4]`).
+pub fn generate_c3_zipf_16d(seed: u64) -> BenchmarkDataset {
+    let m = 10_000usize;
+    let n = 16usize;
+    let mut rng = DetRng::new(seed ^ 0xC303_2026_0003);
+    let mut data = Vec::with_capacity(m * n);
+    for _ in 0..(m * n) {
+        let u = rng.next_f64_01().clamp(0.0, 1.0 - 1.0e-12);
+        let sign = if (rng.next_u64() & 1) == 0 { 1.0 } else { -1.0 };
+        let pareto = (exp_f64((-1.0 / 1.5) * ln_f64(1.0 - u)) - 1.0).clamp(0.0, 1.0e4);
+        data.push(sign * pareto);
+    }
+    BenchmarkDataset {
+        id: "C3",
+        label: "16D Zipfian Heavy-Tail Signed Pareto",
+        class: DatasetClass::ClassA,
+        record_count: m,
+        dims: n,
+        intrinsic_dim: 16,
+        data_f64: data,
+    }
+}
+
+/// **C4**: 16D Correlated Hyperplane-Straddling Manifold (`M=10,000, N=16`, rotated via `H_16 / 4` + jitter).
+pub fn generate_c4_hyperplane_straddling_16d(seed: u64) -> BenchmarkDataset {
+    let m = 10_000usize;
+    let n = 16usize;
+    let mut rng = DetRng::new(seed ^ 0xC404_2026_0004);
+    let mut data = vec![0.0; m * n];
+    let mut tmp = vec![0.0; n];
+    for i in 0..m {
+        let branch = (i % 4) as f64;
+        let u = rng.next_uniform(-1.5, 1.5);
+        let v = rng.next_uniform(-1.5, 1.5);
+        let theta = 0.5 * TAU * (branch / 4.0) + 0.65 * u;
+        tmp.fill(0.0);
+        tmp[0] = (1.6 + 0.7 * v) * cos_f64(theta);
+        tmp[1] = (1.6 + 0.7 * v) * sin_f64(theta);
+        tmp[2] = u * 1.4 - 0.8 * v;
+        tmp[3] = 0.6 * sin_f64(2.0 * theta) + 0.5 * u;
+        hadamard_transform_in_place(&mut tmp);
+        for slot in &mut tmp {
+            *slot += 0.05 * rng.next_normal();
+        }
+        data[i * n..(i + 1) * n].copy_from_slice(&tmp);
+    }
+    BenchmarkDataset {
+        id: "C4",
+        label: "16D Correlated Hyperplane-Straddling Hadamard Manifold",
+        class: DatasetClass::ClassA,
+        record_count: m,
+        dims: n,
+        intrinsic_dim: 4,
+        data_f64: data,
+    }
+}
+
+/// Generates all 4 adversarial high-dimensional query benchmark corpora (`C1..C4`).
+pub fn generate_adversarial_query_datasets(seed: u64) -> Vec<BenchmarkDataset> {
+    vec![
+        generate_c1_isotropic_32d(seed),
+        generate_c2_gmm_32d(seed),
+        generate_c3_zipf_16d(seed),
+        generate_c4_hyperplane_straddling_16d(seed),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -596,12 +973,13 @@ mod tests {
     fn all_7_datasets_are_finite_and_bit_reproducible() {
         let ds_a = generate_all_datasets(BENCH_SEED);
         let ds_b = generate_all_datasets(BENCH_SEED);
-        assert_eq!(ds_a.len(), 7);
+        assert_eq!(ds_a.len(), 8);
         let expected_shapes = [
             ("A1", 20_000, 32),
             ("A2", 10_000, 16),
             ("A3", 20_000, 16),
             ("A4", 16_000, 24),
+            ("A5", 20_000, 32),
             ("B1", 10_000, 16),
             ("B2", 4_000, 64),
             ("B3", 10_000, 64),
@@ -618,6 +996,29 @@ mod tests {
                 "Dataset {} not bit-reproducible",
                 id
             );
+        }
+    }
+
+    #[test]
+    fn adversarial_query_datasets_c1_c4_are_finite_and_reproducible() {
+        let qa = generate_adversarial_query_datasets(BENCH_SEED);
+        let qb = generate_adversarial_query_datasets(BENCH_SEED);
+        let expected = [
+            ("C1", 10_000, 32, DatasetClass::ClassBNoise, 32),
+            ("C2", 10_000, 32, DatasetClass::ClassA, 32),
+            ("C3", 10_000, 16, DatasetClass::ClassA, 16),
+            ("C4", 10_000, 16, DatasetClass::ClassA, 4),
+        ];
+        assert_eq!(qa.len(), 4);
+        for ((a, b), (id, m, n, cls, d_eff)) in qa.iter().zip(qb.iter()).zip(expected.iter()) {
+            assert_eq!(a.id, *id);
+            assert_eq!(a.record_count, *m);
+            assert_eq!(a.dims, *n);
+            assert_eq!(a.class, *cls);
+            assert_eq!(a.intrinsic_dim, *d_eff);
+            assert_eq!(a.data_f64.len(), m * n);
+            assert!(a.data_f64.iter().all(|v| v.is_finite()));
+            assert_eq!(sha256_hex(&a.raw_f64_bytes()), sha256_hex(&b.raw_f64_bytes()));
         }
     }
 }

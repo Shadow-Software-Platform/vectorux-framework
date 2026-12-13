@@ -4,14 +4,25 @@
 use std::collections::BTreeSet;
 
 use accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
+use vux_math::Vec3;
 
-use crate::layout::ComputedLayout;
-use crate::scene::{UiNode, UiNodeId, UiNodeKind, UiTree};
+use crate::layout::{ComputedLayout, LayoutRect};
+use crate::scene::{SplatCamera, SplatClusterLandmark, UiNode, UiNodeId, UiNodeKind, UiTree};
 
 /// Converts a `UiNodeId` into an authoritative `accesskit::NodeId`.
 #[inline]
 pub fn node_id_to_accesskit(id: UiNodeId) -> NodeId {
     NodeId(id)
+}
+
+/// Derives a deterministic, collision-free `accesskit::NodeId` for a [`SplatClusterLandmark`]
+/// child inside a [`UiNodeKind::SplatViewport`] (`Role::GraphicsObject`).
+#[inline]
+pub fn splat_cluster_node_id(viewport_id: UiNodeId, cluster_idx: usize) -> NodeId {
+    let raw = 0x8000_0000_0000_0000u64
+        | ((viewport_id & 0xFFFF_FFFF) << 24)
+        | ((cluster_idx as u64) & 0x00FF_FFFF);
+    NodeId(raw)
 }
 
 /// Compiles [`UiTree`] + [`ComputedLayout`] into `accesskit::TreeUpdate` at 1.0 DPI scale.
@@ -64,6 +75,21 @@ pub fn build_accesskit_tree_update_scaled(
                     stack.push(cid);
                 }
             }
+            if let UiNodeKind::SplatViewport {
+                camera, clusters, ..
+            } = &ui_node.kind
+            {
+                let vp_rect = layout.rects.get(&nid).copied();
+                for (cluster_idx, landmark) in clusters.iter().enumerate() {
+                    if cluster_idx >= 0x0100_0000 {
+                        break;
+                    }
+                    let cid = splat_cluster_node_id(nid, cluster_idx);
+                    child_ak_ids.push(cid);
+                    let c_node = build_splat_cluster_node(landmark, camera, vp_rect);
+                    nodes.push((cid, c_node));
+                }
+            }
         }
         if !child_ak_ids.is_empty() {
             ak.set_children(child_ak_ids);
@@ -113,6 +139,7 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
             UiNodeKind::Progress { .. } => Role::ProgressIndicator,
             UiNodeKind::Divider => Role::Splitter,
             UiNodeKind::Modal { .. } => Role::Dialog,
+            UiNodeKind::SplatViewport { .. } => Role::GraphicsDocument,
         }
     };
 
@@ -142,6 +169,8 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
     let label = ui_node.a11y.label.as_deref().or_else(|| {
         if matches!(ui_node.kind, UiNodeKind::Input { .. }) {
             None
+        } else if matches!(ui_node.kind, UiNodeKind::SplatViewport { .. }) {
+            Some(ui_node.key.as_str())
         } else {
             ui_node.display_text()
         }
@@ -154,6 +183,10 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
 
     if let Some(desc) = &ui_node.a11y.description {
         ak.set_description(desc.as_str());
+    } else if let UiNodeKind::SplatViewport { semantics, .. } = &ui_node.kind
+        && !semantics.summary.trim().is_empty()
+    {
+        ak.set_description(semantics.summary.as_str());
     }
     if ui_node.a11y.disabled {
         ak.set_disabled();
@@ -220,8 +253,116 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
         UiNodeKind::Modal { .. } => {
             ak.set_modal();
         }
+        UiNodeKind::SplatViewport { .. } => {
+            ak.set_clips_children();
+            ak.add_action(Action::Focus);
+        }
         _ => {}
     }
 
     ak
+}
+
+fn build_splat_cluster_node(
+    landmark: &SplatClusterLandmark,
+    camera: &SplatCamera,
+    vp_rect: Option<LayoutRect>,
+) -> Node {
+    let mut ak = Node::new(Role::GraphicsObject);
+    let lbl = if landmark.label.trim().is_empty() {
+        format!("Cluster {}", landmark.id)
+    } else {
+        landmark.label.clone()
+    };
+    ak.set_label(lbl);
+    ak.set_description(format!(
+        "Cluster {} ({} samples), spread=({:.2}, {:.2}, {:.2})",
+        landmark.id,
+        landmark.sample_count,
+        landmark.spread_1sigma[0],
+        landmark.spread_1sigma[1],
+        landmark.spread_1sigma[2],
+    ));
+    ak.add_action(Action::Focus);
+
+    if let Some(vr) = vp_rect
+        && vr.is_finite()
+        && vr.w > 0.0
+        && vr.h > 0.0
+    {
+        let bounds = project_landmark_bounds(landmark, camera, vr);
+        ak.set_bounds(bounds);
+    }
+    ak
+}
+
+fn project_landmark_bounds(
+    landmark: &SplatClusterLandmark,
+    camera: &SplatCamera,
+    vr: LayoutRect,
+) -> Rect {
+    let x_min = vr.x as f64;
+    let y_min = vr.y as f64;
+    let w = (vr.w as f64).max(1.0);
+    let h = (vr.h as f64).max(1.0);
+
+    let eye = Vec3::new(camera.eye[0], camera.eye[1], camera.eye[2]);
+    let target = Vec3::new(camera.target[0], camera.target[1], camera.target[2]);
+    let up_ref = Vec3::new(camera.up[0], camera.up[1], camera.up[2]);
+    let center = Vec3::new(landmark.centroid[0], landmark.centroid[1], landmark.centroid[2]);
+
+    let (cx, cy, half_px) = if let (Ok(fwd), true) = (
+        (target - eye).try_normalize(),
+        camera.fov_y_rad.is_finite() && camera.fov_y_rad > 0.0 && camera.fov_y_rad < core::f64::consts::PI,
+    ) && let Ok(right) = fwd.cross(up_ref).try_normalize()
+        && let Ok(up) = right.cross(fwd).try_normalize()
+    {
+        let rel = center - eye;
+        let tx = rel.dot(right);
+        let ty = rel.dot(up);
+        let zd = rel.dot(fwd);
+        let half_h = (0.5 * camera.fov_y_rad).tan().max(1.0e-4);
+        let half_w = half_h * (w / h);
+        let spread = landmark
+            .spread_1sigma
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(0.05f64, |acc, v| acc.max(v.abs()));
+        if zd >= camera.z_near.max(1.0e-4) && zd.is_finite() {
+            let (ndc_x, ndc_y, rad) = if camera.orthographic {
+                let ortho_h = (target - eye).length().max(1.0) * half_h;
+                let ortho_w = ortho_h * (w / h);
+                (
+                    tx / ortho_w,
+                    ty / ortho_h,
+                    (spread / ortho_h) * 0.5 * h,
+                )
+            } else {
+                (
+                    tx / (zd * half_w),
+                    ty / (zd * half_h),
+                    (spread / (zd * half_h)) * 0.5 * h,
+                )
+            };
+            let px = x_min + (ndc_x + 1.0) * 0.5 * w;
+            let py = y_min + (1.0 - ndc_y) * 0.5 * h;
+            (px, py, rad.clamp(12.0, 0.5 * w.min(h)))
+        } else {
+            (x_min + 0.5 * w, y_min + 0.5 * h, 16.0)
+        }
+    } else {
+        (x_min + 0.5 * w, y_min + 0.5 * h, 16.0)
+    };
+
+    let bx0 = (cx - half_px).clamp(x_min, x_min + w - 1.0);
+    let by0 = (cy - half_px).clamp(y_min, y_min + h - 1.0);
+    let bx1 = (cx + half_px).clamp(bx0 + 1.0, x_min + w);
+    let by1 = (cy + half_px).clamp(by0 + 1.0, y_min + h);
+    Rect {
+        x0: bx0,
+        y0: by0,
+        x1: bx1,
+        y1: by1,
+    }
 }

@@ -231,6 +231,23 @@ impl<'a> Parser<'a> {
         self.depth = self.depth.saturating_sub(1);
     }
 
+    /// Consumes tokens linearly until the matching closing delimiter (`)`, `]`, or `}`)
+    /// so over-depth recovery never leaves unconsumed nested delimiters behind.
+    fn skip_balanced_delim(&mut self, open: &TokenKind, close: &TokenKind) {
+        let same_kind = |a: &TokenKind, b: &TokenKind| {
+            core::mem::discriminant(a) == core::mem::discriminant(b)
+        };
+        let mut nest = 1usize;
+        while !self.at_eof() && nest > 0 {
+            if same_kind(&self.cur().kind, open) {
+                nest += 1;
+            } else if same_kind(&self.cur().kind, close) {
+                nest -= 1;
+            }
+            self.bump();
+        }
+    }
+
     // ------------------------------------------------------------------------
     // Document & Top-Level Declarations
     // ------------------------------------------------------------------------
@@ -687,6 +704,13 @@ impl<'a> Parser<'a> {
                     if let Some(p) = self.try_parse_prop_assign() {
                         props.push(p);
                     }
+                }
+                TokenKind::Ident(_)
+                    if matches!(kind.as_str(), "splat_view" | "data_splat")
+                        && call_args.is_empty()
+                        && matches!(self.peek(1).kind, TokenKind::LParen) =>
+                {
+                    call_args.push(self.parse_expr());
                 }
                 _ => break,
             }
@@ -2071,7 +2095,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let mut args = Vec::new();
                     let mut named_args = Vec::new();
-                    if self.enter_depth(sp) {
+                    let end = if self.enter_depth(sp) {
                         let _ = self.try_consume_expr_op(sp);
                         let child_base_ops = self.expr_ops;
                         let mut max_child_ops = child_base_ops;
@@ -2093,9 +2117,13 @@ impl<'a> Parser<'a> {
                         }
                         self.expr_ops = max_child_ops;
                         self.leave_depth();
-                    }
-                    let end = self.cur().span;
-                    let _ = self.eat_kind(|k| matches!(k, TokenKind::RParen));
+                        let e = self.cur().span;
+                        let _ = self.eat_kind(|k| matches!(k, TokenKind::RParen));
+                        e
+                    } else {
+                        self.skip_balanced_delim(&TokenKind::LParen, &TokenKind::RParen);
+                        self.cur().span
+                    };
                     return Expr::Call {
                         name,
                         args,
@@ -2121,7 +2149,7 @@ impl<'a> Parser<'a> {
             TokenKind::LBracket => {
                 self.bump();
                 let mut items = Vec::new();
-                if self.enter_depth(sp) {
+                let end = if self.enter_depth(sp) {
                     let _ = self.try_consume_expr_op(sp);
                     let child_base_ops = self.expr_ops;
                     let mut max_child_ops = child_base_ops;
@@ -2137,15 +2165,19 @@ impl<'a> Parser<'a> {
                     }
                     self.expr_ops = max_child_ops;
                     self.leave_depth();
-                }
-                let end = self.cur().span;
-                let _ = self.eat_kind(|k| matches!(k, TokenKind::RBracket));
+                    let e = self.cur().span;
+                    let _ = self.eat_kind(|k| matches!(k, TokenKind::RBracket));
+                    e
+                } else {
+                    self.skip_balanced_delim(&TokenKind::LBracket, &TokenKind::RBracket);
+                    self.cur().span
+                };
                 Expr::List(items, sp.merge(end))
             }
             TokenKind::LParen => {
                 self.bump();
                 let mut items = Vec::new();
-                if self.enter_depth(sp) {
+                let end = if self.enter_depth(sp) {
                     let _ = self.try_consume_expr_op(sp);
                     let child_base_ops = self.expr_ops;
                     let mut max_child_ops = child_base_ops;
@@ -2161,9 +2193,13 @@ impl<'a> Parser<'a> {
                     }
                     self.expr_ops = max_child_ops;
                     self.leave_depth();
-                }
-                let end = self.cur().span;
-                let _ = self.eat_kind(|k| matches!(k, TokenKind::RParen));
+                    let e = self.cur().span;
+                    let _ = self.eat_kind(|k| matches!(k, TokenKind::RParen));
+                    e
+                } else {
+                    self.skip_balanced_delim(&TokenKind::LParen, &TokenKind::RParen);
+                    self.cur().span
+                };
                 if items.len() == 1 {
                     items.remove(0)
                 } else {

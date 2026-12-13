@@ -16,9 +16,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vux_bsp::BspTraverseOrder;
-use vux_font::{FontMode, eval_glyph_mode1_sdf_f64, stroke_radius_em};
+use vux_font::{CompiledMode1Glyph, FontMode, stroke_radius_em};
 #[cfg(feature = "font-mode2")]
-use vux_font::eval_glyph_mode2_sdf_f64;
+use vux_font::CompiledMode2Glyph;
 use vux_math::{
     Aabb3D, ContourSeg2D, DisplayClass, LinearRgba, OklchColor, PaintStyle, PrimitiveGeom,
     RenderPrimitive, Transform3D, Vec2, Vec3, VuxError, abs_f64, ceil_f64, flatten_cubic_f64,
@@ -46,6 +46,283 @@ fn transform_normal_inv_transpose(inv_xf: &Transform3D, n_local: Vec3) -> Vec3 {
         m[0][2] * n_local.x + m[1][2] * n_local.y + m[2][2] * n_local.z,
     );
     nw.normalized_or(n_local)
+}
+
+#[inline]
+const fn seg_aabb_2d(seg: ContourSeg2D) -> [f64; 4] {
+    match seg {
+        ContourSeg2D::Line { p0, p1 } => [
+            p0.x.min(p1.x),
+            p0.y.min(p1.y),
+            p0.x.max(p1.x),
+            p0.y.max(p1.y),
+        ],
+        ContourSeg2D::Quad { p0, p1, p2 } => [
+            p0.x.min(p1.x).min(p2.x),
+            p0.y.min(p1.y).min(p2.y),
+            p0.x.max(p1.x).max(p2.x),
+            p0.y.max(p1.y).max(p2.y),
+        ],
+        ContourSeg2D::Cubic { p0, p1, p2, p3 } => [
+            p0.x.min(p1.x).min(p2.x).min(p3.x),
+            p0.y.min(p1.y).min(p2.y).min(p3.y),
+            p0.x.max(p1.x).max(p2.x).max(p3.x),
+            p0.y.max(p1.y).max(p2.y).max(p3.y),
+        ],
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedPaint {
+    paint: PaintStyle,
+    solid: Option<LinearRgba>,
+}
+
+impl CachedPaint {
+    #[inline]
+    fn new(paint: PaintStyle) -> Result<Self, VuxError> {
+        let solid = match paint {
+            PaintStyle::Solid(col) => Some(oklch_to_linear_srgb_clamped(col)?),
+            _ => None,
+        };
+        Ok(Self { paint, solid })
+    }
+
+    #[inline]
+    fn eval(&self, uv: Vec2, input: &RenderInput<'_>) -> Result<LinearRgba, VuxError> {
+        if let Some(c) = self.solid {
+            Ok(c)
+        } else {
+            eval_paint_style(self.paint, uv, input.gradient_stops, input.pattern_prims)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RaymarchBounds {
+    expanded: Aabb3D,
+    hit_eps: f64,
+    miss_thresh: f64,
+}
+
+impl RaymarchBounds {
+    #[inline]
+    fn new(aabb: Aabb3D) -> Self {
+        let diag = (aabb.max - aabb.min).length().max(1.0e-6);
+        let pad = Vec3::new(diag * 0.05, diag * 0.05, diag * 0.05);
+        Self {
+            expanded: Aabb3D {
+                min: aabb.min - pad,
+                max: aabb.max + pad,
+            },
+            hit_eps: (diag * 1.0e-4).clamp(1.0e-9, 1.0e-3),
+            miss_thresh: diag * 0.08,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DrawOp {
+    Prim(usize),
+    GlyphRun(usize),
+}
+
+struct ProjectedScreenSeg {
+    sa: Vec2,
+    sb: Vec2,
+    wa: Vec3,
+    wb: Vec3,
+    sx0: usize,
+    sy0: usize,
+    sx1: usize,
+    sy1: usize,
+}
+
+#[allow(clippy::large_enum_variant)]
+enum PreparedPrimKind {
+    Empty,
+    CurveSegs {
+        hw: f64,
+        col: LinearRgba,
+        clip_id: Option<u32>,
+        segs: Vec<ProjectedScreenSeg>,
+    },
+    Boxed {
+        x0: u32,
+        y0: u32,
+        x1: u32,
+        y1: u32,
+        inv_xf: Transform3D,
+        lro_persp: Option<Vec3>,
+        fill_paint: CachedPaint,
+        stroke_paint: CachedPaint,
+        extra: GeomExtra,
+    },
+}
+
+enum GeomExtra {
+    Sphere {
+        center: Vec3,
+        radius: f64,
+    },
+    RoundedBox {
+        center: Vec3,
+        half_extents: Vec3,
+        radius: f64,
+        rm: RaymarchBounds,
+    },
+    ExtrudedRoundedRect {
+        center: Vec3,
+        bx: f64,
+        by: f64,
+        half_depth_z: f64,
+        rm: RaymarchBounds,
+        is_thin: bool,
+        clamped_r: f64,
+        clamped_bevel: f64,
+        stroke_hw: f64,
+        world_n_flat: Vec3,
+    },
+    ClosedContour2D {
+        seg_offset: usize,
+        seg_len: usize,
+        z_center: f64,
+        fill_rule_evenodd: bool,
+        c_min: Vec2,
+        span_x: f64,
+        span_y: f64,
+        n_world: Vec3,
+        seg_aabbs: Vec<[f64; 4]>,
+    },
+    QuadPanel {
+        center: Vec3,
+        u_axis: Vec3,
+        v_axis: Vec3,
+        n_local: Vec3,
+        n_world: Vec3,
+        w_panel: f64,
+        h_panel: f64,
+        bx: f64,
+        by: f64,
+        cr: f64,
+    },
+    Capsule {
+        a: Vec3,
+        b: Vec3,
+        radius: f64,
+        rm: RaymarchBounds,
+    },
+    Torus {
+        center: Vec3,
+        major_r: f64,
+        minor_r: f64,
+        axis: Vec3,
+        u_ax: Vec3,
+        v_ax: Vec3,
+        rm: RaymarchBounds,
+    },
+    Superquadric {
+        center: Vec3,
+        semi_axes: Vec3,
+        eps1: f64,
+        eps2: f64,
+        rm: RaymarchBounds,
+    },
+    ColorSlice2D {
+        center: Vec3,
+        half_extents: Vec2,
+        hue_rad: f64,
+    },
+}
+
+struct PreparedGlyph {
+    compiled_idx: usize,
+    pen_x: f64,
+    pen_y: f64,
+    pen_z: f64,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    r_em: f64,
+    inv_s: f64,
+    shear: f64,
+    j_skip: Option<f64>,
+}
+
+struct PreparedGlyphRun {
+    inv_run: Transform3D,
+    lro_persp: Option<Vec3>,
+    col: LinearRgba,
+    use_mode2: bool,
+    compiled_mode1: Vec<(u16, CompiledMode1Glyph)>,
+    #[cfg(feature = "font-mode2")]
+    compiled_mode2: Vec<(u32, CompiledMode2Glyph)>,
+    glyphs: Vec<PreparedGlyph>,
+}
+
+#[inline]
+const fn aabb_dist_sq_2d(p: Vec2, bb: [f64; 4]) -> f64 {
+    let dx = if p.x < bb[0] {
+        bb[0] - p.x
+    } else if p.x > bb[2] {
+        p.x - bb[2]
+    } else {
+        0.0
+    };
+    let dy = if p.y < bb[1] {
+        bb[1] - p.y
+    } else if p.y > bb[3] {
+        p.y - bb[3]
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+/// Evaluates `PaintStyle` at surface parameters `(uv)`.
+#[inline]
+fn eval_prim_ray(
+    rig: &CameraRig,
+    inv_xf: &Transform3D,
+    lro_persp: Option<Vec3>,
+    px_f: f64,
+    py_f: f64,
+) -> (Vec3, Vec3, Vec3) {
+    let (ro_w, rd_w) = rig.ray_for_pixel(px_f, py_f);
+    let lro = lro_persp.unwrap_or_else(|| inv_xf.transform_point(ro_w));
+    let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
+    (rd_w, lro, lrd)
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn glyph_ray_to_em_t(
+    rig: &CameraRig,
+    inv_run: &Transform3D,
+    lro_persp: Option<Vec3>,
+    pen_x: f64,
+    pen_y: f64,
+    pen_z: f64,
+    inv_s: f64,
+    shear: f64,
+    px_f: f64,
+    py_f: f64,
+) -> Option<(Vec2, f64)> {
+    let (ro_w, rd_w) = rig.ray_for_pixel(px_f, py_f);
+    let lro = lro_persp.unwrap_or_else(|| inv_run.transform_point(ro_w));
+    let lrd = inv_run.transform_vector(rd_w).normalized_or(rd_w);
+    if abs_f64(lrd.z) <= 1.0e-12 {
+        return None;
+    }
+    let t = (pen_z - lro.z) / lrd.z;
+    if t <= 0.0 {
+        return None;
+    }
+    let p = lro + lrd * t;
+    let ly = (p.y - pen_y) * inv_s;
+    let lx = (p.x - pen_x - shear * (p.y - pen_y)) * inv_s;
+    Some((Vec2::new(lx, ly), t))
 }
 
 /// Output container format for `RgbRasterBackend`.
@@ -145,7 +422,7 @@ impl RgbRasterBackend {
         // into the BSP's coplanar and empty-child leaf slots, deduplicate straddling primitives in
         // BTF order (keeping only the LAST occurrence — matching `backend.rs:1433`), and emit
         // `is_top_layer` dynamic slabs strictly last in ascending `(layer_order, prim_index)` order!
-        let max_depth = if let Some(bsp) = input.bsp
+        let (ops, max_depth) = if let Some(bsp) = input.bsp
             && !bsp.nodes.is_empty()
             && bsp.root != vux_bsp::INVALID_NODE_IDX
             && (bsp.root as usize) < bsp.nodes.len()
@@ -356,11 +633,6 @@ impl RgbRasterBackend {
             }
 
             // Iterative BTF BSP traversal collecting draw operations before BTF last-occurrence dedup
-            #[derive(Clone, Copy)]
-            enum DrawOp {
-                Prim(usize),
-                GlyphRun(usize),
-            }
             enum BspStep {
                 Visit(usize),
                 Coplanar(usize),
@@ -500,41 +772,15 @@ impl RgbRasterBackend {
                 }
             }
             dedup_rev.reverse();
-
-            for op in dedup_rev {
-                match op {
-                    DrawOp::Prim(pidx) => {
-                        self.rasterize_primitive(
-                            &mut fb,
-                            w,
-                            h,
-                            &rig,
-                            &input.primitives[pidx],
-                            input,
-                            light,
-                        )?;
-                        primitives_drawn = primitives_drawn.saturating_add(1);
-                    }
-                    DrawOp::GlyphRun(ridx) => {
-                        glyphs_drawn = glyphs_drawn.saturating_add(
-                            self.rasterize_single_glyph_run(
-                                &mut fb,
-                                w,
-                                &rig,
-                                input,
-                                &input.glyph_runs[ridx],
-                            )?,
-                        );
-                    }
-                }
-            }
-            bsp.max_depth
+            (dedup_rev, bsp.max_depth)
         } else {
             let (order, md) = collect_bsp_order(input, BspTraverseOrder::BackToFront);
             let mut sorted_runs: Vec<(f64, usize)> =
                 run_meta.iter().map(|&(_, d, ridx)| (d, ridx)).collect();
             sorted_runs.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
+            let mut ops: Vec<DrawOp> =
+                Vec::with_capacity(order.len().saturating_add(sorted_runs.len()));
             let mut run_cursor = 0usize;
             for prim_idx in order {
                 let prim = &input.primitives[prim_idx];
@@ -544,35 +790,137 @@ impl RgbRasterBackend {
                     && sorted_runs[run_cursor].0 > prim_depth_cam + 1.0e-6
                 {
                     let ridx = sorted_runs[run_cursor].1;
-                    glyphs_drawn = glyphs_drawn.saturating_add(
-                        self.rasterize_single_glyph_run(
-                            &mut fb,
-                            w,
-                            &rig,
-                            input,
-                            &input.glyph_runs[ridx],
-                        )?,
-                    );
+                    ops.push(DrawOp::GlyphRun(ridx));
                     run_cursor += 1;
                 }
-                self.rasterize_primitive(&mut fb, w, h, &rig, prim, input, light)?;
-                primitives_drawn = primitives_drawn.saturating_add(1);
+                ops.push(DrawOp::Prim(prim_idx));
             }
             while run_cursor < sorted_runs.len() {
                 let ridx = sorted_runs[run_cursor].1;
-                glyphs_drawn = glyphs_drawn.saturating_add(
-                    self.rasterize_single_glyph_run(
-                        &mut fb,
-                        w,
-                        &rig,
-                        input,
-                        &input.glyph_runs[ridx],
-                    )?,
-                );
+                ops.push(DrawOp::GlyphRun(ridx));
                 run_cursor += 1;
             }
-            md
+            (ops, md)
         };
+
+        // Precompute per-primitive / per-glyph-run transforms, solid paints, segment AABBs & bounds once per frame
+        let mut prepared_prims: Vec<Option<PreparedPrimKind>> =
+            (0..input.primitives.len()).map(|_| None).collect();
+        let mut prepared_runs: Vec<Option<PreparedGlyphRun>> =
+            (0..input.glyph_runs.len()).map(|_| None).collect();
+
+        for &op in &ops {
+            match op {
+                DrawOp::Prim(pidx) => {
+                    primitives_drawn = primitives_drawn.saturating_add(1);
+                    if prepared_prims[pidx].is_none() {
+                        prepared_prims[pidx] = Some(Self::prepare_primitive(
+                            w,
+                            h,
+                            &rig,
+                            &input.primitives[pidx],
+                            input,
+                        )?);
+                    }
+                }
+                DrawOp::GlyphRun(ridx) => {
+                    if prepared_runs[ridx].is_none() {
+                        prepared_runs[ridx] = Some(Self::prepare_glyph_run(
+                            &rig,
+                            input,
+                            &input.glyph_runs[ridx],
+                        )?);
+                    }
+                    if let Some(ref pr) = prepared_runs[ridx] {
+                        glyphs_drawn = glyphs_drawn.saturating_add(pr.glyphs.len() as u32);
+                    }
+                }
+            }
+        }
+
+        #[cfg(feature = "std")]
+        {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .clamp(1, 12);
+            if workers > 1 && pixel_count >= 16_384 && h >= 16 {
+                let queue = std::sync::Mutex::new(fb.chunks_mut(4 * w).enumerate());
+                std::thread::scope(|scope| -> Result<(), VuxError> {
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        let q_ref = &queue;
+                        let ops_ref = &ops;
+                        let pp_ref = &prepared_prims;
+                        let pr_ref = &prepared_runs;
+                        let rig_ref = &rig;
+                        handles.push(scope.spawn(move || -> Result<(), VuxError> {
+                            loop {
+                                let next_strip = {
+                                    let mut guard = q_ref.lock().map_err(|_| VuxError::ParseFailure)?;
+                                    guard.next()
+                                };
+                                let Some((strip_idx, chunk)) = next_strip else {
+                                    break;
+                                };
+                                let rows_in_band = chunk.len() / w;
+                                let by0 = (strip_idx * 4) as i32;
+                                let by1 = by0 + (rows_in_band as i32) - 1;
+                                self.rasterize_band(
+                                    chunk,
+                                    w,
+                                    by0,
+                                    by1,
+                                    rig_ref,
+                                    input,
+                                    light,
+                                    ops_ref,
+                                    pp_ref,
+                                    pr_ref,
+                                )?;
+                            }
+                            Ok(())
+                        }));
+                    }
+                    for handle in handles {
+                        match handle.join() {
+                            Ok(res) => res?,
+                            Err(_) => return Err(VuxError::ParseFailure),
+                        }
+                    }
+                    Ok(())
+                })?;
+            } else {
+                self.rasterize_band(
+                    &mut fb,
+                    w,
+                    0,
+                    (h as i32) - 1,
+                    &rig,
+                    input,
+                    light,
+                    &ops,
+                    &prepared_prims,
+                    &prepared_runs,
+                )?;
+            }
+        }
+
+        #[cfg(not(feature = "std"))]
+        {
+            self.rasterize_band(
+                &mut fb,
+                w,
+                0,
+                (h as i32) - 1,
+                &rig,
+                input,
+                light,
+                &ops,
+                &prepared_prims,
+                &prepared_runs,
+            )?;
+        }
 
         let byte_len = pixel_count.checked_mul(4).ok_or(VuxError::DomainOverflow)?;
         let mut rgba = Vec::with_capacity(byte_len);
@@ -704,23 +1052,84 @@ impl RgbRasterBackend {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn rasterize_primitive(
-        &self,
-        fb: &mut [LinearRgba],
+    fn prepare_curve_segments(
+        w: usize,
+        h: usize,
+        rig: &CameraRig,
+        prim: &RenderPrimitive,
+        local_pts: &[Vec3],
+        input: &RenderInput<'_>,
+    ) -> Result<PreparedPrimKind, VuxError> {
+        if local_pts.len() < 2 {
+            return Ok(PreparedPrimKind::Empty);
+        }
+        let paint = match prim.material.stroke {
+            PaintStyle::Solid(c) if c.a <= 0.0 => prim.material.fill,
+            other => other,
+        };
+        let col = eval_paint_style(
+            paint,
+            Vec2::new(0.5, 0.5),
+            input.gradient_stops,
+            input.pattern_prims,
+        )?;
+        let hw = (prim.material.stroke_width * 0.5).max(0.75);
+        let pad = ceil_f64(hw + 1.5) as i32;
+        let wm = (w as i32) - 1;
+        let hm = (h as i32) - 1;
+        let mut segs = Vec::with_capacity(local_pts.len().saturating_sub(1));
+        for pair in local_pts.windows(2) {
+            let wa = prim.transform.transform_point(pair[0]);
+            let wb = prim.transform.transform_point(pair[1]);
+            if let Some((sa, sb)) = rig.clip_and_project_segment(wa, wb) {
+                let x0 = (floor_f64(sa.x.min(sb.x)) as i32).saturating_sub(pad);
+                let y0 = (floor_f64(sa.y.min(sb.y)) as i32).saturating_sub(pad);
+                let x1 = (ceil_f64(sa.x.max(sb.x)) as i32).saturating_add(pad);
+                let y1 = (ceil_f64(sa.y.max(sb.y)) as i32).saturating_add(pad);
+                if x1 >= 0 && y1 >= 0 && x0 <= wm && y0 <= hm {
+                    segs.push(ProjectedScreenSeg {
+                        sa,
+                        sb,
+                        wa,
+                        wb,
+                        sx0: x0.clamp(0, wm) as usize,
+                        sy0: y0.clamp(0, hm) as usize,
+                        sx1: x1.clamp(0, wm) as usize,
+                        sy1: y1.clamp(0, hm) as usize,
+                    });
+                }
+            }
+        }
+        if segs.is_empty() {
+            Ok(PreparedPrimKind::Empty)
+        } else {
+            Ok(PreparedPrimKind::CurveSegs {
+                hw,
+                col,
+                clip_id: prim.material.clip_id,
+                segs,
+            })
+        }
+    }
+
+    fn prepare_primitive(
         w: usize,
         h: usize,
         rig: &CameraRig,
         prim: &RenderPrimitive,
         input: &RenderInput<'_>,
-        light: Vec3,
-    ) -> Result<(), VuxError> {
+    ) -> Result<PreparedPrimKind, VuxError> {
         let inv_xf = prim.transform.try_inverse()?;
+        let lro_persp = if rig.orthographic {
+            None
+        } else {
+            Some(inv_xf.transform_point(rig.eye))
+        };
         match prim.geom {
             PrimitiveGeom::Line(line) => {
                 let p0 = prim.transform.transform_point(line.p0);
                 let p1 = prim.transform.transform_point(line.p1);
-                if let Some((s0, s1)) = rig.clip_and_project_segment(p0, p1) {
+                if let Some((sa, sb)) = rig.clip_and_project_segment(p0, p1) {
                     let paint = match prim.material.stroke {
                         PaintStyle::Solid(c) if c.a <= 0.0 => prim.material.fill,
                         other => other,
@@ -732,10 +1141,32 @@ impl RgbRasterBackend {
                         input.pattern_prims,
                     )?;
                     let hw = (prim.material.stroke_width * 0.5).max(0.75);
-                    let clip_ctx = prim.material.clip_id.map(|cid| (cid, p0, p1, rig, input));
-                    rasterize_screen_segment(fb, w, h, s0, s1, hw, stroke_col, clip_ctx)?;
+                    let pad = ceil_f64(hw + 1.5) as i32;
+                    let wm = (w as i32) - 1;
+                    let hm = (h as i32) - 1;
+                    let x0 = (floor_f64(sa.x.min(sb.x)) as i32).saturating_sub(pad);
+                    let y0 = (floor_f64(sa.y.min(sb.y)) as i32).saturating_sub(pad);
+                    let x1 = (ceil_f64(sa.x.max(sb.x)) as i32).saturating_add(pad);
+                    let y1 = (ceil_f64(sa.y.max(sb.y)) as i32).saturating_add(pad);
+                    if x1 >= 0 && y1 >= 0 && x0 <= wm && y0 <= hm {
+                        return Ok(PreparedPrimKind::CurveSegs {
+                            hw,
+                            col: stroke_col,
+                            clip_id: prim.material.clip_id,
+                            segs: vec![ProjectedScreenSeg {
+                                sa,
+                                sb,
+                                wa: p0,
+                                wb: p1,
+                                sx0: x0.clamp(0, wm) as usize,
+                                sy0: y0.clamp(0, hm) as usize,
+                                sx1: x1.clamp(0, wm) as usize,
+                                sy1: y1.clamp(0, hm) as usize,
+                            }],
+                        });
+                    }
                 }
-                Ok(())
+                Ok(PreparedPrimKind::Empty)
             }
             PrimitiveGeom::QuadBezier(q) => {
                 let mut pts = Vec::with_capacity(32);
@@ -745,7 +1176,7 @@ impl RgbRasterBackend {
                     }
                     pts.push(b);
                 })?;
-                rasterize_world_polyline(fb, w, h, rig, prim, &pts, input)
+                Self::prepare_curve_segments(w, h, rig, prim, &pts, input)
             }
             PrimitiveGeom::CubicBezier(c) => {
                 let mut pts = Vec::with_capacity(64);
@@ -755,7 +1186,7 @@ impl RgbRasterBackend {
                     }
                     pts.push(b);
                 })?;
-                rasterize_world_polyline(fb, w, h, rig, prim, &pts, input)
+                Self::prepare_curve_segments(w, h, rig, prim, &pts, input)
             }
             PrimitiveGeom::RationalArc(arc) => {
                 let steps = 24usize;
@@ -764,7 +1195,7 @@ impl RgbRasterBackend {
                     let t = (i as f64) / (steps as f64);
                     pts.push(arc.eval(t)?);
                 }
-                rasterize_world_polyline(fb, w, h, rig, prim, &pts, input)
+                Self::prepare_curve_segments(w, h, rig, prim, &pts, input)
             }
             PrimitiveGeom::Superellipse(se) => {
                 let steps = 48usize;
@@ -773,7 +1204,7 @@ impl RgbRasterBackend {
                     let t = (i as f64) / (steps as f64);
                     pts.push(se.eval_bounded(t)?);
                 }
-                rasterize_world_polyline(fb, w, h, rig, prim, &pts, input)
+                Self::prepare_curve_segments(w, h, rig, prim, &pts, input)
             }
             PrimitiveGeom::Sphere { center, radius } => {
                 if radius <= 0.0 {
@@ -784,70 +1215,19 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_min, local_max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let oc = lro - center;
-                        let b = oc.dot(lrd);
-                        let c = oc.length_sq() - radius * radius;
-                        let disc = b * b - c;
-                        let t_closest = (-b).max(0.0);
-                        let p_closest = lro + lrd * t_closest;
-                        let d_perp = sdf_sphere_f64(p_closest - center, radius)?;
-                        let depth_cam = (prim.transform.transform_point(p_closest) - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let cov = if disc >= 0.0 {
-                            let t_hit = -b - sqrt_f64(disc);
-                            let t = if t_hit > 0.0 {
-                                t_hit
-                            } else {
-                                -b + sqrt_f64(disc)
-                            };
-                            if t <= 0.0 {
-                                continue;
-                            }
-                            // Anti-alias exact silhouette edge using closest-approach SDF!
-                            screen_gradient_aa(d_perp, 1.0, delta_d)
-                        } else {
-                            screen_gradient_aa(d_perp, 1.0, delta_d)
-                        };
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let hit_local = if disc >= 0.0 {
-                            let t_hit = (-b - sqrt_f64(disc)).max(0.0);
-                            lro + lrd * t_hit
-                        } else {
-                            p_closest
-                        };
-                        let hit_world = prim.transform.transform_point(hit_local);
-                        let n_local = regularized_normal(hit_local - center, Vec3::Z);
-                        let n_world = transform_normal_inv_transpose(&inv_xf, n_local);
-                        let uv = Vec2::new(
-                            0.5 + (hit_local.x - center.x) / (2.0 * radius),
-                            0.5 + (hit_local.y - center.y) / (2.0 * radius),
-                        );
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            uv,
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_phong(base, n_world, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov * clip_cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::Sphere { center, radius },
+                })
             }
             PrimitiveGeom::RoundedBox {
                 center,
@@ -858,57 +1238,24 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let Some((t_hit, min_d, hit_local)) =
-                            raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| {
-                                sdf_rounded_box_f64(q - center, half_extents, radius)
-                            })?
-                        else {
-                            continue;
-                        };
-                        let hit_world = prim.transform.transform_point(hit_local);
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let cov = if t_hit.is_some() {
-                            1.0
-                        } else {
-                            screen_gradient_aa(min_d, 1.0, delta_d)
-                        };
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
-                        let n_local = sdf_normal(hit_local, eps, Vec3::Z, |q| {
-                            sdf_rounded_box_f64(q - center, half_extents, radius)
-                        })?;
-                        let n_world = transform_normal_inv_transpose(&inv_xf, n_local);
-                        let uv = Vec2::new(
-                            0.5 + (hit_local.x - center.x) / (2.0 * half_extents.x.max(1.0e-6)),
-                            0.5 + (hit_local.y - center.y) / (2.0 * half_extents.y.max(1.0e-6)),
-                        );
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            uv,
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_phong(base, n_world, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov * clip_cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::RoundedBox {
+                        center,
+                        half_extents,
+                        radius,
+                        rm: RaymarchBounds::new(local_aabb),
+                    },
+                })
             }
             PrimitiveGeom::ExtrudedRoundedRect {
                 center,
@@ -931,157 +1278,35 @@ impl RgbRasterBackend {
                     &prim.transform,
                     pad_px,
                 ) else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
                 let is_thin = half_depth_z <= 1.0e-4;
                 let clamped_r = corner_radius.clamp(0.0, bx.min(by).max(0.0));
                 let clamped_bevel = bevel_radius.clamp(0.0, half_depth_z.min(clamped_r).max(0.0));
                 let stroke_hw = prim.material.stroke_width * 0.5;
                 let world_n_flat = transform_normal_inv_transpose(&inv_xf, Vec3::Z);
-
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-
-                        let (hit_local, hit_world, depth_cam, delta_d, fill_cov_raw, n_world) =
-                            if is_thin {
-                                if abs_f64(lrd.z) <= 1.0e-12 {
-                                    continue;
-                                }
-                                let t = (center.z - lro.z) / lrd.z;
-                                if t <= 0.0 {
-                                    continue;
-                                }
-                                let p = lro + lrd * t;
-                                let d2 = sdf_rounded_rect_2d_f64(
-                                    Vec2::new(p.x - center.x, p.y - center.y),
-                                    Vec2::new(bx, by),
-                                    clamped_r,
-                                )?;
-                                let hw_p = prim.transform.transform_point(p);
-                                let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
-                                let dd = rig.pixel_footprint_at(dc);
-                                (p, hw_p, dc, dd, screen_gradient_aa(d2, 1.0, dd), world_n_flat)
-                            } else {
-                                // Analytical flat-front ray-slab fast path for interior rays:
-                                // strictly exact zero-SDF intersection and Vec3::Z normal without sphere tracing.
-                                let z_front = center.z + half_depth_z;
-                                let flat_front_hit = if half_depth_z - clamped_bevel > 0.02
-                                    && lro.z > z_front
-                                    && lrd.z < -1.0e-12
-                                {
-                                    let t_f = (z_front - lro.z) / lrd.z;
-                                    if t_f > 0.0 {
-                                        let pf = lro + lrd * t_f;
-                                        let d2_f = sdf_rounded_rect_2d_f64(
-                                            Vec2::new(pf.x - center.x, pf.y - center.y),
-                                            Vec2::new(bx, by),
-                                            clamped_r,
-                                        )?;
-                                        if d2_f <= -clamped_bevel - 0.05 {
-                                            Some(pf)
-                                        } else {
-                                            None
-                                        }
-                                    } else {
-                                        None
-                                    }
-                                } else {
-                                    None
-                                };
-
-                                if let Some(p) = flat_front_hit {
-                                    let hw_p = prim.transform.transform_point(p);
-                                    let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
-                                    let dd = rig.pixel_footprint_at(dc);
-                                    (p, hw_p, dc, dd, 1.0, world_n_flat)
-                                } else {
-                                    let Some((t_hit, min_d, p)) =
-                                        raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| {
-                                            sdf_extruded_rounded_rect_f64(
-                                                q - center,
-                                                half_extents_xy,
-                                                clamped_r,
-                                                half_depth_z,
-                                                clamped_bevel,
-                                            )
-                                        })?
-                                    else {
-                                        continue;
-                                    };
-                                    let hw_p = prim.transform.transform_point(p);
-                                    let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
-                                    let dd = rig.pixel_footprint_at(dc);
-                                    let eps = (dd * 0.25).clamp(1.0e-9, 1.0e-2);
-                                    let nl = sdf_normal(p, eps, Vec3::Z, |q| {
-                                        sdf_extruded_rounded_rect_f64(
-                                            q - center,
-                                            half_extents_xy,
-                                            clamped_r,
-                                            half_depth_z,
-                                            clamped_bevel,
-                                        )
-                                    })?;
-                                    let nw = transform_normal_inv_transpose(&inv_xf, nl);
-                                    let fcov = if t_hit.is_some() {
-                                        1.0
-                                    } else {
-                                        screen_gradient_aa(min_d, 1.0, dd)
-                                    };
-                                    (p, hw_p, dc, dd, fcov, nw)
-                                }
-                            };
-                        let _ = depth_cam;
-
-                        let uv = Vec2::new(
-                            0.5 + (hit_local.x - center.x) / (2.0 * bx.max(1.0e-6)),
-                            0.5 + (hit_local.y - center.y) / (2.0 * by.max(1.0e-6)),
-                        );
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-
-                        let fill_cov = fill_cov_raw * clip_cov;
-                        if fill_cov > 0.0 {
-                            let base = eval_paint_style(
-                                prim.material.fill,
-                                uv,
-                                input.gradient_stops,
-                                input.pattern_prims,
-                            )?;
-                            let lit = if is_thin {
-                                self.shade_panel(base, n_world, -rd_w, light)
-                            } else {
-                                self.shade_phong(base, n_world, -rd_w, light)
-                            };
-                            blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, fill_cov);
-                        }
-
-                        if stroke_hw > 0.0 {
-                            let d_2d = sdf_rounded_rect_2d_f64(
-                                Vec2::new(hit_local.x - center.x, hit_local.y - center.y),
-                                Vec2::new(bx, by),
-                                clamped_r,
-                            )?;
-                            // True screen-projected pixel footprint delta_d without 0.01 floor (`DEF-RT-07`)!
-                            let d_stroke = abs_f64(d_2d) - stroke_hw * delta_d;
-                            let s_cov = screen_gradient_aa(d_stroke, 1.0, delta_d) * clip_cov;
-                            if s_cov > 0.0 {
-                                let sc = eval_paint_style(
-                                    prim.material.stroke,
-                                    uv,
-                                    input.gradient_stops,
-                                    input.pattern_prims,
-                                )?;
-                                blend_over(&mut fb[(py as usize) * w + (px as usize)], sc, s_cov);
-                            }
-                        }
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::ExtrudedRoundedRect {
+                        center,
+                        bx,
+                        by,
+                        half_depth_z,
+                        rm: RaymarchBounds::new(local_aabb),
+                        is_thin,
+                        clamped_r,
+                        clamped_bevel,
+                        stroke_hw,
+                        world_n_flat,
+                    },
+                })
             }
             PrimitiveGeom::ClosedContour2D {
                 seg_offset,
@@ -1090,9 +1315,11 @@ impl RgbRasterBackend {
                 half_depth_z,
                 fill_rule_evenodd,
             } => {
-                let segs = checked_subslice(input.contour_segs, seg_offset as usize, seg_len as usize)?;
+                let seg_off = seg_offset as usize;
+                let seg_cnt = seg_len as usize;
+                let segs = checked_subslice(input.contour_segs, seg_off, seg_cnt)?;
                 if segs.is_empty() {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 }
                 let (c_min, c_max) = contour_bounds_2d(segs);
                 let hz = half_depth_z.max(0.0);
@@ -1102,49 +1329,33 @@ impl RgbRasterBackend {
                     &prim.transform,
                     2,
                 ) else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
                 let span_x = (c_max.x - c_min.x).max(1.0e-6);
                 let span_y = (c_max.y - c_min.y).max(1.0e-6);
                 let n_world = transform_normal_inv_transpose(&inv_xf, Vec3::Z);
-
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        if abs_f64(lrd.z) <= 1.0e-12 {
-                            continue;
-                        }
-                        let t = (z_center - lro.z) / lrd.z;
-                        if t <= 0.0 {
-                            continue;
-                        }
-                        let hit = lro + lrd * t;
-                        let hit_world = prim.transform.transform_point(hit);
-                        let p2 = hit.xy();
-                        let d_contour = eval_closed_contour_2d_sdf(p2, segs, fill_rule_evenodd)?;
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        let cov = screen_gradient_aa(d_contour, 1.0, delta_d) * clip_cov;
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let uv = Vec2::new((p2.x - c_min.x) / span_x, (p2.y - c_min.y) / span_y);
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            uv,
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_panel(base, n_world, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov);
-                    }
-                }
-                Ok(())
+                let seg_aabbs = segs.iter().map(|&s| seg_aabb_2d(s)).collect();
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::ClosedContour2D {
+                        seg_offset: seg_off,
+                        seg_len: seg_cnt,
+                        z_center,
+                        fill_rule_evenodd,
+                        c_min,
+                        span_x,
+                        span_y,
+                        n_world,
+                        seg_aabbs,
+                    },
+                })
             }
             PrimitiveGeom::QuadPanel {
                 corners,
@@ -1160,7 +1371,7 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(l_min, l_max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
                 let center = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
                 let e1_vec = corners[1] - corners[0];
@@ -1168,7 +1379,7 @@ impl RgbRasterBackend {
                 let w_panel = e1_vec.length();
                 let h_panel = e2_vec.length();
                 if w_panel <= 1.0e-12 || h_panel <= 1.0e-12 {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 }
                 let u_axis = e1_vec / w_panel;
                 let v_axis = e2_vec / h_panel;
@@ -1177,47 +1388,28 @@ impl RgbRasterBackend {
                 let bx = 0.5 * w_panel;
                 let by = 0.5 * h_panel;
                 let cr = corner_radius.clamp(0.0, bx.min(by));
-
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let denom = lrd.dot(n_local);
-                        if abs_f64(denom) <= 1.0e-12 {
-                            continue;
-                        }
-                        let t = (center - lro).dot(n_local) / denom;
-                        if t <= 0.0 {
-                            continue;
-                        }
-                        let hit = lro + lrd * t;
-                        let hit_world = prim.transform.transform_point(hit);
-                        let rel = hit - center;
-                        let lx = rel.dot(u_axis);
-                        let ly = rel.dot(v_axis);
-                        let d2 = sdf_rounded_rect_2d_f64(Vec2::new(lx, ly), Vec2::new(bx, by), cr)?;
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        let cov = screen_gradient_aa(d2, 1.0, delta_d) * clip_cov;
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let uv = Vec2::new(0.5 + lx / w_panel, 0.5 + ly / h_panel);
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            uv,
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_panel(base, n_world, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::QuadPanel {
+                        center,
+                        u_axis,
+                        v_axis,
+                        n_local,
+                        n_world,
+                        w_panel,
+                        h_panel,
+                        bx,
+                        by,
+                        cr,
+                    },
+                })
             }
             PrimitiveGeom::Capsule { a, b, radius } => {
                 let r_pad = Vec3::new(radius, radius, radius);
@@ -1225,49 +1417,24 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let Some((t_hit, min_d, hit)) =
-                            raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| sdf_capsule_f64(q, a, b, radius))?
-                        else {
-                            continue;
-                        };
-                        let hit_world = prim.transform.transform_point(hit);
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let cov = if t_hit.is_some() {
-                            1.0
-                        } else {
-                            screen_gradient_aa(min_d, 1.0, delta_d)
-                        };
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
-                        let nl = sdf_normal(hit, eps, Vec3::Z, |q| sdf_capsule_f64(q, a, b, radius))?;
-                        let nw = transform_normal_inv_transpose(&inv_xf, nl);
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            Vec2::new(0.5, 0.5),
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_phong(base, nw, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov * clip_cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::Capsule {
+                        a,
+                        b,
+                        radius,
+                        rm: RaymarchBounds::new(local_aabb),
+                    },
+                })
             }
             PrimitiveGeom::Torus {
                 center,
@@ -1283,59 +1450,31 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
                 let axis = normal.normalized_or(Vec3::Z);
                 let ref_v = if abs_f64(axis.z) < 0.9 { Vec3::Z } else { Vec3::X };
                 let u_ax = ref_v.cross(axis).normalized_or(Vec3::X);
                 let v_ax = axis.cross(u_ax);
-                let torus_sdf = |q: Vec3| -> Result<f64, VuxError> {
-                    let r = q - center;
-                    let local_t = Vec3::new(r.dot(u_ax), r.dot(v_ax), r.dot(axis));
-                    sdf_torus_f64(local_t, major_r, minor_r)
-                };
-
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let Some((t_hit, min_d, hit)) =
-                            raymarch_sdf_in_aabb(lro, lrd, local_aabb, torus_sdf)?
-                        else {
-                            continue;
-                        };
-                        let hit_world = prim.transform.transform_point(hit);
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let cov = if t_hit.is_some() {
-                            1.0
-                        } else {
-                            screen_gradient_aa(min_d, 1.0, delta_d)
-                        };
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
-                        let nl = sdf_normal(hit, eps, axis, torus_sdf)?;
-                        let nw = transform_normal_inv_transpose(&inv_xf, nl);
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            Vec2::new(0.5, 0.5),
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_phong(base, nw, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov * clip_cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::Torus {
+                        center,
+                        major_r,
+                        minor_r,
+                        axis,
+                        u_ax,
+                        v_ax,
+                        rm: RaymarchBounds::new(local_aabb),
+                    },
+                })
             }
             PrimitiveGeom::Superquadric {
                 center,
@@ -1348,51 +1487,25 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        let Some((t_hit, min_d, hit)) =
-                            raymarch_sdf_in_aabb(lro, lrd, local_aabb, |q| {
-                                sdf_superquadric_f64(q - center, semi_axes, eps1, eps2).map(|(d, _)| d)
-                            })?
-                        else {
-                            continue;
-                        };
-                        let hit_world = prim.transform.transform_point(hit);
-                        let depth_cam = (hit_world - rig.eye)
-                            .dot(rig.forward)
-                            .max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let cov = if t_hit.is_some() {
-                            1.0
-                        } else {
-                            screen_gradient_aa(min_d, 1.0, delta_d)
-                        };
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let (_, grad) = sdf_superquadric_f64(hit - center, semi_axes, eps1, eps2)?;
-                        let nl = regularized_normal(grad, Vec3::Z);
-                        let nw = transform_normal_inv_transpose(&inv_xf, nl);
-                        let base = eval_paint_style(
-                            prim.material.fill,
-                            Vec2::new(0.5, 0.5),
-                            input.gradient_stops,
-                            input.pattern_prims,
-                        )?;
-                        let lit = self.shade_phong(base, nw, -rd_w, light);
-                        blend_over(&mut fb[(py as usize) * w + (px as usize)], lit, cov * clip_cov);
-                    }
-                }
-                Ok(())
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::Superquadric {
+                        center,
+                        semi_axes,
+                        eps1,
+                        eps2,
+                        rm: RaymarchBounds::new(local_aabb),
+                    },
+                })
             }
             PrimitiveGeom::ColorSlice2D {
                 center,
@@ -1412,151 +1525,915 @@ impl RgbRasterBackend {
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_min, local_max, &prim.transform, 1)
                 else {
-                    return Ok(());
+                    return Ok(PreparedPrimKind::Empty);
                 };
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let (ro_w, rd_w) = rig.ray_for_pixel(px as f64 + 0.5, py as f64 + 0.5);
-                        let lro = inv_xf.transform_point(ro_w);
-                        let lrd = inv_xf.transform_vector(rd_w).normalized_or(rd_w);
-                        if abs_f64(lrd.z) <= 1.0e-12 {
-                            continue;
-                        }
-                        let t = (center.z - lro.z) / lrd.z;
-                        if t <= 0.0 {
-                            continue;
-                        }
-                        let hit = lro + lrd * t;
-                        let hit_world = prim.transform.transform_point(hit);
-                        let u = (hit.x - center.x + half_extents.x) / (2.0 * half_extents.x.max(1.0e-6));
-                        let v = (hit.y - center.y + half_extents.y) / (2.0 * half_extents.y.max(1.0e-6));
-                        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
-                            continue;
-                        }
-                        let depth_cam = (hit_world - rig.eye).dot(rig.forward).max(rig.z_near);
-                        let delta_d = rig.pixel_footprint_at(depth_cam);
-                        let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                        if clip_cov <= 0.0 {
-                            continue;
-                        }
-                        let l = v;
-                        let c = u * 0.40;
-                        let sd = oklch_lc_slice_sdf(l, c, hue_rad)?;
-                        let cov = screen_gradient_aa(sd, 1.0, 0.005) * clip_cov;
-                        if cov > 0.0 {
-                            let col = oklch_to_linear_srgb_clamped(OklchColor::new(l, c, hue_rad, 1.0))?;
-                            blend_over(&mut fb[(py as usize) * w + (px as usize)], col, cov);
+                Ok(PreparedPrimKind::Boxed {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    inv_xf,
+                    lro_persp,
+                    fill_paint: CachedPaint::new(prim.material.fill)?,
+                    stroke_paint: CachedPaint::new(prim.material.stroke)?,
+                    extra: GeomExtra::ColorSlice2D {
+                        center,
+                        half_extents,
+                        hue_rad,
+                    },
+                })
+            }
+        }
+    }
+
+    fn prepare_glyph_run(
+        rig: &CameraRig,
+        input: &RenderInput<'_>,
+        run: &vux_font::GlyphRunSpan,
+    ) -> Result<PreparedGlyphRun, VuxError> {
+        let start = run.start as usize;
+        let end = start
+            .saturating_add(run.len as usize)
+            .min(input.positioned_glyphs.len());
+        let inv_run = run.transform.try_inverse()?;
+        let lro_persp = if rig.orthographic {
+            None
+        } else {
+            Some(inv_run.transform_point(rig.eye))
+        };
+        let col = oklch_to_linear_srgb_clamped(run.color)?;
+        let use_mode2 = run.style.mode == FontMode::Mode2MultiMasterClosed;
+        let mut glyphs = Vec::with_capacity(end.saturating_sub(start));
+        let mut compiled_mode1: Vec<(u16, CompiledMode1Glyph)> = Vec::new();
+        #[cfg(feature = "font-mode2")]
+        let mut compiled_mode2: Vec<(u32, CompiledMode2Glyph)> = Vec::new();
+
+        for g in &input.positioned_glyphs[start..end] {
+            if g.scale <= 0.0 || !g.scale.is_finite() {
+                continue;
+            }
+            let s = g.scale;
+            let shear = tan_f64(g.slant_rad.clamp(-1.0, 1.0));
+            let shear_pad = abs_f64(shear) * s;
+            let g_min = Vec3::new(g.pen_x - 0.30 * s - shear_pad, g.pen_y - 0.40 * s, g.pen_z);
+            let g_max = Vec3::new(g.pen_x + 1.30 * s + shear_pad, g.pen_y + 1.15 * s, g.pen_z);
+            let Some((x0, y0, x1, y1)) =
+                rig.project_aabb_screen_bounds(g_min, g_max, &run.transform, 1)
+            else {
+                continue;
+            };
+            let r_em = stroke_radius_em(g.weight);
+            let inv_s = 1.0 / s;
+
+            // Compute a safe conservative upper bound `j_skip` on the screen Jacobian norm across
+            // the glyph quad so completely exterior/interior pixels skip `em_dx`/`em_dy` bit-exactly.
+            let sample_j = |px_f: f64, py_f: f64| -> Option<(f64, f64)> {
+                let (em, t) = glyph_ray_to_em_t(
+                    rig, &inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, inv_s, shear, px_f, py_f,
+                )?;
+                let (em_dx_pt, _) = glyph_ray_to_em_t(
+                    rig, &inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, inv_s, shear, px_f + 1.0, py_f,
+                )?;
+                let (em_dy_pt, _) = glyph_ray_to_em_t(
+                    rig, &inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, inv_s, shear, px_f, py_f + 1.0,
+                )?;
+                let em_dx = em_dx_pt - em;
+                let em_dy = em_dy_pt - em;
+                let j_norm = sqrt_f64(0.5 * (em_dx.length_sq() + em_dy.length_sq())).max(1.0e-6);
+                Some((j_norm, t))
+            };
+            let samples = [
+                sample_j(x0 as f64 + 0.5, y0 as f64 + 0.5),
+                sample_j(x1 as f64 + 0.5, y0 as f64 + 0.5),
+                sample_j(x0 as f64 + 0.5, y1 as f64 + 0.5),
+                sample_j(x1 as f64 + 0.5, y1 as f64 + 0.5),
+                sample_j(0.5 * (x0 + x1) as f64 + 0.5, 0.5 * (y0 + y1) as f64 + 0.5),
+            ];
+            let mut j_skip = None;
+            if let [Some(s0), Some(s1), Some(s2), Some(s3), Some(s4)] = samples {
+                let t_min = s0.1.min(s1.1).min(s2.1).min(s3.1).min(s4.1);
+                let t_max = s0.1.max(s1.1).max(s2.1).max(s3.1).max(s4.1);
+                let j_max = s0.0.max(s1.0).max(s2.0).max(s3.0).max(s4.0);
+                if t_min > 0.0 && t_max <= 1.8 * t_min && j_max.is_finite() {
+                    j_skip = Some(j_max * 1.5 + 1.0e-5);
+                }
+            }
+
+            #[cfg(feature = "font-mode2")]
+            let compiled_idx = if use_mode2 {
+                let key = ((g.glyph_idx as u32) << 16) | (g.weight as u32);
+                if let Some(pos) = compiled_mode2.iter().position(|(k, _)| *k == key) {
+                    pos
+                } else {
+                    let pos = compiled_mode2.len();
+                    compiled_mode2.push((key, CompiledMode2Glyph::compile(g.glyph_idx, g.weight)));
+                    pos
+                }
+            } else if let Some(pos) = compiled_mode1.iter().position(|(k, _)| *k == g.glyph_idx) {
+                pos
+            } else {
+                let pos = compiled_mode1.len();
+                compiled_mode1.push((g.glyph_idx, CompiledMode1Glyph::compile(g.glyph_idx)));
+                pos
+            };
+            #[cfg(not(feature = "font-mode2"))]
+            let compiled_idx = if let Some(pos) = compiled_mode1.iter().position(|(k, _)| *k == g.glyph_idx) {
+                pos
+            } else {
+                let pos = compiled_mode1.len();
+                compiled_mode1.push((g.glyph_idx, CompiledMode1Glyph::compile(g.glyph_idx)));
+                pos
+            };
+
+            glyphs.push(PreparedGlyph {
+                compiled_idx,
+                pen_x: g.pen_x,
+                pen_y: g.pen_y,
+                pen_z: g.pen_z,
+                x0,
+                y0,
+                x1,
+                y1,
+                r_em,
+                inv_s,
+                shear,
+                j_skip,
+            });
+        }
+        Ok(PreparedGlyphRun {
+            inv_run,
+            lro_persp,
+            col,
+            use_mode2,
+            compiled_mode1,
+            #[cfg(feature = "font-mode2")]
+            compiled_mode2,
+            glyphs,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rasterize_band(
+        &self,
+        band_fb: &mut [LinearRgba],
+        w: usize,
+        by0: i32,
+        by1: i32,
+        rig: &CameraRig,
+        input: &RenderInput<'_>,
+        light: Vec3,
+        ops: &[DrawOp],
+        prepared_prims: &[Option<PreparedPrimKind>],
+        prepared_runs: &[Option<PreparedGlyphRun>],
+    ) -> Result<(), VuxError> {
+        for &op in ops {
+            match op {
+                DrawOp::Prim(pidx) => {
+                    if let Some(ref prep) = prepared_prims[pidx] {
+                        self.rasterize_prepared_primitive_band(
+                            band_fb,
+                            w,
+                            by0,
+                            by1,
+                            rig,
+                            &input.primitives[pidx],
+                            prep,
+                            input,
+                            light,
+                        )?;
+                    }
+                }
+                DrawOp::GlyphRun(ridx) => {
+                    if let Some(ref run_prep) = prepared_runs[ridx] {
+                        Self::rasterize_prepared_glyph_run_band(
+                            band_fb, w, by0, by1, rig, run_prep,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rasterize_prepared_primitive_band(
+        &self,
+        band_fb: &mut [LinearRgba],
+        w: usize,
+        by0: i32,
+        by1: i32,
+        rig: &CameraRig,
+        prim: &RenderPrimitive,
+        prep: &PreparedPrimKind,
+        input: &RenderInput<'_>,
+        light: Vec3,
+    ) -> Result<(), VuxError> {
+        match prep {
+            PreparedPrimKind::Empty => Ok(()),
+            PreparedPrimKind::CurveSegs {
+                hw,
+                col,
+                clip_id,
+                segs,
+            } => {
+                for seg in segs {
+                    let py_lo = (seg.sy0 as i32).max(by0);
+                    let py_hi = (seg.sy1 as i32).min(by1);
+                    if py_lo > py_hi {
+                        continue;
+                    }
+                    let ba = seg.sb - seg.sa;
+                    let lsq = ba.length_sq();
+                    for py in py_lo..=py_hi {
+                        let row_off = ((py - by0) as usize) * w;
+                        for px in seg.sx0..=seg.sx1 {
+                            let p = Vec2::new(px as f64 + 0.5, py as f64 + 0.5);
+                            let h_param = if lsq <= 1.0e-30 {
+                                0.0
+                            } else {
+                                ((p - seg.sa).dot(ba) / lsq).clamp(0.0, 1.0)
+                            };
+                            let d = (p - seg.sa - ba * h_param).length() - *hw;
+                            let mut cov = screen_gradient_aa(d, 1.0, 1.0);
+                            if cov > 0.0 {
+                                if let Some(cid) = clip_id {
+                                    let w_pt = seg.wa.lerp(seg.wb, h_param);
+                                    let depth = (w_pt - rig.eye).dot(rig.forward).max(rig.z_near);
+                                    let delta_d = rig.pixel_footprint_at(depth);
+                                    cov *= eval_clip_coverage(Some(*cid), w_pt.xy(), delta_d, input)?;
+                                }
+                                if cov > 0.0 {
+                                    blend_over(&mut band_fb[row_off + px], *col, cov);
+                                }
+                            }
                         }
                     }
                 }
                 Ok(())
             }
+            PreparedPrimKind::Boxed {
+                x0,
+                y0,
+                x1,
+                y1,
+                inv_xf,
+                lro_persp,
+                fill_paint,
+                stroke_paint,
+                extra,
+            } => {
+                let py_lo = (*y0 as i32).max(by0);
+                let py_hi = (*y1 as i32).min(by1);
+                if py_lo > py_hi {
+                    return Ok(());
+                }
+                match extra {
+                    &GeomExtra::Sphere { center, radius } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let oc = lro - center;
+                                let b = oc.dot(lrd);
+                                let c = oc.length_sq() - radius * radius;
+                                let disc = b * b - c;
+                                let t_closest = (-b).max(0.0);
+                                let p_closest = lro + lrd * t_closest;
+                                let d_perp = sdf_sphere_f64(p_closest - center, radius)?;
+                                let depth_cam = (prim.transform.transform_point(p_closest) - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let cov = if disc >= 0.0 {
+                                    let t_hit = -b - sqrt_f64(disc);
+                                    let t = if t_hit > 0.0 {
+                                        t_hit
+                                    } else {
+                                        -b + sqrt_f64(disc)
+                                    };
+                                    if t <= 0.0 {
+                                        continue;
+                                    }
+                                    screen_gradient_aa(d_perp, 1.0, delta_d)
+                                } else {
+                                    screen_gradient_aa(d_perp, 1.0, delta_d)
+                                };
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let hit_local = if disc >= 0.0 {
+                                    let t_hit = (-b - sqrt_f64(disc)).max(0.0);
+                                    lro + lrd * t_hit
+                                } else {
+                                    p_closest
+                                };
+                                let hit_world = prim.transform.transform_point(hit_local);
+                                let n_local = regularized_normal(hit_local - center, Vec3::Z);
+                                let n_world = transform_normal_inv_transpose(inv_xf, n_local);
+                                let uv = Vec2::new(
+                                    0.5 + (hit_local.x - center.x) / (2.0 * radius),
+                                    0.5 + (hit_local.y - center.y) / (2.0 * radius),
+                                );
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let base = fill_paint.eval(uv, input)?;
+                                let lit = self.shade_phong(base, n_world, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::RoundedBox {
+                        center,
+                        half_extents,
+                        radius,
+                        rm,
+                    } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let Some((t_hit, min_d, hit_local)) =
+                                    raymarch_sdf_in_aabb_pre(lro, lrd, rm, |q| {
+                                        sdf_rounded_box_f64(q - center, half_extents, radius)
+                                    })?
+                                else {
+                                    continue;
+                                };
+                                let hit_world = prim.transform.transform_point(hit_local);
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let cov = if t_hit.is_some() {
+                                    1.0
+                                } else {
+                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                };
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
+                                let n_local = sdf_normal(hit_local, eps, Vec3::Z, |q| {
+                                    sdf_rounded_box_f64(q - center, half_extents, radius)
+                                })?;
+                                let n_world = transform_normal_inv_transpose(inv_xf, n_local);
+                                let uv = Vec2::new(
+                                    0.5 + (hit_local.x - center.x) / (2.0 * half_extents.x.max(1.0e-6)),
+                                    0.5 + (hit_local.y - center.y) / (2.0 * half_extents.y.max(1.0e-6)),
+                                );
+                                let base = fill_paint.eval(uv, input)?;
+                                let lit = self.shade_phong(base, n_world, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::ExtrudedRoundedRect {
+                        center,
+                        bx,
+                        by,
+                        half_depth_z,
+                        rm,
+                        is_thin,
+                        clamped_r,
+                        clamped_bevel,
+                        stroke_hw,
+                        world_n_flat,
+                    } => {
+                        let half_extents_xy = [bx, by];
+                        let z_front = center.z + half_depth_z;
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+
+                                let (hit_local, hit_world, depth_cam, delta_d, fill_cov_raw, n_world, cached_d2) =
+                                    if is_thin {
+                                        if abs_f64(lrd.z) <= 1.0e-12 {
+                                            continue;
+                                        }
+                                        let t = (center.z - lro.z) / lrd.z;
+                                        if t <= 0.0 {
+                                            continue;
+                                        }
+                                        let p = lro + lrd * t;
+                                        let d2 = sdf_rounded_rect_2d_f64(
+                                            Vec2::new(p.x - center.x, p.y - center.y),
+                                            Vec2::new(bx, by),
+                                            clamped_r,
+                                        )?;
+                                        let hw_p = prim.transform.transform_point(p);
+                                        let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
+                                        let dd = rig.pixel_footprint_at(dc);
+                                        (p, hw_p, dc, dd, screen_gradient_aa(d2, 1.0, dd), world_n_flat, Some(d2))
+                                    } else {
+                                        let flat_front_hit = if half_depth_z - clamped_bevel > 0.02
+                                            && lro.z > z_front
+                                            && lrd.z < -1.0e-12
+                                        {
+                                            let t_f = (z_front - lro.z) / lrd.z;
+                                            if t_f > 0.0 {
+                                                let pf = lro + lrd * t_f;
+                                                let d2_f = sdf_rounded_rect_2d_f64(
+                                                    Vec2::new(pf.x - center.x, pf.y - center.y),
+                                                    Vec2::new(bx, by),
+                                                    clamped_r,
+                                                )?;
+                                                if d2_f <= -clamped_bevel - 0.05 {
+                                                    Some((pf, d2_f))
+                                                } else {
+                                                    None
+                                                }
+                                            } else {
+                                                None
+                                            }
+                                        } else {
+                                            None
+                                        };
+
+                                        if let Some((p, d2_f)) = flat_front_hit {
+                                            let hw_p = prim.transform.transform_point(p);
+                                            let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
+                                            let dd = rig.pixel_footprint_at(dc);
+                                            (p, hw_p, dc, dd, 1.0, world_n_flat, Some(d2_f))
+                                        } else {
+                                            let Some((t_hit, min_d, p)) =
+                                                raymarch_sdf_in_aabb_pre(lro, lrd, rm, |q| {
+                                                    sdf_extruded_rounded_rect_f64(
+                                                        q - center,
+                                                        half_extents_xy,
+                                                        clamped_r,
+                                                        half_depth_z,
+                                                        clamped_bevel,
+                                                    )
+                                                })?
+                                            else {
+                                                continue;
+                                            };
+                                            let hw_p = prim.transform.transform_point(p);
+                                            let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
+                                            let dd = rig.pixel_footprint_at(dc);
+                                            let eps = (dd * 0.25).clamp(1.0e-9, 1.0e-2);
+                                            let nl = sdf_normal(p, eps, Vec3::Z, |q| {
+                                                sdf_extruded_rounded_rect_f64(
+                                                    q - center,
+                                                    half_extents_xy,
+                                                    clamped_r,
+                                                    half_depth_z,
+                                                    clamped_bevel,
+                                                )
+                                            })?;
+                                            let nw = transform_normal_inv_transpose(inv_xf, nl);
+                                            let fcov = if t_hit.is_some() {
+                                                1.0
+                                            } else {
+                                                screen_gradient_aa(min_d, 1.0, dd)
+                                            };
+                                            (p, hw_p, dc, dd, fcov, nw, None)
+                                        }
+                                    };
+                                let _ = depth_cam;
+
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+
+                                let uv = Vec2::new(
+                                    0.5 + (hit_local.x - center.x) / (2.0 * bx.max(1.0e-6)),
+                                    0.5 + (hit_local.y - center.y) / (2.0 * by.max(1.0e-6)),
+                                );
+
+                                let fill_cov = fill_cov_raw * clip_cov;
+                                if fill_cov > 0.0 {
+                                    let base = fill_paint.eval(uv, input)?;
+                                    let lit = if is_thin {
+                                        self.shade_panel(base, n_world, -rd_w, light)
+                                    } else {
+                                        self.shade_phong(base, n_world, -rd_w, light)
+                                    };
+                                    blend_over(&mut band_fb[row_off + (px as usize)], lit, fill_cov);
+                                }
+
+                                if stroke_hw > 0.0 {
+                                    let d_2d = match cached_d2 {
+                                        Some(d) => d,
+                                        None => sdf_rounded_rect_2d_f64(
+                                            Vec2::new(hit_local.x - center.x, hit_local.y - center.y),
+                                            Vec2::new(bx, by),
+                                            clamped_r,
+                                        )?,
+                                    };
+                                    let d_stroke = abs_f64(d_2d) - stroke_hw * delta_d;
+                                    let s_cov = screen_gradient_aa(d_stroke, 1.0, delta_d) * clip_cov;
+                                    if s_cov > 0.0 {
+                                        let sc = stroke_paint.eval(uv, input)?;
+                                        blend_over(&mut band_fb[row_off + (px as usize)], sc, s_cov);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                    GeomExtra::ClosedContour2D {
+                        seg_offset,
+                        seg_len,
+                        z_center,
+                        fill_rule_evenodd,
+                        c_min,
+                        span_x,
+                        span_y,
+                        n_world,
+                        seg_aabbs,
+                    } => {
+                        let segs = checked_subslice(input.contour_segs, *seg_offset, *seg_len)?;
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                if abs_f64(lrd.z) <= 1.0e-12 {
+                                    continue;
+                                }
+                                let t = (*z_center - lro.z) / lrd.z;
+                                if t <= 0.0 {
+                                    continue;
+                                }
+                                let hit = lro + lrd * t;
+                                let hit_world = prim.transform.transform_point(hit);
+                                let p2 = hit.xy();
+                                let d_contour = eval_closed_contour_2d_sdf_with_aabbs(
+                                    p2,
+                                    segs,
+                                    seg_aabbs,
+                                    *fill_rule_evenodd,
+                                )?;
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                let cov = screen_gradient_aa(d_contour, 1.0, delta_d) * clip_cov;
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let uv = Vec2::new((p2.x - c_min.x) / *span_x, (p2.y - c_min.y) / *span_y);
+                                let base = fill_paint.eval(uv, input)?;
+                                let lit = self.shade_panel(base, *n_world, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::QuadPanel {
+                        center,
+                        u_axis,
+                        v_axis,
+                        n_local,
+                        n_world,
+                        w_panel,
+                        h_panel,
+                        bx,
+                        by,
+                        cr,
+                    } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let denom = lrd.dot(n_local);
+                                if abs_f64(denom) <= 1.0e-12 {
+                                    continue;
+                                }
+                                let t = (center - lro).dot(n_local) / denom;
+                                if t <= 0.0 {
+                                    continue;
+                                }
+                                let hit = lro + lrd * t;
+                                let hit_world = prim.transform.transform_point(hit);
+                                let rel = hit - center;
+                                let lx = rel.dot(u_axis);
+                                let ly = rel.dot(v_axis);
+                                let d2 = sdf_rounded_rect_2d_f64(Vec2::new(lx, ly), Vec2::new(bx, by), cr)?;
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                let cov = screen_gradient_aa(d2, 1.0, delta_d) * clip_cov;
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let uv = Vec2::new(0.5 + lx / w_panel, 0.5 + ly / h_panel);
+                                let base = fill_paint.eval(uv, input)?;
+                                let lit = self.shade_panel(base, n_world, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::Capsule {
+                        a,
+                        b,
+                        radius,
+                        rm,
+                    } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let Some((t_hit, min_d, hit)) =
+                                    raymarch_sdf_in_aabb_pre(lro, lrd, rm, |q| sdf_capsule_f64(q, a, b, radius))?
+                                else {
+                                    continue;
+                                };
+                                let hit_world = prim.transform.transform_point(hit);
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let cov = if t_hit.is_some() {
+                                    1.0
+                                } else {
+                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                };
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
+                                let nl = sdf_normal(hit, eps, Vec3::Z, |q| sdf_capsule_f64(q, a, b, radius))?;
+                                let nw = transform_normal_inv_transpose(inv_xf, nl);
+                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let lit = self.shade_phong(base, nw, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::Torus {
+                        center,
+                        major_r,
+                        minor_r,
+                        axis,
+                        u_ax,
+                        v_ax,
+                        rm,
+                    } => {
+                        let torus_sdf = |q: Vec3| -> Result<f64, VuxError> {
+                            let r = q - center;
+                            let local_t = Vec3::new(r.dot(u_ax), r.dot(v_ax), r.dot(axis));
+                            sdf_torus_f64(local_t, major_r, minor_r)
+                        };
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let Some((t_hit, min_d, hit)) =
+                                    raymarch_sdf_in_aabb_pre(lro, lrd, rm, torus_sdf)?
+                                else {
+                                    continue;
+                                };
+                                let hit_world = prim.transform.transform_point(hit);
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let cov = if t_hit.is_some() {
+                                    1.0
+                                } else {
+                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                };
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
+                                let nl = sdf_normal(hit, eps, axis, torus_sdf)?;
+                                let nw = transform_normal_inv_transpose(inv_xf, nl);
+                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let lit = self.shade_phong(base, nw, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::Superquadric {
+                        center,
+                        semi_axes,
+                        eps1,
+                        eps2,
+                        rm,
+                    } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (rd_w, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                let Some((t_hit, min_d, hit)) =
+                                    raymarch_sdf_in_aabb_pre(lro, lrd, rm, |q| {
+                                        sdf_superquadric_f64(q - center, semi_axes, eps1, eps2).map(|(d, _)| d)
+                                    })?
+                                else {
+                                    continue;
+                                };
+                                let hit_world = prim.transform.transform_point(hit);
+                                let depth_cam = (hit_world - rig.eye)
+                                    .dot(rig.forward)
+                                    .max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let cov = if t_hit.is_some() {
+                                    1.0
+                                } else {
+                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                };
+                                if cov <= 0.0 {
+                                    continue;
+                                }
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let (_, grad) = sdf_superquadric_f64(hit - center, semi_axes, eps1, eps2)?;
+                                let nl = regularized_normal(grad, Vec3::Z);
+                                let nw = transform_normal_inv_transpose(inv_xf, nl);
+                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let lit = self.shade_phong(base, nw, -rd_w, light);
+                                blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
+                            }
+                        }
+                        Ok(())
+                    }
+                    &GeomExtra::ColorSlice2D {
+                        center,
+                        half_extents,
+                        hue_rad,
+                    } => {
+                        for py in py_lo..=py_hi {
+                            let row_off = ((py - by0) as usize) * w;
+                            for px in *x0..=*x1 {
+                                let (_, lro, lrd) =
+                                    eval_prim_ray(rig, inv_xf, *lro_persp, px as f64 + 0.5, py as f64 + 0.5);
+                                if abs_f64(lrd.z) <= 1.0e-12 {
+                                    continue;
+                                }
+                                let t = (center.z - lro.z) / lrd.z;
+                                if t <= 0.0 {
+                                    continue;
+                                }
+                                let hit = lro + lrd * t;
+                                let hit_world = prim.transform.transform_point(hit);
+                                let u = (hit.x - center.x + half_extents.x) / (2.0 * half_extents.x.max(1.0e-6));
+                                let v = (hit.y - center.y + half_extents.y) / (2.0 * half_extents.y.max(1.0e-6));
+                                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                                    continue;
+                                }
+                                let depth_cam = (hit_world - rig.eye).dot(rig.forward).max(rig.z_near);
+                                let delta_d = rig.pixel_footprint_at(depth_cam);
+                                let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
+                                if clip_cov <= 0.0 {
+                                    continue;
+                                }
+                                let l = v;
+                                let c = u * 0.40;
+                                let sd = oklch_lc_slice_sdf(l, c, hue_rad)?;
+                                let cov = screen_gradient_aa(sd, 1.0, 0.005) * clip_cov;
+                                if cov > 0.0 {
+                                    let col = oklch_to_linear_srgb_clamped(OklchColor::new(l, c, hue_rad, 1.0))?;
+                                    blend_over(&mut band_fb[row_off + (px as usize)], col, cov);
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                }
+            }
         }
     }
 
-    /// Evaluates a single `GlyphRunSpan` strictly via analytical `vux-font` Mode 1 / Mode 2 SDFs
-    /// with screen-space Jacobian gradient-normalized AA (ZERO OS/bitmap fonts!).
-    fn rasterize_single_glyph_run(
-        &self,
-        fb: &mut [LinearRgba],
+    fn rasterize_prepared_glyph_run_band(
+        band_fb: &mut [LinearRgba],
         w: usize,
+        by0: i32,
+        by1: i32,
         rig: &CameraRig,
-        input: &RenderInput<'_>,
-        run: &vux_font::GlyphRunSpan,
-    ) -> Result<u32, VuxError> {
-        let mut drawn = 0u32;
-        for run in core::iter::once(run) {
-            let start = run.start as usize;
-            let end = start
-                .saturating_add(run.len as usize)
-                .min(input.positioned_glyphs.len());
-            if start >= end {
+        run_prep: &PreparedGlyphRun,
+    ) -> Result<(), VuxError> {
+        let inv_run = &run_prep.inv_run;
+        let lro_persp = run_prep.lro_persp;
+        let col = run_prep.col;
+        let use_mode2 = run_prep.use_mode2;
+        for g in &run_prep.glyphs {
+            let py_lo = (g.y0 as i32).max(by0);
+            let py_hi = (g.y1 as i32).min(by1);
+            if py_lo > py_hi {
                 continue;
             }
-            let inv_run = run.transform.try_inverse()?;
-            let col = oklch_to_linear_srgb_clamped(run.color)?;
-            let use_mode2 = run.style.mode == FontMode::Mode2MultiMasterClosed;
-
-            for g in &input.positioned_glyphs[start..end] {
-                if g.scale <= 0.0 || !g.scale.is_finite() {
-                    continue;
-                }
-                let s = g.scale;
-                let shear = tan_f64(g.slant_rad.clamp(-1.0, 1.0));
-                let shear_pad = abs_f64(shear) * s;
-                let g_min = Vec3::new(g.pen_x - 0.30 * s - shear_pad, g.pen_y - 0.40 * s, g.pen_z);
-                let g_max = Vec3::new(g.pen_x + 1.30 * s + shear_pad, g.pen_y + 1.15 * s, g.pen_z);
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(g_min, g_max, &run.transform, 1)
-                else {
-                    continue;
-                };
-                let r_em = stroke_radius_em(g.weight);
-                let inv_s = 1.0 / s;
-
-                let ray_to_em = |px_f: f64, py_f: f64| -> Option<Vec2> {
-                    let (ro_w, rd_w) = rig.ray_for_pixel(px_f, py_f);
-                    let lro = inv_run.transform_point(ro_w);
-                    let lrd = inv_run.transform_vector(rd_w).normalized_or(rd_w);
-                    if abs_f64(lrd.z) <= 1.0e-12 {
-                        return None;
+            for py in py_lo..=py_hi {
+                let row_off = ((py - by0) as usize) * w;
+                let cy = py as f64 + 0.5;
+                for px in g.x0..=g.x1 {
+                    let cx = px as f64 + 0.5;
+                    let Some((em, _)) = glyph_ray_to_em_t(
+                        rig, inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, g.inv_s, g.shear, cx, cy,
+                    ) else {
+                        continue;
+                    };
+                    if em.x < -0.35 || em.x > 1.35 || em.y < -0.45 || em.y > 1.20 {
+                        continue;
                     }
-                    let t = (g.pen_z - lro.z) / lrd.z;
-                    if t <= 0.0 {
-                        return None;
-                    }
-                    let p = lro + lrd * t;
-                    let ly = (p.y - g.pen_y) * inv_s;
-                    let lx = (p.x - g.pen_x - shear * (p.y - g.pen_y)) * inv_s;
-                    Some(Vec2::new(lx, ly))
-                };
-
-                for py in y0..=y1 {
-                    for px in x0..=x1 {
-                        let cx = px as f64 + 0.5;
-                        let cy = py as f64 + 0.5;
-                        let Some(em) = ray_to_em(cx, cy) else {
-                            continue;
-                        };
-                        // Quick em-box rejection before exact Bézier evaluation.
-                        if em.x < -0.35 || em.x > 1.35 || em.y < -0.45 || em.y > 1.20 {
+                    #[cfg(feature = "font-mode2")]
+                    let (bbox_em, r_pad) = if use_mode2 {
+                        (run_prep.compiled_mode2[g.compiled_idx].1.bbox_em, 0.0)
+                    } else {
+                        (run_prep.compiled_mode1[g.compiled_idx].1.bbox_em, g.r_em)
+                    };
+                    #[cfg(not(feature = "font-mode2"))]
+                    let (bbox_em, r_pad) = {
+                        let _ = use_mode2;
+                        (run_prep.compiled_mode1[g.compiled_idx].1.bbox_em, g.r_em)
+                    };
+                    if let (Some(jm), Some(bb)) = (g.j_skip, bbox_em) {
+                        let lim = r_pad + 0.5 * jm;
+                        if aabb_dist_sq_2d(em, bb) >= lim * lim {
                             continue;
                         }
-                        let sdf_em = eval_glyph_sdf(g.glyph_idx, g.weight, em, r_em, use_mode2)?;
-
-                        // Theorem 1.1 exact screen-space Jacobian norm in em/pixel (foreshortening-invariant!).
-                        let em_dx = ray_to_em(cx + 1.0, cy).unwrap_or(em) - em;
-                        let em_dy = ray_to_em(cx, cy + 1.0).unwrap_or(em) - em;
+                    }
+                    #[cfg(feature = "font-mode2")]
+                    let sdf_em = if use_mode2 {
+                        run_prep.compiled_mode2[g.compiled_idx].1.eval_sdf(em)?
+                    } else {
+                        run_prep.compiled_mode1[g.compiled_idx].1.eval_sdf(em, g.r_em)?
+                    };
+                    #[cfg(not(feature = "font-mode2"))]
+                    let sdf_em = run_prep.compiled_mode1[g.compiled_idx].1.eval_sdf(em, g.r_em)?;
+                    let cov = if let Some(jm) = g.j_skip {
+                        if sdf_em >= 0.5 * jm {
+                            continue;
+                        }
+                        if sdf_em <= -0.5 * jm {
+                            1.0
+                        } else {
+                            let em_dx = glyph_ray_to_em_t(
+                                rig, inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, g.inv_s, g.shear, cx + 1.0, cy,
+                            )
+                            .map(|v| v.0)
+                            .unwrap_or(em)
+                                - em;
+                            let em_dy = glyph_ray_to_em_t(
+                                rig, inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, g.inv_s, g.shear, cx, cy + 1.0,
+                            )
+                            .map(|v| v.0)
+                            .unwrap_or(em)
+                                - em;
+                            let j_norm = sqrt_f64(0.5 * (em_dx.length_sq() + em_dy.length_sq()))
+                                .max(1.0e-6);
+                            screen_gradient_aa(sdf_em, 1.0, j_norm)
+                        }
+                    } else {
+                        let em_dx = glyph_ray_to_em_t(
+                            rig, inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, g.inv_s, g.shear, cx + 1.0, cy,
+                        )
+                        .map(|v| v.0)
+                        .unwrap_or(em)
+                            - em;
+                        let em_dy = glyph_ray_to_em_t(
+                            rig, inv_run, lro_persp, g.pen_x, g.pen_y, g.pen_z, g.inv_s, g.shear, cx, cy + 1.0,
+                        )
+                        .map(|v| v.0)
+                        .unwrap_or(em)
+                            - em;
                         let j_norm = sqrt_f64(0.5 * (em_dx.length_sq() + em_dy.length_sq()))
                             .max(1.0e-6);
-
-                        let cov = screen_gradient_aa(sdf_em, 1.0, j_norm);
-                        if cov > 0.0 {
-                            blend_over(&mut fb[(py as usize) * w + (px as usize)], col, cov);
-                        }
+                        screen_gradient_aa(sdf_em, 1.0, j_norm)
+                    };
+                    if cov > 0.0 {
+                        blend_over(&mut band_fb[row_off + (px as usize)], col, cov);
                     }
                 }
-                drawn = drawn.saturating_add(1);
             }
         }
-        Ok(drawn)
+        Ok(())
     }
-}
-
-#[inline]
-fn eval_glyph_sdf(
-    glyph_idx: u16,
-    weight: u16,
-    em: Vec2,
-    r_em: f64,
-    use_mode2: bool,
-) -> Result<f64, VuxError> {
-    #[cfg(feature = "font-mode2")]
-    if use_mode2 {
-        return eval_glyph_mode2_sdf_f64(glyph_idx, weight, em);
-    }
-    let _ = (weight, use_mode2);
-    eval_glyph_mode1_sdf_f64(glyph_idx, em, r_em)
 }
 
 /// Linear-sRGB straight-alpha Porter-Duff `source-over` blending (`DEF-RT-09`).
@@ -1565,7 +2442,7 @@ fn eval_glyph_sdf(
 /// semi-transparent foreground layers over transparent (`a < 1`) PNG backgrounds decode
 /// with exact straight-alpha RFC 2083 luminance and zero dark halos.
 #[inline]
-fn blend_over(dst: &mut LinearRgba, src: LinearRgba, coverage: f64) {
+pub(crate) fn blend_over(dst: &mut LinearRgba, src: LinearRgba, coverage: f64) {
     let sa = (src.a * coverage).clamp(0.0, 1.0);
     if sa <= 0.0 {
         return;
@@ -1624,30 +2501,23 @@ fn intersect_ray_aabb(ro: Vec3, rd: Vec3, aabb: Aabb3D) -> Option<(f64, f64)> {
     Some((t_min, t_max))
 }
 
-/// Bounded sphere-tracing inside an inflated AABB, returning `(Option<t_hit>, min_signed_dist, best_point)`.
-fn raymarch_sdf_in_aabb<F>(
+/// Bounded sphere-tracing inside precomputed `RaymarchBounds`, returning `(Option<t_hit>, min_signed_dist, best_point)`.
+fn raymarch_sdf_in_aabb_pre<F>(
     ro: Vec3,
     rd: Vec3,
-    aabb: Aabb3D,
+    rm: RaymarchBounds,
     mut sdf: F,
 ) -> Result<Option<(Option<f64>, f64, Vec3)>, VuxError>
 where
     F: FnMut(Vec3) -> Result<f64, VuxError>,
 {
-    let diag = (aabb.max - aabb.min).length().max(1.0e-6);
-    let pad = Vec3::new(diag * 0.05, diag * 0.05, diag * 0.05);
-    let expanded = Aabb3D {
-        min: aabb.min - pad,
-        max: aabb.max + pad,
-    };
-    let Some((t_enter, t_exit)) = intersect_ray_aabb(ro, rd, expanded) else {
+    let Some((t_enter, t_exit)) = intersect_ray_aabb(ro, rd, rm.expanded) else {
         return Ok(None);
     };
 
     let mut t = t_enter;
     let mut min_d = f64::INFINITY;
     let mut best_p = ro + rd * t;
-    let hit_eps = (diag * 1.0e-4).clamp(1.0e-9, 1.0e-3);
 
     for _ in 0..36 {
         if t > t_exit {
@@ -1659,13 +2529,13 @@ where
             min_d = d;
             best_p = p;
         }
-        if d <= hit_eps {
+        if d <= rm.hit_eps {
             return Ok(Some((Some(t), d, p)));
         }
-        t += d.max(hit_eps);
+        t += d.max(rm.hit_eps);
     }
 
-    if min_d < diag * 0.08 {
+    if min_d < rm.miss_thresh {
         Ok(Some((None, min_d, best_p)))
     } else {
         Ok(None)
@@ -1781,30 +2651,72 @@ fn dist_line_2d(p: Vec2, p0: Vec2, p1: Vec2) -> f64 {
     (pa - ba * h).length()
 }
 
-/// Evaluates exact analytical signed distance and winding rule (nonzero or even-odd) for `ClosedContour2D`.
-pub(crate) fn eval_closed_contour_2d_sdf(
+/// Evaluates exact analytical signed distance and winding rule (nonzero or even-odd) for `ClosedContour2D`,
+/// pruning segments whose 2D AABB lower bound cannot beat `min_dist` or intersect the `+x` winding ray.
+fn eval_closed_contour_2d_sdf_core(
     p: Vec2,
     segs: &[ContourSeg2D],
+    aabbs: Option<&[[f64; 4]]>,
     fill_rule_evenodd: bool,
 ) -> Result<f64, VuxError> {
+    p.require_finite()?;
     let mut min_dist = f64::INFINITY;
+    let mut prune_sq = f64::INFINITY;
     let mut winding = 0i32;
 
-    for &seg in segs {
+    for (idx, &seg) in segs.iter().enumerate() {
+        let bb = match aabbs {
+            Some(slice) => slice[idx],
+            None => seg_aabb_2d(seg),
+        };
+        let dx = if p.x < bb[0] {
+            bb[0] - p.x
+        } else if p.x > bb[2] {
+            p.x - bb[2]
+        } else {
+            0.0
+        };
+        let dy = if p.y < bb[1] {
+            bb[1] - p.y
+        } else if p.y > bb[3] {
+            p.y - bb[3]
+        } else {
+            0.0
+        };
+        let check_dist = (dx * dx + dy * dy) <= prune_sq;
+        let check_wind =
+            p.y >= bb[1] - 1.0e-12 && p.y <= bb[3] + 1.0e-12 && p.x <= bb[2] + 1.0e-12;
+
+        if !check_dist && !check_wind {
+            continue;
+        }
+
         match seg {
             ContourSeg2D::Line { p0, p1 } => {
-                let d = dist_line_2d(p, p0, p1);
-                if d < min_dist {
-                    min_dist = d;
+                if check_dist {
+                    let d = dist_line_2d(p, p0, p1);
+                    if d < min_dist {
+                        min_dist = d;
+                        let s = d * (1.0 + 1.0e-12);
+                        prune_sq = s * s;
+                    }
                 }
-                winding += winding_line_2d_f64(p, p0, p1)?;
+                if check_wind {
+                    winding += winding_line_2d_f64(p, p0, p1)?;
+                }
             }
             ContourSeg2D::Quad { p0, p1, p2 } => {
-                let d = sdf_quad_bezier_2d_f64(p, p0, p1, p2)?;
-                if d < min_dist {
-                    min_dist = d;
+                if check_dist {
+                    let d = sdf_quad_bezier_2d_f64(p, p0, p1, p2)?;
+                    if d < min_dist {
+                        min_dist = d;
+                        let s = d * (1.0 + 1.0e-12);
+                        prune_sq = s * s;
+                    }
                 }
-                winding += winding_quad_bezier_2d_f64(p, p0, p1, p2)?;
+                if check_wind {
+                    winding += winding_quad_bezier_2d_f64(p, p0, p1, p2)?;
+                }
             }
             ContourSeg2D::Cubic { p0, p1, p2, p3 } => {
                 // Exact 8-span cubic sampling preserving endpoints for watertight winding.
@@ -1820,11 +2732,17 @@ pub(crate) fn eval_closed_contour_2d_sdf(
                             + p2 * (3.0 * u * t * t)
                             + p3 * (t * t * t)
                     };
-                    let d = dist_line_2d(p, prev, curr);
-                    if d < min_dist {
-                        min_dist = d;
+                    if check_dist {
+                        let d = dist_line_2d(p, prev, curr);
+                        if d < min_dist {
+                            min_dist = d;
+                            let s = d * (1.0 + 1.0e-12);
+                            prune_sq = s * s;
+                        }
                     }
-                    winding += winding_line_2d_f64(p, prev, curr)?;
+                    if check_wind {
+                        winding += winding_line_2d_f64(p, prev, curr)?;
+                    }
                     prev = curr;
                 }
             }
@@ -1839,94 +2757,23 @@ pub(crate) fn eval_closed_contour_2d_sdf(
     Ok(if inside { -min_dist } else { min_dist })
 }
 
-/// Rasterizes a 2D anti-aliased stroke segment `(a, b)` with half-width `hw` pixels onto `fb`,
-/// enforcing optional analytical `clip_id` masking (`DEF-RT-12`).
-#[allow(clippy::too_many_arguments)]
-fn rasterize_screen_segment(
-    fb: &mut [LinearRgba],
-    w: usize,
-    h: usize,
-    a: Vec2,
-    b: Vec2,
-    hw: f64,
-    col: LinearRgba,
-    clip_ctx: Option<(u32, Vec3, Vec3, &CameraRig, &RenderInput<'_>)>,
-) -> Result<(), VuxError> {
-    let pad = ceil_f64(hw + 1.5) as i32;
-    let x0 = (floor_f64(a.x.min(b.x)) as i32).saturating_sub(pad);
-    let y0 = (floor_f64(a.y.min(b.y)) as i32).saturating_sub(pad);
-    let x1 = (ceil_f64(a.x.max(b.x)) as i32).saturating_add(pad);
-    let y1 = (ceil_f64(a.y.max(b.y)) as i32).saturating_add(pad);
-    let wm = (w as i32) - 1;
-    let hm = (h as i32) - 1;
-    if x1 < 0 || y1 < 0 || x0 > wm || y0 > hm {
-        return Ok(());
-    }
-    let sx0 = x0.clamp(0, wm) as usize;
-    let sy0 = y0.clamp(0, hm) as usize;
-    let sx1 = x1.clamp(0, wm) as usize;
-    let sy1 = y1.clamp(0, hm) as usize;
-    let ba = b - a;
-    let lsq = ba.length_sq();
-    for py in sy0..=sy1 {
-        for px in sx0..=sx1 {
-            let p = Vec2::new(px as f64 + 0.5, py as f64 + 0.5);
-            let h_param = if lsq <= 1.0e-30 {
-                0.0
-            } else {
-                ((p - a).dot(ba) / lsq).clamp(0.0, 1.0)
-            };
-            let d = (p - a - ba * h_param).length() - hw;
-            let mut cov = screen_gradient_aa(d, 1.0, 1.0);
-            if cov > 0.0 {
-                if let Some((cid, wa, wb, rig, input)) = clip_ctx {
-                    let w_pt = wa.lerp(wb, h_param);
-                    let depth = (w_pt - rig.eye).dot(rig.forward).max(rig.z_near);
-                    let delta_d = rig.pixel_footprint_at(depth);
-                    cov *= eval_clip_coverage(Some(cid), w_pt.xy(), delta_d, input)?;
-                }
-                if cov > 0.0 {
-                    blend_over(&mut fb[py * w + px], col, cov);
-                }
-            }
-        }
-    }
-    Ok(())
+#[inline]
+pub(crate) fn eval_closed_contour_2d_sdf_with_aabbs(
+    p: Vec2,
+    segs: &[ContourSeg2D],
+    aabbs: &[[f64; 4]],
+    fill_rule_evenodd: bool,
+) -> Result<f64, VuxError> {
+    eval_closed_contour_2d_sdf_core(p, segs, Some(aabbs), fill_rule_evenodd)
 }
 
-/// Projects and rasterizes a world-space curve polyline with analytical anti-aliased stroke.
-fn rasterize_world_polyline(
-    fb: &mut [LinearRgba],
-    w: usize,
-    h: usize,
-    rig: &CameraRig,
-    prim: &RenderPrimitive,
-    local_pts: &[Vec3],
-    input: &RenderInput<'_>,
-) -> Result<(), VuxError> {
-    if local_pts.len() < 2 {
-        return Ok(());
-    }
-    let paint = match prim.material.stroke {
-        PaintStyle::Solid(c) if c.a <= 0.0 => prim.material.fill,
-        other => other,
-    };
-    let col = eval_paint_style(
-        paint,
-        Vec2::new(0.5, 0.5),
-        input.gradient_stops,
-        input.pattern_prims,
-    )?;
-    let hw = (prim.material.stroke_width * 0.5).max(0.75);
-    for pair in local_pts.windows(2) {
-        let wa = prim.transform.transform_point(pair[0]);
-        let wb = prim.transform.transform_point(pair[1]);
-        if let Some((sa, sb)) = rig.clip_and_project_segment(wa, wb) {
-            let clip_ctx = prim.material.clip_id.map(|cid| (cid, wa, wb, rig, input));
-            rasterize_screen_segment(fb, w, h, sa, sb, hw, col, clip_ctx)?;
-        }
-    }
-    Ok(())
+/// Evaluates exact analytical signed distance and winding rule (nonzero or even-odd) for `ClosedContour2D`.
+pub(crate) fn eval_closed_contour_2d_sdf(
+    p: Vec2,
+    segs: &[ContourSeg2D],
+    fill_rule_evenodd: bool,
+) -> Result<f64, VuxError> {
+    eval_closed_contour_2d_sdf_core(p, segs, None, fill_rule_evenodd)
 }
 
 impl DisplayBackend for RgbRasterBackend {
@@ -1972,6 +2819,38 @@ impl DisplayBackend for RgbRasterBackend {
             max_depth,
             None,
         ))
+    }
+}
+
+#[cfg(feature = "splat")]
+impl RgbRasterBackend {
+    /// Renders a Gaussian splat scene into deterministic RGBA8 bytes using `det_f64` and `0 B` Z-buffer.
+    pub fn render_splats_rgba8(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<(Vec<u8>, u32), VuxError> {
+        crate::splat_render::render_splats_rgba8(input)
+    }
+
+    /// Renders a Gaussian splat scene into `RenderOutput` (PNG or raw RGBA8) with `z_buffer_bytes == 0`.
+    pub fn render_splats(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RenderOutput, VuxError> {
+        crate::splat_render::validate_splat_render_input(input)?;
+        let mime = match self.format {
+            RgbOutputFormat::Png => "image/png",
+            RgbOutputFormat::RawRgba8 => "application/octet-stream",
+        };
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(RenderOutput::empty_semantic(
+                BackendId::RgbRaster,
+                mime,
+                input.viewport,
+            ));
+        }
+        let (rgba, drawn) = crate::splat_render::render_splats_rgba8(input)?;
+        crate::splat_render::encode_rgb_splat_output(self.format, input.viewport, rgba, drawn)
     }
 }
 

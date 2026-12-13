@@ -861,3 +861,192 @@ pub fn pack_slug_bands_f32(glyph_idx: u16, weight: u16) -> Result<SlugGlyphBuffe
         bbox_em: [min_x, min_y, max_x, max_y],
     })
 }
+
+#[inline]
+const fn quad_aabb_2d(c: QuadCurve2D) -> [f64; 4] {
+    [
+        c.p0.x.min(c.p1.x).min(c.p2.x),
+        c.p0.y.min(c.p1.y).min(c.p2.y),
+        c.p0.x.max(c.p1.x).max(c.p2.x),
+        c.p0.y.max(c.p1.y).max(c.p2.y),
+    ]
+}
+
+#[inline]
+const fn box_dist_sq_2d(p: Vec2, bb: [f64; 4]) -> f64 {
+    let dx = if p.x < bb[0] {
+        bb[0] - p.x
+    } else if p.x > bb[2] {
+        p.x - bb[2]
+    } else {
+        0.0
+    };
+    let dy = if p.y < bb[1] {
+        bb[1] - p.y
+    } else if p.y > bb[3] {
+        p.y - bb[3]
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+/// Precompiled contour with per-curve and whole-contour 2D AABBs for zero-allocation Mode 2 SDF evaluation.
+#[derive(Debug, Clone)]
+pub struct CompiledMode2Contour {
+    pub curves: Vec<QuadCurve2D>,
+    pub curve_aabbs: Vec<[f64; 4]>,
+    pub bbox: [f64; 4],
+}
+
+/// Precompiled per-`(glyph_idx, weight)` Mode 2 Multi-Master contour cache, eliminating per-pixel
+/// heap allocations in CPU analytical SDF rasterization while preserving exact bit-for-bit parity
+/// with `eval_glyph_mode2_sdf_f64`.
+#[derive(Debug, Clone)]
+pub struct CompiledMode2Glyph {
+    pub sharp_master: bool,
+    pub bbox_em: Option<[f64; 4]>,
+    pub contours: Vec<CompiledMode2Contour>,
+}
+
+impl CompiledMode2Glyph {
+    /// Builds and caches all Mode 2 closed quadratic Bézier contours and AABBs once per `(glyph_idx, weight)`.
+    pub fn compile(glyph_idx: u16, weight: u16) -> Self {
+        let (cp, _, _) = lookup_glyph_by_idx(glyph_idx);
+        let sharp_master = is_native_sharp_master(cp);
+        let raw = build_mode2_contours(glyph_idx, weight);
+        let mut g_bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut contours = Vec::with_capacity(raw.len());
+        for c in raw {
+            let mut c_bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+            let mut curve_aabbs = Vec::with_capacity(c.curves.len());
+            for &cv in &c.curves {
+                let qbb = quad_aabb_2d(cv);
+                c_bb[0] = c_bb[0].min(qbb[0]);
+                c_bb[1] = c_bb[1].min(qbb[1]);
+                c_bb[2] = c_bb[2].max(qbb[2]);
+                c_bb[3] = c_bb[3].max(qbb[3]);
+                curve_aabbs.push(qbb);
+            }
+            if !c.curves.is_empty() {
+                g_bb[0] = g_bb[0].min(c_bb[0]);
+                g_bb[1] = g_bb[1].min(c_bb[1]);
+                g_bb[2] = g_bb[2].max(c_bb[2]);
+                g_bb[3] = g_bb[3].max(c_bb[3]);
+            }
+            contours.push(CompiledMode2Contour {
+                curves: c.curves,
+                curve_aabbs,
+                bbox: c_bb,
+            });
+        }
+        let bbox_em = if contours.is_empty() || !g_bb[0].is_finite() {
+            None
+        } else {
+            Some(g_bb)
+        };
+        Self {
+            sharp_master,
+            bbox_em,
+            contours,
+        }
+    }
+
+    /// Evaluates exact Mode 2 Multi-Master signed distance at `p` using AABB distance & winding pruning.
+    pub fn eval_sdf(&self, p: Vec2) -> Result<f64, VuxError> {
+        p.require_finite()?;
+        if self.contours.is_empty() {
+            return Ok(EMPTY_GLYPH_SDF_EM);
+        }
+
+        if self.sharp_master {
+            let mut min_dist = f64::INFINITY;
+            let mut prune_sq = f64::INFINITY;
+            let mut total_winding = 0i32;
+
+            for contour in &self.contours {
+                let c_dbox_sq = box_dist_sq_2d(p, contour.bbox);
+                let check_c_dist = c_dbox_sq <= prune_sq;
+                let check_c_wind = p.y >= contour.bbox[1] - 1.0e-12
+                    && p.y <= contour.bbox[3] + 1.0e-12
+                    && p.x <= contour.bbox[2] + 1.0e-12;
+                if !check_c_dist && !check_c_wind {
+                    continue;
+                }
+                for (ci, &curve) in contour.curves.iter().enumerate() {
+                    let qbb = contour.curve_aabbs[ci];
+                    let check_dist = check_c_dist && box_dist_sq_2d(p, qbb) <= prune_sq;
+                    let check_wind = check_c_wind
+                        && p.y >= qbb[1] - 1.0e-12
+                        && p.y <= qbb[3] + 1.0e-12
+                        && p.x <= qbb[2] + 1.0e-12;
+                    if !check_dist && !check_wind {
+                        continue;
+                    }
+                    if check_dist {
+                        let d = sdf_quad_bezier_2d_f64(p, curve.p0, curve.p1, curve.p2)?;
+                        if d < min_dist {
+                            min_dist = d;
+                            let s = d * (1.0 + 1.0e-12);
+                            prune_sq = s * s;
+                        }
+                    }
+                    if check_wind {
+                        total_winding += winding_quad_bezier_2d_f64(p, curve.p0, curve.p1, curve.p2)?;
+                    }
+                }
+            }
+
+            return if total_winding != 0 {
+                Ok(-min_dist)
+            } else {
+                Ok(min_dist)
+            };
+        }
+
+        let mut union_sdf = f64::INFINITY;
+        for contour in &self.contours {
+            let c_dbox_sq = box_dist_sq_2d(p, contour.bbox);
+            if c_dbox_sq > 1.0e-18 {
+                let u_lim = union_sdf * (1.0 + 1.0e-12);
+                if union_sdf <= 0.0 || (union_sdf.is_finite() && c_dbox_sq > u_lim * u_lim) {
+                    continue;
+                }
+            }
+            let mut c_min_dist = f64::INFINITY;
+            let mut c_prune_sq = f64::INFINITY;
+            let mut c_winding = 0i32;
+            for (ci, &curve) in contour.curves.iter().enumerate() {
+                let qbb = contour.curve_aabbs[ci];
+                let check_dist = box_dist_sq_2d(p, qbb) <= c_prune_sq;
+                let check_wind = p.y >= qbb[1] - 1.0e-12
+                    && p.y <= qbb[3] + 1.0e-12
+                    && p.x <= qbb[2] + 1.0e-12;
+                if !check_dist && !check_wind {
+                    continue;
+                }
+                if check_dist {
+                    let d = sdf_quad_bezier_2d_f64(p, curve.p0, curve.p1, curve.p2)?;
+                    if d < c_min_dist {
+                        c_min_dist = d;
+                        let s = d * (1.0 + 1.0e-12);
+                        c_prune_sq = s * s;
+                    }
+                }
+                if check_wind {
+                    c_winding += winding_quad_bezier_2d_f64(p, curve.p0, curve.p1, curve.p2)?;
+                }
+            }
+            let c_sdf = if c_winding != 0 {
+                -c_min_dist
+            } else {
+                c_min_dist
+            };
+            if c_sdf < union_sdf {
+                union_sdf = c_sdf;
+            }
+        }
+
+        Ok(union_sdf)
+    }
+}

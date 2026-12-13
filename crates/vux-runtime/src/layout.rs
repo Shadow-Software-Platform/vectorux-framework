@@ -453,6 +453,9 @@ impl ComputedLayout {
             if !node.visible || matches!(node.kind, UiNodeKind::Modal { .. }) {
                 continue;
             }
+            // `SplatViewport` with non-empty `children` acts as an overlay container (exempt from
+            // `is_leaf_content` against its own descendants/outside leaves while its overlay
+            // children are still checked against each other; bare `SplatViewport` is checked).
             let is_leaf_content = node.is_interactive()
                 || (node.children.is_empty()
                     && !matches!(node.kind, UiNodeKind::Container | UiNodeKind::Divider));
@@ -1185,6 +1188,10 @@ fn measure_ui_node(
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(100.0),
             height: known_dims.height.map(sanitize_nonneg).unwrap_or(1.0),
         },
+        UiNodeKind::SplatViewport { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(320.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(240.0),
+        },
         _ => Size {
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(0.0),
             height: known_dims.height.map(sanitize_nonneg).unwrap_or(0.0),
@@ -1415,6 +1422,32 @@ fn node_has_finite_style(n: &UiNode) -> bool {
             value, min, max, ..
         } => value.is_finite() && min.is_finite() && max.is_finite(),
         UiNodeKind::Progress { value, max } => value.is_finite() && max.is_finite(),
+        UiNodeKind::SplatViewport {
+            ref camera,
+            slice_plane,
+            ref iso_contours,
+            ref semantics,
+            ref clusters,
+            ..
+        } => {
+            camera.eye.iter().all(|v| v.is_finite())
+                && camera.target.iter().all(|v| v.is_finite())
+                && camera.up.iter().all(|v| v.is_finite())
+                && camera.fov_y_rad.is_finite()
+                && camera.fov_y_rad > 0.0
+                && camera.fov_y_rad < core::f64::consts::PI
+                && camera.z_near.is_finite()
+                && camera.z_near > 0.0
+                && camera.z_far.is_finite()
+                && camera.z_far > camera.z_near
+                && slice_plane.is_none_or(|p| p.iter().all(|v| v.is_finite()))
+                && iso_contours.iter().all(|v| v.is_finite())
+                && semantics.peak_luma_upper_bound.is_finite()
+                && clusters.iter().all(|c| {
+                    c.centroid.iter().all(|v| v.is_finite())
+                        && c.spread_1sigma.iter().all(|v| v.is_finite())
+                })
+        }
         _ => true,
     };
     kind_finite

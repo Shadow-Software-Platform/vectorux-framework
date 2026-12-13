@@ -731,3 +731,128 @@ fn regression_mono_1bit_inner_loops_zero_64bit_and_2bit_4bit_bayer_bit_exact() {
         );
     }
 }
+
+#[cfg(all(feature = "f64", feature = "alloc"))]
+#[test]
+fn ws2a_quantize_scene_to_q16_rebased_deep_world_1e6_and_zoom_005() {
+    use vux_bsp::RenderBsp3D;
+    use vux_math::{
+        Aabb3D, Camera3D, MaterialStyle, OklchColor, PI, PaintStyle, PrimitiveGeom,
+        RenderPrimitive, Transform3D, Vec3, Viewport,
+    };
+    use vux_render::{RenderInput, quantize_scene_to_q16, quantize_scene_to_q16_rebased};
+
+    let mat = MaterialStyle {
+        fill: PaintStyle::Solid(OklchColor::new(0.82, 0.08, 2.2, 1.0)),
+        stroke: PaintStyle::Solid(OklchColor::new(0.95, 0.02, 2.2, 1.0)),
+        stroke_width: 0.05,
+        bevel_radius: 0.0,
+        sdf_feather: 0.0,
+        clip_id: None,
+        mask_id: None,
+        opaque: true,
+        zero_thickness_cull: false,
+    };
+    let vp = Viewport {
+        width: 128,
+        height: 64,
+        dpi_scale: 1.0,
+        bit_depth: 1,
+    };
+
+    // 1. Deep-world 1e6 offset scene + Tier-2 BSP
+    let center = Vec3::new(1_000_000.0, 250_000.0, -500_000.0);
+    let box_c = center + Vec3::new(2.0, 0.0, -4.0);
+    let prims = vec![
+        RenderPrimitive {
+            id: 0,
+            dom_node_id: 0,
+            geom: PrimitiveGeom::Sphere { center, radius: 6.0 },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D {
+                min: center - Vec3::new(6.0, 6.0, 6.0),
+                max: center + Vec3::new(6.0, 6.0, 6.0),
+            },
+            material: mat,
+            portal_id: 0,
+        },
+        RenderPrimitive {
+            id: 1,
+            dom_node_id: 1,
+            geom: PrimitiveGeom::RoundedBox {
+                center: box_c,
+                half_extents: Vec3::new(4.0, 3.0, 1.5),
+                radius: 0.5,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D {
+                min: box_c - Vec3::new(4.0, 3.0, 1.5),
+                max: box_c + Vec3::new(4.0, 3.0, 1.5),
+            },
+            material: mat,
+            portal_id: 0,
+        },
+    ];
+    let bsp = RenderBsp3D::build_static(&prims, 2.5).unwrap();
+    let cam = Camera3D {
+        eye: center + Vec3::new(0.0, 0.0, 18.0),
+        target: center,
+        up: Vec3::Y,
+        fov_y_rad: PI / 3.0,
+        z_near: 0.5,
+        z_far: 200.0,
+        zoom: 1.0,
+        orthographic: false,
+    };
+    let mut input = RenderInput::new(&prims, &[], &[], cam, vp);
+    input.bsp = Some(&bsp);
+    assert_eq!(quantize_scene_to_q16(&input).unwrap_err(), VuxError::OutOfDomainQ16);
+
+    let (q_owned, xf) = quantize_scene_to_q16_rebased(&input).unwrap();
+    assert!((xf.origin - center).length() < 6.0);
+    let q_view = q_owned.as_ref();
+    let q_bsp = q_owned.bsp_slice();
+    let mut vram = [0u8; 1024];
+    let rep = Mono1BitBackend::packed_vram()
+        .render_q16(&q_view, q_bsp.as_ref(), &mut vram)
+        .unwrap();
+    assert_eq!(rep.primitives_drawn, 2);
+    assert!(vram.iter().any(|&b| b != 0), "deep-world rebased scene rendered visible pixels");
+
+    // 2. Ultra-deep-zoom 0.005 span scene
+    let zc = Vec3::ZERO;
+    let z_prims = vec![RenderPrimitive {
+        id: 0,
+        dom_node_id: 0,
+        geom: PrimitiveGeom::Sphere {
+            center: zc,
+            radius: 0.0025,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3D {
+            min: zc - Vec3::new(0.0025, 0.0025, 0.0025),
+            max: zc + Vec3::new(0.0025, 0.0025, 0.0025),
+        },
+        material: mat,
+        portal_id: 0,
+    }];
+    let z_cam = Camera3D {
+        eye: Vec3::new(0.0, 0.0, 0.007),
+        target: zc,
+        up: Vec3::Y,
+        fov_y_rad: PI / 3.0,
+        z_near: 0.0005,
+        z_far: 1.0,
+        zoom: 1.0,
+        orthographic: false,
+    };
+    let z_input = RenderInput::new(&z_prims, &[], &[], z_cam, vp);
+    let (zq_owned, zxf) = quantize_scene_to_q16_rebased(&z_input).unwrap();
+    assert!(zxf.inv_scale > 1000.0);
+    let mut zvram = [0u8; 1024];
+    let zrep = Mono1BitBackend::packed_vram()
+        .render_q16(&zq_owned.as_ref(), None, &mut zvram)
+        .unwrap();
+    assert_eq!(zrep.primitives_drawn, 1);
+    assert!(zvram.iter().any(|&b| b != 0));
+}

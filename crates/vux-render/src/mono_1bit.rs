@@ -20,6 +20,17 @@ use vux_math::{
     flatten_cubic_q16, flatten_quad_q16, q16_add, q16_mul, q16_sub, sha256,
 };
 
+#[cfg(feature = "splat_q16")]
+use vux_math::ViewportQ16;
+#[cfg(feature = "splat_q16")]
+use vux_math::isqrt_u64;
+#[cfg(feature = "splat_q16")]
+use vux_math::splat::GaussianSplat2DQ16;
+
+/// Maximum `GaussianSplat2DQ16` count permitted in Class 0/1A zero-alloc summary mode (`DIR-03`).
+#[cfg(feature = "splat_q16")]
+pub const MAX_Q16_SUMMARY_SPLATS: usize = 32;
+
 use crate::backend::{
     BackendId, NoStdBackend, RenderReportQ16, clamp_screen_coord_i32, clip_segment_near_q16,
     project_cam_point_q16, project_world_point_q16, q16_to_px_i32, transform_point_q16,
@@ -1387,5 +1398,204 @@ impl DisplayBackend for Mono1BitBackend {
             report.max_bsp_depth_visited,
             Some(report.alu_counter),
         ))
+    }
+}
+
+/// Computes pure-integer 3-sigma pixel half-extents `(rx, ry)` for a validated `GaussianSplat2DQ16`.
+#[cfg(feature = "splat_q16")]
+pub(crate) fn q16_splat_3sigma_radii(splat: &GaussianSplat2DQ16) -> Result<(i32, i32), VuxError> {
+    let cxx = splat.inv_cov_q16[0].0 as i64;
+    let cxy = splat.inv_cov_q16[1].0 as i64;
+    let cyy = splat.inv_cov_q16[2].0 as i64;
+    let det_q32 = cxx * cyy - cxy * cxy;
+    if cxx <= 0 || cyy <= 0 || det_q32 <= 0 {
+        return Err(VuxError::SingularTransform);
+    }
+    let det_u = det_q32 as u64;
+    let axis_rad = |diag_opp: i64| -> i32 {
+        let num = (diag_opp as u64).saturating_mul(9);
+        let r = if num <= (1u64 << 39) {
+            let var_q8 = (num << 24) / det_u;
+            (isqrt_u64(var_q8) >> 4) + 2
+        } else {
+            let var_q0 = (num << 16) / det_u;
+            isqrt_u64(var_q0) + 2
+        };
+        r.min(4096) as i32
+    };
+    Ok((axis_rad(cyy), axis_rad(cxx)))
+}
+
+/// Computes pure-integer 16-vertex Q16 `2*sigma` ellipse ring (`TRIG16_Q30`, zero floats).
+#[cfg(feature = "splat_q16")]
+pub(crate) fn q16_splat_2sigma_ring(splat: &GaussianSplat2DQ16) -> Result<[(i32, i32); 16], VuxError> {
+    let cxx = splat.inv_cov_q16[0].0 as i64;
+    let cxy = splat.inv_cov_q16[1].0 as i64;
+    let cyy = splat.inv_cov_q16[2].0 as i64;
+    if cxx <= 0 || cyy <= 0 || cxx * cyy <= cxy * cxy {
+        return Err(VuxError::SingularTransform);
+    }
+    let mut ring = [(0i32, 0i32); 16];
+    let mut i = 0usize;
+    while i < 16 {
+        let (c_q30, s_q30) = TRIG16_Q30[i];
+        let ux = (c_q30 >> 14) as i64; // Q16
+        let uy = (s_q30 >> 14) as i64; // Q16
+        let uxx = (ux * ux + 32_768) >> 16;
+        let uyy = (uy * uy + 32_768) >> 16;
+        let uxy = (ux * uy) >> 16;
+        let q_dir_q32 = (cxx * uxx + 2 * cxy * uxy + cyy * uyy).max(1) as u64;
+        let denom_q16 = (isqrt_u64(q_dir_q32) as u64).max(1);
+        let r_q16 = ((2u64 << 32) / denom_q16).min(4096u64 << 16) as i64;
+        let dx_q16 = (r_q16 * ux) >> 16;
+        let dy_q16 = (r_q16 * uy) >> 16;
+        ring[i] = (
+            q16_to_px_i32(Q16((splat.center.x.0 as i64 + dx_q16).clamp(i32::MIN as i64, i32::MAX as i64) as i32)),
+            q16_to_px_i32(Q16((splat.center.y.0 as i64 + dy_q16).clamp(i32::MIN as i64, i32::MAX as i64) as i32)),
+        );
+        i += 1;
+    }
+    Ok(ring)
+}
+
+#[cfg(feature = "splat_q16")]
+impl Mono1BitBackend {
+    /// Renders up to `MAX_Q16_SUMMARY_SPLATS = 32` pure-integer `GaussianSplat2DQ16` splats
+    /// onto a Class 1A monochrome framebuffer using `exp_neg_q16` + 4x4 Bayer dithering and
+    /// optional pure-integer `2*sigma` ellipse outlines (zero floats, zero alloc, `0 B` Z-buffer).
+    pub fn render_splats_q16(
+        &self,
+        splats: &[GaussianSplat2DQ16],
+        viewport: ViewportQ16,
+        bg_luma_u16: u16,
+        wireframe: bool,
+        out_buf: &mut [u8],
+    ) -> Result<RenderReportQ16, VuxError> {
+        if splats.len() > MAX_Q16_SUMMARY_SPLATS {
+            return Err(VuxError::ResourceLimitExceeded {
+                limit: MAX_Q16_SUMMARY_SPLATS,
+                requested: splats.len(),
+            });
+        }
+        let vw = viewport.width as u32;
+        let vh = viewport.height as u32;
+        if viewport.is_degenerate_zero() || viewport.is_semantic_only() {
+            return Ok(RenderReportQ16::empty_semantic(BackendId::Mono1Bit, vw, vh));
+        }
+
+        let bit_depth = match self.format {
+            MonoOutputFormat::Ssd1306Pages | MonoOutputFormat::PbmP4 => 1u8,
+            MonoOutputFormat::PackedVram => match viewport.bit_depth {
+                2 => 2,
+                4 => 4,
+                _ => 1,
+            },
+        };
+        let required = self.required_bytes(vw, vh, bit_depth)?;
+        if out_buf.len() < required {
+            return Err(VuxError::BufferTooSmall {
+                required,
+                provided: out_buf.len(),
+            });
+        }
+
+        let pix_offset = match self.format {
+            MonoOutputFormat::PbmP4 => {
+                out_buf[0] = b'P';
+                out_buf[1] = b'4';
+                out_buf[2] = b'\n';
+                let pos = write_u32_ascii(out_buf, 3, vw);
+                out_buf[pos] = b' ';
+                let pos = write_u32_ascii(out_buf, pos + 1, vh);
+                out_buf[pos] = b'\n';
+                pos + 1
+            }
+            MonoOutputFormat::PackedVram | MonoOutputFormat::Ssd1306Pages => 0,
+        };
+        let row_stride = match self.format {
+            MonoOutputFormat::Ssd1306Pages => vw as usize,
+            MonoOutputFormat::PackedVram | MonoOutputFormat::PbmP4 => {
+                ((vw as usize) * (bit_depth as usize)).div_ceil(8)
+            }
+        };
+
+        let mut counter = AluCycleCounter::new();
+        let mut splats_drawn = 0u32;
+
+        {
+            let mut canvas = PackedCanvas {
+                buf: &mut out_buf[pix_offset..required],
+                w: vw as i32,
+                h: vh as i32,
+                row_stride,
+                bit_depth,
+                format: self.format,
+            };
+            canvas.clear_with_luma(bg_luma_u16, &mut counter);
+
+            let mut si = 0usize;
+            while si < splats.len() {
+                let s = &splats[si];
+                let (rx, ry) = q16_splat_3sigma_radii(s)?;
+                let cx = q16_to_px_i32(s.center.x);
+                let cy = q16_to_px_i32(s.center.y);
+                let x0 = cx.saturating_sub(rx).max(0);
+                let y0 = cy.saturating_sub(ry).max(0);
+                let x1 = cx.saturating_add(rx).min(canvas.w - 1);
+                let y1 = cy.saturating_add(ry).min(canvas.h - 1);
+
+                let mut py = y0;
+                while py <= y1 {
+                    let mut px = x0;
+                    while px <= x1 {
+                        let a_q16 = s.eval_alpha_q16(Vec2Q16::new(
+                            Q16::from_int(px),
+                            Q16::from_int(py),
+                        ))?;
+                        if a_q16.0 > 0 {
+                            let eff_u16 = ((((a_q16.0 as u64) * (s.luma_u16 as u64)) + 32_768) >> 16)
+                                .min(65_535) as u16;
+                            if eff_u16 > BAYER_1BIT_THRESH[(py as usize) & 3][(px as usize) & 3] {
+                                canvas.set_pixel_i32(px, py, eff_u16, &mut counter);
+                            }
+                        }
+                        px += 1;
+                    }
+                    py += 1;
+                }
+
+                if wireframe {
+                    let ring = q16_splat_2sigma_ring(s)?;
+                    let wire_luma = s.luma_u16.max(49_152);
+                    let mut e = 0usize;
+                    while e < 16 {
+                        let a = ring[e];
+                        let b = ring[(e + 1) & 15];
+                        canvas.draw_line_i32(a.0, a.1, b.0, b.1, wire_luma, &mut counter);
+                        e += 1;
+                    }
+                }
+                splats_drawn = splats_drawn.saturating_add(1);
+                si += 1;
+            }
+        }
+
+        let digest = sha256(&out_buf[..required]);
+        Ok(RenderReportQ16 {
+            backend: BackendId::Mono1Bit,
+            display_class: DisplayClass::Class1AMono1Bit,
+            viewport_w: vw,
+            viewport_h: vh,
+            bytes_written: required,
+            sha256: digest,
+            z_buffer_bytes: 0,
+            max_bsp_depth_visited: 0,
+            inner_loop_64bit_ops: counter.inner_loop_64bit_ops,
+            alu_cycles: counter.weighted_armv6m_cycles(),
+            alu_counter: counter,
+            primitives_drawn: splats_drawn,
+            glyphs_drawn: 0,
+            semantic_only: false,
+        })
     }
 }

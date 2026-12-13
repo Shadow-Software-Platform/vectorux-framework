@@ -931,3 +931,237 @@ impl DisplayBackend for Canvas2dJsBackend {
         ))
     }
 }
+
+#[cfg(feature = "splat")]
+impl Canvas2dJsBackend {
+    /// Renders a Gaussian splat scene into deterministic Canvas 2D JavaScript using strictly
+    /// analytical Bezier ellipses & radial Gaussian gradients (`0` banned JS tokens, `0 B` Z-buffer).
+    pub fn render_splats(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RenderOutput, VuxError> {
+        use vux_math::splat::{SplatRenderMode, wireframe_ellipsoid_polylines};
+        use vux_math::{atan2_f64, exp_f64};
+
+        crate::splat_render::validate_splat_render_input(input)?;
+        let mime = "text/javascript; charset=utf-8";
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(RenderOutput::empty_semantic(
+                BackendId::Canvas2dJs,
+                mime,
+                input.viewport,
+            ));
+        }
+
+        let projected = crate::splat_render::project_and_sort_splats(input, false)?;
+        let bg_s = linear_srgb_to_srgb8(input.background);
+        let vw = input.viewport.width;
+        let vh = input.viewport.height;
+
+        let mut js = String::with_capacity(2048);
+        js.push_str("// VectorUX Canvas2D Analytical Gaussian Splat Runtime (Zero Z-Buffer)\n");
+        let _ = writeln!(js, "export const VUX_VIEWPORT = {{ width: {vw}, height: {vh} }};");
+        js.push_str("export function renderVectorUX(ctx) {\n");
+        js.push_str("  ctx.save();\n");
+        js.push_str("  ctx.lineCap = \"round\";\n");
+        js.push_str("  ctx.lineJoin = \"round\";\n");
+        js.push_str("  ctx.fillStyle = \"");
+        push_srgb_rgba_css(&mut js, bg_s);
+        js.push_str("\";\n");
+        let _ = writeln!(js, "  ctx.fillRect(0, 0, {vw}, {vh});");
+
+        if matches!(
+            input.mode,
+            SplatRenderMode::DataFieldAdditive | SplatRenderMode::Image2D
+        ) {
+            js.push_str("  ctx.globalCompositeOperation = \"lighter\";\n");
+        }
+
+        let mut drawn = 0u32;
+        for item in &projected {
+            let p = &item.splat_2d;
+            let s2 = p.to_splat_2d();
+            let ([ax1, ax2], _) = s2.eigen_ellipse_axes(3.0);
+            let r1 = ax1.length().max(0.5);
+            let r2 = ax2.length().max(0.5);
+            let angle = atan2_f64(ax1.y, ax1.x);
+
+            let col = if input.mode == SplatRenderMode::DataFieldAdditive {
+                let d_ok = crate::splat_render::map_density_to_data_cylinder(p.opacity)?;
+                linear_srgb_to_srgb8(oklch_to_linear_srgb_clamped(d_ok)?)
+            } else {
+                linear_srgb_to_srgb8(item.linear_color)
+            };
+            let eff_a = (p.opacity * item.linear_color.a).clamp(0.0, 1.0);
+            if eff_a <= 0.0 {
+                continue;
+            }
+
+            js.push_str("  ctx.save();\n");
+            js.push_str("  ctx.translate(");
+            push_f64_fixed(&mut js, p.center_px.x, self.decimals);
+            js.push(',');
+            push_f64_fixed(&mut js, p.center_px.y, self.decimals);
+            js.push_str(");\n");
+            js.push_str("  ctx.rotate(");
+            push_f64_fixed(&mut js, angle, 5);
+            js.push_str(");\n");
+            js.push_str("  ctx.scale(");
+            push_f64_fixed(&mut js, r1, self.decimals);
+            js.push(',');
+            push_f64_fixed(&mut js, r2, self.decimals);
+            js.push_str(");\n");
+            js.push_str("  { const g = ctx.createRadialGradient(0,0,0,0,0,1);\n");
+            for (stop_idx, offset) in [0.0f64, 0.25, 0.5, 0.75, 1.0].iter().enumerate() {
+                let a_stop = if stop_idx == 4 {
+                    0.0
+                } else {
+                    let q = 0.5 * (3.0 * offset) * (3.0 * offset);
+                    eff_a * exp_f64(-q)
+                };
+                let _ = write!(
+                    js,
+                    "    g.addColorStop({offset}, \"rgba({},{},{},",
+                    col.r, col.g, col.b
+                );
+                push_f64_fixed(&mut js, a_stop, 4);
+                js.push_str(")\");\n");
+            }
+            js.push_str("    ctx.fillStyle = g;\n");
+            js.push_str("    ctx.beginPath();\n");
+            js.push_str("    ctx.moveTo(1,0);\n");
+            let k = CIRCLE_KAPPA;
+            js.push_str("    ctx.bezierCurveTo(1,");
+            push_f64_fixed(&mut js, k, 5);
+            js.push(',');
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",1,0,1);\n");
+            js.push_str("    ctx.bezierCurveTo(-");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",1,-1,");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",-1,0);\n");
+            js.push_str("    ctx.bezierCurveTo(-1,-");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",-");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",-1,0,-1);\n");
+            js.push_str("    ctx.bezierCurveTo(");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",-1,1,-");
+            push_f64_fixed(&mut js, k, 5);
+            js.push_str(",1,0);\n");
+            js.push_str("    ctx.closePath();\n");
+            js.push_str("    ctx.fill();\n  }\n");
+            js.push_str("  ctx.restore();\n");
+            drawn = drawn.saturating_add(1);
+        }
+
+        if matches!(
+            input.mode,
+            SplatRenderMode::DataFieldAdditive | SplatRenderMode::Image2D
+        ) {
+            js.push_str("  ctx.globalCompositeOperation = \"source-over\";\n");
+        }
+
+        // Analytical iso-density vector contours.
+        let iso_segs = crate::splat_render::extract_iso_contour_segments(input, &projected);
+        if !iso_segs.is_empty() {
+            js.push_str("  ctx.beginPath();\n");
+            for &(a, b) in &iso_segs {
+                push_move(&mut js, a, self.decimals);
+                push_line(&mut js, b, self.decimals);
+            }
+            js.push_str("  ctx.strokeStyle = \"rgba(245,247,250,0.95)\";\n");
+            js.push_str("  ctx.lineWidth = 1.2;\n");
+            js.push_str("  ctx.stroke();\n");
+        }
+
+        // DIR-05 wireframe meridian ellipses capped by `wireframe_budget`.
+        if input.wireframe {
+            let selected = crate::splat_render::select_wireframe_3d_indices(
+                input.splats_3d,
+                input.wireframe_budget,
+            );
+            let mut has_wire = false;
+            let mut wire_js = String::new();
+            for &idx in &selected {
+                wireframe_ellipsoid_polylines(
+                    &input.splats_3d[idx],
+                    input.wireframe_k_sigma,
+                    24,
+                    |seg| {
+                        if let Some((sa, sb)) =
+                            input.camera.clip_and_project_segment(seg[0], seg[1])
+                        {
+                            has_wire = true;
+                            push_move(&mut wire_js, sa, self.decimals);
+                            push_line(&mut wire_js, sb, self.decimals);
+                        }
+                    },
+                );
+            }
+            let rem = input.wireframe_budget.saturating_sub(selected.len());
+            for s in input.splats_2d.iter().take(rem) {
+                let ([ax1, ax2], _) = s.eigen_ellipse_axes(input.wireframe_k_sigma);
+                let c0 = s.center + ax1;
+                let c1 = s.center + ax2;
+                let c2 = s.center - ax1;
+                let c3 = s.center - ax2;
+                has_wire = true;
+                push_move(&mut wire_js, c0, self.decimals);
+                push_cubic(
+                    &mut wire_js,
+                    c0 + ax2 * CIRCLE_KAPPA,
+                    c1 + ax1 * CIRCLE_KAPPA,
+                    c1,
+                    self.decimals,
+                );
+                push_cubic(
+                    &mut wire_js,
+                    c1 - ax1 * CIRCLE_KAPPA,
+                    c2 + ax2 * CIRCLE_KAPPA,
+                    c2,
+                    self.decimals,
+                );
+                push_cubic(
+                    &mut wire_js,
+                    c2 - ax2 * CIRCLE_KAPPA,
+                    c3 - ax1 * CIRCLE_KAPPA,
+                    c3,
+                    self.decimals,
+                );
+                push_cubic(
+                    &mut wire_js,
+                    c3 + ax1 * CIRCLE_KAPPA,
+                    c0 - ax2 * CIRCLE_KAPPA,
+                    c0,
+                    self.decimals,
+                );
+            }
+            if has_wire {
+                js.push_str("  ctx.beginPath();\n");
+                js.push_str(&wire_js);
+                js.push_str("  ctx.strokeStyle = \"rgba(242,247,255,0.85)\";\n");
+                js.push_str("  ctx.lineWidth = 1;\n");
+                js.push_str("  ctx.stroke();\n");
+            }
+        }
+
+        js.push_str("  ctx.restore();\n");
+        js.push_str("}\n");
+
+        debug_assert!(audit_js_banlist(&js).is_ok());
+
+        Ok(RenderOutput::from_bytes(
+            BackendId::Canvas2dJs,
+            mime,
+            input.viewport,
+            js.into_bytes(),
+            drawn,
+            0,
+            0,
+            None,
+        ))
+    }
+}

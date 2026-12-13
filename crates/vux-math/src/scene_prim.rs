@@ -13,6 +13,88 @@ use crate::fixed::{Mat3Q30, Q16, Q30, Transform3DQ30, Vec3Q16};
 use crate::scene_prim_q16::{MaterialStyleQ16, PrimitiveGeomQ16, RenderPrimitiveQ16};
 use crate::vec::{Aabb3, Transform3D, Vec2, Vec3};
 
+/// Bounded affine domain-rebasing transform `(p - origin) * inv_scale` mapping arbitrary
+/// deep-world coordinates (`±1e6+`) or ultra-deep-zoom extents (`<< 1.0`) into `D_Q = [-128, +128]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Q16RebaseTransform {
+    pub origin: Vec3,
+    pub scale: f64,
+    pub inv_scale: f64,
+}
+
+impl Q16RebaseTransform {
+    pub const IDENTITY: Self = Self {
+        origin: Vec3::ZERO,
+        scale: 1.0,
+        inv_scale: 1.0,
+    };
+
+    /// Computes a lossless Q16 rebasing transform for scene `aabb` and camera `eye`.
+    ///
+    /// Returns [`Self::IDENTITY`] whenever coordinates already sit well-conditioned inside
+    /// `[-64, +64]` with span `>= 1.0`.
+    pub fn from_bounds(aabb: Aabb3, eye: Vec3) -> Result<Self, VuxError> {
+        aabb.min.require_finite()?;
+        aabb.max.require_finite()?;
+        eye.require_finite()?;
+
+        let min_all = aabb.min.min(eye);
+        let max_all = aabb.max.max(eye);
+        let max_abs = min_all
+            .x
+            .abs()
+            .max(min_all.y.abs())
+            .max(min_all.z.abs())
+            .max(max_all.x.abs())
+            .max(max_all.y.abs())
+            .max(max_all.z.abs());
+        let span = (aabb.max.x - aabb.min.x)
+            .max(aabb.max.y - aabb.min.y)
+            .max(aabb.max.z - aabb.min.z);
+        let eye_span = (max_all.x - min_all.x)
+            .max(max_all.y - min_all.y)
+            .max(max_all.z - min_all.z);
+
+        if max_abs <= 64.0 && (span >= 1.0 || eye_span >= 1.0 || eye_span <= 1.0e-12) {
+            return Ok(Self::IDENTITY);
+        }
+
+        let origin = aabb.center();
+        let r_box = Vec3::new(
+            (aabb.max.x - origin.x).abs().max((aabb.min.x - origin.x).abs()),
+            (aabb.max.y - origin.y).abs().max((aabb.min.y - origin.y).abs()),
+            (aabb.max.z - origin.z).abs().max((aabb.min.z - origin.z).abs()),
+        );
+        let r_eye = Vec3::new(
+            (eye.x - origin.x).abs(),
+            (eye.y - origin.y).abs(),
+            (eye.z - origin.z).abs(),
+        );
+        let max_half = r_box
+            .x
+            .max(r_box.y)
+            .max(r_box.z)
+            .max(r_eye.x)
+            .max(r_eye.y)
+            .max(r_eye.z)
+            .max(1.0e-9);
+        let scale = max_half / 64.0;
+        let inv_scale = 64.0 / max_half;
+        require_finite(scale)?;
+        require_finite(inv_scale)?;
+        Ok(Self {
+            origin,
+            scale,
+            inv_scale,
+        })
+    }
+
+    #[inline]
+    pub fn transform_point(&self, p: Vec3) -> Vec3 {
+        (p - self.origin) * self.inv_scale
+    }
+}
+
 /// Analytical gradient color stop (`offset in [0, 1]`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GradientStop {
@@ -253,6 +335,209 @@ fn paint_to_luma_u16(paint: PaintStyle) -> Result<u16, VuxError> {
     };
     let q = round_ties_even_f64(luma.clamp(0.0, 1.0) * 65_535.0);
     Ok(q.clamp(0.0, 65_535.0) as u16)
+}
+
+/// Rebases a full-precision host `RenderPrimitive` into `D_Q = [-128, +128]` using `xf`.
+///
+/// Shifts translations relative to `xf.origin`, scales extents/radii/coordinates by `xf.inv_scale`,
+/// and preserves the dimensionless 3x3 rotation matrix identically.
+pub fn rebase_primitive_to_q16_domain(
+    p: &RenderPrimitive,
+    xf: &Q16RebaseTransform,
+) -> Result<RenderPrimitive, VuxError> {
+    p.transform.require_finite()?;
+    require_finite(xf.inv_scale)?;
+    let s = xf.inv_scale;
+    if s <= 0.0 {
+        return Err(VuxError::InvalidDimension);
+    }
+    if *xf == Q16RebaseTransform::IDENTITY {
+        return Ok(*p);
+    }
+
+    let is_identity = p.transform == Transform3D::IDENTITY;
+    let rebase_pt = |v: Vec3| -> Vec3 { (v - xf.origin) * s };
+    let rebase_local = |v: Vec3| -> Vec3 {
+        if is_identity { (v - xf.origin) * s } else { v * s }
+    };
+
+    let geom = match p.geom {
+        PrimitiveGeom::Line(l) => PrimitiveGeom::Line(Line3::new(
+            rebase_local(l.p0),
+            rebase_local(l.p1),
+        )),
+        PrimitiveGeom::QuadBezier(q) => PrimitiveGeom::QuadBezier(QuadBezier3::new(
+            rebase_local(q.p0),
+            rebase_local(q.p1),
+            rebase_local(q.p2),
+        )),
+        PrimitiveGeom::CubicBezier(c) => PrimitiveGeom::CubicBezier(CubicBezier3::new(
+            rebase_local(c.p0),
+            rebase_local(c.p1),
+            rebase_local(c.p2),
+            rebase_local(c.p3),
+        )),
+        PrimitiveGeom::RationalArc(a) => PrimitiveGeom::RationalArc(RationalConicArc3::new(
+            rebase_local(a.p0),
+            rebase_local(a.p1),
+            rebase_local(a.p2),
+            a.w0,
+            a.w1,
+            a.w2,
+        )),
+        PrimitiveGeom::Superellipse(se) => PrimitiveGeom::Superellipse(Superellipse3 {
+            center: rebase_local(se.center),
+            e1: se.e1,
+            e2: se.e2,
+            a: se.a * s,
+            b: se.b * s,
+            eps: se.eps,
+        }),
+        PrimitiveGeom::Sphere { center, radius } => PrimitiveGeom::Sphere {
+            center: rebase_local(center),
+            radius: radius * s,
+        },
+        PrimitiveGeom::RoundedBox {
+            center,
+            half_extents,
+            radius,
+        } => PrimitiveGeom::RoundedBox {
+            center: rebase_local(center),
+            half_extents: half_extents * s,
+            radius: radius * s,
+        },
+        PrimitiveGeom::ExtrudedRoundedRect {
+            center,
+            half_extents_xy,
+            corner_radius,
+            half_depth_z,
+            bevel_radius,
+        } => PrimitiveGeom::ExtrudedRoundedRect {
+            center: rebase_local(center),
+            half_extents_xy: [half_extents_xy[0] * s, half_extents_xy[1] * s],
+            corner_radius: corner_radius * s,
+            half_depth_z: half_depth_z * s,
+            bevel_radius: bevel_radius * s,
+        },
+        PrimitiveGeom::ClosedContour2D {
+            seg_offset,
+            seg_len,
+            z_center,
+            half_depth_z,
+            fill_rule_evenodd,
+        } => PrimitiveGeom::ClosedContour2D {
+            seg_offset,
+            seg_len,
+            z_center: if is_identity { (z_center - xf.origin.z) * s } else { z_center * s },
+            half_depth_z: half_depth_z * s,
+            fill_rule_evenodd,
+        },
+        PrimitiveGeom::Capsule { a, b, radius } => PrimitiveGeom::Capsule {
+            a: rebase_local(a),
+            b: rebase_local(b),
+            radius: radius * s,
+        },
+        PrimitiveGeom::Torus {
+            center,
+            normal,
+            major_r,
+            minor_r,
+        } => PrimitiveGeom::Torus {
+            center: rebase_local(center),
+            normal,
+            major_r: major_r * s,
+            minor_r: minor_r * s,
+        },
+        PrimitiveGeom::Superquadric {
+            center,
+            semi_axes,
+            eps1,
+            eps2,
+            leaf_id,
+        } => PrimitiveGeom::Superquadric {
+            center: rebase_local(center),
+            semi_axes: semi_axes * s,
+            eps1,
+            eps2,
+            leaf_id,
+        },
+        PrimitiveGeom::QuadPanel {
+            corners,
+            corner_radius,
+            thickness,
+        } => PrimitiveGeom::QuadPanel {
+            corners: [
+                rebase_local(corners[0]),
+                rebase_local(corners[1]),
+                rebase_local(corners[2]),
+                rebase_local(corners[3]),
+            ],
+            corner_radius: corner_radius * s,
+            thickness: thickness * s,
+        },
+        PrimitiveGeom::ColorSlice2D {
+            center,
+            half_extents,
+            hue_rad,
+        } => PrimitiveGeom::ColorSlice2D {
+            center: rebase_local(center),
+            half_extents: Vec2::new(half_extents.x * s, half_extents.y * s),
+            hue_rad,
+        },
+    };
+
+    let mut transform = p.transform;
+    if !is_identity {
+        transform.m[0][3] = (transform.m[0][3] - xf.origin.x) * s;
+        transform.m[1][3] = (transform.m[1][3] - xf.origin.y) * s;
+        transform.m[2][3] = (transform.m[2][3] - xf.origin.z) * s;
+    }
+
+    let mut material = p.material;
+    material.stroke_width = (material.stroke_width * s).min(128.0);
+    material.bevel_radius *= s;
+    material.sdf_feather *= s;
+
+    Ok(RenderPrimitive {
+        id: p.id,
+        dom_node_id: p.dom_node_id,
+        geom,
+        transform,
+        aabb: Aabb3 {
+            min: rebase_pt(p.aabb.min),
+            max: rebase_pt(p.aabb.max),
+        },
+        material,
+        portal_id: p.portal_id,
+    })
+}
+
+/// Rebases a full-precision host `Camera3D` into `D_Q = [-128, +128]` using `xf`.
+pub fn rebase_camera_to_q16_domain(
+    cam: Camera3D,
+    xf: &Q16RebaseTransform,
+) -> Result<Camera3D, VuxError> {
+    cam.eye.require_finite()?;
+    cam.target.require_finite()?;
+    require_finite(xf.inv_scale)?;
+    if xf.inv_scale <= 0.0 {
+        return Err(VuxError::InvalidDimension);
+    }
+    if *xf == Q16RebaseTransform::IDENTITY {
+        return Ok(cam);
+    }
+    let z_near = (cam.z_near * xf.inv_scale).clamp(1.0e-4, 128.0);
+    let z_far = (cam.z_far * xf.inv_scale).max(z_near + 1.0e-3);
+    Ok(Camera3D {
+        eye: xf.transform_point(cam.eye),
+        target: xf.transform_point(cam.target),
+        up: cam.up,
+        fov_y_rad: cam.fov_y_rad,
+        z_near,
+        z_far,
+        zoom: cam.zoom,
+        orthographic: cam.orthographic,
+    })
 }
 
 /// Quantizes a host `RenderPrimitive` (`f64`) into a compact zero-float `RenderPrimitiveQ16`

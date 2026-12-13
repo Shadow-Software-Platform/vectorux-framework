@@ -1058,10 +1058,163 @@ fn point_in_tri_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     c1 >= -1.0e-11 && c2 >= -1.0e-11 && c3 >= -1.0e-11
 }
 
+#[inline]
+fn all_finite_2d(pts: &[Vec2]) -> bool {
+    pts.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+}
+
+/// Filters non-finite vertices, collapses consecutive duplicates, and strips collinear
+/// or zero-area hairpin vertices while preserving simple closed winding.
+fn sanitize_polygon_ring(ring: &[Vec2]) -> Vec<Vec2> {
+    let mut pts: Vec<Vec2> = Vec::with_capacity(ring.len());
+    for &p in ring {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            continue;
+        }
+        if pts
+            .last()
+            .is_none_or(|&prev| (p - prev).length_sq() > 1.0e-18)
+        {
+            pts.push(p);
+        }
+    }
+    while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).length_sq() <= 1.0e-18 {
+        pts.pop();
+    }
+    if pts.len() < 3 {
+        return Vec::new();
+    }
+
+    let mut changed = true;
+    let mut passes = 0usize;
+    while changed && pts.len() >= 3 && passes < 64 {
+        changed = false;
+        passes += 1;
+        let mut next_pts: Vec<Vec2> = Vec::with_capacity(pts.len());
+        let n = pts.len();
+        for i in 0..n {
+            let prev = pts[(i + n - 1) % n];
+            let curr = pts[i];
+            let next = pts[(i + 1) % n];
+            let scale = ((curr - prev).length_sq() + (next - curr).length_sq()).max(1.0e-18);
+            if abs_f64(cross_2d(prev, curr, next)) <= 1.0e-12 * scale {
+                changed = true;
+                continue;
+            }
+            if next_pts
+                .last()
+                .is_none_or(|&p| (curr - p).length_sq() > 1.0e-18)
+            {
+                next_pts.push(curr);
+            }
+        }
+        while next_pts.len() > 1
+            && (next_pts[0] - next_pts[next_pts.len() - 1]).length_sq() <= 1.0e-18
+        {
+            next_pts.pop();
+        }
+        pts = next_pts;
+    }
+    if pts.len() >= 3 { pts } else { Vec::new() }
+}
+
+/// Computes the strict interior intersection point of segments `a->b` and `c->d`, if any.
+fn segment_proper_intersection_2d(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
+    let ab = b - a;
+    let cd = d - c;
+    let denom = ab.x * cd.y - ab.y * cd.x;
+    let scale = (ab.length_sq() * cd.length_sq()).max(1.0e-24);
+    if denom * denom <= 1.0e-20 * scale {
+        return None;
+    }
+    let ac = c - a;
+    let t = (ac.x * cd.y - ac.y * cd.x) / denom;
+    let u = (ac.x * ab.y - ac.y * ab.x) / denom;
+    if t > 1.0e-9 && t < 1.0 - 1.0e-9 && u > 1.0e-9 && u < 1.0 - 1.0e-9 {
+        let ix = Vec2::new(a.x + t * ab.x, a.y + t * ab.y);
+        if ix.x.is_finite() && ix.y.is_finite() {
+            return Some(ix);
+        }
+    }
+    None
+}
+
+fn find_first_self_intersection_2d(ring: &[Vec2]) -> Option<(usize, usize, Vec2)> {
+    let n = ring.len();
+    if n < 4 {
+        return None;
+    }
+    for i in 0..n {
+        let a = ring[i];
+        let b = ring[(i + 1) % n];
+        for j in (i + 2)..n {
+            if i == 0 && j + 1 == n {
+                continue;
+            }
+            let c = ring[j];
+            let d = ring[(j + 1) % n];
+            if let Some(ix) = segment_proper_intersection_2d(a, b, c, d) {
+                return Some((i, j, ix));
+            }
+        }
+    }
+    None
+}
+
+/// Splits any self-intersecting ring (bowtie / figure-8) into simple closed sub-rings.
+fn split_self_intersecting_ring(ring: &[Vec2]) -> Vec<Vec<Vec2>> {
+    const MAX_SPLITS: usize = 64;
+    let initial = sanitize_polygon_ring(ring);
+    if initial.len() < 3 {
+        return Vec::new();
+    }
+    let mut pending: Vec<Vec<Vec2>> = vec![initial];
+    let mut simple: Vec<Vec<Vec2>> = Vec::new();
+    let mut splits = 0usize;
+
+    while let Some(cur) = pending.pop() {
+        let cur = sanitize_polygon_ring(&cur);
+        if cur.len() < 3 {
+            continue;
+        }
+        if splits < MAX_SPLITS
+            && let Some((i, j, ix)) = find_first_self_intersection_2d(&cur)
+        {
+            splits += 1;
+            let mut lobe_a = Vec::with_capacity(j - i + 1);
+            lobe_a.push(ix);
+            lobe_a.extend_from_slice(&cur[(i + 1)..=j]);
+
+            let mut lobe_b = Vec::with_capacity(cur.len() - (j - i) + 1);
+            lobe_b.push(ix);
+            if j + 1 < cur.len() {
+                lobe_b.extend_from_slice(&cur[(j + 1)..]);
+            }
+            lobe_b.extend_from_slice(&cur[..=i]);
+
+            pending.push(lobe_b);
+            pending.push(lobe_a);
+        } else if abs_f64(signed_area_2d(&cur)) > 1.0e-12 {
+            simple.push(cur);
+        }
+    }
+    simple
+}
+
+/// Returns `true` iff segment `curr -> target` enters the local CCW polygon interior around `curr`.
+#[inline]
+fn locally_inside_2d(prev: Vec2, curr: Vec2, next: Vec2, target: Vec2) -> bool {
+    if cross_2d(prev, curr, next) >= 0.0 {
+        cross_2d(prev, curr, target) >= -1.0e-12 && cross_2d(curr, next, target) >= -1.0e-12
+    } else {
+        cross_2d(prev, curr, target) >= -1.0e-12 || cross_2d(curr, next, target) >= -1.0e-12
+    }
+}
+
 /// Bridges a CW hole ring into a CCW outer polygon ring using Eberly's mutually-visible
 /// rightmost-hole-vertex ray cast, producing a single simple CCW polygon.
 fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
-    if outer.len() < 3 || hole.len() < 3 {
+    if outer.len() < 3 || hole.len() < 3 || !all_finite_2d(outer) || !all_finite_2d(hole) {
         return outer.to_vec();
     }
     // 1. Find rightmost vertex M of hole (tie-break by highest y).
@@ -1073,7 +1226,7 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
     }
     let m = hole[hm];
 
-    // 2. Cast +X horizontal ray from M to find closest intersection with outer edges.
+    // 2. Cast +X horizontal ray from M against strictly upward CCW outer edges (interior lies left).
     let n = outer.len();
     let mut best_x = f64::INFINITY;
     let mut best_edge = 0usize;
@@ -1082,14 +1235,16 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
     for i in 0..n {
         let a = outer[i];
         let b = outer[(i + 1) % n];
-        let (lo, hi) = if a.y <= b.y { (a, b) } else { (b, a) };
-        if m.y < lo.y - 1.0e-12 || m.y > hi.y + 1.0e-12 || abs_f64(hi.y - lo.y) < 1.0e-12 {
+        if b.y <= a.y + 1.0e-12 {
+            continue;
+        }
+        if m.y < a.y - 1.0e-12 || m.y > b.y + 1.0e-12 {
             continue;
         }
         let t = (m.y - a.y) / (b.y - a.y);
         if (-1.0e-12..=1.0 + 1.0e-12).contains(&t) {
             let ix = a.x + t * (b.x - a.x);
-            if ix >= m.x - 1.0e-12 && ix < best_x {
+            if ix >= m.x - 1.0e-12 && ix < best_x - 1.0e-12 {
                 best_x = ix;
                 best_edge = i;
                 if abs_f64(t) < 1.0e-9 {
@@ -1103,9 +1258,19 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
         }
     }
 
-    // 3. Pick visible outer vertex P (either hit vertex, rightmost endpoint of hit edge, or reflex vertex inside triangle).
+    // 3. Pick visible outer vertex P (either hit vertex, rightmost endpoint of hit edge, or reflex vertex in MIP).
     let mut p_idx = if let Some(vi) = best_is_vert {
-        vi
+        let mut chosen = vi;
+        for (j, &vk) in outer.iter().enumerate() {
+            if abs_f64(vk.y - m.y) <= 1.0e-12
+                && vk.x >= m.x - 1.0e-12
+                && vk.x < outer[chosen].x - 1.0e-12
+                && locally_inside_2d(outer[(j + n - 1) % n], vk, outer[(j + 1) % n], m)
+            {
+                chosen = j;
+            }
+        }
+        chosen
     } else if best_x.is_finite() {
         let i0 = best_edge;
         let i1 = (best_edge + 1) % n;
@@ -1115,10 +1280,18 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
         let mut chosen = p_cand;
         let mut best_cos = -2.0;
         let mut best_d2 = f64::INFINITY;
-        // Check for any reflex outer vertex strictly inside triangle (M, I, P).
+        // Check strictly reflex outer vertices inside triangle (M, I, P) that face M locally inside outer.
         let tri_ccw = cross_2d(m, i_pt, p_pt) >= 0.0;
         for (j, &r) in outer.iter().enumerate() {
-            if j == p_cand {
+            if j == p_cand || (r - p_pt).length_sq() <= 1.0e-18 {
+                continue;
+            }
+            let prev_v = outer[(j + n - 1) % n];
+            let next_v = outer[(j + 1) % n];
+            if cross_2d(prev_v, r, next_v) > 1.0e-12 {
+                continue;
+            }
+            if !locally_inside_2d(prev_v, r, next_v, m) {
                 continue;
             }
             let inside = if tri_ccw {
@@ -1131,7 +1304,9 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
                 let d2 = d.x * d.x + d.y * d.y;
                 if d2 > 1.0e-16 {
                     let cos_a = d.x / sqrt_f64(d2);
-                    if cos_a > best_cos + 1.0e-9 || (abs_f64(cos_a - best_cos) <= 1.0e-9 && d2 < best_d2) {
+                    if cos_a > best_cos + 1.0e-9
+                        || (abs_f64(cos_a - best_cos) <= 1.0e-9 && d2 < best_d2)
+                    {
                         best_cos = cos_a;
                         best_d2 = d2;
                         chosen = j;
@@ -1141,10 +1316,13 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
         }
         chosen
     } else {
-        // Fallback: nearest outer vertex to M.
+        // Fallback: nearest visible outer vertex to M.
         let mut nearest = 0usize;
         let mut min_d2 = f64::INFINITY;
         for (i, &v) in outer.iter().enumerate() {
+            if !locally_inside_2d(outer[(i + n - 1) % n], v, outer[(i + 1) % n], m) {
+                continue;
+            }
             let d = v - m;
             let d2 = d.x * d.x + d.y * d.y;
             if d2 < min_d2 {
@@ -1156,6 +1334,17 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
     };
     if p_idx >= n {
         p_idx = 0;
+    }
+
+    // Disambiguate repeated bridge vertices so multi-hole bridges splice into the valid local sector.
+    let target_p = outer[p_idx];
+    for (k, &v) in outer.iter().enumerate() {
+        if (v - target_p).length_sq() <= 1.0e-18
+            && locally_inside_2d(outer[(k + n - 1) % n], v, outer[(k + 1) % n], m)
+        {
+            p_idx = k;
+            break;
+        }
     }
 
     // 4. Splice outer[0..=p_idx] + hole[hm..hm+len] + hole[hm] + outer[p_idx..n]
@@ -1173,13 +1362,12 @@ fn bridge_hole_into_outer(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
     merged
 }
 
-/// Deterministic ear-clipping triangulation of a simple CCW 2D polygon returning `[(Vec2; 3)]`.
-pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
-    if poly.len() < 3 {
-        return Vec::new();
+/// Ear-clips a single simple (or cleanly hole-bridged) CCW polygon ring.
+fn ear_clip_simple_ccw(poly: &[Vec2], tris: &mut Vec<[Vec2; 3]>) {
+    if poly.len() < 3 || !all_finite_2d(poly) {
+        return;
     }
     let mut indices: Vec<usize> = (0..poly.len()).collect();
-    let mut tris = Vec::with_capacity(poly.len().saturating_sub(2));
 
     let mut guard = indices.len().saturating_mul(indices.len()).saturating_add(16);
     while indices.len() > 3 && guard > 0 {
@@ -1194,7 +1382,7 @@ pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
             let b = poly[curr];
             let c = poly[next];
             let area2 = cross_2d(a, b, c);
-            if area2 <= 1.0e-11 {
+            if !area2.is_finite() || area2 <= 1.0e-11 {
                 continue;
             }
             let mut any_inside = false;
@@ -1236,7 +1424,7 @@ pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
                 }
             }
             if !removed_collinear {
-                // Emergency convex ear pick with largest positive area.
+                // Emergency convex ear pick with largest strictly positive area.
                 let mut best_i = 0usize;
                 let mut best_a = f64::NEG_INFINITY;
                 for i in 0..m {
@@ -1244,7 +1432,7 @@ pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
                     let curr = indices[i];
                     let next = indices[(i + 1) % m];
                     let a2 = cross_2d(poly[prev], poly[curr], poly[next]);
-                    if a2 > best_a {
+                    if a2.is_finite() && a2 > best_a {
                         best_a = a2;
                         best_i = i;
                     }
@@ -1252,7 +1440,7 @@ pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
                 let prev = indices[(best_i + m - 1) % m];
                 let curr = indices[best_i];
                 let next = indices[(best_i + 1) % m];
-                if best_a > 1.0e-12 {
+                if best_a.is_finite() && best_a > 1.0e-12 {
                     tris.push([poly[prev], poly[curr], poly[next]]);
                 }
                 indices.remove(best_i);
@@ -1263,34 +1451,73 @@ pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
         let a = poly[indices[0]];
         let b = poly[indices[1]];
         let c = poly[indices[2]];
-        if cross_2d(a, b, c) > 1.0e-12 {
+        let area2 = cross_2d(a, b, c);
+        if area2.is_finite() && area2 > 1.0e-12 {
             tris.push([a, b, c]);
         }
+    }
+}
+
+/// Deterministic ear-clipping triangulation of a 2D polygon returning `[(Vec2; 3)]`.
+///
+/// Sanitizes non-finite/coincident/collinear vertices and deterministically splits
+/// self-intersecting rings (bowties / figure-8s) into positive-area CCW lobes.
+pub fn ear_clip_polygon_2d(poly: &[Vec2]) -> Vec<[Vec2; 3]> {
+    let lobes = split_self_intersecting_ring(poly);
+    let mut tris = Vec::with_capacity(poly.len().saturating_sub(2));
+    for mut lobe in lobes {
+        if signed_area_2d(&lobe) < 0.0 {
+            lobe.reverse();
+        }
+        ear_clip_simple_ccw(&lobe, &mut tris);
     }
     tris
 }
 
 /// Triangulates a set of closed 2D rings (CCW outer contours + CW hole contours) via
-/// deterministic rightmost-first hole bridging + ear-clipping.
+/// sanitization, deterministic self-intersection splitting, rightmost-first hole bridging,
+/// and ear-clipping.
 pub fn triangulate_closed_contours_2d(rings: &[Vec<Vec2>]) -> Vec<[Vec2; 3]> {
     let mut outers: Vec<Vec<Vec2>> = Vec::new();
     let mut holes: Vec<Vec<Vec2>> = Vec::new();
-    for r in rings {
-        if r.len() < 3 {
+    for raw in rings {
+        let san = sanitize_polygon_ring(raw);
+        if san.len() < 3 {
             continue;
         }
-        let area = signed_area_2d(r);
-        if area > 1.0e-10 {
-            outers.push(r.clone());
-        } else if area < -1.0e-10 {
-            holes.push(r.clone());
+        if find_first_self_intersection_2d(&san).is_some() {
+            for mut lobe in split_self_intersecting_ring(&san) {
+                if signed_area_2d(&lobe) < 0.0 {
+                    lobe.reverse();
+                }
+                outers.push(lobe);
+            }
+        } else {
+            let area = signed_area_2d(&san);
+            if area > 1.0e-10 {
+                outers.push(san);
+            } else if area < -1.0e-10 {
+                holes.push(san);
+            }
         }
     }
-    // Sort holes strictly descending by their rightmost X so nested bridges never cross!
+    // Sort holes strictly descending by (max_x DESC, max_y DESC) so nested bridges never cross!
     holes.sort_by(|a, b| {
-        let max_a = a.iter().fold(f64::NEG_INFINITY, |m, p| m.max(p.x));
-        let max_b = b.iter().fold(f64::NEG_INFINITY, |m, p| m.max(p.x));
-        max_b.total_cmp(&max_a)
+        let key_a = a.iter().fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |(mx, my), p| {
+            if p.x > mx || (p.x == mx && p.y > my) {
+                (p.x, p.y)
+            } else {
+                (mx, my)
+            }
+        });
+        let key_b = b.iter().fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |(mx, my), p| {
+            if p.x > mx || (p.x == mx && p.y > my) {
+                (p.x, p.y)
+            } else {
+                (mx, my)
+            }
+        });
+        key_b.0.total_cmp(&key_a.0).then_with(|| key_b.1.total_cmp(&key_a.1))
     });
 
     // Attach each hole to its containing outer ring (point-in-polygon winding check).
@@ -1319,8 +1546,7 @@ pub fn triangulate_closed_contours_2d(rings: &[Vec<Vec2>]) -> Vec<[Vec2; 3]> {
         for hole in &attached[oi] {
             combined = bridge_hole_into_outer(&combined, hole);
         }
-        let mut tris = ear_clip_polygon_2d(&combined);
-        all_tris.append(&mut tris);
+        ear_clip_simple_ccw(&combined, &mut all_tris);
     }
     all_tris
 }

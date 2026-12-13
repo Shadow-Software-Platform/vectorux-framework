@@ -80,8 +80,10 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("api_vux_math", f"{base}/api/vux_math/index.html"),
         ("api_vux_dsl", f"{base}/api/vux_dsl/index.html"),
         ("api_vux_runtime", f"{base}/api/vux_runtime/index.html"),
+        ("api_vux_splat", f"{base}/api/vux_splat/index.html"),
         ("api_vux_genui", f"{base}/api/vux_genui/index.html"),
         ("whitepaper", f"{base}/whitepaper/"),
+        ("splats", f"{base}/splats/"),
         ("studio", f"{base}/studio/"),
         ("ide", f"{base}/ide/"),
         ("diag_arch", f"{base}/diagrams/anywhere-runtime-architecture.html"),
@@ -239,8 +241,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     page.click("#closeSearchBtn")
                     page.wait_for_timeout(420)
                     crate_rows = page.locator("#crateTable tbody tr").count()
-                    if crate_rows != 10:
-                        failures.append(f"home: expected 10 public crates in #crateTable, got {crate_rows}")
+                    if crate_rows != 11:
+                        failures.append(f"home: expected 11 public crates in #crateTable, got {crate_rows}")
                     if shots_dir:
                         page.locator("#world-05").scroll_into_view_if_needed()
                         page.wait_for_timeout(450)
@@ -264,8 +266,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 elif name == "reference":
                     ref_crates = page.locator(".crate-block").count()
                     cli_rows = page.locator("#cli-reference tbody tr").count()
-                    if ref_crates != 10 or cli_rows != 8:
-                        failures.append(f"reference: expected 10 public crates & 8 CLI commands, got {ref_crates} crates / {cli_rows} CLI")
+                    if ref_crates != 11 or cli_rows != 9:
+                        failures.append(f"reference: expected 11 public crates & 9 CLI commands, got {ref_crates} crates / {cli_rows} CLI")
                     extra = {"ref_crates": ref_crates, "cli_commands": cli_rows}
 
                 elif name == "atari":
@@ -316,6 +318,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                           katex: document.querySelectorAll('.katex').length,
                           katexErr: document.querySelectorAll('.katex-error').length,
                           figsBroken: [...document.querySelectorAll('.wp-figure img')].filter(i => !i.complete || i.naturalWidth === 0).map(i => i.src),
+                          figsCount: document.querySelectorAll('.wp-figure img').length,
                           ledgerRows: document.querySelectorAll('#ledgerTable tbody tr').length,
                           leanTabs: document.querySelectorAll('#leanTabs button').length
                         })"""
@@ -326,6 +329,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         failures.append(f"whitepaper: {wp_stats['katexErr']} KaTeX parse errors")
                     if wp_stats["figsBroken"]:
                         failures.append(f"whitepaper: broken SVG figures: {wp_stats['figsBroken']}")
+                    if wp_stats["figsCount"] < 5:
+                        failures.append(f"whitepaper: expected >= 5 SVG figures, got {wp_stats['figsCount']}")
                     if wp_stats["ledgerRows"] < 50:
                         failures.append(f"whitepaper: expected >= 50 sealed ledger rows, got {wp_stats['ledgerRows']}")
                     extra = wp_stats
@@ -336,11 +341,30 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     ctr = page.text_content("#shotCounter") or ""
                     extra = {"shot_counter": ctr}
 
+                elif name == "splats":
+                    page.wait_for_timeout(800)
+                    zbuf = (page.text_content("#pill-zbuf") or "").strip()
+                    hdr = (page.text_content("#pill-hdr") or "").strip()
+                    if "0 B Z-BUF" not in zbuf:
+                        failures.append(f"splats: expected 0 B Z-BUF, got '{zbuf}'")
+                    page.click("button[data-preset='ring_of_fire']")
+                    page.wait_for_timeout(750)
+                    eye_q = (page.text_content("#sel-eyebrow") or "").strip()
+                    if "SEISMIC" not in eye_q.upper():
+                        failures.append(f"splats: ring_of_fire did not switch inspector to seismic (got '{eye_q}')")
+                    page.click("button[data-preset='subduction_slab']")
+                    page.wait_for_timeout(800)
+                    if shots_dir:
+                        page.screenshot(path=str(shots_dir / "prod_splats_slab.png"), full_page=False)
+                    page.click("button[data-preset='global']")
+                    page.wait_for_timeout(800)
+                    extra = {"zbuf": zbuf, "hdr": hdr, "ring_of_fire_eyebrow": eye_q}
+
                 elif name.startswith("diag_"):
                     if metrics["svgs"] < 1:
                         failures.append(f"{name}: expected rendered Archify <svg>, got 0")
 
-                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper"):
+                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper", "splats"):
                     page.screenshot(path=str(shots_dir / f"prod_{name}.png"), full_page=False)
 
                 if bad_http:
@@ -377,6 +401,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 "atari/hatari.data",
                 "flipper/vux_flipper_showcase.wasm",
                 "flipper/vectorux_showcase.fap",
+                "splats/observatory_data.js",
             ):
                 r = ctx.request.get(f"{base}/{asset_rel}")
                 if r.status != 200 or len(r.body()) < 100:
@@ -392,6 +417,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 ("architecture", f"{base}/architecture/"),
                 ("reference", f"{base}/reference/"),
                 ("whitepaper", f"{base}/whitepaper/"),
+                ("splats", f"{base}/splats/"),
             ]
             for vp_label, vw, vh in [("390", 390, 844), ("360", 360, 800)]:
                 m_ctx = browser.new_context(
@@ -402,9 +428,14 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 m_page = m_ctx.new_page()
                 for m_name, m_url in mobile_pages:
                     m_errs: list[str] = []
+                    m_con_errs: list[str] = []
                     def on_m_err(err: Any, buf: list[str] = m_errs) -> None:
                         buf.append(str(err))
+                    def on_m_con(msg: Any, buf: list[str] = m_con_errs) -> None:
+                        if msg.type == "error":
+                            buf.append(msg.text)
                     m_page.on("pageerror", on_m_err)
+                    m_page.on("console", on_m_con)
                     m_page.goto(m_url, wait_until="networkidle", timeout=30000)
                     m_page.wait_for_timeout(450)
                     ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -412,8 +443,10 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         failures.append(f"{m_name}_{vp_label}: mobile horizontal overflow {ov}px")
                     if m_errs:
                         failures.append(f"{m_name}_{vp_label}: page errors {m_errs}")
+                    if m_con_errs:
+                        failures.append(f"{m_name}_{vp_label}: console errors {m_con_errs}")
 
-                    m_extra: dict[str, Any] = {"overflow_px": ov}
+                    m_extra: dict[str, Any] = {"overflow_px": ov, "console_errors": len(m_con_errs)}
                     # Verify zero lost content / full interactive mobile parity on 390px phone
                     if vp_label == "390":
                         if m_name == "home":
@@ -437,8 +470,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(320)
                             drawer_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
-                            if drawer_links != 10:
-                                failures.append(f"home_390: expected 10 nav routes in mobile drawer, got {drawer_links}")
+                            if drawer_links != 11:
+                                failures.append(f"home_390: expected 11 nav routes in mobile drawer, got {drawer_links}")
                             if shots_dir:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_home_drawer_390.png"), full_page=False)
                             m_page.click("#menuBtn")
@@ -483,14 +516,98 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_flipper_390.png"), full_page=False)
                             m_extra["dpad_ok_px"] = [round(dpad_box["width"]), round(dpad_box["height"])] if dpad_box else [0, 0]
 
-                        elif m_name in ("examples", "architecture"):
+                        elif m_name == "examples":
+                            tbl_stats = m_page.evaluate(
+                                """() => {
+                                  const ths = [...document.querySelectorAll('#shotLedger th')];
+                                  const td3 = document.querySelector('#shotLedger tbody td:nth-child(3)');
+                                  return {
+                                    max_th_h: ths.reduce((m, el) => Math.max(m, el.getBoundingClientRect().height), 0),
+                                    td3_w: td3 ? td3.getBoundingClientRect().width : 0,
+                                  };
+                                }"""
+                            )
+                            if tbl_stats["max_th_h"] > 44 or tbl_stats["td3_w"] < 150:
+                                failures.append(f"examples_390: #shotLedger layout regression {tbl_stats}")
+                            m_extra.update(tbl_stats)
                             if shots_dir:
-                                m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_390.png"), full_page=False)
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_examples_390.png"), full_page=False)
+                        elif m_name == "architecture":
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_architecture_390.png"), full_page=False)
+                        elif m_name == "splats":
+                            m_page.wait_for_timeout(450)
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_splats_390.png"), full_page=False)
+                            m_page.click("#btn-toggle-inspector")
+                            m_page.wait_for_timeout(250)
+                            if not m_page.locator("#btn-close-inspector").is_visible():
+                                failures.append("splats_390: mobile inspector close button not visible")
+                            m_page.click("#btn-close-inspector")
+                            m_page.wait_for_timeout(150)
+                            m_extra["inspector_toggle"] = True
                     elif vp_label == "360" and shots_dir and m_name in ("home", "guide", "flipper"):
                         m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_360.png"), full_page=False)
 
                     report["routes"][f"{m_name}_mobile_{vp_label}"] = m_extra
                     m_page.remove_listener("pageerror", on_m_err)
+                    m_page.remove_listener("console", on_m_con)
+
+                # Verify mobile Pure-Vector /studio/ and /ide/ at 390x844 & 360x800 (DIR-01/DIR-05 preserved)
+                for app_name, app_url in [("studio", f"{base}/studio/"), ("ide", f"{base}/ide/")]:
+                    a_errs: list[str] = []
+                    a_con: list[str] = []
+                    def on_a_err(err: Any, buf: list[str] = a_errs) -> None:
+                        buf.append(str(err))
+                    def on_a_con(msg: Any, buf: list[str] = a_con) -> None:
+                        if msg.type == "error":
+                            buf.append(msg.text)
+                    m_page.on("pageerror", on_a_err)
+                    m_page.on("console", on_a_con)
+                    m_page.goto(app_url, wait_until="networkidle", timeout=30000)
+                    m_page.wait_for_timeout(450)
+                    ov = m_page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    if ov > 2:
+                        failures.append(f"{app_name}_{vp_label}: mobile horizontal overflow {ov}px")
+                    if a_errs or a_con:
+                        failures.append(f"{app_name}_{vp_label}: errors page={a_errs} console={a_con}")
+
+                    if app_name == "studio":
+                        st0 = m_page.evaluate("() => window.__VUX_STUDIO__.stepDeterministicFrame()")
+                        panels0 = [z["id"] for z in st0["hitZones"] if z["id"] in (100, 101)]
+                        max_r0 = max((z["x"] + z["w"] for z in st0["hitZones"]), default=0.0)
+                        if st0["domUiElementCount"] != 0 or st0["depthBits"] != 0 or st0["wasmImports"] != 0:
+                            failures.append(f"studio_{vp_label}: DIR-01/05 violation {st0}")
+                        if panels0 or max_r0 > vw + 1.0:
+                            failures.append(f"studio_{vp_label}: canvas occluded or OOB initial hitZones panels={panels0} maxR={max_r0}")
+                        # Open & close SCENES drawer (id=82) and INSPECT drawer (id=83)
+                        for trig_id, expected_panel in [(82, 100), (83, 101)]:
+                            tz = next(z for z in st0["hitZones"] if z["id"] == trig_id)
+                            m_page.mouse.click(tz["x"] + tz["w"] * 0.5, tz["y"] + tz["h"] * 0.5)
+                            m_page.wait_for_timeout(120)
+                            st_open = m_page.evaluate("() => window.__VUX_STUDIO__.stepDeterministicFrame()")
+                            if not any(z["id"] == expected_panel for z in st_open["hitZones"]):
+                                failures.append(f"studio_{vp_label}: mobile drawer trigger {trig_id} did not open panel {expected_panel}")
+                            cz = next(z for z in st_open["hitZones"] if z["id"] == 84)
+                            m_page.mouse.click(cz["x"] + cz["w"] * 0.5, cz["y"] + cz["h"] * 0.5)
+                            m_page.wait_for_timeout(120)
+                        report["routes"][f"studio_mobile_{vp_label}"] = {"overflow_px": ov, "max_r": round(max_r0, 1)}
+                    else:
+                        id0 = m_page.evaluate("() => { const st = window.__VUX_DSL_IDE__.renderStep(0.016); return { st, hz: window.__VUX_DSL_IDE__.getHitZones() }; }")
+                        st_i = id0["st"]
+                        max_r_i = max((z["x"] + z["w"] for z in id0["hz"]), default=0.0)
+                        if st_i["domUiElementCount"] != 0 or st_i["depthBits"] != 0 or st_i["wasmImports"] != 0:
+                            failures.append(f"ide_{vp_label}: DIR-01/05 violation {st_i}")
+                        if st_i["logicalWidth"] != vw or max_r_i > vw + 1.0:
+                            failures.append(f"ide_{vp_label}: mobile IDE logicalWidth={st_i['logicalWidth']} vs {vw} maxR={max_r_i}")
+                        for pane_lbl, expected_p in [("pane_code", 1), ("pane_view", 2), ("pane_split", 0)]:
+                            res_p = m_page.evaluate("(p) => window.__VUX_DSL_IDE__.clickWidget(p)", pane_lbl)
+                            if res_p.get("mobile_pane") != expected_p:
+                                failures.append(f"ide_{vp_label}: pane toggle {pane_lbl} got {res_p.get('mobile_pane')} != {expected_p}")
+                        report["routes"][f"ide_mobile_{vp_label}"] = {"overflow_px": ov, "logicalW": st_i["logicalWidth"], "max_r": round(max_r_i, 1)}
+
+                    m_page.remove_listener("pageerror", on_a_err)
+                    m_page.remove_listener("console", on_a_con)
                 m_ctx.close()
             browser.close()
     finally:
@@ -503,7 +620,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
 
-    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + 16 mobile viewports (390px & 360px) + 7 binary/JSON artifacts | 0 HTTP/console/WebGL/KaTeX/overflow/IP errors.")
+    print(f"DOCS PORTAL E2E PASSED: {len(routes)} desktop routes + {len(mobile_pages) * 2} mobile viewports (390px & 360px) + 8 binary/JSON/JS artifacts | 0 HTTP/console/WebGL/KaTeX/overflow/IP errors.")
     print(json.dumps(report, indent=2))
     return 0
 

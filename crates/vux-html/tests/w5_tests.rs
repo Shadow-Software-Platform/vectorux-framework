@@ -746,7 +746,8 @@ fn test_w5_svg_negative_controls_cyclic_use_depth_cap_filters_degenerate_gradien
     assert!((folded.y - 2.5).abs() < 1e-12);
     assert!(rem_euclid_f64(-1.0e-18, 10.0) >= 0.0 && rem_euclid_f64(-1.0e-18, 10.0) < 10.0);
 
-    // 6. Unsupported pixel convolution filter (<filter>/<feGaussianBlur>) emits diagnostic, NEVER rasterizes!
+    // 6. Unsupported pixel convolution filter (<filter>/<feGaussianBlur>) emits diagnostic,
+    // NEVER rasterizes, and under Certified StrictReject leaves sdf_feather == 0.0!
     let filter_svg = r##"
         <svg width="100" height="100">
             <defs>
@@ -756,12 +757,21 @@ fn test_w5_svg_negative_controls_cyclic_use_depth_cap_filters_degenerate_gradien
         </svg>
     "##;
     let sc_filt = compile_html_to_scene(filter_svg, vp, 0.0).unwrap();
+    assert_eq!(sc_filt.svg_filter_policy, SvgFilterPolicy::StrictReject);
+    assert!(sc_filt.conformance_certified);
     assert!(
         sc_filt
             .diagnostics
             .iter()
             .any(|d| d.code == VuxWarningCode::UnsupportedPixelFilter),
         "<feGaussianBlur> must emit VuxWarningCode::UnsupportedPixelFilter"
+    );
+    assert!(
+        !sc_filt
+            .diagnostics
+            .iter()
+            .any(|d| d.code == VuxWarningCode::AnalyticalFilterApproximation),
+        "StrictReject must not silently emit AnalyticalFilterApproximation"
     );
     let blur_rect_id = sc_filt.dom.get_by_html_id("blurred").unwrap().id;
     let blur_prim = sc_filt
@@ -770,8 +780,43 @@ fn test_w5_svg_negative_controls_cyclic_use_depth_cap_filters_degenerate_gradien
         .find(|p| p.dom_node_id == blur_rect_id.0)
         .expect("filtered rect still compiles analytically");
     assert!(
-        (blur_prim.material.sdf_feather - 4.0).abs() < 1e-12,
-        "Analytical feather fallback should carry stdDeviation=4.0"
+        blur_prim.material.sdf_feather.abs() < 1e-12,
+        "StrictReject default must keep sdf_feather == 0.0 (got {})",
+        blur_prim.material.sdf_feather
+    );
+
+    // Opt-in non-certified AnalyticalSdfFallback carries bounded stdDeviation=4.0!
+    let sc_fallback = compile_html_to_scene_with_options(
+        filter_svg,
+        vp,
+        0.0,
+        CompileOptions {
+            svg_filter_policy: SvgFilterPolicy::AnalyticalSdfFallback,
+            ..CompileOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!sc_fallback.conformance_certified);
+    assert!(
+        sc_fallback
+            .diagnostics
+            .iter()
+            .any(|d| d.code == VuxWarningCode::AnalyticalFilterApproximation)
+    );
+    assert!(
+        sc_fallback
+            .host_capabilities
+            .iter()
+            .any(|c| c.kind == HostCapabilityKind::PixelFilterFallback)
+    );
+    let fb_prim = sc_fallback
+        .primitives
+        .iter()
+        .find(|p| p.dom_node_id == blur_rect_id.0)
+        .unwrap();
+    assert!(
+        (fb_prim.material.sdf_feather - 4.0).abs() < 1e-12,
+        "AnalyticalSdfFallback should carry bounded stdDeviation=4.0"
     );
 
     // Standalone direct <svg><feGaussianBlur/></svg> also emits UnsupportedPixelFilter!

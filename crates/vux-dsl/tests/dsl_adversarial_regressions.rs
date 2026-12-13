@@ -6,8 +6,10 @@
 use std::collections::BTreeMap;
 
 use vux_dsl::{
-    DslEditorSession, DslValue, EventKind, KEY_TAB, NavigationOutcome, RuntimeWorld, ScopeKey,
-    ScopeLevel, VectorUxTestVm, apply_all_suggested_fixes, compile_dsl,
+    DslEditorSession, DslValue, EventKind, IDE_HIT_MOBILE_PANE_CODE, IDE_HIT_MOBILE_PANE_PREVIEW,
+    IDE_HIT_MOBILE_PANE_SPLIT, IdeLayout, KEY_TAB, NavigationOutcome, RuntimeWorld, ScopeKey,
+    ScopeLevel, VectorUxTestVm, apply_all_suggested_fixes, compile_dsl, handle_ide_pointer_down,
+    preview_stage_transform, render_dsl_ide_frame,
 };
 use vux_math::{OklchColor, PrimitiveGeom, Vec3, abs_f64};
 use vux_render::{GlyphMeshCache, VECTOR_FONT_COUNT};
@@ -574,4 +576,114 @@ screen s1 title: "Deep" viewport: 640x480 {{
     let (res, n) = apply_all_suggested_fixes("abc", &[]);
     assert_eq!(res, "abc");
     assert_eq!(n, 0);
+}
+
+#[test]
+fn adv_12_mobile_ide_layout_zero_squish_zero_oob_and_pane_switching() {
+    for (vw, vh) in [(390.0f64, 844.0f64), (360.0f64, 800.0f64), (400.0f64, 300.0f64)] {
+        let mut sess = DslEditorSession::new_preset(3); // QuickFix lab (has diagnostic + APPLY FIX!)
+        let mut render_mode = 0u32;
+
+        for pane in [0u8, 1, 2] {
+            sess.mobile_pane = pane;
+            let lay = IdeLayout::compute_for_pane(vw, vh, pane);
+            assert_eq!(lay.w, vw);
+            assert_eq!(lay.h, vh);
+            assert!(lay.mobile);
+
+            let frame = render_dsl_ide_frame(&sess, vw, vh, render_mode, 0.0);
+            assert!(frame.ui.data.iter().all(|v| v.is_finite()));
+            for (z, lbl) in &frame.hit_zones {
+                assert!(
+                    z.x >= -0.01
+                        && z.y >= -0.01
+                        && (z.x + z.w) <= (vw as f32) + 0.5
+                        && (z.y + z.h) <= (vh as f32) + 0.5
+                        && z.w > 0.0
+                        && z.h > 0.0,
+                    "IDE OOB hitZone '{}' rect=({},{},{},{}) at {}x{} pane={}",
+                    lbl,
+                    z.x,
+                    z.y,
+                    z.w,
+                    z.h,
+                    vw,
+                    vh,
+                    pane
+                );
+            }
+        }
+
+        // Open autocomplete & verify popup backdrop stays inside 390x844
+        sess.mobile_pane = 1;
+        sess.refresh_intellisense(true);
+        sess.preview_right_click(20.0, 20.0, (vw as f32) - 5.0, (vh as f32) - 5.0);
+        let f_pop = render_dsl_ide_frame(&sess, vw, vh, render_mode, 0.0);
+        for (z, lbl) in &f_pop.hit_zones {
+            assert!(
+                z.x >= -0.01 && (z.x + z.w) <= (vw as f32) + 0.5,
+                "Mobile popup hitZone '{}' overflowed right edge at {}x{}: {:?}",
+                lbl,
+                vw,
+                vh,
+                z
+            );
+        }
+
+        // Click CODE -> VIEW -> SPLIT toolbar pills via handle_ide_pointer_down
+        for (btn_id, expected_pane) in [
+            (IDE_HIT_MOBILE_PANE_CODE, 1u8),
+            (IDE_HIT_MOBILE_PANE_PREVIEW, 2u8),
+            (IDE_HIT_MOBILE_PANE_SPLIT, 0u8),
+        ] {
+            let f_cur = render_dsl_ide_frame(&sess, vw, vh, render_mode, 0.0);
+            let z = &f_cur
+                .hit_zones
+                .iter()
+                .find(|(hz, _)| hz.id == btn_id)
+                .unwrap_or_else(|| panic!("missing pane button {}", btn_id))
+                .0;
+            assert!(handle_ide_pointer_down(
+                &mut sess,
+                vw,
+                vh,
+                z.x + z.w * 0.5,
+                z.y + z.h * 0.5,
+                false,
+                &mut render_mode,
+            ));
+            assert_eq!(sess.mobile_pane, expected_pane);
+        }
+    }
+
+    // 390x844 SPLIT mode on DASH: mobile content-fit scaling + hit-test coordinate parity
+    let mut dash = DslEditorSession::new_preset(0);
+    dash.mobile_pane = 0;
+    let mut mode = 0u32;
+    let lay = IdeLayout::compute_for_pane(390.0, 844.0, 0);
+    let (origin_x, stage_y, _, _, scale) = preview_stage_transform(&dash, &lay);
+    assert!(
+        scale > 0.50,
+        "expected mobile SPLIT content-fit scale > 0.50, got {}",
+        scale
+    );
+    let segs = dash.world.contour_segs();
+    let (rx, ry, rw, rh) = dash
+        .world
+        .entity_order
+        .iter()
+        .filter_map(|eid| dash.world.entities.get(eid))
+        .find(|e| e.node.text.as_ref().is_some_and(|t| t.content == "Inspect Detail"))
+        .expect("missing Inspect Detail button in DASH preset")
+        .rect_2d(segs);
+    let mx = origin_x + (rx + rw * 0.5) * scale;
+    let my = stage_y + (ry + rh * 0.5) * scale;
+    assert!(
+        mx >= lay.preview_x && mx <= lay.preview_x + lay.preview_w && my >= lay.preview_y && my <= lay.preview_y + lay.preview_h,
+        "Inspect Detail screen target ({}, {}) outside preview bounds",
+        mx,
+        my
+    );
+    assert!(handle_ide_pointer_down(&mut dash, 390.0, 844.0, mx as f32, my as f32, false, &mut mode));
+    assert_eq!(dash.world.nav.pointer.viewport_id, "detail");
 }

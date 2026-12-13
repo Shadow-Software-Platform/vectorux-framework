@@ -11,10 +11,11 @@ categories.workspace = true
 description = "VectorUXFramework Tier-0 deterministic no_std BSP compression (VUXB), Stiefel Padé(13) projections, and 3D render BSP"
 
 [features]
-default = ["f64", "alloc"]
+default = ["f64", "alloc", "splat"]
 f64 = ["vux-math/f64"]
 alloc = ["vux-math/alloc"]
-std = ["f64", "alloc", "vux-math/std"]
+splat = ["f64", "vux-math/splat"]
+std = ["f64", "alloc", "splat", "vux-math/std"]
 
 [dependencies]
 vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
@@ -24,5 +25,13 @@ name = "bsp_verification"
 required-features = ["f64", "alloc"]
 
 [[test]]
+name = "adversarial_pass_bsp"
+required-features = ["f64", "alloc"]
+
+[[test]]
 name = "no_alloc_verification"
 required-features = ["f64"]
+
+[[test]]
+name = "splat_bsp_tests"
+required-features = ["f64", "alloc", "splat"]

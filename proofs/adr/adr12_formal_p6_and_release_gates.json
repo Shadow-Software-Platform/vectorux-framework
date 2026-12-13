@@ -1,5 +1,5 @@
 {
-  "all_passed": true,
+  "all_passed": false,
   "checks": [
     {
       "deterministic": true,
@@ -22,7 +22,7 @@
       "measured": 11,
       "name": "p3_zero_regression_adr01_to_adr11",
       "passed": true,
-      "threshold": "== 11 prior ADR receipts match accepted baseline (10 with 0 fails + ADR-04 12/13 qualified)",
+      "threshold": "== 11 prior ADR receipts passing unconditionally (0 fails)",
       "unit": "receipts"
     },
     {
@@ -45,7 +45,7 @@
       "deterministic": true,
       "measured": 61,
       "name": "p6_nre_parity_and_formal_lean_corpus_audit",
-      "passed": true,
+      "passed": false,
       "threshold": ">= 50 theorems across 9 .lean files, 0 sorry/admit/axiom, NRE==Renderer parity",
       "unit": "theorems"
     },
@@ -59,10 +59,10 @@
     }
   ],
   "conditional_reasons": [
-    "P6 Lean 4 machine-checked build: ADVISORY_SKIP (lean/lake toolchain absent on host per PW-29 & DIR-04; static audit verified 0 sorry/admit/axiom)"
+    "P6 Lean 4 machine-checked build: UNVERIFIED_TOOLCHAIN_MISSING (lean/lake absent on host; static grep does NOT constitute machine-checked proof per VUX-SPEC-09 G-01)"
   ],
-  "deterministic_payload_sha256": "28b412ec0c115c47aeee93e5f14e459d9a0bcd261dc1649cac9a1395613c6be6",
-  "failed_count": 0,
+  "deterministic_payload_sha256": "941e864ce86bd120e50c037e7e606822e1cef6cfb8411c6bbc4394b5be141814",
+  "failed_count": 1,
   "gate_id": "ADR-12",
   "metrics": {
     "p1_snapshot_sha256": "1ff6b9fed6b42954788584c7de445c1f97cfc30cd83a518e0dc482de36dea433",
@@ -73,14 +73,14 @@
     "p6_lean_files": 9,
     "p6_lean_forbidden_tokens": 0,
     "p6_lean_theorems": 61,
-    "p6_lean_toolchain_status": "ADVISORY_SKIP",
+    "p6_lean_toolchain_status": "UNVERIFIED_TOOLCHAIN_MISSING",
     "p6_nre_renderer_parity": true,
     "p7_studio_appf_receipt_clean": true
   },
-  "passed_count": 7,
+  "passed_count": 6,
   "run_metadata": {
-    "timestamp_utc": "2026-12-02T13:11:10Z",
-    "wall_clock_ms": 5.701
+    "timestamp_utc": "2026-12-13T02:25:13Z",
+    "wall_clock_ms": 5.992
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
@@ -90,5 +90,5 @@
     "host_os": "windows",
     "profile": "release"
   },
-  "verdict": "CONDITIONAL"
+  "verdict": "FAIL"
 }

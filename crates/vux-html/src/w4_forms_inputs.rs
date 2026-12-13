@@ -37,7 +37,8 @@ use crate::parser::{
     ComputedStyle3D, DomNode, DomNodeKind, DomTree, NodeId, parse_css_color, parse_finite_f64,
 };
 use crate::scene_ir::{
-    ChildControl, CompileCtx, ElementEquations, FormControlValue, FormState, SemanticElementRecord,
+    ChildControl, CompileCtx, ElementEquations, FormControlValue, FormState, HostCapabilityKind,
+    SemanticElementRecord,
 };
 use crate::tags::{HtmlTag, InputType, InteractiveApiFlag, VuxElementKind};
 use crate::vectorizer::vectorize_raster_rgba;
@@ -4557,6 +4558,11 @@ fn compile_input_file(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<(), Vu
         }
     }
     record_form_value(ctx, node, FormControlValue::Files(files.clone()));
+    ctx.require_host_capability(
+        HostCapabilityKind::FilePicker,
+        node.id,
+        "input[type=file] requires host file-picker bridge; only basename metadata is permitted",
+    );
 
     if node.has_attr("required") && files.is_empty() {
         record_validation_error(ctx, node, "file selection required");

@@ -92,6 +92,8 @@ pub enum VuxWarningCode {
     NyquistBrailleFallback,
     ZalgoCombiningClamped,
     BidiDepthClamped,
+    AnalyticalFilterApproximation,
+    HostCapabilityRequired,
 }
 
 /// Zero-float Class 0/1A diagnostic struct (unconditionally compiled without `f64`).

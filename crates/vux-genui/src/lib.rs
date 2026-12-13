@@ -21,8 +21,9 @@ pub mod gate;
 pub mod mcp_apps;
 
 pub use a2ui::{
-    A2uiCatalogKind, A2uiComponent, A2uiEnvelope, A2uiError, A2uiMessage, A2uiSurface,
-    A2uiSurfaceRegistry, A2uiTextValue, A2uiTheme, resolve_json_pointer,
+    A2uiCatalogKind, A2uiComponent, A2uiEnvelope, A2uiError, A2uiMessage, A2uiSplat2D,
+    A2uiSplat3D, A2uiSplatCamera, A2uiSurface, A2uiSurfaceRegistry, A2uiTextValue, A2uiTheme,
+    MAX_CLASS3_SPLATS, MAX_CLASS3_VRAM_BYTES, MAX_INLINE_A2UI_SPLATS, resolve_json_pointer,
 };
 pub use agui::{
     AguiError, AguiEvent, AguiStreamSession, JsonPatchOp, apply_json_patch,

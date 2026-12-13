@@ -249,7 +249,7 @@ pub fn round_ties_even_f64(x: f64) -> f64 {
 
 /// Exact power-of-2 scaling `x * 2^n`, preserving subnormals and signed zero.
 #[inline]
-pub fn scalbn_f64(mut x: f64, mut n: i32) -> f64 {
+pub const fn scalbn_f64(mut x: f64, mut n: i32) -> f64 {
     const TWO_1023: f64 = f64::from_bits(0x7FE0_0000_0000_0000); // 2^1023
     const TWO_M1022: f64 = f64::from_bits(0x0010_0000_0000_0000); // 2^-1022
     const TWO_54: f64 = f64::from_bits(0x4350_0000_0000_0000); // 2^54
@@ -284,7 +284,7 @@ pub fn scalbn_f64(mut x: f64, mut n: i32) -> f64 {
 // ============================================================================
 
 #[inline]
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
+const fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bb = s - a;
     let e = (a - (s - bb)) + (b - bb);
@@ -292,14 +292,14 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 }
 
 #[inline]
-fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
+const fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let e = b - (s - a);
     (s, e)
 }
 
 #[inline]
-fn dekker_split(a: f64) -> (f64, f64) {
+const fn dekker_split(a: f64) -> (f64, f64) {
     let c = DEKKER_SPLIT * a;
     let big = c - a;
     let hi = c - big;
@@ -308,7 +308,7 @@ fn dekker_split(a: f64) -> (f64, f64) {
 }
 
 #[inline]
-fn two_prod(a: f64, b: f64) -> (f64, f64) {
+const fn two_prod(a: f64, b: f64) -> (f64, f64) {
     let p = a * b;
     let (ah, al) = dekker_split(a);
     let (bh, bl) = dekker_split(b);
@@ -317,7 +317,7 @@ fn two_prod(a: f64, b: f64) -> (f64, f64) {
 }
 
 #[inline]
-fn dd_add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+const fn dd_add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let (s1, s2) = two_sum(a.0, b.0);
     let (t1, t2) = two_sum(a.1, b.1);
     let (s1, s2) = quick_two_sum(s1, s2 + t1);
@@ -325,19 +325,19 @@ fn dd_add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 }
 
 #[inline]
-fn dd_sub(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+const fn dd_sub(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     dd_add(a, (-b.0, -b.1))
 }
 
 #[inline]
-fn dd_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+const fn dd_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let (p1, p2) = two_prod(a.0, b.0);
     let p2 = p2 + (a.0 * b.1 + a.1 * b.0);
     quick_two_sum(p1, p2)
 }
 
 #[inline]
-fn dd_div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+const fn dd_div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let q1 = a.0 / b.0;
     let r = dd_sub(a, dd_mul((q1, 0.0), b));
     let q2 = r.0 / b.0;
@@ -667,6 +667,12 @@ fn add_u128_at_limb(limbs: &mut [u64; 5], idx: usize, val: u128) {
     }
 }
 
+const SIN_C7_DD: (f64, f64) = dd_div((1.0, 0.0), (5_040.0, 0.0));
+const SIN_C5_DD: (f64, f64) = dd_div((1.0, 0.0), (120.0, 0.0));
+const SIN_C3_DD: (f64, f64) = dd_div((1.0, 0.0), (6.0, 0.0));
+const COS_C6_DD: (f64, f64) = dd_div((1.0, 0.0), (720.0, 0.0));
+const COS_C4_DD: (f64, f64) = dd_div((1.0, 0.0), (24.0, 0.0));
+
 /// Evaluates `sin(r)` in double-double on `|r| <= pi/4` (> 80 bits precision).
 fn kernel_sin_dd(r: (f64, f64)) -> (f64, f64) {
     let z = dd_mul(r, r);
@@ -679,13 +685,9 @@ fn kernel_sin_dd(r: (f64, f64)) -> (f64, f64) {
                     + z0 * ((1.0 / 355_687_428_096_000.0)
                         - z0 * (1.0 / 121_645_100_408_832_000.0)))));
     // Exact double-double reciprocals for 1/7!, 1/5!, 1/3!
-    let c7 = dd_div((1.0, 0.0), (5_040.0, 0.0));
-    let c5 = dd_div((1.0, 0.0), (120.0, 0.0));
-    let c3 = dd_div((1.0, 0.0), (6.0, 0.0));
-
-    let p = dd_sub(dd_mul(z, (tail, 0.0)), c7); // -1/7! + z*tail
-    let p = dd_add(c5, dd_mul(z, p)); // 1/5! - z/7! + ...
-    let p = dd_sub(dd_mul(z, p), c3); // -1/3! + z/5! - ...
+    let p = dd_sub(dd_mul(z, (tail, 0.0)), SIN_C7_DD); // -1/7! + z*tail
+    let p = dd_add(SIN_C5_DD, dd_mul(z, p)); // 1/5! - z/7! + ...
+    let p = dd_sub(dd_mul(z, p), SIN_C3_DD); // -1/3! + z/5! - ...
     let p = dd_add((1.0, 0.0), dd_mul(z, p));
     dd_mul(r, p)
 }
@@ -700,12 +702,10 @@ fn kernel_cos_dd(r: (f64, f64)) -> (f64, f64) {
                 + z0 * (-(1.0 / 87_178_291_200.0)
                     + z0 * ((1.0 / 20_922_789_888_000.0)
                         - z0 * (1.0 / 6_402_373_705_728_000.0)))));
-    let c6 = dd_div((1.0, 0.0), (720.0, 0.0));
-    let c4 = dd_div((1.0, 0.0), (24.0, 0.0));
     let c2 = (0.5, 0.0);
 
-    let p = dd_sub(dd_mul(z, (tail, 0.0)), c6);
-    let p = dd_add(c4, dd_mul(z, p));
+    let p = dd_sub(dd_mul(z, (tail, 0.0)), COS_C6_DD);
+    let p = dd_add(COS_C4_DD, dd_mul(z, p));
     let p = dd_sub(dd_mul(z, p), c2);
     dd_add((1.0, 0.0), dd_mul(z, p))
 }
@@ -740,15 +740,42 @@ pub fn sin_cos_f64(x: f64) -> (f64, f64) {
 }
 
 /// Deterministic `sin(x)` (`<= 1.0 ULP`).
-#[inline]
 pub fn sin_f64(x: f64) -> f64 {
-    sincos_f64(x).0
+    if x.is_nan() || x.is_infinite() {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return x;
+    }
+    let neg = x.is_sign_negative();
+    let ax = abs_f64(x);
+    let (q, r_hi, r_lo) = rem_pio2_pos(ax);
+    let mag = if (q & 1) == 0 {
+        kernel_sin_dd((r_hi, r_lo)).0
+    } else {
+        kernel_cos_dd((r_hi, r_lo)).0
+    };
+    let sin_pos = if (q & 2) != 0 { -mag } else { mag };
+    if neg { -sin_pos } else { sin_pos }
 }
 
 /// Deterministic `cos(x)` (`<= 1.0 ULP`).
-#[inline]
 pub fn cos_f64(x: f64) -> f64 {
-    sincos_f64(x).1
+    if x.is_nan() || x.is_infinite() {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 1.0;
+    }
+    let ax = abs_f64(x);
+    let (q, r_hi, r_lo) = rem_pio2_pos(ax);
+    let mag = if (q & 1) == 0 {
+        kernel_cos_dd((r_hi, r_lo)).0
+    } else {
+        kernel_sin_dd((r_hi, r_lo)).0
+    };
+    let q_mod = q & 3;
+    if q_mod == 1 || q_mod == 2 { -mag } else { mag }
 }
 
 /// Deterministic `tan(x)` (`<= 1.0 ULP` across all finite `f64`).
@@ -793,11 +820,17 @@ fn atan_kernel_dd(t: (f64, f64)) -> (f64, f64) {
 
     let mut acc = (tail, 0.0);
     // Double-double Horner from k=6 down to k=0 (1/13, -1/11, 1/9, -1/7, 1/5, -1/3, 1).
-    const DENOMS: [f64; 6] = [13.0, -11.0, 9.0, -7.0, 5.0, -3.0];
+    const ATAN_RECIPS_DD: [(f64, f64); 6] = [
+        dd_div((1.0, 0.0), (13.0, 0.0)),
+        dd_div((1.0, 0.0), (-11.0, 0.0)),
+        dd_div((1.0, 0.0), (9.0, 0.0)),
+        dd_div((1.0, 0.0), (-7.0, 0.0)),
+        dd_div((1.0, 0.0), (5.0, 0.0)),
+        dd_div((1.0, 0.0), (-3.0, 0.0)),
+    ];
     let mut i = 0usize;
-    while i < DENOMS.len() {
-        let c = dd_div((1.0, 0.0), (DENOMS[i], 0.0));
-        acc = dd_add(c, dd_mul(z, acc));
+    while i < ATAN_RECIPS_DD.len() {
+        acc = dd_add(ATAN_RECIPS_DD[i], dd_mul(z, acc));
         i += 1;
     }
     acc = dd_add((1.0, 0.0), dd_mul(z, acc));
@@ -1022,20 +1055,19 @@ fn expm1_kernel_dd(r: (f64, f64)) -> (f64, f64) {
 
     let mut acc = (tail, 0.0);
     // Exact double-double reciprocals for 1/9! down to 1/2!
-    const FACTS: [f64; 8] = [
-        362_880.0,
-        40_320.0,
-        5_040.0,
-        720.0,
-        120.0,
-        24.0,
-        6.0,
-        2.0,
+    const INV_FACTS_DD: [(f64, f64); 8] = [
+        dd_div((1.0, 0.0), (362_880.0, 0.0)),
+        dd_div((1.0, 0.0), (40_320.0, 0.0)),
+        dd_div((1.0, 0.0), (5_040.0, 0.0)),
+        dd_div((1.0, 0.0), (720.0, 0.0)),
+        dd_div((1.0, 0.0), (120.0, 0.0)),
+        dd_div((1.0, 0.0), (24.0, 0.0)),
+        dd_div((1.0, 0.0), (6.0, 0.0)),
+        dd_div((1.0, 0.0), (2.0, 0.0)),
     ];
     let mut i = 0usize;
-    while i < FACTS.len() {
-        let c = dd_div((1.0, 0.0), (FACTS[i], 0.0));
-        acc = dd_add(c, dd_mul(r, acc));
+    while i < INV_FACTS_DD.len() {
+        acc = dd_add(INV_FACTS_DD[i], dd_mul(r, acc));
         i += 1;
     }
     acc = dd_add((1.0, 0.0), dd_mul(r, acc));
@@ -1117,7 +1149,7 @@ pub fn expm1_f64(x: f64) -> f64 {
 }
 
 /// Evaluates `ln(x)` in double-double (> 90 bits precision) for finite `x > 0`.
-pub(crate) fn ln_f64_dd(mut x: f64) -> (f64, f64) {
+pub(crate) const fn ln_f64_dd(mut x: f64) -> (f64, f64) {
     let mut bits = x.to_bits();
     let mut exp_bits = ((bits >> 52) & 0x7FF) as i32;
     let mut k: i32 = 0;
@@ -1151,11 +1183,19 @@ pub(crate) fn ln_f64_dd(mut x: f64) -> (f64, f64) {
     tail = (1.0 / 19.0) + z0 * tail;
 
     let mut acc = (tail, 0.0);
-    const DENOMS: [f64; 8] = [17.0, 15.0, 13.0, 11.0, 9.0, 7.0, 5.0, 3.0];
+    const INV_ODDS_DD: [(f64, f64); 8] = [
+        dd_div((1.0, 0.0), (17.0, 0.0)),
+        dd_div((1.0, 0.0), (15.0, 0.0)),
+        dd_div((1.0, 0.0), (13.0, 0.0)),
+        dd_div((1.0, 0.0), (11.0, 0.0)),
+        dd_div((1.0, 0.0), (9.0, 0.0)),
+        dd_div((1.0, 0.0), (7.0, 0.0)),
+        dd_div((1.0, 0.0), (5.0, 0.0)),
+        dd_div((1.0, 0.0), (3.0, 0.0)),
+    ];
     let mut i = 0usize;
-    while i < DENOMS.len() {
-        let c = dd_div((1.0, 0.0), (DENOMS[i], 0.0));
-        acc = dd_add(c, dd_mul(s2, acc));
+    while i < INV_ODDS_DD.len() {
+        acc = dd_add(INV_ODDS_DD[i], dd_mul(s2, acc));
         i += 1;
     }
     acc = dd_add((1.0, 0.0), dd_mul(s2, acc));
@@ -1164,6 +1204,8 @@ pub(crate) fn ln_f64_dd(mut x: f64) -> (f64, f64) {
     let k_ln2 = dd_mul((k as f64, 0.0), (LN_2, LN_2_LO));
     dd_add(k_ln2, ln_m)
 }
+
+const LN_10_DD: (f64, f64) = ln_f64_dd(10.0);
 
 /// Deterministic natural logarithm `ln(x)` (`<= 1.0 ULP`).
 pub fn ln_f64(x: f64) -> f64 {
@@ -1317,7 +1359,11 @@ pub fn pow_f64(b: f64, e: f64) -> f64 {
     if ab == 1.0 {
         return if out_neg { -1.0 } else { 1.0 };
     }
-    let ln_ab = ln_f64_dd(ab);
+    let ln_ab = if ab == 10.0 {
+        LN_10_DD
+    } else {
+        ln_f64_dd(ab)
+    };
 
     // Guard against Dekker split overflow inside dd_mul if |e| is huge (> 2^900):
     // for finite ab != 1, |ln(ab)| >= 2^-53, so |e * ln(ab)| > 2^840 >> 710 => immediate Inf or 0.

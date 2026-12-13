@@ -283,6 +283,7 @@ pub struct DslEditorSession {
     pub status_banner: String,
     pub undo_stack: Vec<(String, usize)>,
     pub redo_stack: Vec<(String, usize)>,
+    pub mobile_pane: u8,
 }
 
 impl DslEditorSession {
@@ -317,6 +318,7 @@ impl DslEditorSession {
             status_banner: String::from("READY — LIVE EQUATION SYNC"),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            mobile_pane: 0,
         };
         sess.refresh_intellisense(false);
         sess

@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="Figure 5: Gaussian Splat Codec Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity Benchmarks">
+  <title>Figure 5: Gaussian Splat Codec Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity Benchmarks</title>
+  <defs>
+    <style type="text/css"><![CDATA[
+      text { font-family: "Inter", "Segoe UI", "DejaVu Sans", Arial, sans-serif; fill: #0F172A; }
+      .mono { font-family: "JetBrains Mono", "Consolas", "DejaVu Sans Mono", monospace; }
+      .title { font-size: 16.5px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 10.6px; fill: #475569; }
+      .panel-title { font-size: 12.2px; font-weight: 700; fill: #1E293B; }
+      .axis-label { font-size: 10.5px; font-weight: 600; fill: #334155; }
+      .tick { font-size: 9.4px; fill: #475569; }
+      .val { font-size: 9px; font-weight: 700; fill: #0F172A; paint-order: stroke; stroke: #FFFFFF; stroke-width: 2.4px; stroke-linejoin: round; }
+      .legend { font-size: 9.8px; fill: #1E293B; }
+      .note { font-size: 9px; fill: #475569; }
+      .badge { font-size: 9.2px; font-weight: 700; }
+      .grid { stroke: #E2E8F0; stroke-width: 1; }
+      .axis { stroke: #334155; stroke-width: 1.25; }
+    ]]></style>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="560" rx="10" fill="#FAFBFD" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="28" y="34" class="title">Figure 5 — Clean-Room Gaussian Splat Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity</text>
+  <text x="28" y="52" class="subtitle">Zero third-party splat/codec crates (#![forbid(unsafe_code)], 0 B hardware Z-buffer). Sources: proofs/adr/adr13_gaussian_splat_kernel.json (21434248...) &amp; adr14_gaussian_splat_runtime_codecs.json (1f3cc9d4...)</text>
+
+  <!-- PANEL A: Codec Compression (x: 28..394, y: 74..456) -->
+  <rect x="28" y="74" width="366" height="382" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="42" y="96" class="panel-title">A. Clean-Room Codec Size (1,024 Splats, SH-3)</text>
+  <text x="42" y="111" class="note">Binary .ply baseline vs. .vuxs (O(h) BSP) &amp; .spz v2 (gzip)</text>
+
+  <!-- Horizontal bars for Panel A (plot area x: 112..374, width=262, max=175000 B) -->
+  <line x1="112" y1="132" x2="112" y2="338" class="axis"/>
+  <line x1="112" y1="338" x2="374" y2="338" class="axis"/>
+  <line x1="186.9" y1="132" x2="186.9" y2="338" class="grid"/>
+  <line x1="261.7" y1="132" x2="261.7" y2="338" class="grid"/>
+  <line x1="336.6" y1="132" x2="336.6" y2="338" class="grid"/>
+  <text x="112" y="352" text-anchor="middle" class="tick">0 B</text>
+  <text x="186.9" y="352" text-anchor="middle" class="tick">50 KB</text>
+  <text x="261.7" y="352" text-anchor="middle" class="tick">100 KB</text>
+  <text x="336.6" y="352" text-anchor="middle" class="tick">150 KB</text>
+
+  <!-- Bar 1: .ply = 168940 B -> 168940/175000 * 262 = 252.93 -->
+  <text x="104" y="162" text-anchor="end" class="axis-label mono">.ply (bin)</text>
+  <text x="104" y="175" text-anchor="end" class="note">Raw LE float</text>
+  <rect x="112" y="148" width="252.9" height="32" rx="2" fill="#94A3B8"/>
+  <text x="240" y="168" text-anchor="middle" class="val mono">168,940 B (1.00×)</text>
+
+  <!-- Bar 2: .vuxs = 17812 B -> 17812/175000 * 262 = 26.67 -->
+  <text x="104" y="224" text-anchor="end" class="axis-label mono">.vuxs v1</text>
+  <text x="104" y="237" text-anchor="end" class="note">O(h) BSP+LOD</text>
+  <rect x="112" y="210" width="26.7" height="32" rx="2" fill="#0284C7"/>
+  <text x="145" y="230" class="val mono" fill="#0369A1">17,812 B (9.48×)</text>
+
+  <!-- Bar 3: .spz v2 = 3732 B -> 3732/175000 * 262 = 5.59 -->
+  <text x="104" y="286" text-anchor="end" class="axis-label mono">.spz v2</text>
+  <text x="104" y="299" text-anchor="end" class="note">12b + RFC1952</text>
+  <rect x="112" y="272" width="6.0" height="32" rx="2" fill="#0D9488"/>
+  <text x="124" y="292" class="val mono" fill="#0F766E">3,732 B (45.27×)</text>
+
+  <!-- Sub-box inside Panel A for ADR-14 96-splat (SH=0) & glTF KHR_gaussian_splatting -->
+  <rect x="42" y="368" width="338" height="74" rx="4" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="52" y="385" class="badge" fill="#0369A1">ADR-14 Receipt (96 Splats, SH-0, 4-Format Roundtrip):</text>
+  <text x="52" y="401" class="note mono">.ply: 6,940 B | KHR_gaussian_splatting .glb: 6,644 B (1.04×)</text>
+  <text x="52" y="416" class="note mono">.vuxs: 2,084 B (3.33×) | .spz v2: 1,863 B (3.73×, err 1.88e-4)</text>
+  <text x="52" y="431" class="note">DIR-04: .spz v4 (ZSTD) explicitly rejected with SpzUnsupportedVersion(4)</text>
+
+  <!-- PANEL B: 2DGS Image Fit vs BFOS Ceiling (x: 414..786, y: 74..456) -->
+  <rect x="414" y="74" width="372" height="382" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="428" y="96" class="panel-title">B. 2DGS Image Fit vs. BFOS Polygon Limit</text>
+  <text x="428" y="111" class="note">PSNR (dB, higher = better; 64×64 RGBA8 test suite)</text>
+
+  <!-- Vertical bar plot for Panel B (x: 468..770, y: 140..366, height=226, max=55 dB) -->
+  <line x1="468" y1="140" x2="468" y2="366" class="axis"/>
+  <line x1="468" y1="366" x2="770" y2="366" class="axis"/>
+  <!-- Gridlines: 0, 15, 30, 45 dB -> y = 366 - (db/55)*226 -->
+  <line x1="468" y1="304.4" x2="770" y2="304.4" class="grid"/>
+  <text x="462" y="307.4" text-anchor="end" class="tick">15</text>
+  <line x1="468" y1="242.7" x2="770" y2="242.7" class="grid"/>
+  <text x="462" y="245.7" text-anchor="end" class="tick">30</text>
+  <line x1="468" y1="181.1" x2="770" y2="181.1" class="grid"/>
+  <text x="462" y="184.1" text-anchor="end" class="tick">45</text>
+  <text x="462" y="369" text-anchor="end" class="tick">0 dB</text>
+
+  <!-- Threshold lines: 18.154 dB (y=291.4) and 32.0 dB (y=234.5) -->
+  <line x1="468" y1="291.4" x2="770" y2="291.4" stroke="#DC2626" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <text x="768" y="287.4" text-anchor="end" class="badge" fill="#B91C1C">BFOS Ceiling 18.15 dB</text>
+  <line x1="468" y1="234.5" x2="770" y2="234.5" stroke="#0369A1" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="768" y="230.5" text-anchor="end" class="badge" fill="#0369A1">M3 Bar 32.0 dB</text>
+
+  <!-- 5 bars: x centers 498, 558, 618, 678, 738 (width 34) -->
+  <!-- Bar 1: BFOS HighFreq 18.154 dB -> h = 74.6, y = 291.4 -->
+  <rect x="481" y="291.4" width="34" height="74.6" rx="2" fill="#DC2626"/>
+  <text x="498" y="286" text-anchor="middle" class="val mono" fill="#B91C1C">18.15</text>
+  <text x="498" y="381" text-anchor="middle" class="tick">BFOS</text>
+  <text x="498" y="393" text-anchor="middle" class="note">adr08 HF</text>
+
+  <!-- Bar 2: 2DGS HighFreq 34.152 dB -> h = 140.3, y = 225.7 -->
+  <rect x="541" y="225.7" width="34" height="140.3" rx="2" fill="#0D9488"/>
+  <text x="558" y="220" text-anchor="middle" class="val mono" fill="#0F766E">34.15</text>
+  <text x="558" y="381" text-anchor="middle" class="tick">2DGS HF</text>
+  <text x="558" y="393" text-anchor="middle" class="note">2,048 spl</text>
+
+  <!-- Bar 3: Checkerboard 42.104 dB -> h = 173.0, y = 193.0 -->
+  <rect x="601" y="193.0" width="34" height="173.0" rx="2" fill="#0284C7"/>
+  <text x="618" y="187" text-anchor="middle" class="val mono">42.10</text>
+  <text x="618" y="381" text-anchor="middle" class="tick">Checker</text>
+  <text x="618" y="393" text-anchor="middle" class="note">1,013 spl</text>
+
+  <!-- Bar 4: Smooth Photo 43.525 dB -> h = 178.9, y = 187.1 -->
+  <rect x="661" y="187.1" width="34" height="178.9" rx="2" fill="#0284C7"/>
+  <text x="678" y="181" text-anchor="middle" class="val mono">43.53</text>
+  <text x="678" y="381" text-anchor="middle" class="tick">Smooth</text>
+  <text x="678" y="393" text-anchor="middle" class="note">510 spl</text>
+
+  <!-- Bar 5: ADR-14 Synthetic 46.376 dB -> h = 190.6, y = 175.4 -->
+  <rect x="721" y="175.4" width="34" height="190.6" rx="2" fill="#0D9488"/>
+  <text x="738" y="169" text-anchor="middle" class="val mono" fill="#0F766E">46.38</text>
+  <text x="738" y="381" text-anchor="middle" class="tick">ADR-14</text>
+  <text x="738" y="393" text-anchor="middle" class="note">1,017 spl</text>
+
+  <rect x="428" y="406" width="344" height="36" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="438" y="422" class="badge" fill="#065F46">+16.00 dB gain over BFOS on identical adr08 HF texture</text>
+  <text x="438" y="435" class="note">Binary .vux-gs2d ("VUXG\x01\x00") round-trips losslessly at 0 NaNs</text>
+
+  <!-- PANEL C: wgpu 30 vs det_f64 Parity (x: 806..1172, y: 74..456) -->
+  <rect x="806" y="74" width="366" height="382" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="820" y="96" class="panel-title">C. wgpu 30 vs. Tier 0 det_f64 Parity</text>
+  <text x="820" y="111" class="note">NVIDIA GeForce RTX 4080 SUPER (Vulkan), 0 B Z-buffer</text>
+
+  <!-- Horizontal bars for Panel C (x: 912..1156, width=244, range 0..75 dB) -->
+  <line x1="912" y1="132" x2="912" y2="348" class="axis"/>
+  <line x1="912" y1="348" x2="1156" y2="348" class="axis"/>
+  <!-- 48 dB threshold line: 912 + (48/75)*244 = 1068.2 -->
+  <line x1="1068.2" y1="132" x2="1068.2" y2="348" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="5,3"/>
+  <text x="1068.2" y="127" text-anchor="middle" class="badge" fill="#B91C1C">48.0 dB Floor</text>
+
+  <line x1="977.1" y1="132" x2="977.1" y2="348" class="grid"/>
+  <line x1="1042.1" y1="132" x2="1042.1" y2="348" class="grid"/>
+  <line x1="1107.2" y1="132" x2="1107.2" y2="348" class="grid"/>
+  <text x="912" y="362" text-anchor="middle" class="tick">0</text>
+  <text x="977.1" y="362" text-anchor="middle" class="tick">20</text>
+  <text x="1042.1" y="362" text-anchor="middle" class="tick">40</text>
+  <text x="1107.2" y="362" text-anchor="middle" class="tick">60 dB</text>
+
+  <!-- 5 Mode Bars (height=26, y=144, 184, 224, 264, 304) -->
+  <!-- 65.37 dB -> 212.7 px -->
+  <text x="904" y="161" text-anchor="end" class="axis-label mono">DataFieldAdd</text>
+  <rect x="912" y="144" width="212.7" height="25" rx="2" fill="#0284C7"/>
+  <text x="1018" y="160" text-anchor="middle" class="val mono">65.37 dB (99.99% ≤2)</text>
+
+  <!-- 69.85 dB -> 227.2 px -->
+  <text x="904" y="201" text-anchor="end" class="axis-label mono">DataFieldOit</text>
+  <rect x="912" y="184" width="227.2" height="25" rx="2" fill="#0D9488"/>
+  <text x="1025" y="200" text-anchor="middle" class="val mono">69.85 dB (100% ≤1)</text>
+
+  <!-- 69.86 dB -> 227.3 px -->
+  <text x="904" y="241" text-anchor="end" class="axis-label mono">Radiance3D</text>
+  <rect x="912" y="224" width="227.3" height="25" rx="2" fill="#0D9488"/>
+  <text x="1025" y="240" text-anchor="middle" class="val mono">69.86 dB (100% ≤1)</text>
+
+  <!-- 68.01 dB -> 221.3 px -->
+  <text x="904" y="281" text-anchor="end" class="axis-label mono">Image2D</text>
+  <rect x="912" y="264" width="221.3" height="25" rx="2" fill="#0284C7"/>
+  <text x="1022" y="280" text-anchor="middle" class="val mono">68.01 dB (100% ≤1)</text>
+
+  <!-- 66.93 dB -> 217.7 px -->
+  <text x="904" y="321" text-anchor="end" class="axis-label mono">PlanarDisk2D</text>
+  <rect x="912" y="304" width="217.7" height="25" rx="2" fill="#0284C7"/>
+  <text x="1020" y="320" text-anchor="middle" class="val mono">66.93 dB (99.94% ≤2)</text>
+
+  <rect x="820" y="374" width="338" height="68" rx="4" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="830" y="391" class="badge" fill="#0369A1">4-Pass Zero-Z Compositor &amp; GPU Memory Contract:</text>
+  <text x="830" y="406" class="note mono">GpuSplatPacked: 64 B | depth_stencil_attachment: None</text>
+  <text x="830" y="421" class="note mono">SplatBackPass → UiLayerPass → SplatFrontPass → ModalScrimPass</text>
+  <text x="830" y="435" class="note">0.0% splat bleed-through behind open modals (1e6 world rebase)</text>
+
+  <!-- Bottom Verified Summary Banner -->
+  <rect x="28" y="472" width="1144" height="68" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="44" y="493" class="panel-title">Cross-Tier Gaussian Splat Verification Summary (ADR-13 &amp; ADR-14)</text>
+  <text x="44" y="512" class="note mono">• Tier 0 Kernel (ADR-13): Q16.16 Gaussian alpha max err = 2.286 LSB (≤ 2.5) | Stiefel VUXB ortho err = 5.22e-16 | .vuxs 256 splats = 4,564 B (12/12 exact KNN)</text>
+  <text x="44" y="528" class="note mono">• Universality &amp; Safety: 7/7 display classes 0 B Z-buf | thumbv6m q16_class1a_core = 25,896 B Flash (0 float/alloc) | GenUI Gate = 4/4 INV-SPLAT-01..04</text>
+</svg>

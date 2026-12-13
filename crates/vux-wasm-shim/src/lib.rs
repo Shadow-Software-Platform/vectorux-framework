@@ -55,9 +55,10 @@ use vux_math::{
 };
 use vux_render::screen_sor::VuxScreenGraph;
 use vux_render::studio_app::{
-    BuilderDragOp, ScreenBuilderSession, preset_slug, studio_key_down_with_builder,
-    studio_pointer_down_with_builder, studio_pointer_move_with_builder,
-    studio_pointer_up_with_builder, studio_render_frame_with_builder, widget_label,
+    BuilderDragOp, ScreenBuilderSession, StudioUiStaticCacheMeta, preset_slug,
+    studio_key_down_with_builder, studio_pointer_down_with_builder,
+    studio_pointer_move_with_builder, studio_pointer_up_with_builder,
+    studio_render_frame_with_ui_cache, widget_label,
 };
 use vux_render::{
     BrailleTtyBackend, Canvas2dJsBackend, DisplayBackend, LiveHtmlSceneInput, Mono1BitBackend,
@@ -1388,7 +1389,7 @@ pub extern "C" fn wasm_metric(kind: u32) -> u32 {
 
 const MAX_STUDIO_SCENE_F32: usize = 2_621_440; // 10 MiB .bss (48,545 tris; 0 B on disk in .wasm)
 const MAX_STUDIO_UI_F32: usize = 4_320_000;    // 16.5 MiB .bss (80,000 tris; 0 B on disk in .wasm)
-const MAX_STUDIO_META_U32: usize = 96;
+const MAX_STUDIO_META_U32: usize = 128;
 const MAX_STUDIO_HITZONES: usize = 80;
 const MAX_STUDIO_HITZONE_F32: usize = MAX_STUDIO_HITZONES * 6;
 const HITZONE_LABEL_STRIDE: usize = 32;
@@ -1486,6 +1487,59 @@ static STUDIO_DRAG_KIND: AtomicU32 = AtomicU32::new(0);
 static STUDIO_DRAG_NODE: AtomicU32 = AtomicU32::new(0);
 static STUDIO_DRAG_LAST_X: AtomicU32 = AtomicU32::new(0);
 static STUDIO_DRAG_LAST_Y: AtomicU32 = AtomicU32::new(0);
+static STUDIO_UI_CACHE_VALID: AtomicU32 = AtomicU32::new(0);
+static STUDIO_UI_CACHE_GEN: AtomicU32 = AtomicU32::new(0);
+static STUDIO_UI_CACHE_HITS: AtomicU32 = AtomicU32::new(0);
+static STUDIO_UI_CACHE_KEY_WORDS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+static STUDIO_UI_CACHE_SHA_WORDS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+static STUDIO_UI_CACHE_META_WORDS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+
+fn load_digest_words(src: &[AtomicU32; 8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (i, slot) in src.iter().enumerate() {
+        let le = slot.load(Ordering::Relaxed).to_le_bytes();
+        out[i * 4..i * 4 + 4].copy_from_slice(&le);
+    }
+    out
+}
+
+fn store_digest_words(dst: &[AtomicU32; 8], bytes: &[u8; 32]) {
+    for (i, slot) in dst.iter().enumerate() {
+        let w = u32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]);
+        slot.store(w, Ordering::Relaxed);
+    }
+}
+
+fn load_ui_static_cache() -> StudioUiStaticCacheMeta {
+    if STUDIO_UI_CACHE_VALID.load(Ordering::Relaxed) == 0 {
+        return StudioUiStaticCacheMeta::default();
+    }
+    StudioUiStaticCacheMeta {
+        valid: true,
+        key_sha256: load_digest_words(&STUDIO_UI_CACHE_KEY_WORDS),
+        static_sha256: load_digest_words(&STUDIO_UI_CACHE_SHA_WORDS),
+        static_floats: STUDIO_UI_CACHE_META_WORDS[0].load(Ordering::Relaxed),
+        static_tris: STUDIO_UI_CACHE_META_WORDS[1].load(Ordering::Relaxed),
+        static_opaque_tris: STUDIO_UI_CACHE_META_WORDS[2].load(Ordering::Relaxed),
+        static_trans_tris: STUDIO_UI_CACHE_META_WORDS[3].load(Ordering::Relaxed),
+        static_glyph_tris: STUDIO_UI_CACHE_META_WORDS[4].load(Ordering::Relaxed),
+    }
+}
+
+fn store_ui_static_cache(meta: &StudioUiStaticCacheMeta, valid: bool) {
+    if !valid || !meta.valid {
+        STUDIO_UI_CACHE_VALID.store(0, Ordering::Relaxed);
+        return;
+    }
+    store_digest_words(&STUDIO_UI_CACHE_KEY_WORDS, &meta.key_sha256);
+    store_digest_words(&STUDIO_UI_CACHE_SHA_WORDS, &meta.static_sha256);
+    STUDIO_UI_CACHE_META_WORDS[0].store(meta.static_floats, Ordering::Relaxed);
+    STUDIO_UI_CACHE_META_WORDS[1].store(meta.static_tris, Ordering::Relaxed);
+    STUDIO_UI_CACHE_META_WORDS[2].store(meta.static_opaque_tris, Ordering::Relaxed);
+    STUDIO_UI_CACHE_META_WORDS[3].store(meta.static_trans_tris, Ordering::Relaxed);
+    STUDIO_UI_CACHE_META_WORDS[4].store(meta.static_glyph_tris, Ordering::Relaxed);
+    STUDIO_UI_CACHE_VALID.store(1, Ordering::Relaxed);
+}
 
 fn load_studio_state() -> StudioState {
     let mut words = [0u32; 40];
@@ -1834,6 +1888,9 @@ pub extern "C" fn wasm_studio_init(depth_bits: u32, wasm_imports: u32) {
         let sess = ScreenBuilderSession::from_preset(0);
         let _ = try_write_sor_session_to_bss(&sess, &st);
         STUDIO_DRAG_KIND.store(0, Ordering::Relaxed);
+        STUDIO_UI_CACHE_VALID.store(0, Ordering::Relaxed);
+        STUDIO_UI_CACHE_GEN.store(0, Ordering::Relaxed);
+        STUDIO_UI_CACHE_HITS.store(0, Ordering::Relaxed);
     }
     arena_reset(0);
     STUDIO_META_WORDS[53].store(arena_mark() as u32, Ordering::Relaxed);
@@ -2062,16 +2119,18 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
     let mark = arena_mark();
     let total_tris = {
         let mut st = load_studio_state();
+        let mut ui_cache_meta = load_ui_static_cache();
         let in_builder = st.builder_active || st.scene_index == 5;
         let out = if in_builder {
             let mut sess = load_builder_session_from_bss(&st);
-            let frame = studio_render_frame_with_builder(
+            let frame = studio_render_frame_with_ui_cache(
                 &mut st,
                 width,
                 height,
                 dt_sec,
                 None,
                 Some(&mut sess),
+                Some(&mut ui_cache_meta),
             );
             write_sor_diagnostics_to_bss(&sess);
             frame
@@ -2098,21 +2157,38 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
                         aria_node_count: ir.aria_tree.nodes.len() as u32,
                         rev,
                     };
-                    studio_render_frame_with_builder(
+                    studio_render_frame_with_ui_cache(
                         &mut st,
                         width,
                         height,
                         dt_sec,
                         Some(&live_in),
                         None,
+                        Some(&mut ui_cache_meta),
                     )
                 }
                 Err(_) => {
-                    studio_render_frame_with_builder(&mut st, width, height, dt_sec, None, None)
+                    studio_render_frame_with_ui_cache(
+                        &mut st,
+                        width,
+                        height,
+                        dt_sec,
+                        None,
+                        None,
+                        Some(&mut ui_cache_meta),
+                    )
                 }
             }
         } else {
-            studio_render_frame_with_builder(&mut st, width, height, dt_sec, None, None)
+            studio_render_frame_with_ui_cache(
+                &mut st,
+                width,
+                height,
+                dt_sec,
+                None,
+                None,
+                Some(&mut ui_cache_meta),
+            )
         };
 
         const FLOATS_PER_TRI: usize = 54;
@@ -2121,11 +2197,55 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
         for (i, &f) in out.scene.data[..scene_len].iter().enumerate() {
             STUDIO_SCENE_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
         }
-        let written_ui_tris = (out.ui.data.len().min(MAX_STUDIO_UI_F32) / FLOATS_PER_TRI) as u32;
-        let ui_len = (written_ui_tris as usize) * FLOATS_PER_TRI;
-        for (i, &f) in out.ui.data[..ui_len].iter().enumerate() {
-            STUDIO_UI_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
-        }
+
+        let (
+            ui_len,
+            written_ui_tris,
+            ui_static_floats,
+            ui_dyn_floats,
+            ui_static_gen,
+            ui_cache_hits_total,
+        ) = if out.ui_cache_hit {
+            let base = (out.ui_static_floats as usize).min(MAX_STUDIO_UI_F32);
+            let avail = MAX_STUDIO_UI_F32.saturating_sub(base);
+            let dyn_tris = out.ui.data.len().min(avail) / FLOATS_PER_TRI;
+            let dyn_len = dyn_tris * FLOATS_PER_TRI;
+            for (i, &f) in out.ui.data[..dyn_len].iter().enumerate() {
+                STUDIO_UI_WORDS[base + i].store(f.to_bits(), Ordering::Relaxed);
+            }
+            let total_len = base + dyn_len;
+            let total_tris_ui = ((base / FLOATS_PER_TRI) + dyn_tris) as u32;
+            let cache_gen = STUDIO_UI_CACHE_GEN.load(Ordering::Relaxed);
+            let hits = STUDIO_UI_CACHE_HITS.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            (
+                total_len,
+                total_tris_ui,
+                base as u32,
+                dyn_len as u32,
+                cache_gen,
+                hits,
+            )
+        } else {
+            let total_tris_ui = (out.ui.data.len().min(MAX_STUDIO_UI_F32) / FLOATS_PER_TRI) as u32;
+            let total_len = (total_tris_ui as usize) * FLOATS_PER_TRI;
+            for (i, &f) in out.ui.data[..total_len].iter().enumerate() {
+                STUDIO_UI_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
+            }
+            let sf = (out.ui_static_floats as usize).min(total_len) as u32;
+            let df = (total_len as u32).saturating_sub(sf);
+            let cacheable = out.ui.data.len() <= MAX_STUDIO_UI_F32
+                && (out.ui_static_floats as usize) <= total_len;
+            store_ui_static_cache(&out.ui_static_meta, cacheable);
+            let cache_gen = STUDIO_UI_CACHE_GEN.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            let hits = STUDIO_UI_CACHE_HITS.load(Ordering::Relaxed);
+            (total_len, total_tris_ui, sf, df, cache_gen, hits)
+        };
+
+        STUDIO_META_WORDS[94].store(ui_static_floats, Ordering::Relaxed);
+        STUDIO_META_WORDS[95].store(ui_dyn_floats, Ordering::Relaxed);
+        STUDIO_META_WORDS[96].store(ui_static_gen, Ordering::Relaxed);
+        STUDIO_META_WORDS[97].store(u32::from(out.ui_cache_hit), Ordering::Relaxed);
+        STUDIO_META_WORDS[98].store(ui_cache_hits_total, Ordering::Relaxed);
 
         for (i, &f) in out.mvp_3d.iter().enumerate() {
             STUDIO_META_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
@@ -2205,7 +2325,7 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
 
         sync_builder_meta_words(&st);
         store_studio_state(&st);
-        out.scene.tri_count.saturating_add(out.ui.tri_count)
+        out.scene.tri_count.saturating_add(st.last_ui_tris)
     };
     arena_reset(mark);
     STUDIO_META_WORDS[53].store(arena_mark() as u32, Ordering::Relaxed);
@@ -2800,6 +2920,7 @@ static DSL_IDE_CURSOR: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_SCROLL: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_PRESET: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_RENDER_MODE: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_MOBILE_PANE: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_AC_OPEN: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_AC_SEL: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_REV: AtomicU32 = AtomicU32::new(1);
@@ -2865,6 +2986,7 @@ fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
     let mut sess = DslEditorSession::from_source(src_use);
     sess.preset_index = DSL_IDE_PRESET.load(Ordering::Relaxed) as usize;
     sess.compile_revision = DSL_IDE_REV.load(Ordering::Relaxed).max(1);
+    sess.mobile_pane = (DSL_IDE_MOBILE_PANE.load(Ordering::Relaxed) as u8).min(2);
     sess.cursor = (DSL_IDE_CURSOR.load(Ordering::Relaxed) as usize).min(sess.source.len());
     while sess.cursor > 0 && !sess.source.is_char_boundary(sess.cursor) {
         sess.cursor -= 1;
@@ -2992,6 +3114,7 @@ fn persist_dsl_ide_session(sess: &vux_dsl::DslEditorSession, bump_rev: bool) {
     DSL_IDE_CURSOR.store(sess.cursor as u32, Ordering::Relaxed);
     DSL_IDE_SCROLL.store(sess.scroll_line as u32, Ordering::Relaxed);
     DSL_IDE_PRESET.store(sess.preset_index as u32, Ordering::Relaxed);
+    DSL_IDE_MOBILE_PANE.store((sess.mobile_pane as u32).min(2), Ordering::Relaxed);
     DSL_IDE_AC_OPEN.store(u32::from(sess.completion_open), Ordering::Relaxed);
     DSL_IDE_AC_SEL.store(sess.completion_selected as u32, Ordering::Relaxed);
     if bump_rev {
@@ -3044,13 +3167,14 @@ fn write_dsl_ide_status_json(
     out.push_str(",\"preset_name\":\"");
     push_json_escaped(&mut out, vux_dsl::dsl_preset_name(sess.preset_index));
     out.push_str(&format!(
-        "\",\"revision\":{},\"cursor\":{},\"line\":{},\"col\":{},\"scroll_line\":{},\"render_mode\":{}",
+        "\",\"revision\":{},\"cursor\":{},\"line\":{},\"col\":{},\"scroll_line\":{},\"render_mode\":{},\"mobile_pane\":{}",
         DSL_IDE_REV.load(Ordering::Relaxed),
         sess.cursor,
         line,
         col,
         sess.scroll_line,
-        DSL_IDE_RENDER_MODE.load(Ordering::Relaxed)
+        DSL_IDE_RENDER_MODE.load(Ordering::Relaxed),
+        sess.mobile_pane
     ));
     out.push_str(",\"viewport_id\":\"");
     push_json_escaped(&mut out, &sess.world.nav.pointer.viewport_id);
@@ -3173,6 +3297,7 @@ pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
         DSL_IDE_DEPTH_BITS.store(depth_bits, Ordering::Relaxed);
         DSL_IDE_WASM_IMPORTS.store(wasm_imports, Ordering::Relaxed);
         DSL_IDE_RENDER_MODE.store(0, Ordering::Relaxed);
+        DSL_IDE_MOBILE_PANE.store(0, Ordering::Relaxed);
         DSL_IDE_FRAME_COUNT.store(0, Ordering::Relaxed);
         DSL_IDE_REV.store(1, Ordering::Relaxed);
         DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
@@ -3190,7 +3315,9 @@ pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
 pub extern "C" fn wasm_dsl_ide_load_preset(preset_idx: u32) -> u32 {
     let mark = arena_mark();
     let errs = {
-        let sess = vux_dsl::DslEditorSession::new_preset(preset_idx as usize);
+        let prev_pane = (DSL_IDE_MOBILE_PANE.load(Ordering::Relaxed) as u8).min(2);
+        let mut sess = vux_dsl::DslEditorSession::new_preset(preset_idx as usize);
+        sess.mobile_pane = prev_pane;
         DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
         DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
         persist_dsl_ide_session(&sess, true);
@@ -3302,8 +3429,8 @@ pub extern "C" fn wasm_dsl_ide_pointer_down(
 
         // If right-clicking inside preview, capture target entity dom_id for cross-frame persistence
         if right {
-            let lay = vux_dsl::IdeLayout::compute(w as f64, h as f64);
-            if (mx as f64) >= lay.preview_x && (my as f64) >= lay.preview_y {
+            let lay = vux_dsl::IdeLayout::compute_for_pane(w as f64, h as f64, sess.mobile_pane);
+            if lay.show_preview && (mx as f64) >= lay.preview_x && (my as f64) >= lay.preview_y {
                 let vp = sess
                     .world
                     .active_compiled_screen()
@@ -3356,6 +3483,7 @@ pub extern "C" fn wasm_dsl_ide_pointer_down(
 pub extern "C" fn wasm_dsl_ide_render_frame(w: f32, h: f32, dt_sec: f32) -> u32 {
     let mark = arena_mark();
     let written_tris = {
+        STUDIO_UI_CACHE_VALID.store(0, Ordering::Relaxed);
         let sess = load_dsl_ide_session();
         let mode = DSL_IDE_RENDER_MODE.load(Ordering::Relaxed);
         let frame = vux_dsl::render_dsl_ide_frame(&sess, w as f64, h as f64, mode, dt_sec);

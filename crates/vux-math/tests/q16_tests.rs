@@ -487,3 +487,134 @@ fn q16_smin_flatten_fd_bayer_and_sizes() {
     assert!(ViewportQ16::new(10000, 1, 1).is_semantic_only());
     assert!(ViewportQ16::new(2, 2, 1).is_admissible());
 }
+
+#[cfg(feature = "f64")]
+#[test]
+fn q16_rebase_transform_deep_world_1e6_and_ultra_deep_zoom_005() {
+    let mat = MaterialStyle {
+        fill: PaintStyle::Solid(OklchColor::new(0.7, 0.1, 2.0, 1.0)),
+        stroke: PaintStyle::Solid(OklchColor::new(0.9, 0.05, 2.0, 1.0)),
+        stroke_width: 0.001,
+        bevel_radius: 0.0,
+        sdf_feather: 0.0,
+        clip_id: None,
+        mask_id: None,
+        opaque: true,
+        zero_thickness_cull: false,
+    };
+
+    // 1. Deep-world 1e6 offset scene (unrebased fails OutOfDomainQ16, rebased quantizes & recovers SDF!)
+    let deep_center = Vec3::new(1_000_000.0, -500_000.0, 250_000.0);
+    let deep_prim = RenderPrimitive {
+        id: 7,
+        dom_node_id: 7,
+        geom: PrimitiveGeom::Sphere {
+            center: deep_center,
+            radius: 12.0,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3 {
+            min: deep_center - Vec3::new(12.0, 12.0, 12.0),
+            max: deep_center + Vec3::new(12.0, 12.0, 12.0),
+        },
+        material: mat,
+        portal_id: 0,
+    };
+    assert_eq!(
+        quantize_primitive_to_q16(&deep_prim),
+        Err(VuxError::OutOfDomainQ16)
+    );
+    let deep_eye = deep_center + Vec3::new(0.0, 0.0, 36.0);
+    let xf_deep = Q16RebaseTransform::from_bounds(deep_prim.aabb, deep_eye).unwrap();
+    let rp_deep = rebase_primitive_to_q16_domain(&deep_prim, &xf_deep).unwrap();
+    let qp_deep = quantize_primitive_to_q16(&rp_deep).unwrap();
+    let cam_deep = rebase_camera_to_q16_domain(
+        Camera3D {
+            eye: deep_eye,
+            target: deep_center,
+            up: Vec3::Y,
+            fov_y_rad: PI / 3.0,
+            z_near: 0.5,
+            z_far: 500.0,
+            zoom: 1.0,
+            orthographic: false,
+        },
+        &xf_deep,
+    )
+    .unwrap();
+    assert!(cam_deep.eye.z.abs() <= 64.0 + 1.0e-6);
+    if let PrimitiveGeomQ16::Sphere { center, radius } = qp_deep.geom {
+        let probe_world = deep_center + Vec3::new(20.0, 0.0, 0.0);
+        let probe_q = vec3_to_q16_checked(xf_deep.transform_point(probe_world)).unwrap();
+        let rel_q = Vec3Q16::new(
+            q16_sub(probe_q.x, center.x),
+            q16_sub(probe_q.y, center.y),
+            q16_sub(probe_q.z, center.z),
+        );
+        let d_world_recovered = q16_to_f64(q16_sdf_sphere(rel_q, radius)) * xf_deep.scale;
+        let d_exact = 20.0 - 12.0;
+        assert!(
+            (d_world_recovered - d_exact).abs() <= 1.0e-3,
+            "deep-world rebased SDF err={}",
+            (d_world_recovered - d_exact).abs()
+        );
+    } else {
+        panic!("expected SphereQ16");
+    }
+
+    // 2. Ultra-deep-zoom 0.005 span scene (rebased scales up into [-64, 64] gaining >1000x Q16 resolution!)
+    let zoom_center = Vec3::new(0.001, -0.002, 0.0);
+    let zoom_prim = RenderPrimitive {
+        id: 8,
+        dom_node_id: 8,
+        geom: PrimitiveGeom::RoundedBox {
+            center: zoom_center,
+            half_extents: Vec3::new(0.0025, 0.0025, 0.001),
+            radius: 0.0005,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3 {
+            min: zoom_center - Vec3::new(0.0025, 0.0025, 0.001),
+            max: zoom_center + Vec3::new(0.0025, 0.0025, 0.001),
+        },
+        material: mat,
+        portal_id: 0,
+    };
+    let zoom_eye = zoom_center + Vec3::new(0.0, 0.0, 0.01);
+    let xf_zoom = Q16RebaseTransform::from_bounds(zoom_prim.aabb, zoom_eye).unwrap();
+    assert!(xf_zoom.inv_scale > 1000.0);
+    let rp_zoom = rebase_primitive_to_q16_domain(&zoom_prim, &xf_zoom).unwrap();
+    let qp_zoom = quantize_primitive_to_q16(&rp_zoom).unwrap();
+    if let PrimitiveGeomQ16::RoundedBox { half_extents, .. } = qp_zoom.geom {
+        assert!(half_extents.x.0 > Q16::from_int(8).0);
+    } else {
+        panic!("expected RoundedBoxQ16");
+    }
+
+    // 3. Pure rotation (t == 0, R != I) at deep-world origin keeps R*q_local + (-origin)*s invariant!
+    let rot_m = Mat3::from_axis_angle(Vec3::Z, 0.5).unwrap();
+    let rot_prim = RenderPrimitive {
+        id: 9,
+        dom_node_id: 9,
+        geom: PrimitiveGeom::Sphere {
+            center: deep_center,
+            radius: 4.0,
+        },
+        transform: Transform3D::from_mat3_translation(&rot_m, Vec3::ZERO).unwrap(),
+        aabb: Aabb3 {
+            min: deep_center - Vec3::new(4.0, 4.0, 4.0),
+            max: deep_center + Vec3::new(4.0, 4.0, 4.0),
+        },
+        material: mat,
+        portal_id: 0,
+    };
+    let rp_rot = rebase_primitive_to_q16_domain(&rot_prim, &xf_deep).unwrap();
+    let p_world_rot = rot_prim.transform.transform_point(deep_center);
+    let p_rebased_expected = xf_deep.transform_point(p_world_rot);
+    if let PrimitiveGeom::Sphere { center, .. } = rp_rot.geom {
+        let p_rebased_actual = rp_rot.transform.transform_point(center);
+        assert!((p_rebased_actual - p_rebased_expected).length() <= 1.0e-9);
+    } else {
+        panic!("expected Sphere");
+    }
+}

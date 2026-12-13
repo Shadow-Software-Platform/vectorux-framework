@@ -19,6 +19,8 @@ q16_class1a_with_font = ["vux-font/font-core-ascii-ui", "vux-render/font-core-as
 q16_math_kernel = []
 # Equivalent f64 math pipeline linking real `compiler-builtins` `__aeabi_d*` soft-float (negative control + ADR-03)
 softfloat_f64_baseline = ["vux-math/f64"]
+# Optional Class 1A Q16 Gaussian splat summary (<= 32 splats, zero floats, zero alloc)
+q16_splat_summary = ["vux-math/splat_q16", "vux-render/splat_q16"]
 
 [dependencies]
 vux-math = { path = "../vux-math", default-features = false }

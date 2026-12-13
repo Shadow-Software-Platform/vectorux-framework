@@ -85,9 +85,9 @@ a:hover { color: var(--emerald); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-left: max(24px, env(safe-area-inset-left, 0px));
-  padding-right: max(24px, env(safe-area-inset-right, 0px));
-  gap: 14px;
+  padding-left: max(18px, env(safe-area-inset-left, 0px));
+  padding-right: max(18px, env(safe-area-inset-right, 0px));
+  gap: 10px;
   transition: background-color 0.55s var(--ease-io), border-color 0.55s var(--ease-io);
 }
 
@@ -110,7 +110,7 @@ a:hover { color: var(--emerald); }
 .nav-rail {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 13px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -135,7 +135,7 @@ a:hover { color: var(--emerald); }
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 11px;
   white-space: nowrap;
 }
 .hud-btn {
@@ -1344,11 +1344,16 @@ html[data-theme="light"] .f0-btn.ok { color: #7c2d12; }
     font-size: 11px;
   }
 
-  /* Compact, readable mobile tables (0 columns dropped) */
+  /* Compact, readable mobile tables (0 columns dropped; horizontal swipe inside .table-wrap) */
+  .table-wrap .ledger-table, .table-wrap table { min-width: 560px; font-size: 12.5px; }
   .ledger-table, .doc-article table { font-size: 12.5px; }
   .ledger-table th, .ledger-table td,
-  .doc-article th, .doc-article td { padding: 8px 9px; }
-  .ledger-table th, .doc-article th { white-space: normal; font-size: 10px; }
+  .doc-article th, .doc-article td { padding: 8px 10px; overflow-wrap: break-word; word-break: normal; }
+  .ledger-table th, .doc-article th { white-space: nowrap; font-size: 10px; }
+  #shotLedger th:nth-child(1), #shotLedger td:nth-child(1) { width: 36px; white-space: nowrap; }
+  #shotLedger th:nth-child(2), #shotLedger td:nth-child(2) { min-width: 138px; white-space: nowrap; }
+  #shotLedger th:nth-child(3), #shotLedger td:nth-child(3) { min-width: 185px; }
+  #shotLedger th:nth-child(4), #shotLedger td:nth-child(4) { min-width: 220px; }
 
   /* Inputs at 16px prevent iOS Safari focus auto-zoom */
   .inline-input,

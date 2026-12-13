@@ -1425,3 +1425,174 @@ impl DisplayBackend for PlotterHpglBackend {
         ))
     }
 }
+
+#[cfg(feature = "splat")]
+impl PlotterHpglBackend {
+    /// Extracts Front-to-Back hidden-line clipped $2\sigma$ ellipse segments & iso-contours
+    /// for a Gaussian splat scene (`0 B` hardware Z-buffer).
+    pub fn extract_visible_splat_segments(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<VisibleSegmentsOutput, VuxError> {
+        crate::splat_render::validate_splat_render_input(input)?;
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(VisibleSegmentsOutput {
+                segments: Vec::new(),
+                stats: HpglClipStats::default(),
+                primitives_drawn: 0,
+                glyphs_drawn: 0,
+                max_bsp_depth_visited: 0,
+            });
+        }
+
+        let rig = &input.camera;
+        let ftb_items = crate::splat_render::project_and_sort_splats(input, true)?;
+        let k_sigma = if input.wireframe && input.wireframe_k_sigma > 0.0 {
+            input.wireframe_k_sigma
+        } else {
+            2.0
+        };
+
+        let mut occluders: Vec<Occluder2D> = Vec::new();
+        let mut visible_segs: Vec<ScreenSegment2D> = Vec::new();
+        let mut stats = HpglClipStats::default();
+        let mut drawn = 0u32;
+
+        let steps = 24usize;
+        let budget_cap = if input.wireframe {
+            input.wireframe_budget
+        } else {
+            usize::MAX
+        };
+
+        for item in ftb_items.iter().take(budget_cap) {
+
+            let p = &item.splat_2d;
+            let s2 = p.to_splat_2d();
+            let ([ax1, ax2], _) = s2.eigen_ellipse_axes(k_sigma);
+            let mut ring_pts = Vec::with_capacity(steps);
+            for step in 0..steps {
+                let theta = (step as f64) * TAU / (steps as f64);
+                ring_pts.push(p.center_px + ax1 * cos_f64(theta) + ax2 * sin_f64(theta));
+            }
+
+            for i in 0..steps {
+                let a = ring_pts[i];
+                let b = ring_pts[(i + 1) % steps];
+                let seg = DepthSegment2D::new(a, b, p.depth_view, p.depth_view);
+                stats.input_segments += 1;
+
+                if !self.enable_hidden_line_clip || occluders.is_empty() {
+                    if let Some(cl) = clip_segment_to_viewport(seg.a, seg.b, rig.width, rig.height) {
+                        visible_segs.push(cl);
+                        stats.visible_segments_emitted += 1;
+                    }
+                } else {
+                    let mut spans = vec![(0.0f64, 1.0f64)];
+                    for occ in &occluders {
+                        spans = subtract_intervals_by_occluder_depth(seg, &spans, occ, rig);
+                        if spans.is_empty() {
+                            break;
+                        }
+                    }
+                    if spans.is_empty() {
+                        stats.fully_occluded_culled += 1;
+                    } else {
+                        if spans.len() > 1 || spans[0].0 > 1.0e-6 || spans[0].1 < 1.0 - 1.0e-6 {
+                            stats.partially_clipped_splits += 1;
+                        }
+                        for (t0, t1) in spans {
+                            let pa = seg.a.lerp(seg.b, t0);
+                            let pb = seg.a.lerp(seg.b, t1);
+                            if (pb - pa).length() > 1.0e-4
+                                && let Some(cl) =
+                                    clip_segment_to_viewport(pa, pb, rig.width, rig.height)
+                            {
+                                visible_segs.push(cl);
+                                stats.visible_segments_emitted += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (p.opacity * item.linear_color.a) > 0.5
+                && let Some(occ) =
+                    Occluder2D::from_points(&ring_pts, OccluderDepth::Constant(p.depth_view))
+            {
+                occluders.push(occ);
+                stats.opaque_occluders_registered += 1;
+            }
+            drawn = drawn.saturating_add(1);
+        }
+
+        // Append analytical iso-density vector contour segments.
+        let iso_segs = crate::splat_render::extract_iso_contour_segments(input, &ftb_items);
+        for (a, b) in iso_segs {
+            stats.input_segments += 1;
+            if let Some(cl) = clip_segment_to_viewport(a, b, rig.width, rig.height) {
+                visible_segs.push(cl);
+                stats.visible_segments_emitted += 1;
+            }
+        }
+
+        Ok(VisibleSegmentsOutput {
+            segments: visible_segs,
+            stats,
+            primitives_drawn: drawn,
+            glyphs_drawn: 0,
+            max_bsp_depth_visited: 0,
+        })
+    }
+
+    /// Renders a Gaussian splat scene into HPGL-2 pen plotter commands or XY oscilloscope DAC
+    /// samples with Front-to-Back hidden-line clipping (`z_buffer_bytes == 0`).
+    pub fn render_splats(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RenderOutput, VuxError> {
+        crate::splat_render::validate_splat_render_input(input)?;
+        let mime = match self.mode {
+            PlotterOutputMode::Hpgl2 => "application/vnd.hp-hpgl",
+            PlotterOutputMode::XyOscilloscopeDac => "application/octet-stream",
+        };
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(RenderOutput::empty_semantic(
+                BackendId::PlotterHpgl,
+                mime,
+                input.viewport,
+            ));
+        }
+
+        let vis = self.extract_visible_splat_segments(input)?;
+        let vw = input.viewport.width as f64;
+        let vh = input.viewport.height as f64;
+        let bytes = match self.mode {
+            PlotterOutputMode::Hpgl2 => {
+                segments_to_hpgl2(&vis.segments, vw, vh, self.plotter_units_x, self.plotter_units_y)
+                    .into_bytes()
+            }
+            PlotterOutputMode::XyOscilloscopeDac => {
+                let samples = segments_to_xy_dac(&vis.segments, vw, vh);
+                let mut raw = Vec::with_capacity(samples.len() * 5);
+                for (x, y, z) in samples {
+                    raw.extend_from_slice(&x.to_le_bytes());
+                    raw.extend_from_slice(&y.to_le_bytes());
+                    raw.push(z);
+                }
+                raw
+            }
+        };
+
+        Ok(RenderOutput::from_bytes(
+            BackendId::PlotterHpgl,
+            mime,
+            input.viewport,
+            bytes,
+            vis.primitives_drawn,
+            0,
+            0,
+            None,
+        ))
+    }
+}

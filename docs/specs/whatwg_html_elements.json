@@ -9,697 +9,1045 @@
       "tag": "a",
       "description": "Hyperlink",
       "categories": "flow; phrasing*; interactive; palpable",
-      "interface": "HTMLAnchorElement"
+      "interface": "HTMLAnchorElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "abbr",
       "description": "Abbreviation",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Inline abbreviation phrasing + title ARIA semantics."
     },
     {
       "tag": "address",
       "description": "Contact information for a page or article element",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "area",
       "description": "Hyperlink or dead area on an image map",
       "categories": "flow; phrasing",
-      "interface": "HTMLAreaElement"
+      "interface": "HTMLAreaElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "article",
       "description": "Self-contained syndicatable or reusable composition",
       "categories": "flow; sectioning; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "aside",
       "description": "Sidebar for tangentially related content",
       "categories": "flow; sectioning; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "audio",
       "description": "Audio player",
       "categories": "flow; phrasing; embedded; interactive; palpable*",
-      "interface": "HTMLAudioElement"
+      "interface": "HTMLAudioElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "b",
       "description": "Keywords",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "base",
       "description": "Base URL and default target navigable for hyperlinks and forms",
       "categories": "metadata",
-      "interface": "HTMLBaseElement"
+      "interface": "HTMLBaseElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Base URL/target metadata resolution; semantic AST only."
     },
     {
       "tag": "bdi",
       "description": "Text directionality isolation",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "bdo",
       "description": "Text directionality formatting",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "blockquote",
       "description": "A section quoted from another source",
       "categories": "flow; palpable",
-      "interface": "HTMLQuoteElement"
+      "interface": "HTMLQuoteElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "body",
       "description": "Document body",
       "categories": "none",
-      "interface": "HTMLBodyElement"
+      "interface": "HTMLBodyElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "br",
       "description": "Line break, e.g. in poem or postal address",
       "categories": "flow; phrasing",
-      "interface": "HTMLBRElement"
+      "interface": "HTMLBRElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "button",
       "description": "Button control",
       "categories": "flow; phrasing; interactive; listed; labelable; submittable; form-associated; palpable",
-      "interface": "HTMLButtonElement"
+      "interface": "HTMLButtonElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "canvas",
       "description": "Scriptable bitmap canvas",
       "categories": "flow; phrasing; embedded; palpable",
-      "interface": "HTMLCanvasElement"
+      "interface": "HTMLCanvasElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "caption",
       "description": "Table caption",
       "categories": "none",
-      "interface": "HTMLTableCaptionElement"
+      "interface": "HTMLTableCaptionElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "cite",
       "description": "Title of a work",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Inline citation styling + semantic AST."
     },
     {
       "tag": "code",
       "description": "Computer code",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "col",
       "description": "Table column",
       "categories": "none",
-      "interface": "HTMLTableColElement"
+      "interface": "HTMLTableColElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Table column descriptor metadata; zero direct primitives."
     },
     {
       "tag": "colgroup",
       "description": "Group of columns in a table",
       "categories": "none",
-      "interface": "HTMLTableColElement"
+      "interface": "HTMLTableColElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "data",
       "description": "Machine-readable equivalent",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLDataElement"
+      "interface": "HTMLDataElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Machine-readable value attribute + inline text."
     },
     {
       "tag": "datalist",
       "description": "Container for options for combo box control",
       "categories": "flow; phrasing",
-      "interface": "HTMLDataListElement"
+      "interface": "HTMLDataListElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Non-rendered option suggestion registry for <input list>."
     },
     {
       "tag": "dd",
       "description": "Content for corresponding dt element(s)",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "del",
       "description": "A removal from the document",
       "categories": "flow; phrasing*; palpable",
-      "interface": "HTMLModElement"
+      "interface": "HTMLModElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "details",
       "description": "Disclosure control for hiding details",
       "categories": "flow; interactive; palpable",
-      "interface": "HTMLDetailsElement"
+      "interface": "HTMLDetailsElement",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "dfn",
       "description": "Defining instance",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Defining instance phrasing + semantic AST."
     },
     {
       "tag": "dialog",
       "description": "Dialog box or window",
       "categories": "flow",
-      "interface": "HTMLDialogElement"
+      "interface": "HTMLDialogElement",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "div",
       "description": "Generic flow container, or container for name-value groups in dl elements",
       "categories": "flow; palpable",
-      "interface": "HTMLDivElement"
+      "interface": "HTMLDivElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "dl",
       "description": "Association list consisting of zero or more name-value groups",
       "categories": "flow; palpable",
-      "interface": "HTMLDListElement"
+      "interface": "HTMLDListElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "dt",
       "description": "Legend for corresponding dd element(s)",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "em",
       "description": "Stress emphasis",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "embed",
       "description": "Plugin",
       "categories": "flow; phrasing; embedded; interactive; palpable",
-      "interface": "HTMLEmbedElement"
+      "interface": "HTMLEmbedElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "C_HOST_DELEGATED_OR_UNSUPPORTED",
+      "compliance_notes": "External plugin URL delegates via HostCapabilityRequest / sandboxed MIME vector bezel."
     },
     {
       "tag": "fieldset",
       "description": "Group of form controls",
       "categories": "flow; listed; form-associated; palpable",
-      "interface": "HTMLFieldSetElement"
+      "interface": "HTMLFieldSetElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "figcaption",
       "description": "Caption for figure",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "figure",
       "description": "Figure with optional caption",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "footer",
       "description": "Footer for a page or section",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "form",
       "description": "User-submittable form",
       "categories": "flow; palpable",
-      "interface": "HTMLFormElement"
+      "interface": "HTMLFormElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h1",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h2",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h3",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h4",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h5",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "h6",
       "description": "Heading",
       "categories": "flow; heading; palpable",
-      "interface": "HTMLHeadingElement"
+      "interface": "HTMLHeadingElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "head",
       "description": "Container for document metadata",
       "categories": "none",
-      "interface": "HTMLHeadElement"
+      "interface": "HTMLHeadElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Metadata container; SkipChildren, semantic AST only."
     },
     {
       "tag": "header",
       "description": "Introductory or navigational aids for a page or section",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "hgroup",
       "description": "Heading container",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "hr",
       "description": "Thematic break",
       "categories": "flow",
-      "interface": "HTMLHRElement"
+      "interface": "HTMLHRElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "html",
       "description": "Root element",
       "categories": "none",
-      "interface": "HTMLHtmlElement"
+      "interface": "HTMLHtmlElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "i",
       "description": "Alternate voice",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "iframe",
       "description": "Child navigable",
       "categories": "flow; phrasing; embedded; interactive; palpable",
-      "interface": "HTMLIFrameElement"
+      "interface": "HTMLIFrameElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "C_HOST_DELEGATED_OR_UNSUPPORTED",
+      "compliance_notes": "Local srcdoc runs depth-8 PortalAperture; cross-origin src emits HostCapabilityRequest::CrossOriginIframe + vector bezel."
     },
     {
       "tag": "img",
       "description": "Image",
       "categories": "flow; phrasing; embedded; interactive*; form-associated; palpable",
-      "interface": "HTMLImageElement"
+      "interface": "HTMLImageElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "input",
       "description": "Form control",
       "categories": "flow; phrasing; interactive*; listed; labelable; submittable; resettable; form-associated; palpable*",
-      "interface": "HTMLInputElement"
+      "interface": "HTMLInputElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "ins",
       "description": "An addition to the document",
       "categories": "flow; phrasing*; palpable",
-      "interface": "HTMLModElement"
+      "interface": "HTMLModElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "kbd",
       "description": "User input",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "label",
       "description": "Caption for a form control",
       "categories": "flow; phrasing; interactive; palpable",
-      "interface": "HTMLLabelElement"
+      "interface": "HTMLLabelElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "legend",
       "description": "Caption for fieldset",
       "categories": "none",
-      "interface": "HTMLLegendElement"
+      "interface": "HTMLLegendElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "li",
       "description": "List item",
       "categories": "none",
-      "interface": "HTMLLIElement"
+      "interface": "HTMLLIElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "link",
       "description": "Link metadata",
       "categories": "metadata; flow*; phrasing*",
-      "interface": "HTMLLinkElement"
+      "interface": "HTMLLinkElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Stylesheet/resource metadata descriptor; no direct geometry."
     },
     {
       "tag": "main",
       "description": "Container for the dominant contents of the document",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "map",
       "description": "Image map",
       "categories": "flow; phrasing*; palpable",
-      "interface": "HTMLMapElement"
+      "interface": "HTMLMapElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "mark",
       "description": "Highlight",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "math",
       "description": "MathML root",
       "categories": "flow; phrasing; embedded; palpable",
-      "interface": "Element"
+      "interface": "Element",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "menu",
       "description": "Menu of commands",
       "categories": "flow; palpable*",
-      "interface": "HTMLMenuElement"
+      "interface": "HTMLMenuElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "meta",
       "description": "Text metadata",
       "categories": "metadata; flow*; phrasing*",
-      "interface": "HTMLMetaElement"
+      "interface": "HTMLMetaElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Document metadata; semantic AST only."
     },
     {
       "tag": "meter",
       "description": "Gauge",
       "categories": "flow; phrasing; labelable; palpable",
-      "interface": "HTMLMeterElement"
+      "interface": "HTMLMeterElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "nav",
       "description": "Section with navigational links",
       "categories": "flow; sectioning; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "noscript",
       "description": "Fallback content for script",
       "categories": "metadata; flow; phrasing",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Inert when scripting enabled; semantic fallback when disabled."
     },
     {
       "tag": "object",
       "description": "Image, child navigable, or plugin",
       "categories": "flow; phrasing; embedded; interactive*; listed; form-associated; palpable",
-      "interface": "HTMLObjectElement"
+      "interface": "HTMLObjectElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "C_HOST_DELEGATED_OR_UNSUPPORTED",
+      "compliance_notes": "External plugin/resource delegates via HostCapabilityRequest / fallback content."
     },
     {
       "tag": "ol",
       "description": "Ordered list",
       "categories": "flow; palpable*",
-      "interface": "HTMLOListElement"
+      "interface": "HTMLOListElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "optgroup",
       "description": "Group of options in a list box",
       "categories": "none",
-      "interface": "HTMLOptGroupElement"
+      "interface": "HTMLOptGroupElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "option",
       "description": "Option in a list box or combo box control",
       "categories": "none",
-      "interface": "HTMLOptionElement"
+      "interface": "HTMLOptionElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "output",
       "description": "Calculated output value",
       "categories": "flow; phrasing; listed; labelable; resettable; form-associated; palpable",
-      "interface": "HTMLOutputElement"
+      "interface": "HTMLOutputElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "p",
       "description": "Paragraph",
       "categories": "flow; palpable",
-      "interface": "HTMLParagraphElement"
+      "interface": "HTMLParagraphElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "picture",
       "description": "Image",
       "categories": "flow; phrasing; embedded; palpable",
-      "interface": "HTMLPictureElement"
+      "interface": "HTMLPictureElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "pre",
       "description": "Block of preformatted text",
       "categories": "flow; palpable",
-      "interface": "HTMLPreElement"
+      "interface": "HTMLPreElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "progress",
       "description": "Progress bar",
       "categories": "flow; phrasing; labelable; palpable",
-      "interface": "HTMLProgressElement"
+      "interface": "HTMLProgressElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "q",
       "description": "Quotation",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLQuoteElement"
+      "interface": "HTMLQuoteElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "rp",
       "description": "Parenthesis for ruby annotation text",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Ruby fallback parenthesis metadata; hidden under analytical <ruby> layout."
     },
     {
       "tag": "rt",
       "description": "Ruby annotation text",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "ruby",
       "description": "Ruby annotation(s)",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "s",
       "description": "Inaccurate text",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "samp",
       "description": "Computer output",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "script",
       "description": "Embedded script",
       "categories": "metadata; flow; phrasing; script-supporting",
-      "interface": "HTMLScriptElement"
+      "interface": "HTMLScriptElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Declarative headless simulation tick descriptor; zero arbitrary JS eval."
     },
     {
       "tag": "search",
       "description": "Container for search controls",
       "categories": "flow; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "section",
       "description": "Generic document or application section",
       "categories": "flow; sectioning; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "select",
       "description": "List box control",
       "categories": "flow; phrasing; interactive; listed; labelable; submittable; resettable; form-associated; palpable",
-      "interface": "HTMLSelectElement"
+      "interface": "HTMLSelectElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "selectedcontent",
       "description": "Mirrors content from an option",
       "categories": "none",
-      "interface": "HTMLSelectedContentElement"
+      "interface": "HTMLSelectedContentElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "slot",
       "description": "Shadow tree slot",
       "categories": "flow; phrasing",
-      "interface": "HTMLSlotElement"
+      "interface": "HTMLSlotElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "small",
       "description": "Side comment",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "source",
       "description": "Image source for img or media source for video or audio",
       "categories": "none",
-      "interface": "HTMLSourceElement"
+      "interface": "HTMLSourceElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Adaptive media/picture candidate metadata."
     },
     {
       "tag": "span",
       "description": "Generic phrasing container",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLSpanElement"
+      "interface": "HTMLSpanElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "strong",
       "description": "Importance",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "style",
       "description": "Embedded styling information",
       "categories": "metadata; flow",
-      "interface": "HTMLStyleElement"
+      "interface": "HTMLStyleElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "CSS cascade rule ingestion; non-visual."
     },
     {
       "tag": "sub",
       "description": "Subscript",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "summary",
       "description": "Caption for details",
       "categories": "none",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "sup",
       "description": "Superscript",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "svg",
       "description": "SVG root",
       "categories": "flow; phrasing; embedded; palpable",
-      "interface": "SVGSVGElement"
+      "interface": "SVGSVGElement",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "table",
       "description": "Table",
       "categories": "flow; palpable",
-      "interface": "HTMLTableElement"
+      "interface": "HTMLTableElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "tbody",
       "description": "Group of rows in a table",
       "categories": "none",
-      "interface": "HTMLTableSectionElement"
+      "interface": "HTMLTableSectionElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "td",
       "description": "Table cell",
       "categories": "none",
-      "interface": "HTMLTableCellElement"
+      "interface": "HTMLTableCellElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "template",
       "description": "Template",
       "categories": "metadata; flow; phrasing; script-supporting",
-      "interface": "HTMLTemplateElement"
+      "interface": "HTMLTemplateElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Inert immutable equation-DAG template fragment."
     },
     {
       "tag": "textarea",
       "description": "Multiline text controls",
       "categories": "flow; phrasing; interactive; listed; labelable; submittable; resettable; form-associated; palpable",
-      "interface": "HTMLTextAreaElement"
+      "interface": "HTMLTextAreaElement",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "tfoot",
       "description": "Group of footer rows in a table",
       "categories": "none",
-      "interface": "HTMLTableSectionElement"
+      "interface": "HTMLTableSectionElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "th",
       "description": "Table header cell",
       "categories": "interactive*",
-      "interface": "HTMLTableCellElement"
+      "interface": "HTMLTableCellElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "thead",
       "description": "Group of heading rows in a table",
       "categories": "none",
-      "interface": "HTMLTableSectionElement"
+      "interface": "HTMLTableSectionElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "time",
       "description": "Machine-readable equivalent of date- or time-related data",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLTimeElement"
+      "interface": "HTMLTimeElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "ISO datetime metadata phrase + semantic AST."
     },
     {
       "tag": "title",
       "description": "Document title",
       "categories": "metadata",
-      "interface": "HTMLTitleElement"
+      "interface": "HTMLTitleElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Document title metadata; semantic AST & ARIA title only."
     },
     {
       "tag": "tr",
       "description": "Table row",
       "categories": "none",
-      "interface": "HTMLTableRowElement"
+      "interface": "HTMLTableRowElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "track",
       "description": "Timed text track",
       "categories": "none",
-      "interface": "HTMLTrackElement"
+      "interface": "HTMLTrackElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "WebVTT timed-text metadata binding."
     },
     {
       "tag": "u",
       "description": "Unarticulated annotation",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "ul",
       "description": "List",
       "categories": "flow; palpable*",
-      "interface": "HTMLUListElement"
+      "interface": "HTMLUListElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "var",
       "description": "Variable",
       "categories": "flow; phrasing; palpable",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "video",
       "description": "Video player",
       "categories": "flow; phrasing; embedded; interactive; palpable",
-      "interface": "HTMLVideoElement"
+      "interface": "HTMLVideoElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     },
     {
       "tag": "wbr",
       "description": "Line breaking opportunity",
       "categories": "flow; phrasing",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Line-break opportunity hint."
     },
     {
       "tag": "autonomous-custom-element",
       "description": "Author-defined custom element (contains hyphen)",
       "categories": "Flow content; phrasing content; palpable content",
-      "interface": "HTMLElement"
+      "interface": "HTMLElement",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full 3D analytical geometry, layout box, ARIA role/state, and SemanticElementRecord."
     }
   ],
   "input_types": [
@@ -707,133 +1055,581 @@
       "type": "hidden",
       "state": "Hidden",
       "data_type": "An arbitrary string",
-      "control_type": "n/a"
+      "control_type": "n/a",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Non-visual hidden form control value + semantic AST."
     },
     {
       "type": "text",
       "state": "Text",
       "data_type": "Text with no line breaks",
-      "control_type": "A text control"
+      "control_type": "A text control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "search",
       "state": "Search",
       "data_type": "Text with no line breaks",
-      "control_type": "Search control"
+      "control_type": "Search control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "tel",
       "state": "Telephone",
       "data_type": "Text with no line breaks",
-      "control_type": "A text control"
+      "control_type": "A text control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "url",
       "state": "URL",
       "data_type": "An absolute URL",
-      "control_type": "A text control"
+      "control_type": "A text control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "email",
       "state": "Email",
       "data_type": "An email address or list of email addresses",
-      "control_type": "A text control"
+      "control_type": "A text control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "password",
       "state": "Password",
       "data_type": "Text with no line breaks (sensitive information)",
-      "control_type": "A text control that obscures data entry"
+      "control_type": "A text control that obscures data entry",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "date",
       "state": "Date",
       "data_type": "A date (year, month, day) with no time zone",
-      "control_type": "A date control"
+      "control_type": "A date control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "month",
       "state": "Month",
       "data_type": "A date consisting of a year and a month with no time zone",
-      "control_type": "A month control"
+      "control_type": "A month control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "week",
       "state": "Week",
       "data_type": "A date consisting of a week-year number and a week number with no time zone",
-      "control_type": "A week control"
+      "control_type": "A week control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "time",
       "state": "Time",
       "data_type": "A time (hour, minute, seconds, fractional seconds) with no time zone",
-      "control_type": "A time control"
+      "control_type": "A time control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "datetime-local",
       "state": "Local Date and Time",
       "data_type": "A date and time (year, month, day, hour, minute, second, fraction of a second) with no time zone",
-      "control_type": "A date and time control"
+      "control_type": "A date and time control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "number",
       "state": "Number",
       "data_type": "A numerical value",
-      "control_type": "A text control or spinner control"
+      "control_type": "A text control or spinner control",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "range",
       "state": "Range",
       "data_type": "A numerical value, with the extra semantic that the exact value is not important",
-      "control_type": "A slider control or similar"
+      "control_type": "A slider control or similar",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "color",
       "state": "Color",
       "data_type": "An sRGB color with 8-bit red, green, and blue components",
-      "control_type": "A color picker"
+      "control_type": "A color picker",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "checkbox",
       "state": "Checkbox",
       "data_type": "A set of zero or more values from a predefined list",
-      "control_type": "A checkbox or switch"
+      "control_type": "A checkbox or switch",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "radio",
       "state": "Radio Button",
       "data_type": "An enumerated value",
-      "control_type": "A radio button"
+      "control_type": "A radio button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "file",
       "state": "File Upload",
       "data_type": "Zero or more files each with a MIME type and optionally a filename",
-      "control_type": "A label and a button"
+      "control_type": "A label and a button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "C_HOST_DELEGATED_OR_UNSUPPORTED",
+      "compliance_notes": "Emits analytical dropzone/chip + HostCapabilityRequest::FilePicker; OS file selection delegated to host sandbox."
     },
     {
       "type": "submit",
       "state": "Submit Button",
       "data_type": "An enumerated value, with the extra semantic that it must be the last value selected and initiates form submission",
-      "control_type": "A button"
+      "control_type": "A button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "image",
       "state": "Image Button",
       "data_type": "A coordinate, relative to a particular image's size, with the extra semantic that it must be the last value selected and initiates form submission",
-      "control_type": "Either a clickable image, or a button"
+      "control_type": "Either a clickable image, or a button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "reset",
       "state": "Reset Button",
       "data_type": "n/a",
-      "control_type": "A button"
+      "control_type": "A button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     },
     {
       "type": "button",
       "state": "Button",
       "data_type": "n/a",
-      "control_type": "A button"
+      "control_type": "A button",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Full zero-OS-widget 3D control geometry, spring-damper state, validation, and ARIA."
     }
-  ]
+  ],
+  "interactive_apis": [
+    {
+      "api_name": "is",
+      "owner_module": "w1_document_meta.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Customized built-in element enhancement + overlay primitives."
+    },
+    {
+      "api_name": "popover",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Top-Layer BSP DynamicSlab ordering + open/closed subtree suppression + ARIA."
+    },
+    {
+      "api_name": "commandfor",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Declarative invoker target binding + ARIA controls/expanded state."
+    },
+    {
+      "api_name": "contenteditable",
+      "owner_module": "w2_sections_text.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "UTF-8 piece-table caret/selection SDFs (OS IME window delegates under DIR-07 Compat)."
+    },
+    {
+      "api_name": "switch",
+      "owner_module": "w4_forms_inputs.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "3D pill track + spring-animated thumb + ARIA switch role."
+    },
+    {
+      "api_name": "draggable",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical drag halo (sdf_feather) + Wendland cursor vector field."
+    },
+    {
+      "api_name": "HTMLMediaElement",
+      "owner_module": "w3_tables_media_embed.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": ".vux-vid OT morph timeline + WAV/FFT spectral bars + ARIA transport controls."
+    }
+  ],
+  "svg2_core_elements": [
+    {
+      "svg_tag": "svg",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "g",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "defs",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "use",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "symbol",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "path",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "rect",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "circle",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "ellipse",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "line",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "polyline",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "polygon",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "text",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "tspan",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "textPath",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "linearGradient",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "radialGradient",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "stop",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "clipPath",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "mask",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "pattern",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "title",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "desc",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "view",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    },
+    {
+      "svg_tag": "a",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical quadratic/cubic/primitive SDF + vux-font outline geometry (raster SVG filters governed by SvgFilterPolicy)."
+    },
+    {
+      "svg_tag": "style",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "SVG registry/metadata/scoped CSS definition."
+    }
+  ],
+  "mathml_core_elements": [
+    {
+      "math_tag": "math",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mi",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mn",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mo",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mtext",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mspace",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "ms",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mrow",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mfrac",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "msqrt",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mroot",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mstyle",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "merror",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mpadded",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mphantom",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Invisible spacing/semantics/annotation MathML node."
+    },
+    {
+      "math_tag": "msub",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "msup",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "msubsup",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "munder",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mover",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "munderover",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mmultiscripts",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mprescripts",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Invisible spacing/semantics/annotation MathML node."
+    },
+    {
+      "math_tag": "mtable",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mtr",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "mtd",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "A_FULL_LAYOUT_INTERACTIVE",
+      "compliance_notes": "Analytical 3D MathML fraction/radical/script/matrix layout + vux-font glyphs."
+    },
+    {
+      "math_tag": "semantics",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Invisible spacing/semantics/annotation MathML node."
+    },
+    {
+      "math_tag": "annotation",
+      "owner_module": "w5_interactive_foreign.rs",
+      "compliance_tier": "B_STRUCTURAL_ARIA_ONLY",
+      "compliance_notes": "Invisible spacing/semantics/annotation MathML node."
+    }
+  ],
+  "compliance_summary": {
+    "total_specs": 199,
+    "tier_a_count": 163,
+    "tier_b_count": 32,
+    "tier_c_count": 4,
+    "tier_a_label": "A_FULL_LAYOUT_INTERACTIVE",
+    "tier_b_label": "B_STRUCTURAL_ARIA_ONLY",
+    "tier_c_label": "C_HOST_DELEGATED_OR_UNSUPPORTED",
+    "svg_pixel_filter_policy_note": "Non-core SVG pixel filters (<filter>, feGaussianBlur, feDropShadow, feConvolveMatrix, feDisplacementMap, feTurbulence) default to SvgFilterPolicy::StrictReject (DIR-01 Certified) with opt-in AnalyticalSdfFallback for blur/drop-shadow (DIR-07 non-certified)."
+  }
 }

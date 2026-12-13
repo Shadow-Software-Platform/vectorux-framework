@@ -18,6 +18,7 @@ pub mod fixed;
 pub mod hash;
 pub mod perceptual;
 pub mod scene_prim_q16;
+pub mod splat;
 
 /// Module alias matching `VUX-SPEC-03` §2.1 (`vux_math::q16`).
 pub use fixed as q16;
@@ -130,8 +131,9 @@ pub use perceptual::{
 #[cfg(feature = "f64")]
 pub use scene_prim::{
     Camera3D, ContourSeg2D, GlyphRunSpan, GradientStop, MaterialStyle, PaintStyle, PositionedGlyph,
-    PrimitiveGeom, RenderPrimitive, q16_from_f64_checked, q16_to_f64, q30_from_f64_checked,
-    quantize_primitive_to_q16, vec3_to_q16_checked,
+    PrimitiveGeom, Q16RebaseTransform, RenderPrimitive, q16_from_f64_checked, q16_to_f64,
+    q30_from_f64_checked, quantize_primitive_to_q16, rebase_camera_to_q16_domain,
+    rebase_primitive_to_q16_domain, vec3_to_q16_checked,
 };
 #[cfg(feature = "f64")]
 pub use sdf::{
@@ -146,6 +148,15 @@ pub use sdf::{
 };
 #[cfg(feature = "f64")]
 pub use vec::{Aabb3, Aabb3D, Mat3, Mat4, Plane3D, Transform3D, Vec2, Vec3, Vec4};
+
+pub use splat::SplatRenderMode;
+#[cfg(any(feature = "splat_q16", feature = "splat"))]
+pub use splat::GaussianSplat2DQ16;
+#[cfg(feature = "splat")]
+pub use splat::{
+    GaussianSplat2D, GaussianSplat3D, PlanarDisk2D, ProjectedSplat2D,
+    wireframe_ellipsoid_polylines,
+};
 
 #[cfg(test)]
 mod no_std_core_tests {

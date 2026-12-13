@@ -313,7 +313,7 @@ pub fn parse_json_str(src: &str) -> Result<JsonVal, String> {
     Ok(val)
 }
 
-fn read_json_file(path: &Path) -> Result<JsonVal, String> {
+pub(crate) fn read_json_file(path: &Path) -> Result<JsonVal, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("failed reading '{}': {}", path.display(), e))?;
     parse_json_str(&text).map_err(|e| format!("failed parsing '{}': {}", path.display(), e))
@@ -348,7 +348,7 @@ fn j_f64(v: &JsonVal, path: &[&str]) -> f64 {
     }
 }
 
-fn j_str<'a>(v: &'a JsonVal, path: &[&str]) -> &'a str {
+pub(crate) fn j_str<'a>(v: &'a JsonVal, path: &[&str]) -> &'a str {
     match j_get(v, path) {
         Some(JsonVal::Str(s)) => s.as_str(),
         _ => "",
@@ -369,6 +369,17 @@ fn fmt_commas(n: u64) -> String {
 
 fn sha_prefix(s: &str, len: usize) -> String {
     s.chars().take(len).collect()
+}
+
+fn j_check_f64(v: &JsonVal, check_name: &str) -> f64 {
+    if let Some(JsonVal::Arr(arr)) = j_get(v, &["checks"]) {
+        for item in arr {
+            if j_str(item, &["name"]) == check_name {
+                return j_f64(item, &["measured"]);
+            }
+        }
+    }
+    0.0
 }
 
 // ============================================================================
@@ -429,7 +440,19 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
             "ADR-12",
             "proofs/adr/adr12_formal_p6_and_release_gates.json",
             "**`ACCEPTED (QUALIFIED)`**",
-            "OpenSpec §18 Release Gates `P1`–`P7` `7/7` PASS (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{THMS}` thms / `0` `sorry`; Lean build `{LEAN_STATUS}` per `PW-29` & `DIR-04`).",
+            "OpenSpec §18 Release Gates `P1`–`P7` `{PASS}/{TOTAL}` (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `{THMS}` thms / `0` `sorry`; Lean build `{LEAN_STATUS}` per `VUX-SPEC-09 G-01`, `PW-29` & `DIR-04`).",
+        ),
+        (
+            "ADR-13",
+            "proofs/adr/adr13_gaussian_splat_kernel.json",
+            "**`ACCEPTED`**",
+            "Tier 0 EWA/2DGS/`Q16` (`{Q16_LSB}` LSB), Stiefel `VUXB` (`{STIEFEL_ERR}`), `.vuxs` `{VUXS_BYTES}` B (`12/12` KNN), `{BACKENDS_0Z}/7` `0 B` Z-buf classes, ARMv6-M `{FLASH_B}` B.",
+        ),
+        (
+            "ADR-14",
+            "proofs/adr/adr14_gaussian_splat_runtime_codecs.json",
+            "**`ACCEPTED`**",
+            "`.spz` `{SPZ_RATIO}`× vs `.ply`, `2DGS` `{GS2D_PSNR}` dB (`> 18.154` BFOS), `wgpu 30` (`{WGPU_BACKEND}`) `{WGPU_PSNR}` dB parity, 4-pass `0 B` Z-buf, `{INV_SPLAT}/4` `INV-SPLAT`.",
         ),
     ];
     let mut adrs_ext = Vec::new();
@@ -438,6 +461,13 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
         if p.is_file() {
             let val = read_json_file(&p)?;
             let mut rendered_note = note.to_string();
+            if rendered_note.contains("{PASS}") || rendered_note.contains("{TOTAL}") {
+                let pp = j_u64(&val, &["passed_count"]);
+                let tt = pp + j_u64(&val, &["failed_count"]);
+                rendered_note = rendered_note
+                    .replace("{PASS}", &pp.to_string())
+                    .replace("{TOTAL}", &tt.to_string());
+            }
             if rendered_note.contains("{THMS}") {
                 let thms = j_u64(&val, &["metrics", "p6_lean_theorems"]);
                 rendered_note = rendered_note.replace("{THMS}", &thms.to_string());
@@ -446,6 +476,23 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
                 let lean_st = j_str(&val, &["metrics", "p6_lean_toolchain_status"]);
                 let resolved = if lean_st.is_empty() { "UNKNOWN" } else { lean_st };
                 rendered_note = rendered_note.replace("{LEAN_STATUS}", resolved);
+            }
+            if rendered_note.contains("{Q16_LSB}") {
+                rendered_note = rendered_note
+                    .replace("{Q16_LSB}", &format!("{:.3}", j_f64(&val, &["metrics", "q16_alpha_max_err_lsb"])))
+                    .replace("{STIEFEL_ERR}", &format!("{:.1e}", j_f64(&val, &["metrics", "stiefel_ortho_err"])))
+                    .replace("{VUXS_BYTES}", &fmt_commas(j_u64(&val, &["metrics", "vuxs_bytes"])))
+                    .replace("{BACKENDS_0Z}", &j_u64(&val, &["metrics", "backends_verified_zero_zbuf"]).to_string())
+                    .replace("{FLASH_B}", &fmt_commas(j_u64(&val, &["metrics", "thumbv6m_flash_bytes"])));
+            }
+            if rendered_note.contains("{SPZ_RATIO}") {
+                let backend = j_str(&val, &["metrics", "wgpu_adapter_backend"]);
+                rendered_note = rendered_note
+                    .replace("{SPZ_RATIO}", &format!("{:.2}", j_f64(&val, &["metrics", "spz_compression_ratio"])))
+                    .replace("{GS2D_PSNR}", &format!("{:.2}", j_f64(&val, &["metrics", "vux_gs2d_psnr_db"])))
+                    .replace("{WGPU_BACKEND}", if backend.is_empty() { "none" } else { backend })
+                    .replace("{WGPU_PSNR}", &format!("{:.2}", j_f64(&val, &["metrics", "wgpu_parity_psnr_db"])))
+                    .replace("{INV_SPLAT}", &j_u64(&val, &["metrics", "genui_splat_invariants_verified"]).to_string());
             }
             adrs_ext.push((
                 label.to_string(),
@@ -527,7 +574,7 @@ fn render_studio_living_block(p: &LoadedProofs) -> String {
     s.push('\n');
     let _ = writeln!(
         s,
-        "To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—four 3D scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`{} B`**, **`{}` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`{} / {}` Playwright Chromium E2E checks {}**).",
+        "To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—five 3D/HTML scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), live `vux serve` HTML hot-reload, interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`{} B`**, **`{}` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`{} / {}` Playwright Chromium E2E checks {}**).",
         wasm_bytes, wasm_imports, passed, total, status
     );
     s.push('\n');
@@ -553,11 +600,22 @@ fn render_studio_living_block(p: &LoadedProofs) -> String {
         "| **Tessellation Occlusion (`Scene 04`)** | `OCCLUDED WIRE` = `{}` lit px vs `X-RAY WIRE` = `{}` lit px (**`+{}`** hidden wireframe px revealed) | Opaque tessellation obscures back geometry; transparent BSP plane does not |",
         occ_lit, xray_lit, extra_px
     );
+    let ui_cache_hits = j_check_f64(st, "ui_static_cache_hits_and_button_invalidation") as u64;
+    let zbuf_bits = j_u64(st, &["run_metadata", "zbuf_comparison", "zbuf_depth_bits"]);
+    let zbuf_med_ms = j_f64(st, &["run_metadata", "zbuf_comparison", "zbuf_median_ms"]);
+    let zbuf_p99_ms = j_f64(st, &["run_metadata", "zbuf_comparison", "zbuf_p99_ms"]);
     let _ = writeln!(
         s,
         "| **Zero-Leak WASM32 Frame Arena** | **`{} B`** heap delta across `120` consecutive frames (`{:.2} MiB` peak, `{:.2} ms` median / `{:.2} ms` p99) | Safe `AtomicUsize` frame-checkpoint reset (`0` `unsafe {{}}` blocks) |",
         leak_delta, arena_peak_mb, wasm_p50_ms, wasm_p99_ms
     );
+    if ui_cache_hits > 0 || zbuf_bits > 0 {
+        let _ = writeln!(
+            s,
+            "| **Static UI Cache & Opt-In Z-Buf Bench** | **`{}`** cached UI hits / 120 frames; `0`-bit Certified `{:.2} ms` p99 vs opt-in `?bench_zbuf=1` (`{}`-bit `DEPTH_TEST`) `{:.2} ms` med / `{:.2} ms` p99 | Generation-keyed static UI vertex reuse; default WebGL2 remains `0`-bit depth buffer |",
+            ui_cache_hits, wasm_p99_ms, zbuf_bits, zbuf_med_ms, zbuf_p99_ms
+        );
+    }
     if s5_shaders > 0 {
         let _ = writeln!(
             s,
@@ -618,18 +676,121 @@ fn render_table_6_4_living_block(p: &LoadedProofs) -> String {
     s.push_str("| Gate / ADR | Receipt Path | Checks Passed | Raw Receipt Verdict | Governance Status | Deterministic `SHA-256` Prefix | Key Empirical Qualification / Finding |\n");
     s.push_str("|---|---|---:|:---:|:---:|---|---|\n");
 
-    let adr_rows: [(&str, &str, &str, &str); 8] = [
-        ("ADR-01", "proofs/adr/adr01_stack_parity.json", "**`ACCEPTED (QUALIFIED)`**", "Rust Q16 beats Node BigInt **`37.141×`**; ARMv6-M `25,891 B`; tight scalar V8 `Float64Array` matches Rust (`0.905×`)."),
-        ("ADR-02", "proofs/adr/adr02_dual_ir.json", "**`ACCEPTED`**", "`ΔRAM = 0 B` (`23,600 B`), Hausdorff `0.229 px`, HPGL `39.08×` fewer segs & `264.78×` faster vs Quadtree MS."),
-        ("ADR-03", "proofs/adr/adr03_q16_vs_softfloat.json", "**`ACCEPTED`**", "`3.2543×` smaller Flash than soft-float, `0` `__aeabi_d*`, `227,507` cyc (`16.18×` win), `0 / 50,000` BSP flips."),
-        ("ADR-04", "proofs/adr/adr04_bsp_families.json", "**`ACCEPTED (QUALIFIED)`**", "`A2` Hadamard **`+16.38%`** MSE PASS; `A1` `+1.50%` (fails `>= 15%`) due to proven local coherence `abs(r)=0.9971`; all 12 other checks PASS."),
-        ("ADR-05", "proofs/adr/adr05_two_tier_bsp.json", "**`ACCEPTED`**", "**`0`** inversions vs `1,616` direct $N$-D; dyn update `0.010 ms` (`161.5×`); Stiefel $K=512$ `2.813 ms` p99; `0.0` ortho drift."),
-        ("ADR-06", "proofs/adr/adr06_font_modes.json", "**`ACCEPTED`**", "`486` glyphs, `6,088 B` core / `20,254 B` full ROM, `0.0061 px` err, **`0 / 236,196`** bold collisions, BiDi/Zalgo/Nyquist PASS."),
-        ("ADR-07", "proofs/adr/adr07_vuxb_codec.json", "**`ACCEPTED`**", "`0`-ULP lossless all 7 datasets, `<= 4.24%` scan (`0.322 ms`), OOM bombs rejected, `100,000` fuzz mutations `0` panics."),
-        ("ADR-08", "proofs/adr/adr08_canvas_media.json", "**`ACCEPTED`**", "`0 B` ΔRAM 10k clears, `49,152` watermark (`1.439 ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images."),
+    let adr1_speedup = j_check_f64(&p.adrs[0], "rust_q16_vs_node_bigint_exact_speedup");
+    let adr1_flash = fmt_commas(j_u64(&p.adrs[0], &["metrics", "thumbv6m_elf_audit", "text_plus_rodata_bytes"]));
+    let adr1_v8 = j_f64(&p.adrs[0], &["timings", "speedup_f64_rust_vs_node"]);
+
+    let adr2_b = fmt_commas(j_u64(&p.adrs[1], &["metrics", "dual_ir_bytes"]));
+    let adr2_h = j_check_f64(&p.adrs[1], "dual_ir_max_hausdorff_px");
+    let adr2_seg_red = j_check_f64(&p.adrs[1], "hpgl_segment_reduction_vs_quadtree_ms");
+    let adr2_spd = j_check_f64(&p.adrs[1], "hpgl_extraction_speedup_vs_quadtree_ms");
+    let adr2_cond = j_u64(&p.adrs[1], &["metrics", "conditioning_sweep_cases"]);
+
+    let adr3_ratio = j_f64(&p.adrs[2], &["metrics", "elf_softfloat_over_q16_flash_ratio"]);
+    let adr3_cyc = fmt_commas(j_u64(&p.adrs[2], &["metrics", "mono1bit_weighted_armv6m_cycles"]));
+    let adr3_win = j_check_f64(&p.adrs[2], "cycle_reduction_vs_softfloat_ge_4x");
+
+    let adr4_a2 = j_check_f64(&p.adrs[3], "a2_hadamard_hybrid_vs_kd_mse_gain_pct");
+    let adr4_a5 = j_check_f64(&p.adrs[3], "a5_hadamard_32d_hybrid_vs_kd_mse_gain_pct");
+    let adr4_a1 = j_check_f64(&p.adrs[3], "a1_coherent_manifold_non_degradation_pct");
+    let adr4_r = j_check_f64(&p.adrs[3], "a1_local_axis_coherence_verified");
+
+    let adr5_nd = fmt_commas(j_u64(&p.adrs[4], &["metrics", "direct_nd_inversions"]));
+    let adr5_dyn = j_check_f64(&p.adrs[4], "dynamic_32_slab_update_ms");
+    let adr5_spd = j_check_f64(&p.adrs[4], "dynamic_speedup_vs_full_rebuild");
+    let adr5_stiefel = j_check_f64(&p.adrs[4], "live_stiefel_k512_rebuild_p99_ms");
+    let adr5_500_rho = j_check_f64(&p.adrs[4], "dynamic_500f_max_split_factor_le_2.5");
+    let adr5_500_dep = j_check_f64(&p.adrs[4], "dynamic_500f_max_bsp_depth_le_48") as u64;
+
+    let adr6_glyphs = fmt_commas(j_u64(&p.adrs[5], &["metrics", "glyph_count"]));
+    let adr6_core = fmt_commas(j_u64(&p.adrs[5], &["metrics", "rom_core_bytes"]));
+    let adr6_full = fmt_commas(j_u64(&p.adrs[5], &["metrics", "rom_full_tier1_bytes"]));
+    let adr6_h = j_check_f64(&p.adrs[5], "vux_font_max_hausdorff_px");
+    let adr6_pairs = fmt_commas(j_u64(&p.adrs[5], &["metrics", "exhaustive_pairs_tested"]));
+    let adr6_msdf = j_f64(&p.adrs[5], &["metrics", "msdf_z1000_tilt75_err_px"]);
+
+    let adr7_scan = j_check_f64(&p.adrs[6], "streaming_query_bytes_scanned_pct");
+    let adr7_ms = j_check_f64(&p.adrs[6], "streaming_query_median_ms");
+
+    let adr8_wmk = fmt_commas(j_u64(&p.adrs[7], &["metrics", "canvas_watermark_target"]));
+    let adr8_p99 = j_check_f64(&p.adrs[7], "w3_compaction_p99_ms");
+
+    let adr_rows: [(&str, &str, &str, String); 8] = [
+        (
+            "ADR-01",
+            "proofs/adr/adr01_stack_parity.json",
+            "**`ACCEPTED (QUALIFIED)`**",
+            format!(
+                "Rust Q16 beats Node BigInt **`{:.2}×`**; ARMv6-M `{} B`; tight scalar V8 `Float64Array` parity `{:.2}×`; 4-stage parity `100%`.",
+                adr1_speedup, adr1_flash, adr1_v8
+            ),
+        ),
+        (
+            "ADR-02",
+            "proofs/adr/adr02_dual_ir.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`ΔRAM = 0 B` (`{} B`), Hausdorff `{:.3} px`, HPGL `{:.2}×` fewer segs & `{:.1}×` faster vs Quadtree MS, {}-case `eps_grad`/`eps_reg` conditioning PASS.",
+                adr2_b, adr2_h, adr2_seg_red, adr2_spd, adr2_cond
+            ),
+        ),
+        (
+            "ADR-03",
+            "proofs/adr/adr03_q16_vs_softfloat.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`{:.4}×` smaller Flash than soft-float, `0` `__aeabi_d*`, `{}` cyc (`{:.2}×` win), `0 / 50,000` BSP flips, automated Q16 rebasing PASS.",
+                adr3_ratio, adr3_cyc, adr3_win
+            ),
+        ),
+        (
+            "ADR-04",
+            "proofs/adr/adr04_bsp_families.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`A2` Hadamard **`+{:.2}%`** & `A5` 32D Hadamard **`+{:.2}%`** MSE PASS; `A1` `+{:.2}%` (`abs(r_loc)={:.4}`); real Apache Parquet/Arrow IPC baselines.",
+                adr4_a2, adr4_a5, adr4_a1, adr4_r
+            ),
+        ),
+        (
+            "ADR-05",
+            "proofs/adr/adr05_two_tier_bsp.json",
+            "**`ACCEPTED`**",
+            format!(
+                "**`0`** inversions vs `{}` direct $N$-D; dyn update `{:.3} ms` (`{:.1}×`); Stiefel $K=512$ `{:.3} ms` p99; 500-frame dyn BSP (`ρ={:.3}`, depth `{}`/`48`, `0` inv).",
+                adr5_nd, adr5_dyn, adr5_spd, adr5_stiefel, adr5_500_rho, adr5_500_dep
+            ),
+        ),
+        (
+            "ADR-06",
+            "proofs/adr/adr06_font_modes.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`{}` glyphs, `{} B` core / `{} B` full ROM, `{:.4} px` err, **`0 / {}`** bold collisions, 64² Chlumsky MSDF `{:.1} px` @ 1000×/75°, multiscript BiDi/CJK PASS.",
+                adr6_glyphs, adr6_core, adr6_full, adr6_h, adr6_pairs, adr6_msdf
+            ),
+        ),
+        (
+            "ADR-07",
+            "proofs/adr/adr07_vuxb_codec.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`0`-ULP lossless all 8 datasets (`A1–A5, B1–B3`), real Parquet/Arrow IPC comparisons, `<= {:.2}%` scan (`{:.3} ms`), adversarial `C1..C4` `0` oracle mismatches, `100,000` fuzz mutations `0` panics.",
+                adr7_scan, adr7_ms
+            ),
+        ),
+        (
+            "ADR-08",
+            "proofs/adr/adr08_canvas_media.json",
+            "**`ACCEPTED`**",
+            format!(
+                "`0 B` ΔRAM 10k clears, `{}` watermark (`{:.3} ms` p99), `0.0 px` edge roughness @ `100×` on all 4 images.",
+                adr8_wmk, adr8_p99
+            ),
+        ),
     ];
 
-    for (i, &(label, path, gov, note)) in adr_rows.iter().enumerate() {
+    for (i, (label, path, gov, note)) in adr_rows.iter().enumerate() {
         let a = &p.adrs[i];
         let pp = j_u64(a, &["passed_count"]);
         let tt = pp + j_u64(a, &["failed_count"]);

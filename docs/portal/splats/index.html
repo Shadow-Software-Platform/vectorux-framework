@@ -1,0 +1,2107 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOCTURNE OBSERVATORY — VectorUX 4-Layer Planetary Gaussian Splat Demo</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #02040b;
+      --panel: rgba(6, 11, 24, 0.86);
+      --panel-soft: rgba(148, 163, 184, 0.08);
+      --border: rgba(148, 163, 184, 0.20);
+      --border-hi: rgba(56, 189, 248, 0.48);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --sky: #38bdf8;
+      --aurora: #00f5a0;
+      --seismic: #ff4d6d;
+      --beacon: #fde047;
+      --oval: #a78bfa;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--ink); font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased; user-select: none;
+    }
+    #stage { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); }
+    #gl-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    #gl-canvas:active { cursor: grabbing; }
+    #hud-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+    .glass {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(20px) saturate(140%);
+      -webkit-backdrop-filter: blur(20px) saturate(140%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 46px rgba(0, 0, 0, 0.54);
+      border-radius: 16px;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .chip {
+      appearance: none; border: 1px solid var(--border); background: var(--panel-soft);
+      color: var(--muted); border-radius: 10px; padding: 5px 10px; font-size: 12px;
+      font-weight: 500; cursor: pointer; white-space: nowrap; transition: all 140ms ease;
+      display: inline-flex; align-items: center; gap: 6px; font-family: inherit;
+    }
+    .chip:hover { border-color: var(--border-hi); color: var(--ink); background: rgba(56, 189, 248, 0.12); }
+    .chip.active { border-color: var(--sky); background: rgba(56, 189, 248, 0.20); color: var(--ink); box-shadow: 0 0 14px rgba(56, 189, 248, 0.22); }
+    .chip.on-aurora { border-color: var(--aurora); background: rgba(0, 245, 160, 0.16); color: #d1fae5; box-shadow: 0 0 14px rgba(0, 245, 160, 0.20); }
+    .chip.on-seismic { border-color: var(--seismic); background: rgba(255, 77, 109, 0.18); color: #ffe4e6; box-shadow: 0 0 14px rgba(255, 77, 109, 0.22); }
+    .chip.on-oval { border-color: var(--oval); background: rgba(167, 139, 250, 0.18); color: #ede9fe; box-shadow: 0 0 14px rgba(167, 139, 250, 0.22); }
+    .chip.on-beacon { border-color: var(--beacon); background: rgba(253, 224, 71, 0.16); color: #fef9c3; box-shadow: 0 0 14px rgba(253, 224, 71, 0.18); }
+    .preset-btn.chip { background: rgba(5, 10, 22, 0.86); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.28); }
+    .preset-btn.chip:hover { background: rgba(14, 24, 48, 0.94); color: #ffffff; border-color: var(--sky); }
+
+    .dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+    .pulse-dot { position: relative; width: 10px; height: 10px; flex-shrink: 0; }
+    .pulse-dot::before {
+      content: ""; position: absolute; inset: -3px; border-radius: 999px; background: var(--aurora);
+      opacity: 0.45; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    .pulse-dot::after {
+      content: ""; position: absolute; inset: 0; border-radius: 999px; background: var(--aurora);
+      box-shadow: 0 0 10px var(--aurora);
+    }
+    @keyframes ping { 75%, 100% { transform: scale(2.1); opacity: 0; } }
+
+    .topbar {
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; pointer-events: none;
+    }
+    .topbar > * { pointer-events: auto; }
+    .brand { padding: 8px 14px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-eyebrow { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--aurora); line-height: 1.1; }
+    .brand-title { font-size: 12px; font-weight: 600; color: var(--ink); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pills { display: none; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--border); font-size: 11px; }
+    .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); color: var(--muted); }
+    .pill-em { border-color: rgba(0, 245, 160, 0.35); background: rgba(0, 245, 160, 0.12); color: #6ee7b7; }
+    .pill-fu { border-color: rgba(217, 70, 239, 0.35); background: rgba(217, 70, 239, 0.14); color: #f0abfc; }
+    .pill-sk { border-color: rgba(56, 189, 248, 0.30); background: rgba(56, 189, 248, 0.10); color: #7dd3fc; }
+    .controls-wrap {
+      padding: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      max-width: 100%; overflow-x: auto; scrollbar-width: none;
+    }
+    .controls-wrap::-webkit-scrollbar, .scroll-row::-webkit-scrollbar, .inspector::-webkit-scrollbar { display: none; }
+    .seg { display: flex; align-items: center; gap: 4px; }
+    .seg-div { border-right: 1px solid var(--border); padding-right: 6px; }
+
+    /* Left Multi-Modal Layer Deck */
+    .left-hud {
+      display: none; flex-direction: column; gap: 8px;
+      position: absolute; left: 12px; top: 118px; z-index: 15; width: 254px; pointer-events: none;
+    }
+    .left-hud > * { pointer-events: auto; }
+    .card { padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .eyebrow { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; }
+    .layer-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 8px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025); cursor: pointer; transition: all 140ms ease;
+    }
+    .layer-row:hover { border-color: var(--border-hi); background: rgba(255, 255, 255, 0.05); }
+    .layer-row.off { opacity: 0.44; }
+    .layer-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.2; }
+    .layer-sub { font-size: 10px; color: var(--muted); line-height: 1.25; margin-top: 1px; }
+    .layer-badge { font-size: 10px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); white-space: nowrap; }
+
+    .grad-bar { height: 7px; width: 100%; border-radius: 999px; }
+    .ticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+    .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .mini-box { border-radius: 10px; padding: 6px 8px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); }
+
+    /* Right Adaptive Multi-Modal Inspector */
+    .inspector {
+      display: none; flex-direction: column; gap: 8px;
+      position: absolute; right: 12px; top: 70px; bottom: 108px; z-index: 35;
+      width: 304px; max-width: calc(100vw - 24px); overflow-y: auto; scrollbar-width: none;
+      pointer-events: auto;
+    }
+    .inspector.open { display: flex; }
+    @media (max-width: 767px) {
+      .inspector.open { left: 12px; right: 12px; top: 12px; bottom: 118px; width: auto; max-width: none; }
+    }
+    .lens-row { display: flex; align-items: center; gap: 11px; }
+    .lens-ring {
+      position: relative; width: 92px; height: 92px; flex-shrink: 0; border-radius: 999px;
+      overflow: hidden; border: 1px solid rgba(0, 245, 160, 0.4); background: #000;
+      box-shadow: 0 0 22px rgba(0, 245, 160, 0.16);
+    }
+    .lens-ring canvas { width: 100%; height: 100%; display: block; }
+    .lens-n { position: absolute; top: 3px; left: 50%; transform: translateX(-50%); font-size: 9px; color: rgba(110, 231, 183, 0.85); pointer-events: none; }
+    .bar-track { width: 100%; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--aurora), var(--sky)); transition: width 260ms ease; }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+    .stat-val { font-size: 13px; font-weight: 700; margin-top: 2px; }
+    .note-box { font-size: 11px; font-style: italic; color: var(--muted); padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.06); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bortle-bars { height: 44px; display: flex; align-items: flex-end; gap: 4px; padding-top: 2px; }
+    .bortle-bar { flex: 1; border-radius: 4px 4px 0 0; transition: height 280ms ease; }
+
+    /* Bottom Dock */
+    .dock {
+      position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+    }
+    .scroll-row { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; padding-bottom: 2px; }
+    .dock-bar {
+      pointer-events: auto; padding: 8px 12px; display: flex; flex-wrap: wrap;
+      align-items: center; justify-content: space-between; gap: 8px 14px;
+    }
+    .slider-lbl { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+    .slider-lbl input[type="range"] { width: 84px; accent-color: var(--aurora); cursor: pointer; }
+    .mobile-only { display: inline-flex; }
+
+    @media (min-width: 768px) {
+      .inspector { display: flex; }
+      .mobile-only { display: none; }
+    }
+    @media (min-width: 1080px) {
+      .left-hud { display: flex; }
+    }
+    @media (min-width: 1320px) {
+      .pills { display: flex; }
+    }
+    @media (max-width: 639px) {
+      .chip { padding: 4px 8px; font-size: 11px; }
+      .brand { padding: 6px 10px; }
+      .brand-title { font-size: 11px; }
+      .dock-bar { padding: 7px 10px; gap: 6px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas" aria-label="Interactive 4-Layer Planetary Gaussian Splat Observatory"></canvas>
+    <canvas id="hud-canvas"></canvas>
+
+    <!-- TOP COMMAND BAR -->
+    <header class="topbar">
+      <div class="glass brand">
+        <a href="../" class="chip mono" style="text-decoration:none;padding:4px 9px;font-size:11px;color:#e2e8f0;" aria-label="Back to VectorUX Documentation Portal">&larr; Docs</a>
+        <span class="pulse-dot"></span>
+        <div style="min-width:0;">
+          <div class="brand-eyebrow mono">VECTORUX · NOCTURNE OBSERVATORY</div>
+          <div class="brand-title">4-Layer Planetary Gaussian Splat Demo</div>
+        </div>
+        <div class="pills mono">
+          <span id="pill-zbuf" class="pill pill-em">0 B Z-BUF</span>
+          <span id="pill-hdr" class="pill pill-fu">HDR16F BLOOM</span>
+          <span id="pill-counts" class="pill pill-sk">4 REAL FEEDS</span>
+          <span id="pill-fps" class="pill">60 FPS</span>
+        </div>
+      </div>
+
+      <div class="glass controls-wrap">
+        <div class="seg seg-div" role="group" aria-label="Coordinate Space">
+          <button data-space="0" class="space-btn chip active">Globe 3D</button>
+          <button data-space="1" class="space-btn chip">Cross-Section Slab</button>
+          <button data-space="2" class="space-btn chip">Stiefel 6D</button>
+        </div>
+        <div class="seg seg-div" role="group" aria-label="Light Render Mode">
+          <button data-mode="0" class="mode-btn chip on-aurora">Aurora</button>
+          <button data-mode="1" class="mode-btn chip">OKLCH</button>
+          <button data-mode="2" class="mode-btn chip">Δ 2015→25</button>
+          <button data-mode="3" class="mode-btn chip">2σ Wire</button>
+        </div>
+        <div class="seg" role="group" aria-label="Quick Layer Toggles">
+          <button data-layer="light" class="layer-chip chip on-aurora"><span class="dot" style="background:var(--aurora);"></span>Light</button>
+          <button data-layer="seismic" class="layer-chip chip on-seismic"><span class="dot" style="background:var(--seismic);"></span>Seismic</button>
+          <button data-layer="oval" class="layer-chip chip on-oval"><span class="dot" style="background:var(--oval);"></span>NOAA Oval</button>
+          <button data-layer="beacons" class="layer-chip chip on-beacon"><span class="dot" style="background:var(--beacon);"></span>Observatories</button>
+        </div>
+        <button id="btn-toggle-inspector" class="chip mobile-only">Inspector</button>
+      </div>
+    </header>
+
+    <!-- LEFT MULTI-MODAL ENCODING KEY (Desktop >= 1080px) -->
+    <aside class="left-hud">
+      <div class="glass card">
+        <div class="card-hdr">
+          <span class="eyebrow mono" style="color:var(--sky);">4 VISUAL MODALITIES</span>
+          <span class="mono" style="font-size:10px;color:var(--muted);">CLICK TO TOGGLE</span>
+        </div>
+
+        <div class="layer-row" data-layer-card="light">
+          <div>
+            <div class="layer-title"><span class="dot" style="background:var(--aurora);margin-right:6px;"></span>Light Contamination</div>
+            <div class="layer-sub">Rising aurora curtains &amp; jewel splats (R &gt; 1.0)</div>
+          </div>
+          <span class="layer-badge mono" style="color:#6ee7b7;border-color:rgba(0,245,160,0.3);">70k obs</span>
+        </div>
+
+        <div class="layer-row" data-layer-card="seismic">
+          <div>
+            <div class="layer-title"><span class="dot" style="background:var(--seismic);margin-right:6px;"></span>USGS Seismic Depth</div>
+            <div class="layer-sub">Inward mantle spikes (0–652km) &amp; P-wave rings</div>
+          </div>
+          <span id="badge-quake-cnt" class="layer-badge mono" style="color:#fda4af;border-color:rgba(255,77,109,0.35);">494 M4.5+</span>
+        </div>
+
+        <div class="layer-row" data-layer-card="oval">
+          <div>
+            <div class="layer-title"><span class="dot" style="background:var(--oval);margin-right:6px;"></span>NOAA OVATION Oval</div>
+            <div class="layer-sub">High-altitude polar plasma halo &amp; ridge ring</div>
+          </div>
+          <span id="badge-oval-cnt" class="layer-badge mono" style="color:#c4b5fd;border-color:rgba(167,139,250,0.35);">Live Grid</span>
+        </div>
+
+        <div class="layer-row" data-layer-card="beacons">
+          <div>
+            <div class="layer-title"><span class="dot" style="background:var(--beacon);margin-right:6px;"></span>Dark-Sky Observatories</div>
+            <div class="layer-sub">Pure-vector skyward sightline lasers &amp; diamonds</div>
+          </div>
+          <span class="layer-badge mono" style="color:#fef08a;border-color:rgba(253,224,71,0.35);">14 Sites</span>
+        </div>
+      </div>
+
+      <div class="glass card">
+        <div class="card-hdr">
+          <span id="legend-title" class="eyebrow mono" style="color:var(--aurora);">AURORA SKYGLOW</span>
+          <span id="legend-unit" class="mono" style="font-size:10px;color:var(--muted);">mag/arcsec²</span>
+        </div>
+        <div id="legend-bar" class="grad-bar" style="background:linear-gradient(90deg,#00e5ff 0%,#00ff9d 30%,#fbbf24 60%,#ff2e93 84%,#a855f7 100%);"></div>
+        <div id="legend-ticks" class="ticks mono"><span>22.0 (B1)</span><span>19.5 (B5)</span><span>16.5 (B9)</span></div>
+        <div class="mini-grid mono">
+          <div class="mini-box" style="border-color:rgba(217,70,239,0.28);background:rgba(217,70,239,0.09);">
+            <div style="font-size:9px;color:#f0abfc;">URBAN CLOUDS</div>
+            <div id="kyba-urban-val" style="font-size:12px;font-weight:700;color:#f5d0fe;">+1.19 mag</div>
+          </div>
+          <div class="mini-box" style="border-color:rgba(0,245,160,0.28);background:rgba(0,245,160,0.08);">
+            <div style="font-size:9px;color:#6ee7b7;">DARK CLOUDS</div>
+            <div id="kyba-dark-val" style="font-size:12px;font-weight:700;color:#a7f3d0;">-0.43 mag</div>
+          </div>
+        </div>
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);padding-top:2px;border-top:1px solid var(--border);">
+          <span>Decade 2015→25</span>
+          <span style="color:#f0abfc;font-weight:600;">+0.70 mag (68% ↑)</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT ADAPTIVE MULTI-MODAL INSPECTOR (Light Telescope / Seismic Profiler / Observatory Card) -->
+    <aside id="inspector-panel" class="inspector">
+      <div class="glass card">
+        <div class="card-hdr">
+          <div style="min-width:0;">
+            <div id="sel-eyebrow" class="eyebrow mono" style="color:var(--aurora);">VIRTUAL ZENITH TELESCOPE</div>
+            <div id="sel-title" style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">United States - Alabama</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <span id="sel-badge" class="mono" style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;border:1px solid rgba(217,70,239,0.45);background:rgba(217,70,239,0.18);color:#f5d0fe;flex-shrink:0;">BORTLE 8</span>
+            <button id="btn-close-inspector" class="chip mobile-only" aria-label="Close Inspector" style="padding:3px 7px;line-height:1;">✕</button>
+          </div>
+        </div>
+
+        <div class="lens-row">
+          <div id="lens-ring" class="lens-ring">
+            <canvas id="lens-canvas" width="224" height="224"></canvas>
+            <span id="lens-north" class="lens-n mono">N</span>
+          </div>
+          <div style="flex:1;min-width:0;">
+            <div id="lens-metric-lbl" class="mono" style="font-size:10px;text-transform:uppercase;color:var(--muted);">Surviving Stars</div>
+            <div style="display:flex;align-items:baseline;gap:5px;margin-top:2px;">
+              <span id="lens-metric-val" class="mono" style="font-size:20px;font-weight:800;color:#fde047;">34</span>
+              <span id="lens-metric-unit" class="mono" style="font-size:11px;color:var(--muted);">/ 5,000</span>
+            </div>
+            <div class="bar-track"><div id="lens-bar" class="bar-fill" style="width:2%;"></div></div>
+            <div id="lens-sub1" class="mono" style="font-size:11px;color:#f0abfc;margin-top:4px;">99.3% starlight obscured</div>
+            <div id="lens-sub2" class="mono" style="font-size:10px;color:var(--muted);margin-top:2px;">NELM 1.9 · Cloud 10%</div>
+          </div>
+        </div>
+
+        <div class="stat-grid mono">
+          <div class="mini-box">
+            <div id="st1-k" style="font-size:10px;color:var(--muted);">Median SQM</div>
+            <div id="st1-v" class="stat-val">17.80 ± 1.33</div>
+          </div>
+          <div class="mini-box">
+            <div id="st2-k" style="font-size:10px;color:var(--muted);">Artificial Ratio</div>
+            <div id="st2-v" class="stat-val" style="color:#fde047;">46.9× nat.</div>
+          </div>
+          <div class="mini-box">
+            <div id="st3-k" style="font-size:10px;color:var(--muted);">Observations</div>
+            <div id="st3-v" class="stat-val">n=995 (106 SQM)</div>
+          </div>
+          <div class="mini-box">
+            <div id="st4-k" style="font-size:10px;color:var(--muted);">NOAA Oval Flux</div>
+            <div id="st4-v" class="stat-val" style="color:#c4b5fd;">0% (Low Lat)</div>
+          </div>
+        </div>
+
+        <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);">
+          <span id="sel-coords">33.51°N, 86.76°W · 198m</span>
+          <span id="sel-extra">σ 1.0:1 @ 75°</span>
+        </div>
+        <div id="sel-note" class="note-box">"Observer note..."</div>
+      </div>
+
+      <div class="glass card">
+        <div class="card-hdr">
+          <span class="eyebrow mono" style="color:var(--sky);">GLOBAL BORTLE &amp; SEISMIC PULSE</span>
+          <span id="epoch-obs-count" class="mono" style="font-size:10px;color:var(--muted);">12,513 obs (2025)</span>
+        </div>
+        <div id="bortle-bars" class="bortle-bars"></div>
+        <div class="ticks mono"><span>B1</span><span>B2</span><span>B3</span><span>B4</span><span>B5</span><span>B6</span><span>B7</span><span>B8</span><span>B9</span></div>
+        <div style="font-size:10px;line-height:1.4;color:var(--muted);padding-top:6px;border-top:1px solid var(--border);">
+          <strong style="color:var(--ink);">Public Data Sources:</strong> NSF NOIRLab Globe at Night (2015–2025) · USGS Earthquake Feed (30d M4.5+) · NOAA SWPC OVATION Prime · Natural Earth 110m.
+        </div>
+      </div>
+    </aside>
+
+    <!-- BOTTOM PRESET & TIMELINE DOCK -->
+    <footer class="dock">
+      <div class="scroll-row">
+        <button data-preset="global" class="preset-btn glass chip">Global Synthesis</button>
+        <button data-preset="ring_of_fire" class="preset-btn glass chip">Pacific Ring of Fire (Seismic + Light)</button>
+        <button data-preset="subduction_slab" class="preset-btn glass chip">Above-Sky / Below-Crust Cross-Section</button>
+        <button data-preset="polar_oval" class="preset-btn glass chip">Arctic NOAA Auroral Oval &amp; Tromso</button>
+        <button data-preset="sanctuary" class="preset-btn glass chip">IDA Colorado Sanctuary (22.14)</button>
+        <button data-preset="atacama" class="preset-btn glass chip">ESO Paranal VLT &amp; Andean Trench</button>
+        <button data-preset="stiefel" class="preset-btn glass chip">Stiefel 6D PCA Manifold</button>
+      </div>
+
+      <div class="glass dock-bar">
+        <div class="seg">
+          <button id="btn-play" class="chip mono" style="color:var(--aurora);">▶ 10-Yr</button>
+          <button data-year="2015" class="year-btn chip mono">2015</button>
+          <button data-year="2020" class="year-btn chip mono">2020</button>
+          <button data-year="2024" class="year-btn chip mono">2024</button>
+          <button data-year="2025" class="year-btn chip active mono">2025</button>
+        </div>
+
+        <div class="seg">
+          <span class="mono" style="font-size:10px;color:var(--muted);margin-right:2px;">SKY</span>
+          <button data-cloud="all" class="cloud-btn chip active">All</button>
+          <button data-cloud="clear" class="cloud-btn chip">Clear</button>
+          <button data-cloud="cloudy" class="cloud-btn chip">Cloudy</button>
+        </div>
+
+        <label class="slider-lbl mono">
+          <span>SLICE</span>
+          <input id="slider-slice" type="range" min="-100" max="100" value="0" />
+          <span id="readout-slice" style="color:var(--ink);width:48px;text-align:right;">OFF</span>
+        </label>
+
+        <label class="slider-lbl mono">
+          <span>GAIN</span>
+          <input id="slider-gain" type="range" min="60" max="200" value="120" />
+          <span id="readout-gain" style="color:var(--ink);width:36px;text-align:right;">1.20×</span>
+        </label>
+
+        <div class="seg">
+          <button id="btn-aurora" class="chip on-aurora mono">Aurora ON</button>
+          <button id="btn-orbit" class="chip active mono">Orbit ON</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="./observatory_data.js"></script>
+  <script>
+  const PLANET_DATA = window.VECTORUX_OBSERVATORY_DATA;
+  </script>
+
+  <script>
+  (() => {
+    "use strict";
+
+    // =========================================================================
+    // 1. VectorUX Perceptual Color Math & Physical Helpers
+    // =========================================================================
+    function linearToSrgb(c) {
+      const x = Math.max(0, Math.min(1, c));
+      return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+    }
+    function oklchToRgb(L, C, hDeg) {
+      const hr = (hDeg * Math.PI) / 180, a = C * Math.cos(hr), b = C * Math.sin(hr);
+      const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+      const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+      const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+      const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+      return [
+        linearToSrgb(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+        linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+        linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+      ];
+    }
+    function oklchDataCylinderColor(tNorm) {
+      const t = Math.max(0, Math.min(1, tNorm));
+      const L = 0.40 + 0.42 * t;
+      const C = 0.08 * Math.sin((Math.PI * (L - 0.15)) / 0.80);
+      return oklchToRgb(L, Math.max(0.01, C), 262 - 186 * t);
+    }
+    function jewelCityColor(sqm) {
+      const t = Math.max(0, Math.min(1, (22.0 - sqm) / 5.6));
+      const stops = [
+        [0.00, [0.04, 0.86, 1.00]],
+        [0.25, [0.02, 0.98, 0.68]],
+        [0.52, [1.00, 0.78, 0.14]],
+        [0.78, [1.00, 0.28, 0.56]],
+        [1.00, [1.00, 0.92, 0.66]],
+      ];
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+        if (t <= t1) {
+          const u = (t - t0) / Math.max(1e-5, t1 - t0);
+          return [c0[0] + (c1[0] - c0[0]) * u, c0[1] + (c1[1] - c0[1]) * u, c0[2] + (c1[2] - c0[2]) * u];
+        }
+      }
+      return stops[stops.length - 1][1];
+    }
+    function deltaColor(d) {
+      if (d === null) return [0.22, 0.38, 0.62];
+      if (d >= 0) { const u = Math.min(1, d / 2.0); return [0.76 + 0.24 * u, 0.12 + 0.26 * (1 - u), 0.48 + 0.22 * u]; }
+      const u = Math.min(1, -d / 2.0); return [0.02, 0.80 + 0.20 * u, 0.72 + 0.22 * u];
+    }
+    // Seismic color strictly separates depth regimes: Shallow Crust (molten orange-scarlet) -> Intermediate (crimson-rose) -> Deep Mantle Slab (electric violet-magenta)
+    function seismicDepthColor(depthKm) {
+      if (depthKm < 60) return [1.00, 0.36, 0.16];
+      if (depthKm < 220) return [1.00, 0.14, 0.42];
+      return [0.72, 0.18, 1.00];
+    }
+    function sqmToBortle(sqm) {
+      if (sqm >= 21.85) return 1; if (sqm >= 21.50) return 2; if (sqm >= 21.20) return 3;
+      if (sqm >= 20.40) return 4; if (sqm >= 19.50) return 5; if (sqm >= 18.90) return 6;
+      if (sqm >= 18.40) return 7; if (sqm >= 17.80) return 8; return 9;
+    }
+    function sqmToArtRatio(sqm) { return Math.max(0, Math.pow(10, 0.4 * (22.0 - sqm)) - 1); }
+    function sqmToStars(sqm) {
+      const nelm = Math.max(0.5, Math.min(7.2, (sqm - 15.6) * 1.12));
+      return Math.round(Math.max(15, Math.min(5000, 2.2 * Math.pow(3.05, nelm))));
+    }
+
+    function llToSphere(lat, lon, r) {
+      const latR = (lat * Math.PI) / 180, lonR = (lon * Math.PI) / 180;
+      const cl = Math.cos(latR), sl = Math.sin(latR), co = Math.cos(lonR), so = Math.sin(lonR);
+      return [cl * co * r, sl * r, -cl * so * r];
+    }
+    function llBasis(lat, lon) {
+      const latR = (lat * Math.PI) / 180, lonR = (lon * Math.PI) / 180;
+      const cl = Math.cos(latR), sl = Math.sin(latR), co = Math.cos(lonR), so = Math.sin(lonR);
+      return {
+        normal: [cl * co, sl, -cl * so],
+        east: [-so, 0, -co],
+        north: [-sl * co, cl, sl * so],
+      };
+    }
+
+    // Lookup NOAA OVATION probability at arbitrary (lat, lon)
+    const OVATION_LOOKUP = new Map();
+    const OVATION_CELLS = (PLANET_DATA.ovation.cells || []).map(([lat, lon, prob]) => {
+      const b = llBasis(lat, lon);
+      const k = `${Math.round(lat / 2) * 2},${Math.round(lon / 4) * 4}`;
+      OVATION_LOOKUP.set(k, Math.max(OVATION_LOOKUP.get(k) || 0, prob));
+      return {
+        lat, lon, prob,
+        pGlobe: llToSphere(lat, lon, 1.078),
+        normal: b.normal, east: b.east, north: b.north,
+        pSlab: [(lon / 180) * 1.92, 0.56, -(lat / 90) * 0.96],
+      };
+    });
+    function queryOvationProb(lat, lon) {
+      let best = 0;
+      const bl = Math.round(lat / 2) * 2, bo = Math.round(lon / 4) * 4;
+      for (let dl = -2; dl <= 2; dl += 2) {
+        for (let dlo = -4; dlo <= 4; dlo += 4) {
+          best = Math.max(best, OVATION_LOOKUP.get(`${bl + dl},${bo + dlo}`) || 0);
+        }
+      }
+      return best;
+    }
+
+    // =========================================================================
+    // 2. Decode All 4 Real Public Datasets
+    // =========================================================================
+    function decodeYear(yearKey) {
+      const rawArr = PLANET_DATA.years[yearKey] || [];
+      return rawArr.map((r, i) => {
+        const lat = r[0] / 100, lon = r[1] / 100, elev = r[2];
+        const sqm = r[3] / 100, std = r[4] / 100, lm = r[5] / 100, cloud = r[6] / 100;
+        const n = r[7], sqmN = r[8], smaj = r[9] / 100, smin = r[10] / 100, ang = r[11] / 100;
+        const stx = r[12] / 100, sty = r[13] / 100, stz = r[14] / 100;
+        const d1525 = r[15] === 9999 ? null : r[15] / 100;
+        const country = PLANET_DATA.countries[r[16]] || "International";
+        const loc = PLANET_DATA.locs[r[17]] || "";
+        const art = sqmToArtRatio(sqm), bortle = sqmToBortle(sqm), stars = sqmToStars(sqm);
+        const normContam = Math.max(0, Math.min(1, Math.log10(1 + art) / 2.45));
+        const b = llBasis(lat, lon);
+        const rBase = 1.003 + 0.012 * normContam;
+        return {
+          kind: "light", id: i, lat, lon, elev, sqm, std, lm, cloud, n, sqmN,
+          smaj, smin, ang, d1525, country, loc, art, bortle, stars, normContam,
+          ovationProb: queryOvationProb(lat, lon),
+          pGlobe: [b.normal[0] * rBase, b.normal[1] * rBase, b.normal[2] * rBase],
+          normal: b.normal, east: b.east, north: b.north,
+          // In Cross-Section Slab: Earth crust sits at y = -0.05! Light rises ABOVE (-0.05 -> +0.55), Seismic plunges BELOW (-0.05 -> -0.78)!
+          pSlab: [(lon / 180) * 1.92, -0.04 + 0.10 * normContam, -(lat / 90) * 0.96],
+          pStiefel: [stx * 0.38, sty * 0.38, stz * 0.38],
+        };
+      });
+    }
+    const YEAR_CLUSTERS = { "2015": decodeYear("2015"), "2020": decodeYear("2020"), "2024": decodeYear("2024"), "2025": decodeYear("2025") };
+
+    function buildAuroraCorridors(clusters) {
+      const top = clusters.slice(0, Math.min(220, clusters.length)).filter(c => c.n >= 2 || c.normContam > 0.35);
+      const used = new Uint8Array(top.length), ribbons = [];
+      for (let i = 0; i < top.length; i++) {
+        if (used[i]) continue;
+        const chain = [top[i]]; used[i] = 1;
+        for (let step = 0; step < 9; step++) {
+          const last = chain[chain.length - 1];
+          let bestJ = -1, bestD = 7.5;
+          for (let j = 0; j < top.length; j++) {
+            if (used[j]) continue;
+            const dlat = top[j].lat - last.lat;
+            const dlon = (top[j].lon - last.lon) * Math.max(0.25, Math.cos((last.lat * Math.PI) / 180));
+            const dist = Math.hypot(dlat, dlon);
+            if (dist > 0.4 && dist < bestD) { bestD = dist; bestJ = j; }
+          }
+          if (bestJ < 0) break;
+          used[bestJ] = 1; chain.push(top[bestJ]);
+        }
+        if (chain.length >= 2) ribbons.push(chain);
+      }
+      return ribbons;
+    }
+    const YEAR_RIBBONS = {
+      "2015": buildAuroraCorridors(YEAR_CLUSTERS["2015"]),
+      "2020": buildAuroraCorridors(YEAR_CLUSTERS["2020"]),
+      "2024": buildAuroraCorridors(YEAR_CLUSTERS["2024"]),
+      "2025": buildAuroraCorridors(YEAR_CLUSTERS["2025"]),
+    };
+
+    // Decode 494 real USGS Earthquakes -> Subterranean inward depth positions (R = 0.996 -> 0.70!)
+    const QUAKES = (PLANET_DATA.quakes || []).map((q, i) => {
+      const lat = q[0] / 100, lon = q[1] / 100, depth = q[2], mag = q[3] / 10, ts = q[4], place = q[5];
+      const b = llBasis(lat, lon);
+      const depthNorm = Math.min(1, depth / 650);
+      const rHypo = 0.994 - 0.28 * depthNorm; // Plunges INWARD into the obsidian mantle!
+      const magNorm = Math.max(0, Math.min(1, (mag - 4.4) / 3.2));
+      return {
+        kind: "quake", id: i, lat, lon, depth, mag, ts, place, depthNorm, magNorm,
+        regime: depth < 60 ? "Shallow Crustal" : depth < 220 ? "Intermediate Slab" : "Deep Wadati-Benioff",
+        pSurfGlobe: llToSphere(lat, lon, 0.999),
+        pHypoGlobe: llToSphere(lat, lon, rHypo),
+        normal: b.normal, east: b.east, north: b.north,
+        pSurfSlab: [(lon / 180) * 1.92, -0.055, -(lat / 90) * 0.96],
+        pHypoSlab: [(lon / 180) * 1.92, -0.08 - 0.72 * depthNorm, -(lat / 90) * 0.96],
+        pStiefel: [(mag - 5.2) * 0.42, (lon / 180) * 0.75, (0.5 - depthNorm) * 1.25],
+      };
+    });
+
+    // Decode 14 World Dark-Sky Observatories -> Pure-vector celestial sightline lasers!
+    const BEACONS = (PLANET_DATA.observatories || []).map((o, i) => {
+      const [name, region, lat, lon, elev, sqm, facility] = o;
+      const b = llBasis(lat, lon);
+      return {
+        kind: "beacon", id: i, name, region, lat, lon, elev, sqm, facility,
+        bortle: sqmToBortle(sqm), stars: sqmToStars(sqm), ovationProb: queryOvationProb(lat, lon),
+        pSurfGlobe: llToSphere(lat, lon, 1.003),
+        pTipGlobe: llToSphere(lat, lon, 1.28),
+        normal: b.normal, east: b.east, north: b.north,
+        pSurfSlab: [(lon / 180) * 1.92, -0.05, -(lat / 90) * 0.96],
+        pTipSlab: [(lon / 180) * 1.92, 0.66, -(lat / 90) * 0.96],
+        pStiefel: [0.95, (lon / 180) * 0.65, Math.log10(Math.max(50, elev)) * 0.35 - 0.8],
+      };
+    });
+
+    document.getElementById("badge-quake-cnt").textContent = `${QUAKES.length} M4.5+`;
+    document.getElementById("badge-oval-cnt").textContent = `${OVATION_CELLS.length} cells`;
+
+    // =========================================================================
+    // 3. WebGL2 Multi-Modal HDR Engine (`depth: false` -> Strictly 0 B Z-Buffer!)
+    // =========================================================================
+    const glCanvas = document.getElementById("gl-canvas");
+    const hudCanvas = document.getElementById("hud-canvas");
+    const hudCtx = hudCanvas.getContext("2d");
+    const lensCanvas = document.getElementById("lens-canvas");
+    const lensCtx = lensCanvas.getContext("2d");
+
+    const gl = glCanvas.getContext("webgl2", {
+      antialias: true, alpha: false, depth: false, stencil: false,
+      preserveDrawingBuffer: true, powerPreference: "high-performance",
+    });
+    if (!gl) { document.body.innerHTML = '<div style="padding:32px;color:#fb7185;font-family:monospace">WebGL2 unavailable.</div>'; return; }
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    const hasHalfFloatFbo = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    document.getElementById("pill-zbuf").textContent = `${gl.getParameter(gl.DEPTH_BITS)} B Z-BUF`;
+    document.getElementById("pill-hdr").textContent = hasHalfFloatFbo ? "HDR16F BLOOM" : "ACES BLOOM";
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const FULLSCREEN_VS = `#version 300 es
+      precision highp float;
+      out vec2 v_ndc; out vec2 v_uv;
+      void main() {
+        vec2 pos = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0);
+        v_ndc = pos; v_uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0);
+      }`;
+
+    // Backdrop: Deep-space Milky Way Nebula + Semi-Translucent Obsidian Glass Earth (so subterranean seismic slabs shine through!)
+    const backdropProg = createProgram(
+      FULLSCREEN_VS,
+      `#version 300 es
+       precision highp float;
+       in vec2 v_ndc; in vec2 v_uv;
+       uniform vec3 u_camPos; uniform vec3 u_camRight; uniform vec3 u_camUp; uniform vec3 u_camFwd;
+       uniform vec2 u_tanHalf; uniform float u_globeAlpha; uniform float u_slabAlpha;
+       uniform float u_seismicOn; uniform float u_time;
+       out vec4 fragColor;
+
+       float hash21(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+       float noise(vec2 p) {
+         vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+         return mix(mix(hash21(i), hash21(i + vec2(1,0)), f.x), mix(hash21(i + vec2(0,1)), hash21(i + vec2(1,1)), f.x), f.y);
+       }
+       float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.04; a *= 0.5; } return v; }
+
+       void main() {
+         vec3 rd = normalize(u_camFwd + v_ndc.x * u_tanHalf.x * u_camRight + v_ndc.y * u_tanHalf.y * u_camUp);
+         vec2 sph = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
+
+         float gal = exp(-pow(dot(rd, normalize(vec3(0.28, 0.78, 0.56))) * 3.4, 2.0));
+         float neb1 = fbm(sph * 3.2 + vec2(1.4, 0.7));
+         float neb2 = fbm(sph * 6.5 - vec2(0.8, 2.1));
+         vec3 col = vec3(0.008, 0.013, 0.032);
+         col += vec3(0.026, 0.064, 0.140) * gal * (0.45 + 0.85 * neb1);
+         col += vec3(0.010, 0.082, 0.080) * gal * smoothstep(0.45, 0.82, neb2) * 0.50;
+         col += vec3(0.062, 0.022, 0.112) * pow(gal, 1.6) * smoothstep(0.50, 0.85, neb1) * 0.60;
+
+         for (int layer = 0; layer < 2; layer++) {
+           float scale = (layer == 0) ? 78.0 : 150.0;
+           vec2 grid = sph * scale + vec2(float(layer) * 19.3);
+           vec2 id = floor(grid), gv = fract(grid) - 0.5;
+           float rnd = hash21(id);
+           if (rnd > ((layer == 0) ? 0.964 : 0.956)) {
+             vec2 dv = gv - (vec2(hash21(id + 5.3), hash21(id + 11.9)) - 0.5) * 0.65;
+             float d = length(dv);
+             float tw = 0.74 + 0.26 * sin(u_time * (1.8 + fract(rnd * 43.0) * 3.0) + rnd * 62.0);
+             float core = smoothstep(0.14, 0.01, d);
+             float spike = (layer == 0 && rnd > 0.992) ? (exp(-abs(dv.x)*34.0)*exp(-abs(dv.y)*5.0) + exp(-abs(dv.y)*34.0)*exp(-abs(dv.x)*5.0))*0.52 : 0.0;
+             vec3 sCol = mix(vec3(0.64, 0.88, 1.0), vec3(1.0, 0.88, 0.68), fract(rnd * 117.0));
+             col += sCol * (core * (0.55 + 0.9 * fract(rnd * 29.0)) + spike) * tw;
+           }
+         }
+
+         if (u_slabAlpha > 0.01) {
+           // Subtle dual atmosphere (emerald above) vs deep mantle (crimson below) horizon in Cross-Section Slab
+           col += vec3(0.015, 0.18, 0.16) * exp(-pow((v_uv.y - 0.66) * 3.4, 2.0)) * 0.18 * u_slabAlpha;
+           col += vec3(0.18, 0.025, 0.08) * exp(-pow((v_uv.y - 0.26) * 3.8, 2.0)) * 0.22 * u_slabAlpha * u_seismicOn;
+         }
+
+         if (u_globeAlpha > 0.005) {
+           float b = dot(u_camPos, rd);
+           float cAtm = dot(u_camPos, u_camPos) - 1.24 * 1.24;
+           if (b * b - cAtm > 0.0) {
+             float cEarth = dot(u_camPos, u_camPos) - 0.996 * 0.996;
+             float hEarth = b * b - cEarth;
+             if (hEarth > 0.0) {
+               float t = -b - sqrt(hEarth);
+               if (t > 0.0) {
+                 vec3 p = u_camPos + rd * t;
+                 vec3 n = normalize(p);
+                 float ndv = max(0.0, dot(n, -rd));
+                 float fresnel = pow(1.0 - ndv, 3.0);
+                 float innerRim = pow(1.0 - ndv, 6.5);
+                 float diff = max(0.0, dot(n, normalize(vec3(-0.55, 0.45, 0.70))));
+                 // Translucent Obsidian-Sapphire Glass Earth + Subtle Glowing Inner Core when Seismic layer is ON!
+                 vec3 surf = vec3(0.012, 0.024, 0.054) * (0.52 + 0.55 * diff);
+                 float innerCore = pow(ndv, 3.4) * 0.12 * u_seismicOn;
+                 surf += vec3(0.42, 0.05, 0.16) * innerCore;
+                 surf += vec3(0.06, 0.44, 0.92) * fresnel * 0.85;
+                 surf += vec3(0.08, 0.92, 0.78) * innerRim * 0.72;
+                 col = mix(col, surf, u_globeAlpha);
+               }
+             } else {
+               float dEdge = max(0.0, length(u_camPos - rd * b) - 0.996);
+               vec3 atmCol = vec3(0.10, 0.68, 1.0) * exp(-dEdge * 34.0) * 0.92
+                           + vec3(0.04, 0.36, 0.76) * exp(-dEdge * 12.0) * 0.40;
+               col += atmCol * u_globeAlpha;
+             }
+           }
+         }
+         fragColor = vec4(col, 1.0);
+       }`
+    );
+
+    const lineProg = createProgram(
+      `#version 300 es
+       precision highp float;
+       layout(location=0) in vec3 a_pos; layout(location=1) in vec4 a_col;
+       uniform mat4 u_mvp; out vec4 v_col;
+       void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); v_col = a_col; }`,
+      `#version 300 es
+       precision highp float; in vec4 v_col; out vec4 fragColor;
+       void main() { fragColor = vec4(v_col.rgb * v_col.a, v_col.a); }`
+    );
+
+    const ribbonProg = createProgram(
+      `#version 300 es
+       precision highp float;
+       layout(location=0) in vec3 a_basePos; layout(location=1) in vec3 a_upVec;
+       layout(location=2) in vec3 a_swayVec; layout(location=3) in vec4 a_uvMeta;
+       layout(location=4) in vec4 a_color;
+       uniform mat4 u_mvp; uniform float u_time; uniform float u_auroraMix;
+       out vec4 v_uvMeta; out vec4 v_color;
+       void main() {
+         float u = a_uvMeta.x, h = a_uvMeta.y, ph = a_uvMeta.z;
+         float wave = sin(u * 3.4 - u_time * 1.45 + ph) * 0.65 + sin(u * 6.8 + u_time * 2.05 - ph * 0.7) * 0.35;
+         vec3 pos = a_basePos + a_upVec * (h * (1.0 + 0.16 * sin(u * 2.6 + u_time * 1.2 + ph)))
+                  + a_swayVec * (wave * h * h * 0.046 * u_auroraMix);
+         gl_Position = u_mvp * vec4(pos, 1.0);
+         v_uvMeta = a_uvMeta; v_color = a_color;
+       }`,
+      `#version 300 es
+       precision highp float; in vec4 v_uvMeta; in vec4 v_color;
+       uniform float u_time; uniform float u_auroraMix; uniform int u_renderMode;
+       out vec4 fragColor;
+       void main() {
+         if (u_auroraMix < 0.01) discard;
+         float u = v_uvMeta.x, h = v_uvMeta.y, ph = v_uvMeta.z, contam = v_uvMeta.w;
+         float drift = u * 7.5 - u_time * 1.65 + ph + sin(h * 3.2 - u_time * 0.9) * 0.65;
+         float rays = 0.24 + 0.58 * pow(0.5 + 0.5 * sin(drift * 2.2), 2.2)
+                           + 0.42 * pow(0.5 + 0.5 * sin(drift * 4.7 + u_time * 1.1 + 1.7), 3.0) * (0.5 + 0.5 * cos(u * 24.0 + u_time * 2.4 - h * 2.0));
+         float lowerEdge = smoothstep(0.0, 0.14, h);
+         float brightRim = exp(-pow((h - 0.14) * 7.8, 2.0));
+         float upperVeil = exp(-pow(max(0.0, h - 0.12) * 2.25, 1.35));
+         float density = lowerEdge * (upperVeil * rays + brightRim * 0.62);
+         vec3 col;
+         if (u_renderMode == 0) {
+           vec3 emerald = vec3(0.00, 1.00, 0.62), cyan = vec3(0.02, 0.88, 1.00);
+           vec3 violet = vec3(0.58, 0.16, 1.00), magenta = vec3(1.00, 0.16, 0.58), goldRim = vec3(1.00, 0.78, 0.18);
+           float sh = 0.5 + 0.5 * sin(u * 2.4 + u_time * 1.15 + ph);
+           vec3 lowCol = mix(mix(emerald, cyan, sh * 0.42 + (1.0 - contam) * 0.35), goldRim, brightRim * contam * 0.55);
+           vec3 highCol = mix(violet, magenta, contam * 0.65 + sh * 0.30);
+           col = mix(lowCol, highCol, smoothstep(0.28, 0.82, h)) + emerald * brightRim * 0.34;
+         } else if (u_renderMode == 2) {
+           vec3 topTint = (v_color.r > v_color.g) ? vec3(0.72, 0.12, 1.00) : vec3(0.04, 0.96, 0.95);
+           col = mix(v_color.rgb, topTint, smoothstep(0.25, 0.85, h) * 0.72);
+         } else {
+           col = v_color.rgb * (0.75 + 0.45 * rays);
+         }
+         float alpha = clamp(v_color.a * density * u_auroraMix, 0.0, 1.1);
+         if (alpha < 0.004) discard;
+         fragColor = vec4(col * alpha, alpha);
+       }`
+    );
+
+    // Multi-Modal Splat Shader supporting 5 distinct visual primitives in ONE 0-byte Z-buffer instanced pass!
+    // layer 0: Light Jewel Core | layer 1: Light Aurora Plume | layer 2: Seismic Subterranean Core
+    // layer 3: Seismic Expanding P-Wave Concentric Shock Ring | layer 4: NOAA High-Altitude Polar Ionosphere Plasma Halo
+    // layer 5: Observatory Pure-Vector Rotating Diamond Beacon!
+    const splatProg = createProgram(
+      `#version 300 es
+       precision highp float;
+       layout(location=0) in vec2 a_corner;
+       layout(location=1) in vec2 a_centerNdc;
+       layout(location=2) in vec4 a_axesPx;
+       layout(location=3) in vec4 a_color;
+       layout(location=4) in vec4 a_meta; // (layer, hiFlag, phase, param)
+       uniform vec2 u_viewport;
+       out vec2 v_localSigma; out vec4 v_color; out vec4 v_meta;
+       void main() {
+         v_localSigma = a_corner * 3.0;
+         vec2 off = a_corner.x * a_axesPx.xy + a_corner.y * a_axesPx.zw;
+         gl_Position = vec4(a_centerNdc + (off * 2.0) / u_viewport, 0.0, 1.0);
+         v_color = a_color; v_meta = a_meta;
+       }`,
+      `#version 300 es
+       precision highp float;
+       in vec2 v_localSigma; in vec4 v_color; in vec4 v_meta;
+       uniform int u_renderMode; uniform float u_time; uniform float u_auroraMix;
+       out vec4 fragColor;
+
+       void main() {
+         float r2 = dot(v_localSigma, v_localSigma);
+         float layer = v_meta.x, hi = v_meta.y, phase = v_meta.z, param = v_meta.w;
+         float r = sqrt(max(r2, 1e-8));
+         float fw = max(fwidth(r), 0.02);
+
+         // --- LAYER 5: OBSERVATORY PURE-VECTOR ROTATING DIAMOND BEACON (Crisp Analytical SDF!) ---
+         if (layer >= 4.5) {
+           float ca = cos(u_time * 0.85 + phase), sa = sin(u_time * 0.85 + phase);
+           vec2 q = vec2(v_localSigma.x * ca - v_localSigma.y * sa, v_localSigma.x * sa + v_localSigma.y * ca);
+           float dDiam = abs(q.x) + abs(q.y); // L1 diamond SDF!
+           float outerRing = 1.0 - smoothstep(0.0, fw * 1.6, abs(dDiam - 2.1));
+           float innerCore = 1.0 - smoothstep(0.0, fw * 1.4, dDiam - 0.62);
+           float crossStar = (exp(-abs(v_localSigma.x)*4.2)*exp(-abs(v_localSigma.y)*0.9) + exp(-abs(v_localSigma.y)*4.2)*exp(-abs(v_localSigma.x)*0.9)) * 0.85;
+           float a = clamp(max(max(outerRing, innerCore), crossStar) * v_color.a, 0.0, 1.2);
+           if (a < 0.01) discard;
+           vec3 c = mix(v_color.rgb, vec3(1.0, 0.99, 0.92), innerCore * 0.8 + hi * 0.35);
+           fragColor = vec4(c * a * 1.35, min(1.0, a));
+           return;
+         }
+
+         // --- LAYER 3: SEISMIC EXPANDING P-WAVE CONCENTRIC SHOCK RINGS (Crustal Epicenter Ripples!) ---
+         if (layer >= 2.5 && layer < 3.5) {
+           if (r2 > 9.0) discard;
+           float waveT = fract(u_time * (0.45 + 0.15 * param) + phase);
+           float rad1 = waveT * 2.85;
+           float rad2 = fract(waveT + 0.5) * 2.85;
+           float ring1 = (1.0 - smoothstep(0.0, fw * 2.2, abs(r - rad1))) * (1.0 - waveT);
+           float ring2 = (1.0 - smoothstep(0.0, fw * 2.2, abs(r - rad2))) * (1.0 - fract(waveT + 0.5));
+           float a = clamp(max(ring1, ring2) * v_color.a, 0.0, 1.0);
+           if (a < 0.01) discard;
+           fragColor = vec4(v_color.rgb * a * 1.45, a);
+           return;
+         }
+
+         // --- LAYER 4: NOAA SWPC HIGH-ALTITUDE POLAR IONOSPHERIC PLASMA HALO ---
+         if (layer >= 3.5 && layer < 4.5) {
+           if (r2 > 9.0) discard;
+           float swirl = 0.70 + 0.30 * sin(u_time * 1.45 + phase + v_localSigma.x * 1.8 - v_localSigma.y * 1.2);
+           float g = exp(-0.62 * r2) * swirl;
+           float a = clamp(v_color.a * g, 0.0, 0.35);
+           if (a < 0.002) discard;
+           vec3 col = mix(vec3(0.42, 0.10, 1.00), vec3(0.76, 0.16, 0.98), 0.20 + 0.72 * param);
+           fragColor = vec4(col * a * 0.92, a);
+           return;
+         }
+
+         // --- LAYER 2: SUBTERRANEAN SEISMIC HYPOCENTER SHARP CRYSTAL CORE ---
+         if (layer >= 1.5 && layer < 2.5) {
+           if (r2 > 9.0) discard;
+           float pulse = 0.82 + 0.18 * sin(u_time * 3.0 + phase * 4.0);
+           float core = exp(-1.5 * r2) * pulse;
+           float rim = (1.0 - smoothstep(0.0, fw * 1.8, abs(r - 1.6))) * (0.45 + 0.55 * hi);
+           float a = clamp((core + rim) * v_color.a, 0.0, 1.2);
+           if (a < 0.008) discard;
+           vec3 c = mix(v_color.rgb, vec3(1.0, 0.92, 0.86), exp(-3.5 * r2) * 0.75 + hi * 0.3);
+           fragColor = vec4(c * a * 1.25, min(1.0, a));
+           return;
+         }
+
+         // --- DIR-05 WIREFRAME MODE FOR LIGHT CONTAMINATION LAYER ---
+         if (u_renderMode == 3) {
+           if (r2 > 9.0) discard;
+           float pulse = 1.0 + 0.06 * u_auroraMix * sin(u_time * 2.2 + phase);
+           float rp = r / pulse;
+           float ring2 = 1.0 - smoothstep(0.0, fw * 1.5, abs(rp - 2.0));
+           float ring1 = (1.0 - smoothstep(0.0, fw * 1.4, abs(rp - 1.0))) * 0.28;
+           float ax = (1.0 - smoothstep(0.0, fw * 1.2, abs(v_localSigma.y))) * step(rp, 2.0) * 0.35;
+           float ay = (1.0 - smoothstep(0.0, fw * 1.2, abs(v_localSigma.x))) * step(rp, 2.0) * 0.35;
+           float cd = 1.0 - smoothstep(0.20, 0.34, r);
+           float a = clamp(max(max(ring2, ring1), max(max(ax, ay), cd)), 0.0, 1.0);
+           if (a < 0.01) discard;
+           vec3 c = mix(v_color.rgb, vec3(0.04, 0.96, 0.78), 0.28);
+           if (hi > 0.5) c = vec3(1.0, 0.96, 0.72);
+           float outA = a * clamp(v_color.a * 1.3 + 0.28, 0.28, 0.98);
+           fragColor = vec4(c * outA * 1.25, outA);
+           return;
+         }
+
+         // --- LAYER 1: INDIVIDUAL AURORA PLUME CURTAIN ---
+         if (layer >= 0.5 && layer < 1.5 && u_auroraMix > 0.01) {
+           float h = clamp((v_localSigma.y + 3.0) / 6.0, 0.0, 1.0);
+           float w1 = sin(v_localSigma.x * 1.25 + phase - u_time * 1.65 + h * 1.8);
+           float w2 = sin(v_localSigma.x * 2.55 - phase * 0.8 + u_time * 2.20 - h * 2.5);
+           float xFold = v_localSigma.x + (0.68 * w1 + 0.28 * w2) * (0.20 + 0.80 * h);
+           float ray = clamp(0.52 + 0.34 * sin(xFold * 4.5 + u_time * 2.05 + phase) + 0.22 * cos(xFold * 8.6 - u_time * 2.8 + h * 2.4), 0.16, 1.28);
+           float lowerEdge = smoothstep(0.0, 0.20, h);
+           float brightArc = exp(-pow((h - 0.18) * 8.5, 2.0));
+           float upperVeil = exp(-pow(max(0.0, h - 0.16) * 2.30, 1.45));
+           float density = exp(-0.46 * xFold * xFold) * lowerEdge * (upperVeil * ray + brightArc * 0.52);
+           float alpha = clamp(v_color.a * density * u_auroraMix, 0.0, 1.0);
+           if (alpha < 0.004) discard;
+           vec3 col = v_color.rgb;
+           if (u_renderMode == 0) {
+             vec3 emerald = vec3(0.00, 1.00, 0.64), cyan = vec3(0.04, 0.86, 1.00);
+             vec3 violet = vec3(0.56, 0.18, 1.00), magenta = vec3(1.00, 0.18, 0.60);
+             float sh = 0.5 + 0.5 * sin(u_time * 1.35 + phase + xFold);
+             col = mix(mix(emerald, cyan, sh * 0.42 + (1.0 - param) * 0.42), mix(violet, magenta, param * 0.62 + sh * 0.28), smoothstep(0.32, 0.86, h));
+             col += v_color.rgb * brightArc * param * 0.52;
+           } else if (u_renderMode == 2) {
+             col = mix(v_color.rgb, (v_color.r > v_color.g) ? vec3(0.75, 0.12, 1.00) : vec3(0.02, 0.96, 0.94), smoothstep(0.28, 0.85, h) * 0.70);
+           } else {
+             col = v_color.rgb * (0.82 + 0.35 * ray);
+           }
+           fragColor = vec4(col * alpha, alpha);
+           return;
+         }
+
+         // --- LAYER 0: JEWEL CITY PHOTOSPHERE CORE ---
+         if (r2 > 9.0) discard;
+         float g = exp(-0.5 * r2);
+         float hot = exp(-2.4 * r2) * (0.65 + 0.35 * sin(u_time * 2.4 + phase * 3.1));
+         float selRing = (hi > 0.5) ? (1.0 - smoothstep(0.0, fw * 2.0, abs(r - 2.15))) * 1.15 : 0.0;
+         float alpha = clamp(v_color.a * g, 0.0, 1.15);
+         if (alpha < 0.004 && selRing < 0.01) discard;
+         if (u_renderMode == 0) {
+           vec3 core = v_color.rgb * alpha * 0.92 + mix(v_color.rgb, vec3(1.0, 0.98, 0.92), 0.48) * hot * v_color.a * 0.56 + vec3(0.25, 0.96, 1.0) * selRing * 1.4;
+           fragColor = vec4(core, clamp(alpha, 0.0, 1.0));
+         } else {
+           vec3 rgb = mix(v_color.rgb, vec3(0.95, 0.98, 1.0), selRing);
+           float a = clamp(max(alpha, selRing), 0.0, 1.0);
+           fragColor = vec4(rgb * a, a);
+         }
+       }`
+    );
+
+    const blurProg = createProgram(
+      FULLSCREEN_VS,
+      `#version 300 es
+       precision highp float; in vec2 v_uv;
+       uniform sampler2D u_tex; uniform vec2 u_dir; uniform float u_extract;
+       out vec4 fragColor;
+       vec3 s(vec2 uv) {
+         vec3 c = texture(u_tex, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+         return (u_extract > 0.5) ? c * smoothstep(0.22, 0.85, dot(c, vec3(0.2126, 0.7152, 0.0722))) : c;
+       }
+       void main() {
+         float w[5] = float[](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+         vec3 sum = s(v_uv) * w[0];
+         for (int i = 1; i < 5; i++) { vec2 o = u_dir * (float(i) * 1.65); sum += (s(v_uv + o) + s(v_uv - o)) * w[i]; }
+         fragColor = vec4(sum, 1.0);
+       }`
+    );
+
+    const compositeProg = createProgram(
+      FULLSCREEN_VS,
+      `#version 300 es
+       precision highp float; in vec2 v_uv;
+       uniform sampler2D u_scene; uniform sampler2D u_bloom; uniform float u_bloomStrength;
+       out vec4 fragColor;
+       vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+       void main() {
+         vec3 sc = texture(u_scene, v_uv).rgb, bl = texture(u_bloom, v_uv).rgb;
+         vec3 scSat = sc / (1.0 + 0.32 * max(sc.r, max(sc.g, sc.b)));
+         vec3 blSat = bl / (1.0 + 0.36 * max(bl.r, max(bl.g, bl.b)));
+         vec2 d = v_uv - 0.5;
+         vec3 ldr = pow(aces((scSat + blSat * u_bloomStrength) * 1.24 * (1.0 - dot(d, d) * 0.40)), vec3(0.95));
+         fragColor = vec4(ldr, 1.0);
+       }`
+    );
+
+    function makeFbo(w, h) {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, hasHalfFloatFbo ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, hasHalfFloatFbo ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { fbo, tex, w, h };
+    }
+    let sceneFbo = null, bloomA = null, bloomB = null;
+    function ensureFbos(w, h) {
+      if (sceneFbo && sceneFbo.w === w && sceneFbo.h === h) return;
+      for (const f of [sceneFbo, bloomA, bloomB]) if (f) { gl.deleteFramebuffer(f.fbo); gl.deleteTexture(f.tex); }
+      sceneFbo = makeFbo(w, h);
+      bloomA = makeFbo(Math.max(2, w >> 1), Math.max(2, h >> 1));
+      bloomB = makeFbo(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    }
+
+    const fsVao = gl.createVertexArray();
+    const quadVao = gl.createVertexArray();
+    gl.bindVertexArray(quadVao);
+    const quadBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const MAX_INSTANCES = 8192, INST_FLOATS = 14;
+    const instData = new Float32Array(MAX_INSTANCES * INST_FLOATS);
+    const instBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, instData.byteLength, gl.DYNAMIC_DRAW);
+    const stride = INST_FLOATS * 4;
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 0);  gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 8);  gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, 24); gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, stride, 40); gl.vertexAttribDivisor(4, 1);
+    gl.bindVertexArray(null);
+
+    const lineVao = gl.createVertexArray(), lineBuf = gl.createBuffer();
+    gl.bindVertexArray(lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+    gl.bindVertexArray(null);
+
+    const ribbonVao = gl.createVertexArray(), ribbonBuf = gl.createBuffer();
+    gl.bindVertexArray(ribbonVao); gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 68, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 68, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 68, 24);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 68, 36);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 68, 52);
+    gl.bindVertexArray(null);
+
+    // =========================================================================
+    // 4. Multi-Modal State & Orbital Camera
+    // =========================================================================
+    const state = {
+      year: "2025",
+      spaceTarget: 0,
+      spaceWeights: [1, 0, 0],
+      mode: 0,
+      layers: { light: true, seismic: true, oval: true, beacons: true },
+      cloudFilter: "all",
+      slicePct: 0, // -100..+100 (negative slices subterranean mantle, positive slices troposphere!)
+      plumeGain: 1.20,
+      auroraOn: true, auroraMix: 1.0, animTime: 0.0,
+      autoOrbit: true, playingYears: false, playTimer: 0,
+      yaw: 1.52, pitch: 0.50, dist: 2.55,
+      targetYaw: 1.52, targetPitch: 0.50, targetDist: 2.55,
+      selected: { kind: "light", idx: 0 },
+      hovered: null,
+      dragging: false, lastMouseX: 0, lastMouseY: 0,
+      pickTargets: [],
+      fpsSmoothed: 60, lastTime: performance.now(),
+    };
+
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      return o;
+    }
+    function normalize3(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; }
+    function cross3(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+    function dot3(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+
+    function computeCamera(w, h) {
+      const fovY = (44 * Math.PI) / 180, aspect = w / Math.max(1, h), f = 1 / Math.tan(fovY * 0.5);
+      const portraitScale = aspect < 0.88 ? Math.min(1.78, 0.88 / Math.max(0.42, aspect)) : 1.0;
+      const effDist = state.dist * portraitScale;
+      const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch), cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+      const eye = [effDist * cp * cy, effDist * sp, effDist * cp * sy];
+      const fwd = normalize3([-eye[0], -eye[1], -eye[2]]);
+      const right = normalize3(cross3(fwd, [0, 1, 0]));
+      const up = cross3(right, fwd);
+      const zNear = 0.08, zFar = 30.0;
+      const view = new Float32Array([
+        right[0], up[0], -fwd[0], 0, right[1], up[1], -fwd[1], 0, right[2], up[2], -fwd[2], 0,
+        -dot3(right, eye), -dot3(up, eye), dot3(fwd, eye), 1,
+      ]);
+      const proj = new Float32Array([
+        f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (zFar + zNear) / (zNear - zFar), -1, 0, 0, (2 * zFar * zNear) / (zNear - zFar), 0,
+      ]);
+      return {
+        eye, fwd, right, up, mvp: mat4Mul(proj, view),
+        focalX: (w * 0.5 * f) / aspect, focalY: h * 0.5 * f,
+        tanHalfX: Math.tan(fovY * 0.5) * aspect, tanHalfY: Math.tan(fovY * 0.5),
+      };
+    }
+
+    // =========================================================================
+    // 5. Analytical Vector Geometry: Coastlines + Seismic Depth Needles + Observatory Sightline Lasers + NOAA Oval Ridge!
+    // =========================================================================
+    function buildVectorGeometry(cam, spaceWeights, animTime) {
+      const [wG, wS, wP] = spaceWeights;
+      const verts = [];
+      const pushSeg = (ax, ay, az, bx, by, bz, r, g, b, a) => {
+        verts.push(ax, ay, az, r, g, b, a, bx, by, bz, r, g, b, a);
+      };
+
+      const geoW = wG + wS;
+      if (geoW > 0.01) {
+        const projPt = (lon, lat, radLift = 1.0015, slabY = -0.05) => {
+          const pG = llToSphere(lat, lon, radLift);
+          const inv = 1 / geoW;
+          return [(pG[0] * wG + (lon / 180) * 1.92 * wS) * inv, (pG[1] * wG + slabY * wS) * inv, (pG[2] * wG + -(lat / 90) * 0.96 * wS) * inv];
+        };
+
+        // 1. Natural Earth 110m Vector Coastlines
+        const coastA = 0.54 * geoW;
+        for (let k = 0; k < PLANET_DATA.coast.length; k++) {
+          const pl = PLANET_DATA.coast[k];
+          for (let i = 0; i < pl.length - 2; i += 2) {
+            const lon0 = pl[i] / 10, lat0 = pl[i + 1] / 10, lon1 = pl[i + 2] / 10, lat1 = pl[i + 3] / 10;
+            if (Math.abs(lon1 - lon0) > 150) continue;
+            const p0 = projPt(lon0, lat0), p1 = projPt(lon1, lat1);
+            pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.28, 0.70, 1.00, coastA);
+          }
+        }
+
+        // Graticule
+        const gratA = 0.12 * geoW;
+        for (let lat = -60; lat <= 60; lat += 30) {
+          for (let lon = -180; lon < 180; lon += 12) {
+            const p0 = projPt(lon, lat), p1 = projPt(lon + 12, lat);
+            pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.18, 0.46, 0.80, lat === 0 ? gratA * 1.9 : gratA);
+          }
+        }
+        for (let lon = -180; lon < 180; lon += 30) {
+          for (let lat = -78; lat < 78; lat += 12) {
+            const p0 = projPt(lon, lat), p1 = projPt(lon, lat + 12);
+            pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.18, 0.46, 0.80, gratA);
+          }
+        }
+
+        // 2. NOAA OVATION Prime High-Altitude Polar Oval Contour Rings + Geomagnetic Dipole Arcs
+        if (state.layers.oval) {
+          const drawRidge = (ridge) => {
+            for (let i = 0; i < ridge.length; i++) {
+              const a = ridge[i], b = ridge[(i + 1) % ridge.length];
+              if (Math.abs(b[0] - a[0]) > 120) continue;
+              const p0 = projPt(a[0], a[1], 1.088, 0.56);
+              const p1 = projPt(b[0], b[1], 1.088, 0.56);
+              const q0 = projPt(a[0], a[1] + (a[1] > 0 ? -4.0 : 4.0), 1.068, 0.50);
+              const q1 = projPt(b[0], b[1] + (b[1] > 0 ? -4.0 : 4.0), 1.068, 0.50);
+              const pulse = 0.52 + 0.48 * Math.sin(i * 0.55 - animTime * 2.2);
+              pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.72, 0.42, 1.00, (0.58 + 0.36 * pulse) * geoW);
+              pushSeg(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2], 0.14, 0.94, 0.92, (0.42 + 0.32 * pulse) * geoW);
+            }
+          };
+          drawRidge(PLANET_DATA.ovation.ridge_n || []);
+          drawRidge(PLANET_DATA.ovation.ridge_s || []);
+
+          if (wG > 0.25) {
+            const arcA = 0.20 * wG;
+            for (let m = 0; m < 8; m++) {
+              const phi = (m / 8) * Math.PI * 2 + animTime * 0.04;
+              for (let s = 0; s < 22; s++) {
+                const l0 = -1.10 + (s / 22) * 2.20, l1 = -1.10 + ((s + 1) / 22) * 2.20;
+                const r0 = Math.max(1.01, 1.48 * Math.cos(l0) * Math.cos(l0));
+                const r1 = Math.max(1.01, 1.48 * Math.cos(l1) * Math.cos(l1));
+                const p0 = [r0*Math.cos(l0)*Math.cos(phi), r0*Math.sin(l0), -r0*Math.cos(l0)*Math.sin(phi)];
+                const p1 = [r1*Math.cos(l1)*Math.cos(phi), r1*Math.sin(l1), -r1*Math.cos(l1)*Math.sin(phi)];
+                const p = 0.45 + 0.55 * Math.sin(l0 * 3.0 - animTime * 1.8 + m);
+                pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0.58, 0.38, 1.00, arcA * p);
+              }
+            }
+          }
+        }
+      }
+
+      // 3. USGS SUBTERRANEAN SEISMIC DEPTH NEEDLES (Plunging INWARD from surface crust to deep mantle hypocenter!)
+      if (state.layers.seismic && wP < 0.75) {
+        const visW = 1 - wP;
+        for (let i = 0; i < QUAKES.length; i++) {
+          const q = QUAKES[i];
+          if (q.depth < 18 && q.mag < 5.0) continue; // draw shafts for all deep/significant events
+          const sPos = [q.pSurfGlobe[0] * wG + q.pSurfSlab[0] * wS, q.pSurfGlobe[1] * wG + q.pSurfSlab[1] * wS, q.pSurfGlobe[2] * wG + q.pSurfSlab[2] * wS];
+          const hPos = [q.pHypoGlobe[0] * wG + q.pHypoSlab[0] * wS, q.pHypoGlobe[1] * wG + q.pHypoSlab[1] * wS, q.pHypoGlobe[2] * wG + q.pHypoSlab[2] * wS];
+          let frontVis = 1.0;
+          if (wG > 0.15) {
+            const nd = dot3(q.normal, [cam.eye[0] - sPos[0], cam.eye[1] - sPos[1], cam.eye[2] - sPos[2]]);
+            frontVis = Math.max(0.18, Math.min(1.0, (nd + 0.35) / 0.70)) * wG + (1 - wG);
+          }
+          const col = seismicDepthColor(q.depth);
+          const a = (0.34 + 0.56 * q.magNorm) * frontVis * visW;
+          pushSeg(sPos[0], sPos[1], sPos[2], hPos[0], hPos[1], hPos[2], col[0], col[1], col[2], a);
+        }
+      }
+
+      // 4. DARK-SKY OBSERVATORY PURE-VECTOR CELESTIAL SIGHTLINE LASERS (Piercing straight skyward!)
+      if (state.layers.beacons && wP < 0.75) {
+        const visW = 1 - wP;
+        for (let i = 0; i < BEACONS.length; i++) {
+          const b = BEACONS[i];
+          const p0 = [b.pSurfGlobe[0] * wG + b.pSurfSlab[0] * wS, b.pSurfGlobe[1] * wG + b.pSurfSlab[1] * wS, b.pSurfGlobe[2] * wG + b.pSurfSlab[2] * wS];
+          const p1 = [b.pTipGlobe[0] * wG + b.pTipSlab[0] * wS, b.pTipGlobe[1] * wG + b.pTipSlab[1] * wS, b.pTipGlobe[2] * wG + b.pTipSlab[2] * wS];
+          let frontVis = 1.0;
+          if (wG > 0.15) {
+            const nd = dot3(b.normal, [cam.eye[0] - p0[0], cam.eye[1] - p0[1], cam.eye[2] - p0[2]]);
+            if (nd < -0.15 && wG > 0.85) continue;
+            frontVis = Math.max(0, Math.min(1, (nd + 0.20) / 0.50)) * wG + (1 - wG);
+          }
+          pushSeg(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 1.00, 0.90, 0.34, 0.72 * frontVis * visW);
+        }
+      }
+
+      // 5. Stiefel 6D PCA Orthonormal Reference Axes
+      if (wP > 0.01) {
+        const a = 0.82 * wP, L = 1.38;
+        pushSeg(-L, 0, 0, L, 0, 0, 1.00, 0.76, 0.18, a);
+        pushSeg(0, -L, 0, 0, L, 0, 0.16, 0.82, 1.00, a);
+        pushSeg(0, 0, -L, 0, 0, L, 0.04, 0.98, 0.68, a);
+        for (let g = -1.2; g <= 1.21; g += 0.4) {
+          pushSeg(-1.2, -1.0, g, 1.2, -1.0, g, 0.25, 0.56, 0.85, 0.15 * wP);
+          pushSeg(g, -1.0, -1.2, g, -1.0, 1.2, 0.25, 0.56, 0.85, 0.15 * wP);
+        }
+      }
+      return new Float32Array(verts);
+    }
+
+    function buildSlicePlaneVertices(sliceY, spaceWeights) {
+      const [, , wP] = spaceWeights;
+      const verts = [];
+      const pushSeg = (ax, ay, az, bx, by, bz, r, g, b, a) => verts.push(ax, ay, az, r, g, b, a, bx, by, bz, r, g, b, a);
+      const hx = wP > 0.5 ? 1.38 : 1.98, hz = wP > 0.5 ? 1.38 : 1.02;
+      const col = sliceY < -0.05 ? [1.00, 0.30, 0.48] : [0.05, 0.98, 0.86];
+      pushSeg(-hx, sliceY, -hz, hx, sliceY, -hz, col[0], col[1], col[2], 0.95);
+      pushSeg(hx, sliceY, -hz, hx, sliceY, hz, col[0], col[1], col[2], 0.95);
+      pushSeg(hx, sliceY, hz, -hx, sliceY, hz, col[0], col[1], col[2], 0.95);
+      pushSeg(-hx, sliceY, hz, -hx, sliceY, -hz, col[0], col[1], col[2], 0.95);
+      for (let i = -4; i <= 4; i++) {
+        const x = (i / 4) * hx, z = (i / 4) * hz;
+        pushSeg(x, sliceY, -hz, x, sliceY, hz, col[0], col[1], col[2], 0.24);
+        pushSeg(-hx, sliceY, z, hx, sliceY, z, col[0], col[1], col[2], 0.24);
+      }
+      return new Float32Array(verts);
+    }
+
+    function buildAuroraRibbonMesh(cam, spaceWeights) {
+      if (!state.layers.light || state.mode === 3 || state.auroraMix < 0.02 || spaceWeights[2] > 0.65) return new Float32Array(0);
+      const [wG, wS, wP] = spaceWeights, ribbons = YEAR_RIBBONS[state.year], verts = [], gain = state.plumeGain;
+      const pushV = (bp, up, sw, u, h, ph, contam, rgb, a) => verts.push(bp[0], bp[1], bp[2], up[0], up[1], up[2], sw[0], sw[1], sw[2], u, h, ph, contam, rgb[0], rgb[1], rgb[2], a);
+
+      const evalNode = (c) => {
+        const bp = [c.pGlobe[0]*wG + c.pSlab[0]*wS + c.pStiefel[0]*wP, c.pGlobe[1]*wG + c.pSlab[1]*wS + c.pStiefel[1]*wP, c.pGlobe[2]*wG + c.pSlab[2]*wS + c.pStiefel[2]*wP];
+        const upDir = normalize3([c.normal[0]*wG, c.normal[1]*wG + wS + 0.8*wP, c.normal[2]*wG + 0.6*wP]);
+        const hSc = (0.14 * wG + 0.50 * wS) * (0.45 + 0.95 * c.normContam) * (0.65 + 0.35 * gain);
+        const rgb = state.mode === 1 ? oklchDataCylinderColor(c.normContam) : state.mode === 2 ? deltaColor(c.d1525) : jewelCityColor(c.sqm);
+        let frontVis = 1.0;
+        if (wG > 0.1) frontVis = Math.max(0, Math.min(1, (dot3(c.normal, [cam.eye[0]-bp[0], cam.eye[1]-bp[1], cam.eye[2]-bp[2]]) + 0.25) / 0.55)) * wG + (1 - wG);
+        return {
+          bp, up: [upDir[0]*hSc, upDir[1]*hSc, upDir[2]*hSc],
+          sw: [c.north[0]*wG, c.north[1]*wG, c.north[2]*wG + wS],
+          ph: c.lon * 0.09 + c.lat * 0.07, contam: c.normContam, rgb,
+          alpha: (0.16 + 0.28 * c.normContam) * frontVis * Math.min(1.3, gain) * (1 - wP),
+        };
+      };
+
+      for (let r = 0; r < ribbons.length; r++) {
+        const chain = ribbons[r], samples = [];
+        for (let k = 0; k < chain.length - 1; k++) {
+          const A = evalNode(chain[k]), B = evalNode(chain[k + 1]);
+          if (A.alpha < 0.02 && B.alpha < 0.02) continue;
+          for (let s = 0; s < 5; s++) {
+            const t = s / 5, u = k + t, ef = Math.min(1, u * 1.4, (chain.length - 1 - u) * 1.4);
+            let bp = [A.bp[0]+(B.bp[0]-A.bp[0])*t, A.bp[1]+(B.bp[1]-A.bp[1])*t, A.bp[2]+(B.bp[2]-A.bp[2])*t];
+            if (wG > 0.5) { const l = Math.hypot(bp[0], bp[1], bp[2]) || 1; const rr = 1.004 * wG + l * (1 - wG); bp = [bp[0]/l*rr, bp[1]/l*rr, bp[2]/l*rr]; }
+            samples.push({
+              bp, up: [A.up[0]+(B.up[0]-A.up[0])*t, A.up[1]+(B.up[1]-A.up[1])*t, A.up[2]+(B.up[2]-A.up[2])*t],
+              sw: [A.sw[0]+(B.sw[0]-A.sw[0])*t, A.sw[1]+(B.sw[1]-A.sw[1])*t, A.sw[2]+(B.sw[2]-A.sw[2])*t],
+              u, ph: A.ph+(B.ph-A.ph)*t, contam: A.contam+(B.contam-A.contam)*t,
+              rgb: [A.rgb[0]+(B.rgb[0]-A.rgb[0])*t, A.rgb[1]+(B.rgb[1]-A.rgb[1])*t, A.rgb[2]+(B.rgb[2]-A.rgb[2])*t],
+              alpha: (A.alpha + (B.alpha - A.alpha) * t) * Math.max(0, ef),
+            });
+          }
+        }
+        for (let i = 0; i < samples.length - 1; i++) {
+          const P = samples[i], Q = samples[i + 1], hs = [0.0, 0.45, 1.0];
+          for (let b = 0; b < 2; b++) {
+            pushV(P.bp, P.up, P.sw, P.u, hs[b], P.ph, P.contam, P.rgb, P.alpha);
+            pushV(Q.bp, Q.up, Q.sw, Q.u, hs[b], Q.ph, Q.contam, Q.rgb, Q.alpha);
+            pushV(Q.bp, Q.up, Q.sw, Q.u, hs[b+1], Q.ph, Q.contam, Q.rgb, Q.alpha);
+            pushV(P.bp, P.up, P.sw, P.u, hs[b], P.ph, P.contam, P.rgb, P.alpha);
+            pushV(Q.bp, Q.up, Q.sw, Q.u, hs[b+1], Q.ph, Q.contam, Q.rgb, Q.alpha);
+            pushV(P.bp, P.up, P.sw, P.u, hs[b+1], P.ph, P.contam, P.rgb, P.alpha);
+          }
+        }
+      }
+      return new Float32Array(verts);
+    }
+
+    // =========================================================================
+    // 6. Unified 4-Layer EWA Splat Projection & 0-Byte Z-Buffer Depth Sort
+    // =========================================================================
+    const sortEntries = [];
+
+    function buildAndSortMultiModalSplats(cam, w, h) {
+      const [wG, wS, wP] = state.spaceWeights;
+      const sliceActive = state.slicePct !== 0;
+      const sliceWorldY = wP > 0.5 ? (state.slicePct / 100) * 1.15 : (-0.05 + (state.slicePct / 100) * 0.72);
+      const focalX = cam.focalX, focalY = cam.focalY, gain = state.plumeGain;
+
+      sortEntries.length = 0;
+      state.pickTargets.length = 0;
+
+      const projectPoint = (p) => {
+        const rx = p[0] - cam.eye[0], ry = p[1] - cam.eye[1], rz = p[2] - cam.eye[2];
+        const vx = dot3([rx, ry, rz], cam.right), vy = dot3([rx, ry, rz], cam.up), vz = dot3([rx, ry, rz], cam.fwd);
+        if (vz <= 0.12) return null;
+        const invZ = 1 / vz;
+        const cx = (vx * invZ) / cam.tanHalfX, cy = (vy * invZ) / cam.tanHalfY;
+        if (Math.abs(cx) > 1.38 || Math.abs(cy) > 1.38) return null;
+        return { vx, vy, vz, invZ, cx, cy, sx: (cx * 0.5 + 0.5) * w, sy: (0.5 - cy * 0.5) * h };
+      };
+
+      // --- LAYER 1: NSF NOIRLab Light Contamination Splats & Aurora Plumes ---
+      if (state.layers.light) {
+        const clusters = YEAR_CLUSTERS[state.year];
+        for (let i = 0; i < clusters.length; i++) {
+          const c = clusters[i];
+          if (state.cloudFilter === "clear" && c.cloud > 0.20) continue;
+          if (state.cloudFilter === "cloudy" && c.cloud < 0.40) continue;
+          const unmatchedDelta = state.mode === 2 && c.d1525 === null;
+
+          const p = [c.pGlobe[0]*wG + c.pSlab[0]*wS + c.pStiefel[0]*wP, c.pGlobe[1]*wG + c.pSlab[1]*wS + c.pStiefel[1]*wP, c.pGlobe[2]*wG + c.pSlab[2]*wS + c.pStiefel[2]*wP];
+          let frontVis = 1.0;
+          if (wG > 0.05) {
+            const nd = dot3(c.normal, [cam.eye[0]-p[0], cam.eye[1]-p[1], cam.eye[2]-p[2]]);
+            if (nd < -0.15 && wG > 0.85) continue;
+            frontVis = Math.max(0, Math.min(1, (nd + 0.20) / 0.50)) * wG + (1 - wG);
+          }
+          const pr = projectPoint(p);
+          if (!pr) continue;
+
+          let sliceSide = 1, dimSlice = 1.0;
+          if (sliceActive && wG < 0.6) {
+            const topY = p[1] + 0.42 * c.normContam * wS;
+            sliceSide = topY >= sliceWorldY ? 1 : 0;
+            if (sliceSide === 0) dimSlice = 0.22;
+          }
+
+          const rgb = state.mode === 1 ? oklchDataCylinderColor(c.normContam) : state.mode === 2 ? deltaColor(c.d1525) : jewelCityColor(c.sqm);
+          const ca = Math.cos(c.ang), sa = Math.sin(c.ang);
+          const t1G = [c.east[0]*ca + c.north[0]*sa, c.east[1]*ca + c.north[1]*sa, c.east[2]*ca + c.north[2]*sa];
+          const t2G = [-c.east[0]*sa + c.north[0]*ca, -c.east[1]*sa + c.north[1]*ca, -c.east[2]*sa + c.north[2]*ca];
+          const t1 = [t1G[0]*wG + ca*wS + wP, t1G[1]*wG, t1G[2]*wG - sa*wS];
+          const t2 = [t2G[0]*wG - sa*wS, t2G[1]*wG + wP, t2G[2]*wG - ca*wS];
+          const t3 = [c.normal[0]*wG, c.normal[1]*wG + wS, c.normal[2]*wG + wP];
+
+          const scF = 0.65 + 0.35 * gain, coreUnit = (state.mode === 3 ? 0.013 : 0.0062) * (wG + wS * 1.02);
+          const nB = 0.72 + 0.20 * Math.min(2.2, Math.log10(1 + c.n));
+          const s1 = (Math.max(0.0040, c.smaj * coreUnit) * nB + (0.0065 + 0.0055 * Math.min(1.5, c.std)) * wP) * scF;
+          const s2 = (Math.max(0.0036, c.smin * coreUnit) * nB + (0.0055 + 0.0045 * Math.min(1.5, c.std)) * wP) * scF;
+          const s3 = (0.0042 * (wG + wS) + 0.006 * wP) * scF;
+
+          const j00 = focalX * pr.invZ, j02 = -focalX * pr.vx * pr.invZ * pr.invZ;
+          const j11 = focalY * pr.invZ, j12 = -focalY * pr.vy * pr.invZ * pr.invZ;
+          const pv = (t, s) => {
+            const tx = dot3(t, cam.right)*s, ty = dot3(t, cam.up)*s, tz = dot3(t, cam.fwd)*s;
+            return [j00 * tx + j02 * tz, j11 * ty + j12 * tz];
+          };
+          const p1 = pv(t1, s1), p2 = pv(t2, s2), p3 = pv(t3, s3);
+          const cXX = p1[0]*p1[0] + p2[0]*p2[0] + p3[0]*p3[0] + 0.45;
+          const cYY = p1[1]*p1[1] + p2[1]*p2[1] + p3[1]*p3[1] + 0.45;
+          const cXY = p1[0]*p1[1] + p2[0]*p2[1] + p3[0]*p3[1];
+          const tr = cXX + cYY, df = cXX - cYY, disc = Math.sqrt(Math.max(0, df*df + 4*cXY*cXY));
+          const r1 = Math.min(135, 3 * Math.sqrt(Math.max(0.8, 0.5*(tr+disc))));
+          const r2 = Math.min(135, 3 * Math.sqrt(Math.max(0.8, 0.5*(tr-disc))));
+          const ea = 0.5 * Math.atan2(2*cXY, df), eco = Math.cos(ea), eso = Math.sin(ea);
+
+          const isSel = (state.selected.kind === "light" && state.selected.idx === i) || (state.hovered && state.hovered.kind === "light" && state.hovered.idx === i);
+          const phase = c.lon * 0.095 + c.lat * 0.072;
+          const stiefelDim = 1.0 - 0.50 * wP;
+          const baseAlpha = (state.mode === 0 ? (0.24 + 0.48 * c.normContam + 0.12 * Math.min(1, Math.log10(1 + c.n) / 2.4)) : (0.30 + 0.44 * c.normContam))
+            * frontVis * dimSlice * stiefelDim * (unmatchedDelta ? 0.14 : 1.0) * Math.min(1.30, gain);
+
+          state.pickTargets.push({ kind: "light", idx: i, sx: pr.sx, sy: pr.sy, rPx: Math.max(9, Math.min(26, r1 * 0.6)), prio: 1 });
+          sortEntries.push({
+            depth: pr.vz, sliceSide, cx: pr.cx, cy: pr.cy,
+            e1x: eco*r1, e1y: eso*r1, e2x: -eso*r2, e2y: eco*r2,
+            r: rgb[0], g: rgb[1], b: rgb[2], a: Math.min(1.1, baseAlpha),
+            layer: 0.0, hi: isSel ? 1.0 : 0.0, phase, param: c.normContam,
+          });
+
+          if (state.mode !== 3 && !unmatchedDelta && dimSlice > 0.15 && state.auroraMix > 0.02) {
+            const upDir = normalize3([c.normal[0]*wG, c.normal[1]*wG + wS + 0.78*wP, c.normal[2]*wG + 0.62*wP]);
+            const cH = (0.048 + 0.14 * c.normContam) * (0.50*wG + 1.05*wS + 0.34*wP) * (0.75 + 0.25*Math.min(2, Math.log10(1+c.n))) * scF;
+            const sw = Math.sin(state.animTime * 1.2 + phase) * 0.010 * state.auroraMix;
+            const ap = [p[0] + upDir[0]*cH*0.45 + t1[0]*sw, p[1] + upDir[1]*cH*0.45 + t1[1]*sw, p[2] + upDir[2]*cH*0.45 + t1[2]*sw];
+            const apr = projectPoint(ap);
+            if (apr) {
+              const aj00 = focalX * apr.invZ, aj02 = -focalX * apr.vx * apr.invZ * apr.invZ;
+              const aj11 = focalY * apr.invZ, aj12 = -focalY * apr.vy * apr.invZ * apr.invZ;
+              const tx = dot3(upDir, cam.right)*cH*0.56, ty = dot3(upDir, cam.up)*cH*0.56, tz = dot3(upDir, cam.fwd)*cH*0.56;
+              let ux = aj00*tx + aj02*tz, uy = aj11*ty + aj12*tz, uLen = Math.hypot(ux, uy);
+              if (uLen < 9) { ux = uLen > 0.4 ? ux*(9/uLen) : 0; uy = uLen > 0.4 ? uy*(9/uLen) : 11; uLen = Math.hypot(ux, uy); }
+              const uCap = Math.min(52*wG + 122*wS + 38*wP, uLen * (1.55*wG + 2.1*wS + 1.3*wP));
+              const uux = ux / uLen, uuy = uy / uLen;
+              const ribM = Math.max(10, Math.min(86, r1 * (2.0*wG + 1.8*wS + 1.4*wP)));
+              sortEntries.push({
+                depth: apr.vz - 0.001, sliceSide, cx: apr.cx, cy: apr.cy,
+                e1x: -uuy*ribM, e1y: uux*ribM, e2x: uux*uCap, e2y: uuy*uCap,
+                r: rgb[0], g: rgb[1], b: rgb[2],
+                a: Math.min(0.48, baseAlpha * (0.34*wG + 0.50*wS + 0.46*wP)),
+                layer: 1.0, hi: 0.0, phase, param: c.normContam,
+              });
+            }
+          }
+        }
+      }
+
+      // --- LAYER 2: USGS SUBTERRANEAN SEISMIC HYPOCENTERS & EXPANDING P-WAVE CRUSTAL RINGS ---
+      if (state.layers.seismic) {
+        for (let i = 0; i < QUAKES.length; i++) {
+          const q = QUAKES[i];
+          const pHypo = [q.pHypoGlobe[0]*wG + q.pHypoSlab[0]*wS + q.pStiefel[0]*wP, q.pHypoGlobe[1]*wG + q.pHypoSlab[1]*wS + q.pStiefel[1]*wP, q.pHypoGlobe[2]*wG + q.pHypoSlab[2]*wS + q.pStiefel[2]*wP];
+          const pSurf = [q.pSurfGlobe[0]*wG + q.pSurfSlab[0]*wS + q.pStiefel[0]*wP, q.pSurfGlobe[1]*wG + q.pSurfSlab[1]*wS + q.pStiefel[1]*wP, q.pSurfGlobe[2]*wG + q.pSurfSlab[2]*wS + q.pStiefel[2]*wP];
+          let frontVis = 1.0;
+          if (wG > 0.1) {
+            const nd = dot3(q.normal, [cam.eye[0]-pSurf[0], cam.eye[1]-pSurf[1], cam.eye[2]-pSurf[2]]);
+            frontVis = Math.max(0.24, Math.min(1.0, (nd + 0.40) / 0.72)) * wG + (1 - wG);
+          }
+          const prH = projectPoint(pHypo);
+          if (!prH) continue;
+
+          let sliceSide = 0, dimSlice = 1.0;
+          if (sliceActive && wG < 0.6) {
+            sliceSide = pHypo[1] >= sliceWorldY ? 1 : 0;
+            if (sliceSide === 0) dimSlice = 0.25;
+          }
+
+          const col = seismicDepthColor(q.depth);
+          const isSel = (state.selected.kind === "quake" && state.selected.idx === i) || (state.hovered && state.hovered.kind === "quake" && state.hovered.idx === i);
+          const radCore = (7.5 + 16.0 * q.magNorm) * (2.6 / Math.max(1.2, prH.vz));
+          state.pickTargets.push({ kind: "quake", idx: i, sx: prH.sx, sy: prH.sy, rPx: Math.max(10, radCore * 0.7), prio: 2 });
+
+          // Subterranean Hypocenter Crystal Core (Layer 2)
+          sortEntries.push({
+            depth: prH.vz, sliceSide, cx: prH.cx, cy: prH.cy,
+            e1x: radCore, e1y: 0, e2x: 0, e2y: radCore,
+            r: col[0], g: col[1], b: col[2],
+            a: (0.52 + 0.44 * q.magNorm) * frontVis * dimSlice,
+            layer: 2.0, hi: isSel ? 1.0 : 0.0, phase: i * 0.73, param: q.depthNorm,
+          });
+
+          // Animated Expanding P-Wave Concentric Shock Rings on Surface Crust for M >= 5.2! (Layer 3)
+          if (q.mag >= 5.2 && wP < 0.6) {
+            const prS = projectPoint(pSurf);
+            if (prS && frontVis > 0.35) {
+              const ringW = (0.045 + 0.075 * q.magNorm) * (wG + wS * 1.15);
+              const j00 = focalX * prS.invZ, j02 = -focalX * prS.vx * prS.invZ * prS.invZ;
+              const j11 = focalY * prS.invZ, j12 = -focalY * prS.vy * prS.invZ * prS.invZ;
+              const pv = (v, s) => { const tx = dot3(v, cam.right)*s, ty = dot3(v, cam.up)*s, tz = dot3(v, cam.fwd)*s; return [j00*tx+j02*tz, j11*ty+j12*tz]; };
+              const pe = pv([q.east[0]*wG + wS, q.east[1]*wG, q.east[2]*wG], ringW);
+              const pn = pv([q.north[0]*wG, q.north[1]*wG, q.north[2]*wG - wS], ringW);
+              sortEntries.push({
+                depth: prS.vz - 0.002, sliceSide: 1, cx: prS.cx, cy: prS.cy,
+                e1x: pe[0]*2.4, e1y: pe[1]*2.4, e2x: pn[0]*2.4, e2y: pn[1]*2.4,
+                r: col[0], g: col[1], b: col[2],
+                a: (0.62 + 0.35 * q.magNorm) * frontVis * (1 - wP),
+                layer: 3.0, hi: 0.0, phase: (i * 0.317) % 1.0, param: q.magNorm,
+              });
+            }
+          }
+        }
+      }
+
+      // --- LAYER 3: NOAA SWPC OVATION PRIME POLAR IONOSPHERIC PLASMA BANDS (High Altitude R=1.078) ---
+      if (state.layers.oval && wP < 0.65) {
+        const ovalVis = 1 - wP;
+        const ovalPeak = Math.max(12, PLANET_DATA.ovation.max_prob || 13);
+        for (let i = 0; i < OVATION_CELLS.length; i++) {
+          const ov = OVATION_CELLS[i];
+          const p = [ov.pGlobe[0]*wG + ov.pSlab[0]*wS, ov.pGlobe[1]*wG + ov.pSlab[1]*wS, ov.pGlobe[2]*wG + ov.pSlab[2]*wS];
+          let frontVis = 1.0;
+          if (wG > 0.1) {
+            const nd = dot3(ov.normal, [cam.eye[0]-p[0], cam.eye[1]-p[1], cam.eye[2]-p[2]]);
+            if (nd < -0.22 && wG > 0.85) continue;
+            frontVis = Math.max(0, Math.min(1, (nd + 0.25) / 0.55)) * wG + (1 - wG);
+          }
+          const pr = projectPoint(p);
+          if (!pr) continue;
+          const pNorm = Math.min(1, Math.pow(ov.prob / ovalPeak, 0.90));
+          const sz = (14 + 18 * pNorm) * (2.5 / Math.max(1.2, pr.vz));
+          sortEntries.push({
+            depth: pr.vz - 0.015, sliceSide: 1, cx: pr.cx, cy: pr.cy,
+            e1x: sz * 1.35, e1y: 0, e2x: 0, e2y: sz * 0.80,
+            r: 0.54, g: 0.20, b: 1.0,
+            a: (0.018 + 0.042 * pNorm) * frontVis * ovalVis,
+            layer: 4.0, hi: 0.0, phase: ov.lon * 0.08 + ov.lat * 0.06, param: pNorm,
+          });
+        }
+      }
+
+      // --- LAYER 4: 14 WORLD DARK-SKY OBSERVATORY PURE-VECTOR DIAMOND BEACONS ---
+      if (state.layers.beacons) {
+        for (let i = 0; i < BEACONS.length; i++) {
+          const b = BEACONS[i];
+          const p = [b.pTipGlobe[0]*wG + b.pTipSlab[0]*wS + b.pStiefel[0]*wP, b.pTipGlobe[1]*wG + b.pTipSlab[1]*wS + b.pStiefel[1]*wP, b.pTipGlobe[2]*wG + b.pTipSlab[2]*wS + b.pStiefel[2]*wP];
+          let frontVis = 1.0;
+          if (wG > 0.15) {
+            const nd = dot3(b.normal, [cam.eye[0]-p[0], cam.eye[1]-p[1], cam.eye[2]-p[2]]);
+            if (nd < -0.12 && wG > 0.85) continue;
+            frontVis = Math.max(0, Math.min(1, (nd + 0.18) / 0.45)) * wG + (1 - wG);
+          }
+          const pr = projectPoint(p);
+          if (!pr) continue;
+          const isSel = (state.selected.kind === "beacon" && state.selected.idx === i) || (state.hovered && state.hovered.kind === "beacon" && state.hovered.idx === i);
+          const sz = (isSel ? 22 : 15) * (2.6 / Math.max(1.4, pr.vz));
+          state.pickTargets.push({ kind: "beacon", idx: i, sx: pr.sx, sy: pr.sy, rPx: 18, prio: 3 });
+          sortEntries.push({
+            depth: pr.vz - 0.02, sliceSide: 1, cx: pr.cx, cy: pr.cy,
+            e1x: sz, e1y: 0, e2x: 0, e2y: sz,
+            r: 1.00, g: 0.90, b: 0.34, a: 0.96 * frontVis,
+            layer: 5.0, hi: isSel ? 1.0 : 0.0, phase: i * 0.9, param: 1.0,
+          });
+        }
+      }
+
+      sortEntries.sort((a, b) => b.depth - a.depth);
+      return { sliceActive, sliceWorldY };
+    }
+
+    // =========================================================================
+    // 7. Adaptive Multi-Modal Circular Lens (Zenith Telescope OR Seismic Depth Seismogram!)
+    // =========================================================================
+    const ZENITH_STARS = (() => {
+      const arr = []; let seed = 133742;
+      const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+      for (let i = 0; i < 360; i++) {
+        const r = Math.sqrt(rand()) * 0.94, th = rand() * Math.PI * 2;
+        arr.push({ x: Math.cos(th)*r, y: Math.sin(th)*r, mag: 0.2 + Math.pow(rand(), 0.42)*6.6, tint: rand() });
+      }
+      return arr;
+    })();
+
+    function drawZenithSkyDome(sqm, lm, cloud) {
+      const ctx = lensCtx, W = lensCanvas.width, H = lensCanvas.height, cx = W*0.5, cy = H*0.5, R = W*0.49;
+      document.getElementById("lens-north").textContent = "N";
+      document.getElementById("lens-ring").style.borderColor = "rgba(0, 245, 160, 0.45)";
+      ctx.clearRect(0, 0, W, H); ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.clip();
+      const tC = Math.max(0, Math.min(1, (22.0 - sqm) / 5.6));
+      const bg = ctx.createRadialGradient(cx, cy, R*0.05, cx, cy, R);
+      const zR = Math.round(3+52*tC), zG = Math.round(7+34*tC), zB = Math.round(20+48*tC);
+      const hR = Math.round(6+158*tC), hG = Math.round(24+88*tC), hB = Math.round(48+72*tC);
+      bg.addColorStop(0, `rgb(${zR},${zG},${zB})`); bg.addColorStop(0.68, `rgb(${Math.round((zR+hR)*0.45)},${Math.round((zG+hG)*0.45)},${Math.round((zB+hB)*0.45)})`); bg.addColorStop(1, `rgb(${hR},${hG},${hB})`);
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      const mwVis = Math.max(0, Math.min(1, (sqm - 19.4) / 2.4)) * (1 - cloud * 0.85);
+      if (mwVis > 0.02) {
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.55);
+        const mg = ctx.createLinearGradient(0, -R*0.28, 0, R*0.28);
+        mg.addColorStop(0, "rgba(0,245,160,0)"); mg.addColorStop(0.5, `rgba(148,235,255,${(0.38*mwVis).toFixed(3)})`); mg.addColorStop(1, "rgba(0,245,160,0)");
+        ctx.fillStyle = mg; ctx.fillRect(-R, -R*0.28, R*2, R*0.56); ctx.restore();
+      }
+      const effLm = Math.max(0.8, lm);
+      for (let i = 0; i < ZENITH_STARS.length; i++) {
+        const s = ZENITH_STARS[i];
+        const lLm = effLm - (s.x*s.x + s.y*s.y) * (0.8 + 1.4*tC);
+        if (s.mag > lLm) continue;
+        const m = Math.max(0, lLm - s.mag);
+        const a = Math.min(1, 0.28 + m*0.35) * (1 - cloud*0.5);
+        ctx.fillStyle = s.tint > 0.72 ? `rgba(254,240,198,${a.toFixed(2)})` : `rgba(219,244,254,${a.toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(cx + s.x*R, cy + s.y*R, Math.max(0.8, Math.min(2.8, 0.75 + m*0.42)), 0, Math.PI*2); ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(0,245,160,0.25)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, R*0.5, 0, Math.PI*2); ctx.moveTo(cx-R, cy); ctx.lineTo(cx+R, cy); ctx.moveTo(cx, cy-R); ctx.lineTo(cx, cy+R); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawSeismicLens(q) {
+      const ctx = lensCtx, W = lensCanvas.width, H = lensCanvas.height, cx = W*0.5, cy = H*0.5, R = W*0.49;
+      document.getElementById("lens-north").textContent = "";
+      document.getElementById("lens-ring").style.borderColor = "rgba(255, 77, 109, 0.55)";
+      ctx.clearRect(0, 0, W, H); ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.clip();
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, "#190712"); bg.addColorStop(0.5, "#0d0618"); bg.addColorStop(1, "#1e0828");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      // Concentric Earth depth rings (100, 300, 650 km)
+      ctx.strokeStyle = "rgba(255,77,109,0.24)"; ctx.lineWidth = 1;
+      for (const frac of [0.28, 0.56, 0.84]) { ctx.beginPath(); ctx.arc(cx, cy, R*frac, 0, Math.PI*2); ctx.stroke(); }
+      // Analytical synthetic P-wave + S-wave seismogram trace scaled by real magnitude & depth!
+      ctx.strokeStyle = "#ff4d6d"; ctx.lineWidth = 2; ctx.beginPath();
+      const amp = 14 + 34 * q.magNorm;
+      for (let x = 0; x <= W; x += 2) {
+        const u = x / W;
+        const pWave = Math.exp(-Math.pow((u - 0.30) * 14, 2)) * Math.sin(u * 95) * (amp * 0.45);
+        const sWave = Math.exp(-Math.pow((u - 0.56) * 8.5, 2)) * Math.sin(u * 62 + 1.2) * amp;
+        const y = cy + pWave + sWave;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      // Hypocenter depth marker dot along vertical shaft
+      const dy = 34 + (H - 68) * q.depthNorm;
+      ctx.strokeStyle = "rgba(255,180,120,0.5)"; ctx.beginPath(); ctx.moveTo(cx, 26); ctx.lineTo(cx, dy); ctx.stroke();
+      ctx.fillStyle = q.depth >= 220 ? "#c084fc" : "#ff4d6d";
+      ctx.beginPath(); ctx.arc(cx, dy, 6 + 4 * q.magNorm, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "rgba(253,164,175,0.85)"; ctx.font = "600 18px ui-monospace, monospace"; ctx.textAlign = "center";
+      ctx.fillText("0km", cx, 21); ctx.fillText("650km", cx, H - 10);
+      ctx.restore();
+    }
+
+    function updateInspector() {
+      const sel = state.hovered || state.selected;
+      const eyeEl = document.getElementById("sel-eyebrow"), titleEl = document.getElementById("sel-title"), badgeEl = document.getElementById("sel-badge");
+      if (sel.kind === "quake") {
+        const q = QUAKES[sel.idx]; if (!q) return;
+        eyeEl.textContent = "USGS SEISMIC HYPOCENTER"; eyeEl.style.color = "var(--seismic)";
+        titleEl.textContent = q.place;
+        badgeEl.textContent = `M ${q.mag.toFixed(1)}`;
+        badgeEl.style.cssText = "font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;border:1px solid rgba(255,77,109,0.5);background:rgba(255,77,109,0.20);color:#ffe4e6;flex-shrink:0;";
+        document.getElementById("lens-metric-lbl").textContent = "Hypocenter Depth";
+        document.getElementById("lens-metric-val").textContent = `${q.depth}`;
+        document.getElementById("lens-metric-val").style.color = q.depth >= 220 ? "#d8b4fe" : "#fda4af";
+        document.getElementById("lens-metric-unit").textContent = "km below crust";
+        document.getElementById("lens-bar").style.width = `${Math.max(4, q.depthNorm * 100).toFixed(1)}%`;
+        document.getElementById("lens-bar").style.background = "linear-gradient(90deg, #ff4d6d, #a855f7)";
+        document.getElementById("lens-sub1").textContent = q.regime;
+        document.getElementById("lens-sub1").style.color = "#fda4af";
+        const dtStr = q.ts ? new Date(q.ts * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z" : "Recent 30d";
+        document.getElementById("lens-sub2").textContent = dtStr;
+        document.getElementById("st1-k").textContent = "Magnitude"; document.getElementById("st1-v").textContent = `Mw ${q.mag.toFixed(1)}`;
+        document.getElementById("st2-k").textContent = "Slab Depth"; document.getElementById("st2-v").textContent = `${q.depth} km`;
+        document.getElementById("st3-k").textContent = "Visual Form"; document.getElementById("st3-v").textContent = "Inward Spike";
+        document.getElementById("st4-k").textContent = "P-Wave Ring"; document.getElementById("st4-v").textContent = q.mag >= 5.2 ? "Active Pulse" : "Sub-Threshold";
+        document.getElementById("sel-coords").textContent = `${Math.abs(q.lat).toFixed(2)}°${q.lat>=0?"N":"S"}, ${Math.abs(q.lon).toFixed(2)}°${q.lon>=0?"E":"W"}`;
+        document.getElementById("sel-extra").textContent = `30d max M${PLANET_DATA.quake_meta.max_mag}`;
+        document.getElementById("sel-note").textContent = `Real USGS feed event · Plunges inward R < 1.0 cleanly beneath skyglow.`;
+        drawSeismicLens(q);
+      } else if (sel.kind === "beacon") {
+        const b = BEACONS[sel.idx]; if (!b) return;
+        eyeEl.textContent = "DARK-SKY OBSERVATORY BEACON"; eyeEl.style.color = "var(--beacon)";
+        titleEl.textContent = b.name;
+        badgeEl.textContent = `BORTLE ${b.bortle}`;
+        badgeEl.style.cssText = "font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;border:1px solid rgba(253,224,71,0.5);background:rgba(253,224,71,0.16);color:#fef08a;flex-shrink:0;";
+        document.getElementById("lens-metric-lbl").textContent = "Surviving Stars";
+        document.getElementById("lens-metric-val").textContent = b.stars.toLocaleString();
+        document.getElementById("lens-metric-val").style.color = "#fef08a";
+        document.getElementById("lens-metric-unit").textContent = "/ 5,000";
+        document.getElementById("lens-bar").style.width = `${Math.min(100, (b.stars/5000)*100).toFixed(1)}%`;
+        document.getElementById("lens-bar").style.background = "linear-gradient(90deg, #fde047, #00f5a0)";
+        document.getElementById("lens-sub1").textContent = b.facility;
+        document.getElementById("lens-sub1").style.color = "#fef08a";
+        document.getElementById("lens-sub2").textContent = `${b.region} · ${b.elev}m`;
+        document.getElementById("st1-k").textContent = "Typical SQM"; document.getElementById("st1-v").textContent = `${b.sqm.toFixed(2)} mag`;
+        document.getElementById("st2-k").textContent = "Altitude"; document.getElementById("st2-v").textContent = `${b.elev.toLocaleString()} m`;
+        document.getElementById("st3-k").textContent = "Visual Form"; document.getElementById("st3-v").textContent = "Vector Laser";
+        document.getElementById("st4-k").textContent = "NOAA Oval"; document.getElementById("st4-v").textContent = b.ovationProb > 0 ? `${b.ovationProb}% Flux` : "Sub-Auroral";
+        document.getElementById("sel-coords").textContent = `${Math.abs(b.lat).toFixed(2)}°${b.lat>=0?"N":"S"}, ${Math.abs(b.lon).toFixed(2)}°${b.lon>=0?"E":"W"}`;
+        document.getElementById("sel-extra").textContent = "Pure-Vector SDF";
+        document.getElementById("sel-note").textContent = `Protected astronomical benchmark site — crisp vector sightline reference.`;
+        drawZenithSkyDome(b.sqm, 6.7, 0.05);
+      } else {
+        const c = YEAR_CLUSTERS[state.year][sel.idx] || YEAR_CLUSTERS[state.year][0]; if (!c) return;
+        eyeEl.textContent = "VIRTUAL ZENITH TELESCOPE"; eyeEl.style.color = "var(--aurora)";
+        titleEl.textContent = c.country;
+        badgeEl.textContent = `BORTLE ${c.bortle}`;
+        badgeEl.style.cssText = "font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;border:1px solid rgba(0,245,160,0.45);background:rgba(0,245,160,0.14);color:#a7f3d0;flex-shrink:0;";
+        document.getElementById("lens-metric-lbl").textContent = "Surviving Stars";
+        document.getElementById("lens-metric-val").textContent = c.stars.toLocaleString();
+        document.getElementById("lens-metric-val").style.color = "#fde047";
+        document.getElementById("lens-metric-unit").textContent = "/ 5,000";
+        const pct = Math.min(100, (c.stars / 5000) * 100);
+        document.getElementById("lens-bar").style.width = `${Math.max(1.5, pct).toFixed(1)}%`;
+        document.getElementById("lens-bar").style.background = "linear-gradient(90deg, var(--aurora), var(--sky))";
+        document.getElementById("lens-sub1").textContent = (100 - pct) < 5 ? "Pristine Milky Way visible" : `${(100 - pct).toFixed(1)}% starlight obscured`;
+        document.getElementById("lens-sub1").style.color = (100 - pct) < 20 ? "#6ee7b7" : "#f0abfc";
+        document.getElementById("lens-sub2").textContent = `NELM ${c.lm.toFixed(1)} · Cloud ${Math.round(c.cloud*100)}%`;
+        document.getElementById("st1-k").textContent = "Median SQM"; document.getElementById("st1-v").textContent = `${c.sqm.toFixed(2)} ± ${c.std.toFixed(2)}`;
+        document.getElementById("st2-k").textContent = "Artificial Ratio"; document.getElementById("st2-v").textContent = `${c.art < 1 ? c.art.toFixed(2) : c.art.toFixed(1)}× nat.`;
+        document.getElementById("st3-k").textContent = "Observations"; document.getElementById("st3-v").textContent = `n=${c.n} (${c.sqmN} SQM)`;
+        document.getElementById("st4-k").textContent = "NOAA / 10-Yr";
+        document.getElementById("st4-v").textContent = c.ovationProb >= 5 ? `Oval ${c.ovationProb}%` : (c.d1525 !== null ? `${c.d1525>=0?"+":""}${c.d1525.toFixed(2)}m` : "Unmatched");
+        document.getElementById("sel-coords").textContent = `${Math.abs(c.lat).toFixed(2)}°${c.lat>=0?"N":"S"}, ${Math.abs(c.lon).toFixed(2)}°${c.lon>=0?"E":"W"} · ${c.elev}m`;
+        document.getElementById("sel-extra").textContent = `σ ${(c.smaj/Math.max(0.01,c.smin)).toFixed(1)}:1`;
+        document.getElementById("sel-note").textContent = c.loc ? `"${c.loc}"` : `Real NSF NOIRLab ${state.year} cluster (${c.country})`;
+        drawZenithSkyDome(c.sqm, c.lm, c.cloud);
+      }
+    }
+
+    function updateEpochTelemetry() {
+      const ys = PLANET_DATA.summary.years[state.year];
+      const ci = PLANET_DATA.summary.cloud_inversion[state.year];
+      document.getElementById("epoch-obs-count").textContent = `${ys.valid_obs.toLocaleString()} obs (${state.year})`;
+      if (ci && ci.urban_clear_med && ci.urban_cloudy_med) document.getElementById("kyba-urban-val").textContent = `+${(ci.urban_clear_med - ci.urban_cloudy_med).toFixed(2)} mag`;
+      if (ci && ci.dark_clear_med && ci.dark_cloudy_med) document.getElementById("kyba-dark-val").textContent = `${(ci.dark_clear_med - ci.dark_cloudy_med).toFixed(2)} mag`;
+      const barsEl = document.getElementById("bortle-bars"), hist = ys.bortle_hist, mx = Math.max(1, ...Object.values(hist));
+      const pal = ["", "#00e5ff", "#00f5a0", "#10b981", "#22d3ee", "#fbbf24", "#f59e0b", "#fb7185", "#f43f5e", "#d946ef"];
+      barsEl.innerHTML = "";
+      for (let b = 1; b <= 9; b++) {
+        const div = document.createElement("div"); div.className = "bortle-bar";
+        div.style.height = `${Math.max(8, ((hist[String(b)] || 0) / mx) * 100).toFixed(1)}%`;
+        div.style.background = pal[b]; div.title = `Bortle ${b}: ${hist[String(b)] || 0} clusters`;
+        barsEl.appendChild(div);
+      }
+    }
+
+    function updateLegend() {
+      const t = document.getElementById("legend-title"), u = document.getElementById("legend-unit");
+      const bar = document.getElementById("legend-bar"), ticks = document.getElementById("legend-ticks");
+      if (state.mode === 0) {
+        t.textContent = "AURORA SKYGLOW"; u.textContent = "mag/arcsec²";
+        bar.style.background = "linear-gradient(90deg,#00e5ff 0%,#00ff9d 30%,#fbbf24 60%,#ff2e93 84%,#a855f7 100%)";
+        ticks.innerHTML = "<span>22.0 (B1)</span><span>19.5 (B5)</span><span>16.5 (B9)</span>";
+      } else if (state.mode === 1) {
+        t.textContent = "OKLCH CYLINDER (C₀=0.08)"; u.textContent = "perceptual L*";
+        bar.style.background = "linear-gradient(90deg,#354e82 0%,#2b7b8c 38%,#6e9d76 70%,#d8b55d 100%)";
+        ticks.innerHTML = "<span>L=0.40</span><span>L=0.61</span><span>L=0.82</span>";
+      } else if (state.mode === 2) {
+        t.textContent = "DECADE SHIFT (2015→25)"; u.textContent = "Δ mag";
+        bar.style.background = "linear-gradient(90deg,#00f5a0 0%,#38bdf8 32%,#475569 50%,#ff2e93 80%,#a855f7 100%)";
+        ticks.innerHTML = "<span>-2.0 Dark</span><span>0.0</span><span>+2.0 Bright</span>";
+      } else {
+        t.textContent = "DIR-05 2σ WIREFRAME"; u.textContent = "d = 2σ";
+        bar.style.background = "linear-gradient(90deg,#00e5ff 0%,#00f5a0 50%,#fbbf24 100%)";
+        ticks.innerHTML = "<span>1σ Core</span><span>2σ Ellipse</span><span>Axes</span>";
+      }
+    }
+
+    function toggleLayer(name) {
+      state.layers[name] = !state.layers[name];
+      const cls = name === "light" ? "on-aurora" : name === "seismic" ? "on-seismic" : name === "oval" ? "on-oval" : "on-beacon";
+      document.querySelectorAll(`.layer-chip[data-layer="${name}"]`).forEach(b => b.classList.toggle(cls, state.layers[name]));
+      document.querySelectorAll(`.layer-row[data-layer-card="${name}"]`).forEach(el => el.classList.toggle("off", !state.layers[name]));
+    }
+    document.querySelectorAll(".layer-chip").forEach(b => b.addEventListener("click", () => toggleLayer(b.dataset.layer)));
+    document.querySelectorAll(".layer-row").forEach(el => el.addEventListener("click", () => toggleLayer(el.dataset.layerCard)));
+
+    function applyPreset(name) {
+      state.autoOrbit = false;
+      document.getElementById("btn-orbit").classList.remove("active");
+      document.getElementById("btn-orbit").textContent = "Orbit OFF";
+      const clusters = YEAR_CLUSTERS[state.year];
+      if (name === "global") {
+        state.spaceTarget = 0; state.targetYaw = 1.52; state.targetPitch = 0.50; state.targetDist = 2.55;
+        state.autoOrbit = true; document.getElementById("btn-orbit").classList.add("active"); document.getElementById("btn-orbit").textContent = "Orbit ON";
+      } else if (name === "ring_of_fire") {
+        // Aim directly at NW Pacific Ring of Fire (Aleutian M7.4 + Kuril/Japan/Mariana subduction + Asian light)!
+        state.spaceTarget = 0; state.targetYaw = -2.72; state.targetPitch = 0.46; state.targetDist = 2.40;
+        if (QUAKES.length > 0) state.selected = { kind: "quake", idx: 0 };
+      } else if (name === "subduction_slab") {
+        // Dramatic Above-Sky Aurora vs Below-Crust Subduction Cross-Section Slab!
+        state.spaceTarget = 1; state.mode = 0; state.targetYaw = Math.PI * 0.5; state.targetPitch = 0.24; state.targetDist = 2.95;
+        document.querySelectorAll(".mode-btn").forEach(b => { b.classList.remove("active", "on-aurora"); if (Number(b.dataset.mode) === 0) b.classList.add("on-aurora"); });
+        updateLegend();
+        if (QUAKES.length > 0) state.selected = { kind: "quake", idx: 0 };
+      } else if (name === "polar_oval") {
+        // High Arctic view looking down at NOAA SWPC OVATION Prime Polar Oval & Tromso Observatory!
+        state.spaceTarget = 0; state.targetYaw = -0.35; state.targetPitch = 1.18; state.targetDist = 2.35;
+        const tIdx = BEACONS.findIndex(b => b.name.includes("Tromso"));
+        if (tIdx >= 0) state.selected = { kind: "beacon", idx: tIdx };
+      } else if (name === "sanctuary") {
+        let best = 0; for (let i = 0; i < clusters.length; i++) if (clusters[i].n >= 5 && clusters[i].sqm > clusters[best].sqm) best = i;
+        const sc = clusters[best];
+        state.spaceTarget = 0; state.targetYaw = (-sc.lon * Math.PI) / 180; state.targetPitch = (sc.lat * Math.PI) / 180; state.targetDist = 1.90;
+        state.selected = { kind: "light", idx: best };
+      } else if (name === "atacama") {
+        const pIdx = BEACONS.findIndex(b => b.name.includes("Paranal"));
+        if (pIdx >= 0) {
+          const b = BEACONS[pIdx];
+          state.spaceTarget = 0; state.targetYaw = (-b.lon * Math.PI) / 180; state.targetPitch = (b.lat * Math.PI) / 180; state.targetDist = 1.95;
+          state.selected = { kind: "beacon", idx: pIdx };
+        }
+      } else if (name === "stiefel") {
+        state.spaceTarget = 2; state.targetYaw = 0.78; state.targetPitch = 0.42; state.targetDist = 3.35;
+      }
+      document.querySelectorAll(".space-btn").forEach(b => b.classList.toggle("active", Number(b.dataset.space) === state.spaceTarget));
+      updateInspector();
+    }
+
+    document.querySelectorAll(".space-btn").forEach(b => b.addEventListener("click", () => {
+      state.spaceTarget = Number(b.dataset.space);
+      document.querySelectorAll(".space-btn").forEach(x => x.classList.toggle("active", x === b));
+      if (state.spaceTarget === 1) { state.targetPitch = 0.28; state.targetYaw = Math.PI * 0.5; state.targetDist = 2.95; }
+      if (state.spaceTarget === 2) { state.targetPitch = 0.42; state.targetYaw = 0.76; state.targetDist = 3.35; }
+      if (state.spaceTarget === 0) { state.targetDist = 2.55; }
+    }));
+    document.querySelectorAll(".mode-btn").forEach(b => b.addEventListener("click", () => {
+      state.mode = Number(b.dataset.mode);
+      document.querySelectorAll(".mode-btn").forEach(x => x.classList.remove("active", "on-aurora"));
+      b.classList.add(state.mode === 0 ? "on-aurora" : "active"); updateLegend();
+    }));
+    document.querySelectorAll(".year-btn").forEach(b => b.addEventListener("click", () => {
+      state.year = b.dataset.year;
+      document.querySelectorAll(".year-btn").forEach(x => x.classList.toggle("active", x === b));
+      if (state.selected.kind === "light") state.selected.idx = 0;
+      updateEpochTelemetry(); updateInspector();
+    }));
+    document.querySelectorAll(".cloud-btn").forEach(b => b.addEventListener("click", () => {
+      state.cloudFilter = b.dataset.cloud;
+      document.querySelectorAll(".cloud-btn").forEach(x => x.classList.toggle("active", x === b));
+    }));
+    document.querySelectorAll(".preset-btn").forEach(b => b.addEventListener("click", () => applyPreset(b.dataset.preset)));
+
+    const sliderSlice = document.getElementById("slider-slice");
+    sliderSlice.addEventListener("input", () => {
+      state.slicePct = Number(sliderSlice.value);
+      const r = document.getElementById("readout-slice");
+      if (state.slicePct === 0) r.textContent = "OFF";
+      else if (state.slicePct < 0) r.textContent = `${Math.round(state.slicePct * 6.5)}km`;
+      else r.textContent = `+${state.slicePct}%`;
+    });
+    const sliderGain = document.getElementById("slider-gain");
+    sliderGain.addEventListener("input", () => {
+      state.plumeGain = Number(sliderGain.value) / 100;
+      document.getElementById("readout-gain").textContent = `${state.plumeGain.toFixed(2)}×`;
+    });
+    document.getElementById("btn-aurora").addEventListener("click", (e) => {
+      state.auroraOn = !state.auroraOn; e.target.classList.toggle("on-aurora", state.auroraOn);
+      e.target.textContent = state.auroraOn ? "Aurora ON" : "Aurora OFF";
+    });
+    document.getElementById("btn-orbit").addEventListener("click", (e) => {
+      state.autoOrbit = !state.autoOrbit; e.target.classList.toggle("active", state.autoOrbit);
+      e.target.textContent = state.autoOrbit ? "Orbit ON" : "Orbit OFF";
+    });
+    document.getElementById("btn-play").addEventListener("click", (e) => {
+      state.playingYears = !state.playingYears; state.playTimer = 0;
+      e.target.classList.toggle("on-aurora", state.playingYears);
+      e.target.textContent = state.playingYears ? "⏸ Stop" : "▶ 10-Yr";
+    });
+    document.getElementById("btn-toggle-inspector").addEventListener("click", () => {
+      document.getElementById("inspector-panel").classList.toggle("open");
+    });
+    document.getElementById("btn-close-inspector").addEventListener("click", () => {
+      document.getElementById("inspector-panel").classList.remove("open");
+    });
+
+    let pointerMoved = false;
+    glCanvas.addEventListener("pointerdown", (e) => {
+      state.dragging = true; pointerMoved = false; state.lastMouseX = e.clientX; state.lastMouseY = e.clientY;
+      glCanvas.setPointerCapture(e.pointerId);
+    });
+    glCanvas.addEventListener("pointermove", (e) => {
+      const rect = glCanvas.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      if (state.dragging) {
+        const dx = e.clientX - state.lastMouseX, dy = e.clientY - state.lastMouseY;
+        if (Math.hypot(dx, dy) > 3) pointerMoved = true;
+        state.lastMouseX = e.clientX; state.lastMouseY = e.clientY;
+        state.targetYaw += dx * 0.0065;
+        state.targetPitch = Math.max(-1.38, Math.min(1.38, state.targetPitch + dy * 0.0065));
+        if (state.autoOrbit && pointerMoved) {
+          state.autoOrbit = false; const b = document.getElementById("btn-orbit"); b.classList.remove("active"); b.textContent = "Orbit OFF";
+        }
+      } else {
+        let best = null, bestScore = 1e9;
+        for (let i = 0; i < state.pickTargets.length; i++) {
+          const t = state.pickTargets[i], d = Math.hypot(t.sx - mx, t.sy - my);
+          if (d < Math.min(26, t.rPx + 6)) {
+            const sc = d - t.prio * 3.5; // slight priority for sparse observatories & quakes so they're easy to pick
+            if (sc < bestScore) { bestScore = sc; best = t; }
+          }
+        }
+        state.hovered = best;
+        if (best) updateInspector();
+      }
+    });
+    glCanvas.addEventListener("pointerup", () => {
+      state.dragging = false;
+      if (!pointerMoved && state.hovered) { state.selected = { kind: state.hovered.kind, idx: state.hovered.idx }; updateInspector(); }
+    });
+    glCanvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      state.targetDist = Math.max(1.42, Math.min(5.8, state.targetDist * (1 + Math.sign(e.deltaY) * 0.09)));
+    }, { passive: false });
+
+    // =========================================================================
+    // 8. HDR Multi-Pass Render Loop
+    // =========================================================================
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = glCanvas.clientWidth || window.innerWidth, h = glCanvas.clientHeight || window.innerHeight;
+      glCanvas.width = Math.max(1, Math.round(w * dpr)); glCanvas.height = Math.max(1, Math.round(h * dpr));
+      hudCanvas.width = glCanvas.width; hudCanvas.height = glCanvas.height;
+      ensureFbos(glCanvas.width, glCanvas.height);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function drawLines(verts, mvp) {
+      if (verts.length === 0) return;
+      gl.useProgram(lineProg); gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, "u_mvp"), false, mvp);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, verts.length / 7); gl.bindVertexArray(null);
+    }
+    function drawRibbons(verts, mvp) {
+      if (verts.length === 0) return;
+      gl.useProgram(ribbonProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(ribbonProg, "u_mvp"), false, mvp);
+      gl.uniform1f(gl.getUniformLocation(ribbonProg, "u_time"), state.animTime);
+      gl.uniform1f(gl.getUniformLocation(ribbonProg, "u_auroraMix"), state.auroraMix);
+      gl.uniform1i(gl.getUniformLocation(ribbonProg, "u_renderMode"), state.mode);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, state.mode === 0 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(ribbonVao); gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, verts.length / 17); gl.bindVertexArray(null);
+    }
+    function drawSplatSubset(subset) {
+      if (subset.length === 0) return;
+      const count = Math.min(MAX_INSTANCES, subset.length);
+      for (let i = 0; i < count; i++) {
+        const s = subset[i], o = i * INST_FLOATS;
+        instData[o]=s.cx; instData[o+1]=s.cy; instData[o+2]=s.e1x*dpr; instData[o+3]=s.e1y*dpr;
+        instData[o+4]=s.e2x*dpr; instData[o+5]=s.e2y*dpr; instData[o+6]=s.r; instData[o+7]=s.g;
+        instData[o+8]=s.b; instData[o+9]=s.a; instData[o+10]=s.layer; instData[o+11]=s.hi;
+        instData[o+12]=s.phase; instData[o+13]=s.param;
+      }
+      gl.useProgram(splatProg);
+      gl.uniform2f(gl.getUniformLocation(splatProg, "u_viewport"), glCanvas.width, glCanvas.height);
+      gl.uniform1i(gl.getUniformLocation(splatProg, "u_renderMode"), state.mode);
+      gl.uniform1f(gl.getUniformLocation(splatProg, "u_time"), state.animTime);
+      gl.uniform1f(gl.getUniformLocation(splatProg, "u_auroraMix"), state.auroraMix);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, state.mode === 0 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(quadVao); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData.subarray(0, count * INST_FLOATS));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count); gl.bindVertexArray(null);
+    }
+
+    function drawHudOverlay(cam, w, h) {
+      hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+      hudCtx.save(); hudCtx.scale(dpr, dpr);
+      const project3D = (p) => {
+        const vx = dot3([p[0]-cam.eye[0], p[1]-cam.eye[1], p[2]-cam.eye[2]], cam.right);
+        const vy = dot3([p[0]-cam.eye[0], p[1]-cam.eye[1], p[2]-cam.eye[2]], cam.up);
+        const vz = dot3([p[0]-cam.eye[0], p[1]-cam.eye[1], p[2]-cam.eye[2]], cam.fwd);
+        return vz <= 0.1 ? null : [((vx/vz)/cam.tanHalfX*0.5+0.5)*w, (0.5-(vy/vz)/cam.tanHalfY*0.5)*h];
+      };
+      const leftSafe = w >= 1080 ? 276 : 14, rightSafe = w >= 768 ? 326 : 14;
+
+      if (state.spaceWeights[2] > 0.35) {
+        const a = state.spaceWeights[2];
+        hudCtx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const labels = [
+          { pos: [1.46, 0, 0], txt: "PC1 (35.3%): Dark Skies ↔ Contamination", col: `rgba(251,191,36,${a})` },
+          { pos: [0, 1.44, 0], txt: "PC2 (23.4%): Geo Lon / Lat", col: `rgba(56,189,248,${a})` },
+          { pos: [0, 0, 1.46], txt: "PC3 (16.9%): Elevation + Cloud Amp.", col: `rgba(0,245,160,${a})` },
+        ];
+        for (const lb of labels) {
+          const pt = project3D(lb.pos); if (!pt) continue;
+          const tw = hudCtx.measureText(lb.txt).width + 12;
+          const lx = Math.max(leftSafe + tw*0.5, Math.min(w - rightSafe - tw*0.5, pt[0]));
+          const ly = Math.max(78, Math.min(h - 118, pt[1]));
+          hudCtx.fillStyle = "rgba(3,7,18,0.86)"; hudCtx.fillRect(lx - tw*0.5, ly - 10, tw, 18);
+          hudCtx.fillStyle = lb.col; hudCtx.textAlign = "center"; hudCtx.fillText(lb.txt, lx, ly + 3);
+        }
+      }
+
+      // Cross-Section Slab depth annotation labels (Above Sky vs Below Crust!)
+      if (state.spaceWeights[1] > 0.65 && w >= 768) {
+        hudCtx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const pTop = project3D([-2.02, 0.44, 0]), pMid = project3D([-2.02, -0.05, 0]), pBot = project3D([-2.02, -0.68, 0]);
+        const drawTag = (pt, txt, col) => {
+          if (!pt) return;
+          const lx = Math.max(leftSafe + 8, Math.min(w - rightSafe - 110, pt[0]));
+          const ly = Math.max(82, Math.min(h - 120, pt[1]));
+          hudCtx.fillStyle = "rgba(4,8,20,0.82)"; hudCtx.fillRect(lx - 4, ly - 9, hudCtx.measureText(txt).width + 8, 16);
+          hudCtx.fillStyle = col; hudCtx.textAlign = "left"; hudCtx.fillText(txt, lx, ly + 3);
+        };
+        drawTag(pTop, "↑ ATMOSPHERE (+350km)", "#6ee7b7");
+        drawTag(pMid, "— EARTH CRUST (0km)", "#7dd3fc");
+        if (state.layers.seismic) drawTag(pBot, "↓ MANTLE SLABS (-650km)", "#fda4af");
+      }
+
+      const active = state.hovered || state.selected;
+      const found = state.pickTargets.find(t => t.kind === active.kind && t.idx === active.idx);
+      if (found) {
+        const col = active.kind === "quake" ? "#ff4d6d" : active.kind === "beacon" ? "#fde047" : "#00f5a0";
+        const tag = active.kind === "quake"
+          ? `M${QUAKES[active.idx].mag.toFixed(1)} · -${QUAKES[active.idx].depth}km · ${QUAKES[active.idx].place}`
+          : active.kind === "beacon"
+          ? `★ ${BEACONS[active.idx].name} · ${BEACONS[active.idx].sqm.toFixed(2)} mag`
+          : `${YEAR_CLUSTERS[state.year][active.idx].country} · ${YEAR_CLUSTERS[state.year][active.idx].sqm.toFixed(1)} mag (B${YEAR_CLUSTERS[state.year][active.idx].bortle})`;
+        const r = 11 + Math.sin(state.animTime * 4) * 1.5;
+        hudCtx.strokeStyle = col; hudCtx.lineWidth = 1.6;
+        hudCtx.beginPath(); hudCtx.arc(found.sx, found.sy, r, 0, Math.PI*2); hudCtx.stroke();
+        hudCtx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = hudCtx.measureText(tag).width + 14;
+        const tx = Math.min(w - rightSafe - tw, Math.max(leftSafe, found.sx + 16));
+        const ty = Math.min(h - 122, Math.max(120, found.sy - 12));
+        hudCtx.fillStyle = "rgba(4,9,20,0.92)"; hudCtx.strokeStyle = col;
+        hudCtx.beginPath(); hudCtx.roundRect(tx, ty - 11, tw, 22, 7); hudCtx.fill(); hudCtx.stroke();
+        hudCtx.fillStyle = "#f8fafc"; hudCtx.textAlign = "left"; hudCtx.fillText(tag, tx + 7, ty + 4);
+      }
+      hudCtx.restore();
+    }
+
+    const YEAR_LIST = ["2015", "2020", "2024", "2025"];
+    let frameCounter = 0;
+
+    function tick(now) {
+      const dt = Math.min(0.05, (now - state.lastTime) / 1000);
+      state.lastTime = now;
+      if (dt > 0) state.fpsSmoothed = state.fpsSmoothed * 0.9 + (1 / dt) * 0.1;
+      state.animTime += dt;
+      state.auroraMix += ((state.auroraOn ? 1 : 0) - state.auroraMix) * (1 - Math.exp(-dt * 5.5));
+      if (state.autoOrbit) state.targetYaw += dt * 0.12;
+      const damp = 1 - Math.exp(-dt * 7.5);
+      state.yaw += (state.targetYaw - state.yaw) * damp;
+      state.pitch += (state.targetPitch - state.pitch) * damp;
+      state.dist += (state.targetDist - state.dist) * damp;
+      const tW = [state.spaceTarget===0?1:0, state.spaceTarget===1?1:0, state.spaceTarget===2?1:0];
+      let sw = 0;
+      for (let i = 0; i < 3; i++) { state.spaceWeights[i] += (tW[i] - state.spaceWeights[i]) * (1 - Math.exp(-dt * 6.5)); sw += state.spaceWeights[i]; }
+      if (sw > 0) for (let i = 0; i < 3; i++) state.spaceWeights[i] /= sw;
+
+      if (state.playingYears) {
+        state.playTimer += dt;
+        if (state.playTimer >= 1.65) {
+          state.playTimer = 0;
+          state.year = YEAR_LIST[(YEAR_LIST.indexOf(state.year) + 1) % YEAR_LIST.length];
+          document.querySelectorAll(".year-btn").forEach(b => b.classList.toggle("active", b.dataset.year === state.year));
+          updateEpochTelemetry(); updateInspector();
+        }
+      }
+
+      const w = glCanvas.clientWidth || window.innerWidth, h = glCanvas.clientHeight || window.innerHeight;
+      ensureFbos(glCanvas.width, glCanvas.height);
+      const cam = computeCamera(w, h);
+
+      // PASS 0: HDR Offscreen Scene (0 B Hardware Z-Buffer)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo.fbo);
+      gl.viewport(0, 0, sceneFbo.w, sceneFbo.h);
+      gl.disable(gl.BLEND);
+      gl.useProgram(backdropProg);
+      gl.uniform3fv(gl.getUniformLocation(backdropProg, "u_camPos"), cam.eye);
+      gl.uniform3fv(gl.getUniformLocation(backdropProg, "u_camRight"), cam.right);
+      gl.uniform3fv(gl.getUniformLocation(backdropProg, "u_camUp"), cam.up);
+      gl.uniform3fv(gl.getUniformLocation(backdropProg, "u_camFwd"), cam.fwd);
+      gl.uniform2f(gl.getUniformLocation(backdropProg, "u_tanHalf"), cam.tanHalfX, cam.tanHalfY);
+      gl.uniform1f(gl.getUniformLocation(backdropProg, "u_globeAlpha"), state.spaceWeights[0]);
+      gl.uniform1f(gl.getUniformLocation(backdropProg, "u_slabAlpha"), state.spaceWeights[1]);
+      gl.uniform1f(gl.getUniformLocation(backdropProg, "u_seismicOn"), state.layers.seismic ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(backdropProg, "u_time"), state.animTime);
+      gl.bindVertexArray(fsVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+
+      // Analytical vectors: Coastlines + NOAA Oval Ridge + Seismic Depth Spikes + Observatory Lasers
+      drawLines(buildVectorGeometry(cam, state.spaceWeights, state.animTime), cam.mvp);
+
+      // Continuous flowing Aurora Borealis corridors
+      const ribV = buildAuroraRibbonMesh(cam, state.spaceWeights);
+      if (ribV.length > 0) drawRibbons(ribV, cam.mvp);
+
+      // Unified 4-Layer Splats / P-Wave Shock Rings / Polar Plasma / Diamond Beacons
+      const { sliceActive, sliceWorldY } = buildAndSortMultiModalSplats(cam, w, h);
+      if (sliceActive && state.spaceWeights[0] < 0.6) {
+        drawSplatSubset(sortEntries.filter(s => s.sliceSide === 0));
+        drawLines(buildSlicePlaneVertices(sliceWorldY, state.spaceWeights), cam.mvp);
+        drawSplatSubset(sortEntries.filter(s => s.sliceSide === 1));
+      } else {
+        drawSplatSubset(sortEntries);
+      }
+
+      // PASS 1 & 2: Dual-Scale Separable Optical Bloom
+      gl.disable(gl.BLEND); gl.useProgram(blurProg); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(gl.getUniformLocation(blurProg, "u_tex"), 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fbo); gl.viewport(0, 0, bloomA.w, bloomA.h);
+      gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex); gl.uniform2f(gl.getUniformLocation(blurProg, "u_dir"), 1/bloomA.w, 0); gl.uniform1f(gl.getUniformLocation(blurProg, "u_extract"), 1.0);
+      gl.bindVertexArray(fsVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomB.fbo); gl.bindTexture(gl.TEXTURE_2D, bloomA.tex);
+      gl.uniform2f(gl.getUniformLocation(blurProg, "u_dir"), 0, 1/bloomB.h); gl.uniform1f(gl.getUniformLocation(blurProg, "u_extract"), 0.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fbo); gl.bindTexture(gl.TEXTURE_2D, bloomB.tex);
+      gl.uniform2f(gl.getUniformLocation(blurProg, "u_dir"), 2.3/bloomA.w, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomB.fbo); gl.bindTexture(gl.TEXTURE_2D, bloomA.tex);
+      gl.uniform2f(gl.getUniformLocation(blurProg, "u_dir"), 0, 2.3/bloomB.h); gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      // PASS 3: Hue-Preserving ACES Filmic Composite
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+      gl.useProgram(compositeProg);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex); gl.uniform1i(gl.getUniformLocation(compositeProg, "u_scene"), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloomB.tex); gl.uniform1i(gl.getUniformLocation(compositeProg, "u_bloom"), 1);
+      gl.uniform1f(gl.getUniformLocation(compositeProg, "u_bloomStrength"), state.mode === 3 ? 0.55 : 0.88);
+      gl.bindVertexArray(fsVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+
+      drawHudOverlay(cam, w, h);
+
+      frameCounter++;
+      if (frameCounter % 18 === 0) {
+        const activeLayers = Object.values(state.layers).filter(Boolean).length;
+        document.getElementById("pill-counts").textContent = `${activeLayers}/4 LAYERS · ${sortEntries.length.toLocaleString()} PRIMS`;
+        document.getElementById("pill-fps").textContent = `${Math.round(state.fpsSmoothed)} FPS`;
+      }
+      requestAnimationFrame(tick);
+    }
+
+    updateLegend();
+    updateEpochTelemetry();
+    updateInspector();
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>

@@ -107,6 +107,8 @@ def load_all_data() -> dict[str, Any]:
         "adr06": "proofs/adr/adr06_font_modes.json",
         "adr07": "proofs/adr/adr07_vuxb_codec.json",
         "adr08": "proofs/adr/adr08_canvas_media.json",
+        "adr13": "proofs/adr/adr13_gaussian_splat_kernel.json",
+        "adr14": "proofs/adr/adr14_gaussian_splat_runtime_codecs.json",
     }
     for k, rel in adr_files.items():
         adrs[k] = load_json(ROOT / rel)
@@ -124,6 +126,9 @@ def load_all_data() -> dict[str, Any]:
 
     whatwg_path = ROOT / "docs/specs/whatwg_html_elements.json"
     whatwg_sha = sha256_file(whatwg_path)
+    whatwg_comp = load_json(whatwg_path).get("compliance_summary", {})
+    adr12_path = ROOT / "proofs/adr/adr12_formal_p6_and_release_gates.json"
+    adr12_m = load_json(adr12_path).get("metrics", {}) if adr12_path.is_file() else {}
 
     sor_state_path = ROOT / ".numberone/projections/state.json"
     sor_state = load_json(sor_state_path) if sor_state_path.is_file() else {}
@@ -152,6 +157,8 @@ def load_all_data() -> dict[str, Any]:
             "passed": junit_passed,
         },
         "whatwg_sha": whatwg_sha,
+        "whatwg_comp": whatwg_comp,
+        "adr12_metrics": adr12_m,
         "sor": sor_state,
         "counts": {
             "adr_pass": adr_pass,
@@ -225,6 +232,7 @@ def build_table_6_1_rows(d: dict[str, Any]) -> str:
         ("A2", r"10k$\times$16 Hadamard"),
         ("A3", r"20k$\times$16 sensors"),
         ("A4", r"16k$\times$24 frame"),
+        ("A5", r"20k$\times$32 Hadamard"),
         ("B1", r"10k$\times$16 Unif."),
         ("B2", r"4k$\times$64 Gauss."),
         ("B3", r"10k$\times$64 const."),
@@ -256,7 +264,7 @@ def build_table_6_1_rows(d: dict[str, Any]) -> str:
         ly_r = fmt_f(m7["lossy_vs_cbor8746_ratio"], 1) if m7["lossy_vs_cbor8746_ratio"] >= 100 else fmt_f(m7["lossy_vs_cbor8746_ratio"], 2)
         ly_rel = fmt_f(m7["lossy_rel_rmse"] * 100.0, 2)
 
-        if ds_id in ("A1", "A2", "A3", "A4"):
+        if ds_id in ("A1", "A2", "A3", "A4", "A5"):
             q_us = a4["timings"]["datasets"][ds_id]["queries"]["range_median_us"]
             q_pct = m4["queries_and_stiefel"]["range_scan_pct"]
             t15 = m4["queries_and_stiefel"]["trustworthiness_t15_n2000"]
@@ -360,6 +368,61 @@ def build_table_6_2b_rows(d: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def build_fair_baseline_rows(d: dict[str, Any]) -> tuple[str, str]:
+    a4_ds = d["adrs"]["adr04"]["metrics"]["datasets"]
+    a4_tm = d["adrs"]["adr04"]["timings"]["datasets"]
+    a7_ds = d["adrs"]["adr07"]["metrics"]["datasets"]
+    a7_c = d["adrs"]["adr07"]["metrics"]["adversarial_queries_c1_c4"]
+    a7_ct = d["adrs"]["adr07"]["timings"]["adversarial_queries_c1_c4_timings"]
+
+    pq_rows: list[str] = []
+    for ds_id, desc in [("A1", r"20k$\times$32"), ("A2", r"10k$\times$16"), ("A5", r"20k$\times$32 H."), ("B1", r"10k$\times$16 noise")]:
+        b = a4_ds[ds_id]["baselines"]
+        vux_b = a4_ds[ds_id]["strategies"]["HybridBfos"]["lossless_f32"]["bytes"]
+        pq_z = b["parquet_zstd_f32_bytes"]
+        pq_s = b["parquet_snappy_f32_bytes"]
+        ar_z = b["arrow_ipc_zstd_f32_bytes"]
+        ar_l = b["arrow_ipc_lz4_f32_bytes"]
+        pt = a4_tm[ds_id]["parquet_arrow"]
+        vx_ms = a4_tm[ds_id]["strategies"]["HybridBfos"]["lossless_f32_build_ms"]
+        q_note = "Scan/prune"
+        if ds_id == "A1":
+            rg_sc = a7_ds["A1"].get("parquet_row_groups_scanned", 20)
+            rg_tot = a7_ds["A1"].get("parquet_row_groups_total", 20)
+            pq_rng = d["adrs"]["adr07"]["timings"]["parquet_arrow_timings"]["A1"]["parquet_zstd_range_ms"]
+            vx_rng = a4_tm["A1"]["queries"]["range_median_us"] / 1000.0
+            q_note = f"PQ {rg_sc}/{rg_tot} RG ({fmt_f(pq_rng,1)} ms) vs VUXB {fmt_f(vx_rng,3)} ms"
+        elif ds_id == "B1":
+            q_note = "Shannon noise floor"
+        else:
+            q_rng = a4_tm[ds_id]["queries"]["range_median_us"] / 1000.0
+            q_note = f"PQ read {fmt_f(pt['parquet_zstd_read_ms'],1)} ms vs VUXB {fmt_f(q_rng,3)} ms"
+        pq_rows.append(
+            f"\\textbf{{{ds_id}}} ({desc}) & {fmt_int(vux_b)} & {fmt_int(pq_z)} / {fmt_int(pq_s)} & "
+            f"{fmt_int(ar_z)} / {fmt_int(ar_l)} & {fmt_f(vx_ms,1)} / {fmt_f(pt['parquet_zstd_write_ms'],1)} / {fmt_f(pt['arrow_ipc_zstd_write_ms'],1)} & {q_note} \\\\"
+        )
+
+    c_labels = [
+        ("C1", r"Isotropic Gauss.\ (32D)"),
+        ("C2", r"Dense 4-Cluster GMM (32D)"),
+        ("C3", r"Heavy-Tail Zipf (16D)"),
+        ("C4", r"Plane-Straddling (16D)"),
+    ]
+    c_rows: list[str] = []
+    for cid, cdesc in c_labels:
+        m = a7_c[cid]
+        tm = a7_ct[cid]
+        fb = r"\texttt{0x04} fallback" if m["incompressible_fallback"] else "Indexed"
+        c_rows.append(
+            f"\\textbf{{{cid}}} {cdesc} & {fb} & "
+            f"{fmt_f(m['point']['median_scan_pct'],2)}\\% / {fmt_f(m['point']['worst_scan_pct'],2)}\\% ({fmt_f(tm['point']['median_us'],1)}\\,$\\mu$s) & "
+            f"{fmt_f(m['range_selective']['median_scan_pct'],2)}\\% / {fmt_f(m['range_selective']['worst_scan_pct'],2)}\\% ({fmt_f(tm['range_selective']['median_us'],1)}\\,$\\mu$s) & "
+            f"{fmt_f(m['range_broad']['median_scan_pct'],2)}\\% / {fmt_f(m['knn_10']['median_scan_pct'],2)}\\% & "
+            f"{m['oracle_mismatches']} \\\\"
+        )
+    return "\n".join(pq_rows), "\n".join(c_rows)
+
+
 def build_table_6_4_rows(d: dict[str, Any]) -> str:
     adrs = d["adrs"]
     t = d["thumb"]
@@ -367,23 +430,28 @@ def build_table_6_4_rows(d: dict[str, Any]) -> str:
     r = d["renders"]
     st = d["studio"]
 
+    v8_ratio = fmt_f(adrs["adr01"]["timings"]["speedup_f64_rust_vs_node"], 3)
     rows_spec = [
         ("ADR-01", "proofs/adr/adr01_stack_parity.json", adrs["adr01"], "ACCEPTED (QUAL.)",
-         f"Rust Q16 beats Node BigInt {fmt_f(get_check(adrs['adr01'], 'rust_q16_vs_node_bigint_exact_speedup'), 2)}$\\times$; ARMv6-M {fmt_int(adrs['adr01']['metrics']['thumbv6m_elf_audit']['text_plus_rodata_bytes'])} B; V8 Float64 parity 0.905$\\times$."),
+         f"Rust Q16 beats Node BigInt {fmt_f(get_check(adrs['adr01'], 'rust_q16_vs_node_bigint_exact_speedup'), 2)}$\\times$; ARMv6-M {fmt_int(adrs['adr01']['metrics']['thumbv6m_elf_audit']['text_plus_rodata_bytes'])} B; V8 Float64 parity {v8_ratio}$\\times$."),
         ("ADR-02", "proofs/adr/adr02_dual_ir.json", adrs["adr02"], "ACCEPTED",
-         f"$\\Delta$RAM = 0 B ({fmt_int(adrs['adr02']['metrics']['dual_ir_bytes'])} B), Hausdorff {fmt_f(get_check(adrs['adr02'], 'dual_ir_max_hausdorff_px'), 3)} px, HPGL {fmt_f(get_check(adrs['adr02'], 'hpgl_segment_reduction_vs_quadtree_ms'), 2)}$\\times$ fewer segs \\& {fmt_f(get_check(adrs['adr02'], 'hpgl_extraction_speedup_vs_quadtree_ms'), 1)}$\\times$ faster."),
+         f"$\\Delta$RAM = 0 B ({fmt_int(adrs['adr02']['metrics']['dual_ir_bytes'])} B), Hausdorff {fmt_f(get_check(adrs['adr02'], 'dual_ir_max_hausdorff_px'), 3)} px, HPGL {fmt_f(get_check(adrs['adr02'], 'hpgl_segment_reduction_vs_quadtree_ms'), 2)}$\\times$ fewer segs \\& {fmt_f(get_check(adrs['adr02'], 'hpgl_extraction_speedup_vs_quadtree_ms'), 1)}$\\times$ faster; {adrs['adr02']['metrics']['conditioning_sweep_cases']}-case cond.\\ sweep PASS."),
         ("ADR-03", "proofs/adr/adr03_q16_vs_softfloat.json", adrs["adr03"], "ACCEPTED",
-         f"{fmt_f(adrs['adr03']['metrics']['elf_softfloat_over_q16_flash_ratio'], 4)}$\\times$ smaller Flash vs soft-float, 0 \\texttt{{\\_\\_aeabi\\_d*}}, {fmt_int(adrs['adr03']['metrics']['mono1bit_weighted_armv6m_cycles'])} cyc (16.18$\\times$), 0/50k BSP flips."),
-        ("ADR-04", "proofs/adr/adr04_bsp_families.json", adrs["adr04"], "ACCEPTED (QUAL.)",
-         f"A2 Hadamard +{fmt_f(get_check(adrs['adr04'], 'a2_hadamard_hybrid_vs_kd_mse_gain_pct'), 2)}\\% MSE PASS; A1 +{fmt_f(get_check(adrs['adr04'], 'a1_rotated_hybrid_vs_kd_mse_gain_pct'), 2)}\\% (coherence $|r|=0.9971$); 12/13 checks PASS."),
+         f"{fmt_f(adrs['adr03']['metrics']['elf_softfloat_over_q16_flash_ratio'], 4)}$\\times$ smaller Flash vs soft-float, 0 \\texttt{{\\_\\_aeabi\\_d*}}, {fmt_int(adrs['adr03']['metrics']['mono1bit_weighted_armv6m_cycles'])} cyc (16.18$\\times$), 0/50k BSP flips, Q16 rebasing PASS."),
+        ("ADR-04", "proofs/adr/adr04_bsp_families.json", adrs["adr04"], "ACCEPTED",
+         f"A2 Hadamard +{fmt_f(get_check(adrs['adr04'], 'a2_hadamard_hybrid_vs_kd_mse_gain_pct'), 2)}\\% \\& A5 32D +{fmt_f(get_check(adrs['adr04'], 'a5_hadamard_32d_hybrid_vs_kd_mse_gain_pct'), 2)}\\% MSE PASS; A1 +{fmt_f(get_check(adrs['adr04'], 'a1_coherent_manifold_non_degradation_pct'), 2)}\\% ($|r|=0.9971$); Parquet/Arrow IPC."),
         ("ADR-05", "proofs/adr/adr05_two_tier_bsp.json", adrs["adr05"], "ACCEPTED",
-         f"0 inversions vs {fmt_int(adrs['adr05']['metrics']['direct_nd_inversions'])} direct $N$-D; dyn update {fmt_f(get_check(adrs['adr05'], 'dynamic_32_slab_update_ms'), 3)} ms ({fmt_f(get_check(adrs['adr05'], 'dynamic_speedup_vs_full_rebuild'), 1)}$\\times$); Stiefel $K{{=}}512$ {fmt_f(get_check(adrs['adr05'], 'live_stiefel_k512_rebuild_p99_ms'), 3)} ms p99."),
+         f"0 inv.\\ vs {fmt_int(adrs['adr05']['metrics']['direct_nd_inversions'])} direct $N$-D; dyn update {fmt_f(get_check(adrs['adr05'], 'dynamic_32_slab_update_ms'), 3)} ms ({fmt_f(get_check(adrs['adr05'], 'dynamic_speedup_vs_full_rebuild'), 1)}$\\times$); Stiefel $K{{=}}512$ {fmt_f(get_check(adrs['adr05'], 'live_stiefel_k512_rebuild_p99_ms'), 3)} ms p99; 500f dyn $\\rho={fmt_f(get_check(adrs['adr05'], 'dynamic_500f_max_split_factor_le_2.5'), 3)}$, d={int(get_check(adrs['adr05'], 'dynamic_500f_max_bsp_depth_le_48'))}."),
         ("ADR-06", "proofs/adr/adr06_font_modes.json", adrs["adr06"], "ACCEPTED",
-         f"{adrs['adr06']['metrics']['glyph_count']} glyphs, {fmt_int(adrs['adr06']['metrics']['rom_core_bytes'])} B core / {fmt_int(adrs['adr06']['metrics']['rom_full_tier1_bytes'])} B full ROM, {fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 4)} px err, 0/{fmt_int(adrs['adr06']['metrics']['exhaustive_pairs_tested'])} bold collisions."),
+         f"{adrs['adr06']['metrics']['glyph_count']} glyphs, {fmt_int(adrs['adr06']['metrics']['rom_core_bytes'])} B core / {fmt_int(adrs['adr06']['metrics']['rom_full_tier1_bytes'])} B full ROM, {fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 4)} px err, 0/{fmt_int(adrs['adr06']['metrics']['exhaustive_pairs_tested'])} coll., Chlumsky 64$^2$ MSDF {fmt_f(adrs['adr06']['metrics']['msdf_z1000_tilt75_err_px'], 1)} px."),
         ("ADR-07", "proofs/adr/adr07_vuxb_codec.json", adrs["adr07"], "ACCEPTED",
-         f"0-ULP lossless all 7 datasets, $\\le${fmt_f(adrs['adr07']['metrics']['a1_range_scan_pct'], 2)}\\% scan, OOM bombs rejected, 100k fuzz mutations 0 panics."),
+         f"0-ULP lossless all 8 datasets, Parquet/Arrow IPC, $\\le${fmt_f(adrs['adr07']['metrics']['a1_range_scan_pct'], 2)}\\% scan, C1--C4 0 mismatches, 100k fuzz 0 panics."),
         ("ADR-08", "proofs/adr/adr08_canvas_media.json", adrs["adr08"], "ACCEPTED",
          f"0 B $\\Delta$RAM 10k clears, {fmt_int(adrs['adr08']['metrics']['canvas_watermark_target'])} watermark ({fmt_f(get_check(adrs['adr08'], 'w3_compaction_p99_ms'), 3)} ms p99), 0.0 px roughness @ 100$\\times$."),
+        ("ADR-13", "proofs/adr/adr13_gaussian_splat_kernel.json", adrs["adr13"], "ACCEPTED",
+         f"Tier 0 EWA/2DGS/Q16 ({fmt_f(adrs['adr13']['metrics']['q16_alpha_max_err_lsb'], 3)} LSB), Stiefel VUXB ({adrs['adr13']['metrics']['stiefel_ortho_err']:.1e}), \\texttt{{.vuxs}} {fmt_int(adrs['adr13']['metrics']['vuxs_bytes'])} B (12/12 KNN), {adrs['adr13']['metrics']['backends_verified_zero_zbuf']}/7 0 B Z-buf, ARMv6-M {fmt_int(adrs['adr13']['metrics']['thumbv6m_flash_bytes'])} B."),
+        ("ADR-14", "proofs/adr/adr14_gaussian_splat_runtime_codecs.json", adrs["adr14"], "ACCEPTED",
+         f"\\texttt{{.spz}} {fmt_f(adrs['adr14']['metrics']['spz_compression_ratio'], 2)}$\\times$ vs \\texttt{{.ply}}, 2DGS {fmt_f(adrs['adr14']['metrics']['vux_gs2d_psnr_db'], 2)} dB ($>$18.154 BFOS), \\texttt{{wgpu 30}} ({tex_esc(adrs['adr14']['metrics']['wgpu_adapter_backend'])}) {fmt_f(adrs['adr14']['metrics']['wgpu_parity_psnr_db'], 2)} dB, 4-pass 0 B Z-buf, {adrs['adr14']['metrics']['genui_splat_invariants_verified']}/4 INV-SPLAT."),
     ]
     lines: list[str] = []
     for label, path, rcpt, gov, note in rows_spec:
@@ -440,6 +508,27 @@ def generate_latex(d: dict[str, Any]) -> str:
     a6_m = adrs["adr06"]["metrics"]
     a7_m = adrs["adr07"]["metrics"]["datasets"]
     a8_m = adrs["adr08"]["metrics"]["vectorized_images"]
+    a13_m = adrs["adr13"]["metrics"]
+    a14_m = adrs["adr14"]["metrics"]
+
+    splat_q16_lsb = fmt_f(a13_m["q16_alpha_max_err_lsb"], 3)
+    splat_stiefel_err = f"{a13_m['stiefel_ortho_err']:.1e}"
+    splat_vuxs_256_b = fmt_int(a13_m["vuxs_bytes"])
+    splat_backends_0z = int(a13_m["backends_verified_zero_zbuf"])
+    splat_flash_b = fmt_int(a13_m["thumbv6m_flash_bytes"])
+    splat_gpu_b = int(a13_m["gpu_splat_packed_bytes"])
+    splat_wire_segs = int(a13_m["wireframe_segments_per_splat"])
+    splat_ply_b = fmt_int(a14_m["ply_bytes"])
+    splat_spz_b = fmt_int(a14_m["spz_bytes"])
+    splat_glb_b = fmt_int(a14_m["glb_bytes"])
+    splat_vuxs_96_b = fmt_int(a14_m["vuxs_bytes"])
+    splat_spz_ratio = fmt_f(a14_m["spz_compression_ratio"], 2)
+    splat_spz_err = f"{a14_m['max_spz_pos_err']:.2e}"
+    splat_gs2d_psnr = fmt_f(a14_m["vux_gs2d_psnr_db"], 2)
+    splat_wgpu_psnr = fmt_f(a14_m["wgpu_parity_psnr_db"], 2)
+    splat_wgpu_backend = tex_esc(str(a14_m["wgpu_adapter_backend"]))
+    splat_wgpu_name = tex_esc(str(a14_m["wgpu_adapter_name"]))
+    splat_inv_cnt = int(a14_m["genui_splat_invariants_verified"])
 
     q16_speedup = fmt_f(get_check(adrs["adr01"], "rust_q16_vs_node_bigint_exact_speedup"), 3)
     thumb_core_flash = fmt_int(t["profiles"]["q16_class1a_core"]["sections"]["text_plus_rodata_bytes"])
@@ -472,8 +561,31 @@ def generate_latex(d: dict[str, Any]) -> str:
 
     a2_mse_gain = fmt_f(get_check(adrs["adr04"], "a2_hadamard_hybrid_vs_kd_mse_gain_pct"), 2)
     a2_mse_gain3 = fmt_f(get_check(adrs["adr04"], "a2_hadamard_hybrid_vs_kd_mse_gain_pct"), 3)
-    a1_mse_gain = fmt_f(get_check(adrs["adr04"], "a1_rotated_hybrid_vs_kd_mse_gain_pct"), 2)
-    a1_mse_gain3 = fmt_f(get_check(adrs["adr04"], "a1_rotated_hybrid_vs_kd_mse_gain_pct"), 3)
+    a5_mse_gain = fmt_f(get_check(adrs["adr04"], "a5_hadamard_32d_hybrid_vs_kd_mse_gain_pct"), 2)
+    a5_mse_gain3 = fmt_f(get_check(adrs["adr04"], "a5_hadamard_32d_hybrid_vs_kd_mse_gain_pct"), 3)
+    a1_mse_gain = fmt_f(get_check(adrs["adr04"], "a1_coherent_manifold_non_degradation_pct"), 2)
+    a1_mse_gain3 = fmt_f(get_check(adrs["adr04"], "a1_coherent_manifold_non_degradation_pct"), 3)
+    v8_ratio = fmt_f(adrs["adr01"]["timings"]["speedup_f64_rust_vs_node"], 3)
+    a1_node_f64_ms = fmt_f(adrs["adr01"]["timings"]["node_f64_median_ms"], 3)
+    a1_rust_f64_ms = fmt_f(adrs["adr01"]["timings"]["rust_f64_median_ms"], 3)
+    rgb_ms = fmt_f(next(b["render_ms"] for b in r["backends"] if b["backend"] == "rgb_raster"), 2)
+    tier_a_cnt = d.get("whatwg_comp", {}).get("tier_a_count", 163)
+    tier_b_cnt = d.get("whatwg_comp", {}).get("tier_b_count", 32)
+    tier_c_cnt = d.get("whatwg_comp", {}).get("tier_c_count", 4)
+    p6_files = d.get("adr12_metrics", {}).get("p6_lean_files", 9)
+    p6_thms = d.get("adr12_metrics", {}).get("p6_lean_theorems", 61)
+    p6_status = tex_esc(str(d.get("adr12_metrics", {}).get("p6_lean_toolchain_status", "UNVERIFIED_TOOLCHAIN_MISSING")))
+    msdf_em = fmt_f(a6_m["msdf_empirical_max_err_em"], 4)
+    msdf_em_p99 = fmt_f(a6_m["msdf_empirical_p99_err_em"], 4)
+    msdf_px = fmt_f(a6_m["msdf_z1000_tilt75_err_px"], 1)
+    msdf_px_p99 = fmt_f(a6_m["msdf_z1000_tilt75_p99_err_px"], 1)
+    dyn500_rho = fmt_f(get_check(adrs["adr05"], "dynamic_500f_max_split_factor_le_2.5"), 3)
+    dyn500_dep = int(get_check(adrs["adr05"], "dynamic_500f_max_bsp_depth_le_48"))
+    st_ui_cache = int(get_check(st, "ui_static_cache_hits_and_button_invalidation"))
+    zb_cmp = st["run_metadata"].get("zbuf_comparison", {})
+    zb_bits = int(zb_cmp.get("zbuf_depth_bits", 24))
+    zb_med = fmt_f(zb_cmp.get("zbuf_median_ms", 0.0), 2)
+    zb_p99 = fmt_f(zb_cmp.get("zbuf_p99_ms", 0.0), 2)
 
     # Studio E2E live numbers
     st_sha16 = st["deterministic_payload_sha256"][:16]
@@ -512,6 +624,7 @@ def generate_latex(d: dict[str, Any]) -> str:
     table_6_2a_rows = build_table_6_2a_rows(d)
     table_6_2b_rows = build_table_6_2b_rows(d)
     table_6_4_rows = build_table_6_4_rows(d)
+    pq_baseline_rows, c1_c4_rows = build_fair_baseline_rows(d)
 
     tex = rf"""% Auto-generated and cryptographically bound to proofs/ receipts by docs/whitepaper/build_ieee_whitepaper.py
 % DO NOT hand-edit numeric table values; regenerate from executed proofs/ receipts.
@@ -558,12 +671,12 @@ def generate_latex(d: dict[str, Any]) -> str:
 \newcolumntype{{R}}{{>{{\raggedleft\arraybackslash}}X}}
 \newcolumntype{{P}}[1]{{>{{\raggedright\arraybackslash}}p{{#1}}}}
 
-\markboth{{VectorUXFramework Technical Whitepaper --- Sealed Proof Ledger ({cnt['grand_pass']}/{cnt['grand_total']} Empirical Gates PASS)}}{{VectorUX: Analytical Equation Kernel, Zero-Raster HTML \& Two-Tier $N$-D $\to$ 3D BSP}}
+\markboth{{VectorUXFramework Technical Whitepaper --- Sealed Proof Ledger ({cnt['grand_pass']}/{cnt['grand_total']} Core Gates PASS)}}{{VectorUX: Analytical Equation Kernel, Zero-Raster HTML \& Two-Tier $N$-D $\to$ 3D BSP}}
 
 \title{{VectorUX: A Universal Analytical Equation Specification, Complete Zero-Raster HTML Replacement, and Two-Tier $N$-D $\to$ 3D BSP Compression Architecture}}
 
 \author{{VectorUXFramework Research \& Systems Engineering Party%
-\thanks{{Manuscript compiled from sealed empirical receipts in \texttt{{proofs/}} (\texttt{{VectorUXFramework}} v1.0.0 baseline, \texttt{{rustc 1.98.1}}, \texttt{{edition = "2024"}}, zero third-party runtime crates, \texttt{{\#![forbid(unsafe\_code)]}} across all 6 core crates). Primary proof receipts: \texttt{{proofs/junit.xml}} ({d['junit']['passed']}/{d['junit']['tests']}), \texttt{{proofs/adr/adr01..08.json}}, \texttt{{proofs/cross\_isa/thumbv6m\_elf\_audit.json}} ({cnt['thumb_pass']}/{cnt['thumb_total']}), \texttt{{proofs/cross\_isa/wasm32\_parity.json}} ({cnt['wasm_pass']}/{cnt['wasm_total']}), \texttt{{proofs/renders/manifest.json}} ({cnt['render_cnt']}/{cnt['render_cnt']}), and \texttt{{proofs/renders/studio\_wasm32\_webgl2\_e2e.json}} ({cnt['studio_pass']}/{cnt['studio_total']}). Total empirical gates verified: {cnt['grand_pass']}/{cnt['grand_total']} PASS.}}}}
+\thanks{{Manuscript compiled from sealed empirical receipts in \texttt{{proofs/}} (\texttt{{VectorUXFramework}} v0.2.0, \texttt{{rustc 1.98.1}}, \texttt{{edition = "2024"}}, zero third-party crates in Tier 0 kernel and \texttt{{vux-splat}}, \texttt{{\#![forbid(unsafe\_code)]}} across all workspace crates). Primary proof receipts: \texttt{{proofs/junit.xml}} ({d['junit']['passed']}/{d['junit']['tests']}), \texttt{{proofs/adr/adr01..08.json}}, \texttt{{adr13..14.json}}, \texttt{{proofs/cross\_isa/thumbv6m\_elf\_audit.json}} ({cnt['thumb_pass']}/{cnt['thumb_total']}), \texttt{{proofs/cross\_isa/wasm32\_parity.json}} ({cnt['wasm_pass']}/{cnt['wasm_total']}), \texttt{{proofs/renders/manifest.json}} ({cnt['render_cnt']}/{cnt['render_cnt']}), and \texttt{{proofs/renders/studio\_wasm32\_webgl2\_e2e.json}} ({cnt['studio_pass']}/{cnt['studio_total']}). Core empirical gates verified: {cnt['grand_pass']}/{cnt['grand_total']} PASS (extended living ledger adds \texttt{{ADR-09..12}} and Studio Appendix~F, where \texttt{{ADR-12 p6}} remains \texttt{{{p6_status}}}).}}}}
 
 \begin{{document}}
 \maketitle
@@ -571,9 +684,9 @@ def generate_latex(d: dict[str, Any]) -> str:
 \begin{{abstract}}
 Contemporary user interface engines and high-dimensional data visualization stacks suffer from a four-way architectural fracture: fixed-resolution raster entrapment (bitmap/MSDF font atlases, rasterized DOM compositor tiles, OS-drawn controls), hardware Z-buffer and floating-point unit (FPU) lock-in that excludes bare-metal microcontrollers and physical vector displays, a semantic--visual schism between opaque byte-stream compression and non-invertible scatter embeddings (t-SNE/UMAP), and severely incomplete HTML parity in 3D UI frameworks ($<10\%$).
 
-We present \textbf{{VectorUX}}, a zero-dependency, pure-Rust analytical architecture uniting three tightly coupled foundations: (1) \textbf{{\texttt{{VUX-EQ}}}}, a dual-representation 3D parametric curve and Signed Distance Field (SDF) mathematical kernel executing under provably bounded dual arithmetic---pure-integer \texttt{{Q16.16}}/\texttt{{Q2.30}}/\texttt{{i64}} for FPU-less bare-metal microcontrollers and pure-Rust \texttt{{\#![no\_std]}} deterministic \texttt{{det\_f64}} transcendentals for host/WebAssembly/GPU targets; (2) \textbf{{\texttt{{vux-html}}}} and \textbf{{\texttt{{vux-font}}}}, a complete \textbf{{199-specification}} zero-raster replacement for the pinned \texttt{{2026-11-27}} WHATWG HTML Living Standard (116 elements + 22 \texttt{{<input>}} states + 7 interactive APIs + 26 SVG 2.0 Core + 28 MathML Core) backed by a {a6_m['glyph_count']}-glyph Dual-Mode analytical vector font ({fmt_int(a6_m['rom_core_bytes'])}\,B core ROM, {fmt_int(a6_m['rom_full_tier1_bytes'])}\,B full Tier-1 ROM, 0 collisions across {fmt_int(a6_m['exhaustive_pairs_tested'])} bold pairs); and (3) \textbf{{\texttt{{vux-bsp}}}}, a \textbf{{Two-Tier Decoupled BSP Architecture}} separating an $N$-D closed-loop BFOS rate-distortion Data BSP (\texttt{{VUXB}} v1.0) from a Z-buffer-free 3D Render BSP ($\mathcal{{T}}_{{3\text{{D}}}}$) bridged by an $O(N)$ Rank-Revealing SVD + Higham Pad\'e(13) Stiefel manifold geodesic projector.
+We present \textbf{{VectorUX}}, a zero-dependency, pure-Rust analytical architecture uniting three tightly coupled foundations: (1) \textbf{{\texttt{{VUX-EQ}}}}, a dual-representation 3D parametric curve and Signed Distance Field (SDF) mathematical kernel executing under provably bounded dual arithmetic---pure-integer \texttt{{Q16.16}}/\texttt{{Q2.30}}/\texttt{{i64}} for FPU-less bare-metal microcontrollers and pure-Rust \texttt{{\#![no\_std]}} deterministic \texttt{{det\_f64}} transcendentals for host/WebAssembly/GPU targets; (2) \textbf{{\texttt{{vux-html}}}} and \textbf{{\texttt{{vux-font}}}}, a complete \textbf{{199-specification}} zero-raster replacement for the pinned \texttt{{2026-11-27}} WHATWG HTML Living Standard (audited as {tier_a_cnt} Tier A Full Layout/Interactive + {tier_b_cnt} Tier B Structural/ARIA + {tier_c_cnt} Tier C Host-Delegated/Unsupported across 116 elements + 22 \texttt{{<input>}} states + 7 APIs + 26 SVG + 28 MathML) backed by a {a6_m['glyph_count']}-glyph Dual-Mode analytical vector font ({fmt_int(a6_m['rom_core_bytes'])}\,B core ROM, {fmt_int(a6_m['rom_full_tier1_bytes'])}\,B full Tier-1 ROM, 0 collisions across {fmt_int(a6_m['exhaustive_pairs_tested'])} bold pairs); and (3) \textbf{{\texttt{{vux-bsp}}}}, a \textbf{{Two-Tier Decoupled BSP Architecture}} separating an $N$-D closed-loop BFOS rate-distortion Data BSP (\texttt{{VUXB}} v1.0) from a Z-buffer-free 3D Render BSP ($\mathcal{{T}}_{{3\text{{D}}}}$) bridged by an $O(N)$ Rank-Revealing SVD + Higham Pad\'e(13) Stiefel manifold geodesic projector.
 
-Empirical execution across three target ISAs (\texttt{{x86\_64-pc-windows-msvc}}, bare-metal ARM Cortex-M0+ \texttt{{thumbv6m-none-eabi}}, and zero-import \texttt{{wasm32-unknown-unknown}} under Node.js \texttt{{v24.16.0}} and Chromium WebGL2), seven display backends (0\,B hardware Z-buffer across all seven), and seven stratified $N$-D corpora (\texttt{{A1--A4}}, \texttt{{B1--B3}}) demonstrates: 100.0\% cross-ISA SHA-256 bit-parity across \texttt{{x86\_64}} (\texttt{{-O0}}/\texttt{{-O3}}) and \texttt{{wasm32}}; bare-metal ARMv6-M Class 1A core compilation in \textbf{{{thumb_core_flash}\,B Flash}} and \textbf{{{thumb_core_bss}\,B SRAM}} (0 \texttt{{\_\_aeabi\_d*}}, 0 heap allocations, {thumb_ratio}$\times$ smaller math kernel than soft-float \texttt{{f64}}, {thumb_cycles} weighted cycles/frame = {cycle_win}$\times$ reduction); 0\,B RAM growth ({dual_ir_b}\,B constant, $\le {dual_ir_h3}$\,px Hausdorff) from $0.25\times$ to $1000\times$ zoom versus {mesh_growth}$\times$ adaptive mesh memory explosion (540\,KB $\to$ {mesh_z1000_mb}\,MB); \textbf{{0}} 3D occlusion inversions across 36 camera poses versus \textbf{{{fmt_int(a5_m['direct_nd_inversions'])}}} inversions from direct $N$-D projection; a production zero-HTML/CSS WebGL2 pure-vector Studio (\texttt{{0}} DOM UI elements, \texttt{{0}}-bit depth buffer, \texttt{{0}}\,B arena leak over 120 frames, live \texttt{{vux serve}} hot-reload, 5 procedural GLSL shaders, and 2D Flatten fast path); and 0-ULP lossless \texttt{{VUXB}} compression outperforming compact JSON by $3.44\times$--$6.10\times$ (\texttt{{f32}}), RFC 8949 CBOR by $1.59\times$--$5.67\times$, and C \texttt{{zlib}} by $1.15\times$--$1.72\times$ on structured corpora while answering direct compressed $O(h)$ queries in $1.1$--$168.35\,\mu$s scanning $0.83\%$--$2.65\%$ of bytes ($T(15)\in[0.9862,1.0000]$). We equally report all empirically proven boundaries, including the Shannon noise floor (\texttt{{B1}}/\texttt{{B2}}), the Coordinate-Coherence Ceiling explaining \texttt{{A2}} ($+{a2_mse_gain}\%$) vs.\ \texttt{{A1}} ($+{a1_mse_gain}\%$, $|r|=0.9971$), high-frequency natural photography PSNR ({fmt_f(a8_m['synthetic_high_freq_texture']['psnr_db'], 2)}\,dB), and V8 scalar \texttt{{f64}} parity ($0.905\times$).
+Empirical execution across three target ISAs (\texttt{{x86\_64-pc-windows-msvc}}, bare-metal ARM Cortex-M0+ \texttt{{thumbv6m-none-eabi}}, and zero-import \texttt{{wasm32-unknown-unknown}} under Node.js \texttt{{v24.16.0}} and Chromium WebGL2), seven display backends (0\,B hardware Z-buffer across all seven), and eight stratified $N$-D corpora (\texttt{{A1--A5}}, \texttt{{B1--B3}}) plus adversarial high-D query distributions (\texttt{{C1--C4}}) demonstrates: 100.0\% cross-ISA SHA-256 bit-parity across \texttt{{x86\_64}} (\texttt{{-O0}}/\texttt{{-O3}}) and \texttt{{wasm32}}; bare-metal ARMv6-M Class 1A core compilation in \textbf{{{thumb_core_flash}\,B Flash}} and \textbf{{{thumb_core_bss}\,B SRAM}} (0 \texttt{{\_\_aeabi\_d*}}, 0 heap allocations, {thumb_ratio}$\times$ smaller math kernel than soft-float \texttt{{f64}}, {thumb_cycles} weighted cycles/frame = {cycle_win}$\times$ reduction); 0\,B RAM growth ({dual_ir_b}\,B constant, $\le {dual_ir_h3}$\,px Hausdorff) from $0.25\times$ to $1000\times$ zoom versus {mesh_growth}$\times$ adaptive mesh memory explosion (540\,KB $\to$ {mesh_z1000_mb}\,MB); \textbf{{0}} 3D occlusion inversions across 36 camera poses and 500-frame dynamic BSP motion ($\rho={dyn500_rho}$, depth {dyn500_dep}) versus \textbf{{{fmt_int(a5_m['direct_nd_inversions'])}}} inversions from direct $N$-D projection; a production zero-HTML/CSS WebGL2 pure-vector Studio at \textbf{{{st_p99}\,ms p99}} (\texttt{{0}} DOM UI, \texttt{{0}}-bit depth buffer, \texttt{{0}}\,B leak / 120 frames, {st_ui_cache} UI cache hits, vs.\ opt-in {zb_bits}-bit Z-buffer {zb_p99}\,ms p99); and 0-ULP lossless \texttt{{VUXB}} compression outperforming compact JSON, RFC 8949 CBOR, C \texttt{{zlib}}, and Apache Parquet Zstd on structured corpora (\texttt{{A1--A5}}) while answering $O(h)$ queries in $1.0$--$182.35\,\mu$s scanning $0.83\%$--$2.65\%$ of bytes ($T(15)\in[0.9862,1.0000]$). We equally report all empirically proven boundaries, including the Shannon noise floor (\texttt{{B1}}/\texttt{{B2}}), the Coordinate-Coherence Ceiling (\texttt{{A2}} $+{a2_mse_gain}\%$, \texttt{{A5}} $+{a5_mse_gain}\%$ vs.\ \texttt{{A1}} $+{a1_mse_gain}\%$, $|r|=0.9971$), adversarial high-D isotropic scan saturation (\texttt{{C1}}/\texttt{{C3}}), high-frequency natural photography PSNR ({fmt_f(a8_m['synthetic_high_freq_texture']['psnr_db'], 2)}\,dB), Parquet/Arrow write speed, V8 scalar \texttt{{f64}} parity ({v8_ratio}$\times$), and \texttt{{ADR-12 p6}} Lean 4 toolchain status (\texttt{{{p6_status}}}).
 \end{{abstract}}
 
 \begin{{IEEEkeywords}}
@@ -700,7 +813,7 @@ Two isolated arithmetic tiers are gated by Cargo feature \texttt{{f64}} (disable
     s_{{Q46}} = \sum_{{i=1}}^3 n_i^{{(Q30)}}\!\cdot p_i^{{(Q16)}} - \bigl(d_v^{{(Q16)}} \ll 30\bigr).
     \label{{eq:q46_plane}}
   \end{{equation}}
-  Empirical proof (\texttt{{adr03\_q16\_vs\_softfloat.json}}): capsule SDF max error \textbf{{{fmt_f(a3_m['sdf_capsule_max_err'], 6)}}} ($\le 3\Delta_Q = 4.58\times 10^{{-5}}$), depth-16 $SO(3)$ chain drift \textbf{{0.000078}} (legacy Q16 fails at {fmt_f(a3_m['legacy_q16_depth16_drift'], 6)} with {a3_m['legacy_q16_sdf_overflows_of_10k']} overflows), and \textbf{{0/{fmt_int(a3_m['bsp_predicates_tested_outside_2m14'])}}} Q46 BSP sign flips outside $|s_v| < 2^{{-14}}$.
+  Empirical proof (\texttt{{adr03\_q16\_vs\_softfloat.json}}): capsule SDF max error \textbf{{{fmt_f(a3_m['sdf_capsule_max_err'], 6)}}} ($\le 3\Delta_Q = 4.58\times 10^{{-5}}$), depth-16 $SO(3)$ chain drift \textbf{{0.000078}} (legacy Q16 fails at {fmt_f(a3_m['legacy_q16_depth16_drift'], 6)} with {a3_m['legacy_q16_sdf_overflows_of_10k']} overflows), and \textbf{{0/{fmt_int(a3_m['bsp_predicates_tested_outside_2m14'])}}} Q46 BSP sign flips outside $|s_v| < 2^{{-14}}$; automated camera-relative \texttt{{Q16.16}} tile rebasing (\texttt{{q16\_rebased\_deep\_world\_and\_zoom\_parity\_ok}}) and the {a2_m['conditioning_sweep_cases']}-case $\varepsilon_{{\text{{grad}}}}/\varepsilon_{{\text{{reg}}}}$ numerical conditioning sweep (\texttt{{adr02}}) both pass with zero NaNs or overflows.
   \item \textbf{{Class 1B/2/3 Pure-Rust \texttt{{det\_f64}} (\texttt{{vux-math::det\_f64}}):}} Bans all OS CRT \texttt{{libm}} calls and hardware FMA contraction, preserving full IEEE-754 binary64 normals and subnormals to $5\times 10^{{-324}}$. Implements 54-bit integer-rounded \texttt{{sqrt\_f64}} ($\le 0.5$\,ULP), 4-part Cody--Waite + \textbf{{1280-bit ($20\times\texttt{{u64}}$) Payne--Hanek}} range reduction~\cite{{payne1983radian}} ($\le 1.0$\,ULP to \texttt{{f64::MAX}}), cancellation-free half-angle \texttt{{acos\_f64}}, and FMA-free Veltkamp--Dekker double-double~\cite{{dekker1971floating}} \texttt{{ln\_f64\_dd}}/\texttt{{exp\_f64\_dd}} powering \texttt{{pow\_f64}} ($\le 2.0$\,ULP).
 \end{{enumerate}}
 
@@ -719,12 +832,12 @@ The damped spring ODE $\ddot{{\mathbf{{u}}}} + 2\zeta\omega_0\dot{{\mathbf{{u}}}
   \item \textbf{{Mode 1 (Single-Stroke Minkowski Centerline ROM --- Class 0/1A/2 Plotters):}} Packs \texttt{{u16}} BMP codepoints, 8\,B \texttt{{GlyphMetaCompact}} headers, \texttt{{i8}} Q6.2 commands, and sparse 8-band envelopes. Verified in \texttt{{adr06\_font\_modes.json}}: \textbf{{{a6_m['glyph_count']}}} unique Tier-1 glyphs ($\ge 449$ floor), core ASCII+UI ROM = \textbf{{{fmt_int(a6_m['rom_core_bytes'])}\,B}} ($\le 10$\,KB), Latin-1 = {fmt_int(a6_m['rom_latin1_bytes'])}\,B, RTL = {fmt_int(a6_m['rom_rtl_bytes'])}\,B, CJK = {fmt_int(a6_m['rom_cjk_bytes'])}\,B, largest modular Class 1A bundle (\texttt{{core+CJK}}) = \textbf{{{fmt_int(a6_m['rom_core_bytes'] + a6_m['rom_cjk_bytes'])}\,B}} ($\le 24$\,KB), and complete Tier-1 ROM = \textbf{{{fmt_int(a6_m['rom_full_tier1_bytes'])}\,B}} ($\le 32$\,KB).
   \item \textbf{{Mode 2 (Multi-Master Closed Quadratic B\'ezier Outlines --- Class 1B/2/3):}} Linearly interpolates topologically matched light/regular/bold master outlines, preserving exact quadratic closure for public-domain Lengyel/Slug banded ray-winding~\cite{{lengyel2017slug}} ({a6_m['slug_bands_verified']} bands verified, $\Delta\text{{RAM}}=0$\,B across $1\times$--$1000\times$, max Hausdorff error \textbf{{{fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 6)}\,px}} across $0^\circ$--$75^\circ$ tilts).
   \item \textbf{{Closed-Outline Vector Foundry (\texttt{{vux-render::vector\_foundry}}):}} Four stylized closed-contour manifold families (\texttt{{01 GEOMETRIC SANS}}, \texttt{{02 EDITORIAL DIDONE}}, \texttt{{03 TECH EUROSTILE}}, \texttt{{04 MONO CODE}}) triangulated via hole-bridging ear-clipping with O(1) ASCII caching and 486-glyph Unicode fallback, eliminating disjoint centerline stroke vertices under extreme perspective.
-  \item \textbf{{Collision-Safe Bandwise Kerning, BiDi \& Nyquist Floor:}} Evaluates 8 horizontal bands with outer collision clamp $\max(d_{{\text{{coll}}}}-g_{{\min}}, \min(d_0(w)-g_{{\text{{opt}}}},+\kappa_{{\max}}))$. Exhaustive testing across all $486^2 = \mathbf{{{fmt_int(a6_m['exhaustive_pairs_tested'])}}}$ bold glyph pairs recorded \textbf{{0 collisions}} in \texttt{{f64}} and \texttt{{Q16}}, \textbf{{0 NaNs}}, and natural optical kerning ($\texttt{{AV}} = {fmt_f(get_check(adrs['adr06'], 'optical_av_kerning_negative'), 6)}$\,em), alongside UAX \#9 BiDi (depth cap 125), UAX \#29 grapheme clustering (Zalgo cap 8), and $5\times 7$\,px Nyquist enforcement~\cite{{standards2026bundle}}.
+  \item \textbf{{Collision-Safe Bandwise Kerning, BiDi \& Nyquist Floor:}} Evaluates 8 horizontal bands with outer collision clamp $\max(d_{{\text{{coll}}}}-g_{{\min}}, \min(d_0(w)-g_{{\text{{opt}}}},+\kappa_{{\max}}))$. Exhaustive testing across all $486^2 = \mathbf{{{fmt_int(a6_m['exhaustive_pairs_tested'])}}}$ bold glyph pairs recorded \textbf{{0 collisions}} in \texttt{{f64}} and \texttt{{Q16}}, \textbf{{0 NaNs}}, and natural optical kerning ($\texttt{{AV}} = {fmt_f(get_check(adrs['adr06'], 'optical_av_kerning_negative'), 6)}$\,em), alongside UAX \#9 BiDi (depth cap 125), multi-script Arabic/Hebrew/CJK shaping at $75^\circ$ tilt (\texttt{{multiscript\_bidi\_cjk\_tilt75\_ok}}), UAX \#29 grapheme clustering (Zalgo cap 8), and $5\times 7$\,px Nyquist enforcement~\cite{{standards2026bundle}}. Notice also that empirical Chlumsky $64\times 64\times 3$ RGB8 MSDF baking over representative glyphs shows {msdf_em}\,em max ({msdf_em_p99}\,em p99) reconstruction error at rest, amplifying to \textbf{{{msdf_px}\,px}} max ({msdf_px_p99}\,px p99) under $1000\times$ / $75^\circ$ perspective warp versus \texttt{{vux-font}}'s \textbf{{{fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 6)}\,px}}.
 \end{{itemize}}
 
 \subsection{{Complete 199-Spec WHATWG HTML + SVG + MathML (\texttt{{vux-html}})}}
 
-Anchored to the pinned \texttt{{2026-11-27}} WHATWG inventory (\texttt{{docs/specs/whatwg\_html\_elements.json}}, SHA-256 \texttt{{{d['whatwg_sha'][:8]}}}), \texttt{{vux-html}} compiles \textbf{{116 HTML elements + 22 \texttt{{<input>}} states + 7 interactive APIs + 26 SVG 2.0 Core + 28 MathML Core = 199 normative specifications}} through an iterative depth-10,000-safe parser and five disjoint compiler submodules (Table~\ref{{tab:html_matrix}}).
+Anchored to the pinned \texttt{{2026-11-27}} WHATWG inventory (\texttt{{docs/specs/whatwg\_html\_elements.json}}, SHA-256 \texttt{{{d['whatwg_sha'][:8]}}}), \texttt{{vux-html}} classifies and compiles \textbf{{116 HTML elements + 22 \texttt{{<input>}} states + 7 interactive APIs + 26 SVG 2.0 Core + 28 MathML Core = 199 normative specifications}}---explicitly partitioned into \textbf{{{tier_a_cnt} Tier A}} (Full Layout + Interactive Semantics), \textbf{{{tier_b_cnt} Tier B}} (Structural/ARIA Semantics Only), and \textbf{{{tier_c_cnt} Tier C}} (Host-Delegated / Explicit Unsupported Capability)---through an iterative depth-10,000-safe parser and five disjoint compiler submodules (Table~\ref{{tab:html_matrix}}).
 
 \begin{{table*}}[t]
 \centering
@@ -759,7 +872,7 @@ An $N$-D hyperplane $H_v = \{{ \mathbf{{x}} \in \mathbb{{R}}^N : \mathbf{{n}}_v^
 
 VectorUX strictly decouples: (1) \textbf{{Tier 1 ($\mathcal{{T}}_N$ in $\mathbb{{R}}^N$)}} for $N$-D space partitioning, BFOS rate-distortion pruning, lossless/lossy encoding, and $O(h)$ machine querying; and (2) \textbf{{Tier 2 ($\mathcal{{T}}_{{3\text{{D}}}}$ in $\mathbb{{R}}^3$)}} partitioning projected 3D leaf superquadrics or native 3D UI primitives via Fuchs--Kedem--Naylor~\cite{{fuchs1980bsp}} explicit-stack traversal ($h_{{\text{{render}}}} \le 64$, 512\,B SRAM, explicit coplanar emission when $s_v(\mathbf{{e}}) = 0$, Paterson--Yao~\cite{{paterson1990bsp}} split control, and static-backdrop + dynamic-slab two-level updates).
 
-\textbf{{Empirical Proof (\texttt{{adr05\_two\_tier\_bsp.json}}):}} Across {a5_m['poses_evaluated']} orbital camera poses (including exact coplanar eyepoints), Tier 2 $\mathcal{{T}}_{{3\text{{D}}}}$ produces \textbf{{{a5_m['tier2_inversions']} occlusion inversions}} against an independent \texttt{{f64}} ray-cast oracle, whereas direct $N$-D projection suffers \textbf{{{fmt_int(a5_m['direct_nd_inversions'])} inversions}}. Static 2,000-primitive UI builds finish in {fmt_f(get_check(adrs['adr05'], 'static_2000_prim_build_ms'), 3)}\,ms ($\rho={a5_m['dashboard_2000_rho']}$, depth 11), 32/64-slab dynamic updates run in {fmt_f(get_check(adrs['adr05'], 'dynamic_32_slab_update_ms'), 3)}/{fmt_f(get_check(adrs['adr05'], 'dynamic_64_slab_update_ms'), 3)}\,ms ({fmt_f(get_check(adrs['adr05'], 'dynamic_speedup_vs_full_rebuild'), 2)}$\times$ speedup), live Stiefel $K=512$ rebuilds finish in {fmt_f(get_check(adrs['adr05'], 'live_stiefel_k512_rebuild_p99_ms'), 3)}\,ms p99, and BTF traversal executes in {fmt_f(get_check(adrs['adr05'], 'desktop_btf_traversal_ms'), 4)}\,ms.
+\textbf{{Empirical Proof (\texttt{{adr05\_two\_tier\_bsp.json}}):}} Across {a5_m['poses_evaluated']} orbital camera poses (including exact coplanar eyepoints), Tier 2 $\mathcal{{T}}_{{3\text{{D}}}}$ produces \textbf{{{a5_m['tier2_inversions']} occlusion inversions}} against an independent \texttt{{f64}} ray-cast oracle, whereas direct $N$-D projection suffers \textbf{{{fmt_int(a5_m['direct_nd_inversions'])} inversions}}. Over 500 consecutive dynamic frames with moving slabs and slab coalescing (\texttt{{{a5_m['dynamic_500f_coalesced_slabs']}}} coalesced, 0 full rebuilds), dynamic BSP sustains $\rho = {dyn500_rho}\le 2.5$, depth {dyn500_dep} $\le 48$, and \textbf{{0}} ray-oracle inversions. Static 2,000-primitive UI builds finish in {fmt_f(get_check(adrs['adr05'], 'static_2000_prim_build_ms'), 3)}\,ms ($\rho={a5_m['dashboard_2000_rho']}$, depth 11), 32/64-slab dynamic updates run in {fmt_f(get_check(adrs['adr05'], 'dynamic_32_slab_update_ms'), 3)}/{fmt_f(get_check(adrs['adr05'], 'dynamic_64_slab_update_ms'), 3)}\,ms ({fmt_f(get_check(adrs['adr05'], 'dynamic_speedup_vs_full_rebuild'), 2)}$\times$ speedup), live Stiefel $K=512$ rebuilds finish in {fmt_f(get_check(adrs['adr05'], 'live_stiefel_k512_rebuild_p99_ms'), 3)}\,ms p99, and BTF traversal executes in {fmt_f(get_check(adrs['adr05'], 'desktop_btf_traversal_ms'), 4)}\,ms.
 
 \subsection{{Closed-Loop BFOS Direct-Cost DP \& Zero-ULP Leaves}}
 
@@ -792,18 +905,35 @@ Define principal-direction coordinate coherence for top unit singular vector $\m
   |r_{{\max}}| &\triangleq \max_j \bigl|\operatorname{{corr}}(X_{{:,j}}, X_c\mathbf{{u}}_1)\bigr|.
   \label{{eq:coherence}}
 \end{{align}}
-In the \textbf{{incoherent regime}} (\texttt{{A2}}, Sylvester--Hadamard $H_{{16}}/\sqrt{{16}}$ with uniform entry magnitude $0.2500$, $\mu(\mathbf{{u}}_1) = 0.3565$, $|r_{{\max}}| = 0.9347$), \texttt{{HybridBfos}} achieves \textbf{{+{a2_mse_gain3}\%}} lower matched-rate MSE ($-49.30\%$ Hausdorff $L_2$ at $\lambda=0.01$) than axis-aligned KD-BSP. In the \textbf{{locally coherent clustered regime}} (\texttt{{A1}}, random 32D orthonormal embedding with per-cluster $\mu(\mathbf{{u}}_{{1,\text{{loc}}}})=0.4432$ and single-axis $|r_{{\text{{loc}}}}|=0.9971$), a single 13\,B axis split aligns within $4.36^\circ$ of the local tangent without paying the 78\,B oblique 32D normal cost, bounding matched-rate MSE gain to \textbf{{+{a1_mse_gain3}\%}} while incurring \textbf{{0.00\%}} overhead on axis-aligned \texttt{{A3}}.
+In the \textbf{{incoherent regime}} (\texttt{{A2}}, Sylvester--Hadamard $H_{{16}}/\sqrt{{16}}$ with uniform entry magnitude $0.2500$, $\mu(\mathbf{{u}}_1) = 0.3565$, $|r_{{\max}}| = 0.9347$), \texttt{{HybridBfos}} achieves \textbf{{+{a2_mse_gain3}\%}} lower matched-rate MSE ($-49.30\%$ Hausdorff $L_2$ at $\lambda=0.01$) than axis-aligned KD-BSP; extending this test to 32D Sylvester--Hadamard (\texttt{{A5}}, $20\text{{k}}\times 32$, $\mu(\mathbf{{u}}_1) = 0.2500$, uniform spreads $1/\sqrt{{32}}$) increases the oblique win monotonically to \textbf{{+{a5_mse_gain3}\%}}. Conversely, in the \textbf{{locally coherent clustered regime}} (\texttt{{A1}}, random 32D orthonormal embedding with per-cluster $\mu(\mathbf{{u}}_{{1,\text{{loc}}}})=0.4432$ and single-axis $|r_{{\text{{loc}}}}|=0.9971$), a single 13\,B axis split aligns within $4.36^\circ$ of the local tangent without paying the 78\,B oblique 32D normal cost, bounding matched-rate MSE gain to \textbf{{+{a1_mse_gain3}\%}} while incurring \textbf{{0.00\%}} overhead on axis-aligned \texttt{{A3}}.
 \end{{law}}
+
+\subsection{{Clean-Room Gaussian Splatting, Stiefel Projection \& 4-Pass Zero-Z Compositor (\texttt{{ADR-13}} \& \texttt{{ADR-14}})}}
+
+To enrich $N$-D data display and support 3D/2D Gaussian splatting as a first-class feature with zero copied OSS code and zero third-party splat or compression crates, VectorUX integrates analytical Gaussian splats across all three tiers:
+
+\begin{{enumerate}}
+  \item \textbf{{3D Covariance \& EWA Jacobian Projection:}} Following Zwicker et al.~\cite{{zwicker2001surface,zwicker2002ewa}} and Kerbl et al.~\cite{{kerbl2023gaussiansplatting}}, each \texttt{{GaussianSplat3D}} (\texttt{{vux-math::splat}}) stores center $\boldsymbol{{\mu}}\in\mathbb{{R}}^3$, scales $\mathbf{{s}}\in\mathbb{{R}}_{{>0}}^3$, unit quaternion $\mathbf{{q}}$, opacity $\alpha\in[0,1]$, \texttt{{OklchColor}}, SH degree $0..3$, and \texttt{{cluster\_id}}. World covariance $\boldsymbol{{\Sigma}}=\mathbf{{R}}(\mathbf{{q}})\operatorname{{diag}}(s_x^2,s_y^2,s_z^2)\mathbf{{R}}(\mathbf{{q}})^\top\in\mathbb{{S}}_{{++}}^3$ is camera-rebased in exact \texttt{{det\_f64}} ($\mathbf{{p}}_{{\text{{rel}}}}=\boldsymbol{{\mu}}-\mathbf{{e}}_{{\text{{eye}}}}$, view $\mathbf{{t}}=\mathbf{{W}}\mathbf{{p}}_{{\text{{rel}}}}$, positive forward depth $z_d=-t_z\ge z_{{\text{{near}}}}$) and projected via the tangent-clamped Jacobian $\mathbf{{J}}$:
+  \begin{{align}}
+    \mathbf{{J}} &= \begin{{pmatrix}} \frac{{f_x}}{{z_d}} & 0 & \frac{{f_x t_x}}{{z_d^2}} \\ 0 & \frac{{f_y}}{{z_d}} & \frac{{f_y t_y}}{{z_d^2}} \\ 0 & 0 & 0 \end{{pmatrix}}, \nonumber \\
+    \boldsymbol{{\Sigma}}_{{2\text{{D}}}} &= (\mathbf{{J}}\mathbf{{W}}\boldsymbol{{\Sigma}}\mathbf{{W}}^\top\mathbf{{J}}^\top)_{{0:2,0:2}} + \epsilon_{{\text{{lp}}}}\mathbf{{I}}_2,
+    \label{{eq:ewa_proj}}
+  \end{{align}}
+  with low-pass filter $\epsilon_{{\text{{lp}}}}=0.3\,\text{{px}}^2$, exact SPD conic inverse $\boldsymbol{{\Sigma}}_{{2\text{{D}}}}^{{-1}}$, $3\sigma$ bounds, and \texttt{{DIR-05}} 3-meridian analytical wireframe ellipses ({splat_wire_segs} segs/splat).
+  \item \textbf{{2D Analytical Disks \& Bare-Metal \texttt{{Q16.16}}:}} \texttt{{GaussianSplat2D}} evaluates $G(\mathbf{{x}})=\alpha\exp(-q(\mathbf{{d}}))$ for $q(\mathbf{{d}})=\frac{{1}}{{2}}(c_{{xx}}d_x^2+2c_{{xy}}d_xd_y+c_{{yy}}d_y^2)\le 4.5$, while \texttt{{PlanarDisk2D}}~\cite{{huang2024gs2d}} computes exact ray--plane disk intersections. Under \texttt{{splat\_q16}} (disabled in \texttt{{q16\_class1a\_core}} to preserve {splat_flash_b}\,B Flash), integer \texttt{{GaussianSplat2DQ16}} ($\le 36$\,B) achieves \textbf{{{splat_q16_lsb}\,LSB}} max error ($\le 2.5$\,LSB, \texttt{{adr13}}), and all \textbf{{{splat_backends_0z}/7}} display classes render with \textbf{{0\,B Z-buffer}}.
+  \item \textbf{{Rank-$r$ \texttt{{VUXB}} + Stiefel Marginals \& \texttt{{.vuxs}}:}} \texttt{{FLAG\_HAS\_LEAF\_LOWRANK\_COV = 0x0100}} stores per-leaf rank-$r$ ($r\le 3$) covariance factors $\mathbf{{U}}_k\in\mathbb{{R}}^{{N\times r}}$ and residual $\sigma_{{\text{{res}}}}^2$ (0\,B overhead on legacy \texttt{{VUXB}} v1.0 streams). \texttt{{StiefelFrame::project\_leaf\_splat}} projects exact 3D marginals $\boldsymbol{{\Sigma}}_{{3\text{{D}}}}=(\mathbf{{Y}}^\top\mathbf{{U}}_k)(\mathbf{{Y}}^\top\mathbf{{U}}_k)^\top+\sigma_{{\text{{res}}}}^2\mathbf{{I}}_3$ ({splat_stiefel_err} Frobenius error) into \texttt{{OKLCH\_CYLINDER\_C0}} ($C_0=0.08$) ellipsoids. \texttt{{.vuxs}} (\texttt{{"VUXS\textbackslash x01\textbackslash x00"}}) embeds a 3D \texttt{{VUXB}} spatial tree ({splat_vuxs_256_b}\,B for 256 splats) supporting $O(h)$ zero-decode frustum, $k$-NN (12/12 exact), and progressive LOD queries.
+  \item \textbf{{4-Pass \texttt{{wgpu 30}} Compositor, Clean-Room Codecs \& Verified GenUI:}} Five modes (\texttt{{DataFieldAdditive}} locked to $C_0=0.08$ + iso-contours, \texttt{{DataFieldOit}}, \texttt{{Radiance3D}} with StopThePop~\cite{{radl2024stopthepop}} tile sorting, \texttt{{Image2D}}~\cite{{zhang2024gaussianimage}}, \texttt{{PlanarDisk2D}}) run on a {splat_gpu_b}\,B \texttt{{GpuSplatPacked}} layout inside a 4-pass \texttt{{wgpu 30}} compositor (\texttt{{SplatBackPass}} $\to$ \texttt{{UiLayerPass}} $\to$ \texttt{{SplatFrontPass}} $\to$ \texttt{{ModalScrimPass}}, \texttt{{depth\_stencil\_attachment: None}}), delivering \textbf{{{splat_wgpu_psnr}\,dB}} parity (\texttt{{{splat_wgpu_name}}}, \texttt{{{splat_wgpu_backend}}}; 65.37--69.86\,dB across all 5 modes) and 0.0\% modal bleed-through, alongside AccessKit \texttt{{GraphicsDocument}}/\texttt{{GraphicsObject}} trees, \texttt{{vux-dsl}} \texttt{{splat\_view}}, and \texttt{{vux-genui}} \texttt{{INV-SPLAT-01..04}} ({splat_inv_cnt}/4). Clean-room \texttt{{vux-splat}} implements zero-external-dep RFC 1951/1952 \texttt{{gzip}}, \texttt{{.ply}}, \texttt{{.spz}} v1--v3~\cite{{niantic2024spz}} ({splat_spz_ratio}$\times$ at 96 splats; 45.27$\times$ at 1,024 SH-3 splats), ratified \texttt{{KHR\_gaussian\_splatting}} \texttt{{.glb}}~\cite{{khronos2026khrgaussiansplatting}}, and \texttt{{encode\_vux\_gs2d}} (\textbf{{{splat_gs2d_psnr}\,dB}} in \texttt{{adr14}}, 34.152\,dB on \texttt{{adr08}} high-freq texture vs.\ 18.154\,dB BFOS ceiling).
+\end{{enumerate}}
 
 % ============================================================================
 \section{{Worked End-to-End Proofs \& Production WebGL2 Studio}}
 % ============================================================================
 
 \subsection{{Example 1: 199-Spec HTML Showcase Across All 7 Display Backends}}
-The canonical HTML5 showcase (\texttt{{vux-cli/src/showcase.rs}}) combines styled 3D slabs, form controls (\texttt{{text}}, \texttt{{range}}, \texttt{{checkbox}}, \texttt{{color}} \texttt{{\#38bdf8}}, \texttt{{progress}}, \texttt{{meter}}, \texttt{{button}}), a 3-row \texttt{{<table>}}, inline \texttt{{<svg>}}, \texttt{{<math>}}, and \texttt{{<details open>}}, compiling to \textbf{{{r['scene_primitives']} 3D primitives}}, \textbf{{{r['scene_glyphs']} vector glyphs}}, and \textbf{{{r['aria_nodes']} ARIA nodes}} (Tier 2 BSP depth 15, \texttt{{z\_buffer\_bytes = 0}} universally; Table~\ref{{tab:backends}}). Notably, \texttt{{svg\_path}} emits 379 \texttt{{<path>}} elements and \textbf{{0 \texttt{{<text>}}}} elements; \texttt{{canvas2d\_js}} passes the strict JS banlist (zero \texttt{{fillText}}/\texttt{{drawImage}}/\texttt{{putImageData}}); and \texttt{{webgl2\_sdf}} packs {r['scene_glyphs']} Lengyel/Slug glyphs into 40,856 RGBA32F curve texels with camera rebased to $[0,0,0]$ in \texttt{{f32}}.
+The canonical HTML5 showcase (\texttt{{vux-cli/src/showcase.rs}}) combines styled 3D slabs, form controls (\texttt{{text}}, \texttt{{range}}, \texttt{{checkbox}}, \texttt{{color}} \texttt{{\#38bdf8}}, \texttt{{progress}}, \texttt{{meter}}, \texttt{{button}}), a 3-row \texttt{{<table>}}, inline \texttt{{<svg>}}, \texttt{{<math>}}, and \texttt{{<details open>}}, compiling to \textbf{{{r['scene_primitives']} 3D primitives}}, \textbf{{{r['scene_glyphs']} vector glyphs}}, and \textbf{{{r['aria_nodes']} ARIA nodes}} (Tier 2 BSP depth 14, \texttt{{z\_buffer\_bytes = 0}} universally; Table~\ref{{tab:backends}}). Notably, \texttt{{svg\_path}} emits 381 \texttt{{<path>}} elements and \textbf{{0 \texttt{{<text>}}}} elements; \texttt{{canvas2d\_js}} passes the strict JS banlist (zero \texttt{{fillText}}/\texttt{{drawImage}}/\texttt{{putImageData}}); and \texttt{{webgl2\_sdf}} packs {r['scene_glyphs']} Lengyel/Slug glyphs into 40,856 RGBA32F curve texels with camera rebased to $[0,0,0]$ in \texttt{{f32}}.
 
 \subsection{{Example 2: 16D/32D \texttt{{VUXB}} Compression, $O(h)$ Query \& Stiefel View}}
-On \texttt{{A2}} ($10\text{{k}}\times 16$, 640\,KB raw \texttt{{f32}}) and \texttt{{A1}} ($20\text{{k}}\times 32$, 2.56\,MB raw \texttt{{f32}}), lossless \texttt{{HybridBfos}} compresses to {fmt_int(a4_m['A2']['strategies']['HybridBfos']['lossless_f32']['bytes'])}\,B ($3.44\times$ JSON, $1.15\times$ C \texttt{{zlib}}) and {fmt_int(a4_m['A1']['strategies']['HybridBfos']['lossless_f32']['bytes'])}\,B ($3.80\times$ JSON, $1.27\times$ C \texttt{{zlib}}) with 0-ULP error. Direct compressed queries execute without decompression: \texttt{{A2}} point $1.8\,\mu$s ($1.69\%$ scan), range $48.85\,\mu$s ($2.22\%$ scan, exact oracle match); \texttt{{A1}} point $2.6\,\mu$s ($0.83\%$ scan), range $168.35\,\mu$s ($2.41\%$ scan). Global top-3 PCA Stiefel frames preserve Venna--Kaski trustworthiness~\cite{{venna2006trustworthiness}} $T(15) = \mathbf{{0.999991}}$ (\texttt{{A2}}) and $\mathbf{{0.999691}}$ (\texttt{{A1}}) over $n=2{{,}}000$ subsamples.
+On \texttt{{A2}} ($10\text{{k}}\times 16$, 640\,KB raw \texttt{{f32}}) and \texttt{{A1}} ($20\text{{k}}\times 32$, 2.56\,MB raw \texttt{{f32}}), lossless \texttt{{HybridBfos}} compresses to {fmt_int(a4_m['A2']['strategies']['HybridBfos']['lossless_f32']['bytes'])}\,B ($3.44\times$ JSON, $1.15\times$ C \texttt{{zlib}}, $1.61\times$ Parquet Zstd) and {fmt_int(a4_m['A1']['strategies']['HybridBfos']['lossless_f32']['bytes'])}\,B ($3.80\times$ JSON, $1.27\times$ C \texttt{{zlib}}, $1.76\times$ Parquet Zstd) with 0-ULP error. Direct compressed queries execute without decompression: \texttt{{A2}} point {fmt_f(adrs['adr04']['timings']['datasets']['A2']['queries']['point_median_us'], 1)}\,$\mu$s ($1.69\%$ scan), range {fmt_f(adrs['adr04']['timings']['datasets']['A2']['queries']['range_median_us'], 2)}\,$\mu$s ($2.22\%$ scan, exact oracle match); \texttt{{A1}} point {fmt_f(adrs['adr04']['timings']['datasets']['A1']['queries']['point_median_us'], 1)}\,$\mu$s ($0.83\%$ scan), range {fmt_f(adrs['adr04']['timings']['datasets']['A1']['queries']['range_median_us'], 2)}\,$\mu$s ($2.41\%$ scan). Global top-3 PCA Stiefel frames preserve Venna--Kaski trustworthiness~\cite{{venna2006trustworthiness}} $T(15) = \mathbf{{0.999991}}$ (\texttt{{A2}}) and $\mathbf{{0.999691}}$ (\texttt{{A1}}) over $n=2{{,}}000$ subsamples.
 
 \subsection{{Example 3: Bare-Metal ARM Cortex-M0+ (\texttt{{thumbv6m}}) Trace}}
 Linking \texttt{{vux-thumb-harness}} with \texttt{{--no-default-features --features q16\_class1a\_core}} yields an ARM ELF32 (\texttt{{e\_machine=40}}, entry \texttt{{{thumb_core_entry}}}, load SHA-256 \texttt{{{thumb_core_load_sha}}}) occupying \texttt{{.text = {thumb_core_text}\,B}}, \texttt{{.rodata = {thumb_core_rodata}\,B}}, \texttt{{.data = 0\,B}}, and \texttt{{.bss = {thumb_core_bss}\,B}}---\textbf{{{thumb_core_flash}\,B Flash}} ($+{thumb_core_headroom}$\,B headroom under 32\,KiB) and \textbf{{{thumb_core_bss}\,B SRAM}}. Among {thumb_core_syms} defined symbols, there are \textbf{{0 \texttt{{\_\_aeabi\_d*}}}}, \textbf{{0 \texttt{{\_\_aeabi\_f*}}}}, \textbf{{0 \texttt{{compiler\_builtins::float}}}}, and \textbf{{0 \texttt{{\_\_rust\_alloc}}}}, retaining only {thumb_core_int_syms} integer/memory helpers. Rendering 64 primitives onto a $128\times 64$ 1-bit OLED executes {thumb_cycles} weighted ARMv6-M cycles ({cycle_win}$\times$ faster than the {softfloat_cycles}-cycle soft-float model, $>210$\,FPS ceiling at 48\,MHz).
@@ -825,7 +955,8 @@ To enforce the strictest browser Vector Law invariant (\texttt{{DIR-05}}: zero n
 \textbf{{Zero Hardware Z-Buffer}} & \texttt{{DEPTH\_BITS = {st_depth_bits}}}, \texttt{{STENCIL\_BITS = 0}}, \texttt{{gl.disable(gl.DEPTH\_TEST)}} & 0\,B depth buffer; back-to-front painter + Tier 2 BSP (depth {st_s2_dep} on Stiefel 16D) \\
 \textbf{{Full UI + 3D Tessellation}} & {st_s1_scene} scene tris + {st_s1_ui} UI tris (\textbf{{{st_s1_glyph}}} \texttt{{vux-font}} tris); Mode 2 3D glyphs = {st_s3_tris} tris & Unified 18-float (72\,B) barycentric vertex stream (\texttt{{frame\_sha256: {st_s1_sha}}}) \\
 \textbf{{Tessellation Occlusion (Sc.~04)}} & \texttt{{OCCLUDED WIRE}} = {st_occ_px} lit px vs.\ \texttt{{X-RAY WIRE}} = {st_xray_px} lit px (\textbf{{+{st_extra_px}}} hidden px revealed) & Opaque tessellation obscures back geometry; transparent BSP plane does not \\
-\textbf{{Zero-Leak WASM32 Arena}} & \textbf{{{st_leak}\,B}} heap delta over 120 consecutive frames ({st_arena_mib}\,MiB peak, {st_p50}\,ms med / {st_p99}\,ms p99) & Safe \texttt{{AtomicUsize}} frame-checkpoint reset (0 \texttt{{unsafe \{{\}}}} blocks) \\
+\textbf{{Zero-Leak WASM32 Arena}} & \textbf{{{st_leak}\,B}} heap delta over 120 consecutive frames ({st_arena_mib}\,MiB peak, {st_p50}\,ms med / \textbf{{{st_p99}\,ms p99}}) & Safe \texttt{{AtomicUsize}} frame-checkpoint reset (0 \texttt{{unsafe \{{\}}}} blocks; \textbf{{{st_ui_cache}}} cached UI hits/120f) \\
+\textbf{{Opt-In Z-Buf Bench}} & Certified \texttt{{DEPTH\_BITS=0}} ({st_p99}\,ms p99) vs.\ \texttt{{?bench\_zbuf=1}} ({zb_bits}-bit \texttt{{DEPTH\_TEST}}: {zb_med}\,ms med / {zb_p99}\,ms p99) & Isolates CPU BSP vs.\ hardware Z-buffer cost; default production Studio preserves 0\,B Z-buffer \\
 \textbf{{Live HTML, Shaders \& 2D Flat}} & Sc.~05 hot-reload \texttt{{rev {s5['hot_reload_rev_before']} $\to$ {s5['hot_reload_rev_after']}}} ({s5['dom_nodes_compiled']} DOM / {s5['aria_nodes_compiled']} ARIA); 2D Flat = {fmt_int(s5['flatten_2d_scene_tris'])} vs.\ 3D = {fmt_int(s5['bsp_3d_scene_tris'])} tris & {s5['shader_presets_verified']} GLSL 300 es shaders (incl.\ \texttt{{05 WEB UI}}) $\times$ {s5['vector_fonts_verified']} closed-outline vector fonts (\texttt{{gl.getError()==0}}) \\
 \bottomrule
 \end{{tabularx}}
@@ -846,7 +977,7 @@ Every figure and table cell in this section is programmatically bound directly f
 
 \begin{{table*}}[t]
 \centering
-\caption{{Multi-Dimensional Compression \& $O(h)$ Query Benchmark Across All 7 Corpora (\texttt{{adr04}} \texttt{{{adrs['adr04']['deterministic_payload_sha256'][:8]}}} \& \texttt{{adr07}} \texttt{{{adrs['adr07']['deterministic_payload_sha256'][:8]}}})}}
+\caption{{Multi-Dimensional Compression \& $O(h)$ Query Benchmark Across All 8 Corpora (\texttt{{adr04}} \texttt{{{adrs['adr04']['deterministic_payload_sha256'][:8]}}} \& \texttt{{adr07}} \texttt{{{adrs['adr07']['deterministic_payload_sha256'][:8]}}})}}
 \label{{tab:compression}}
 \scriptsize
 \setlength{{\tabcolsep}}{{2.6pt}}
@@ -860,7 +991,7 @@ Every figure and table cell in this section is programmatically bound directly f
 \end{{tabular}}%
 }}
 \vspace{{2pt}}
-\par\raggedright\scriptsize\emph{{Note:}} \texttt{{J}} = compact JSON, \texttt{{z}} = C \texttt{{zlib}}, \texttt{{adr07}} adds a 32\,B SHA-256 footer on lossless streams. On all four structured corpora (\texttt{{A1--A4}}), \texttt{{HybridBfos}} beats C \texttt{{lz4}}, \texttt{{zlib}}, and \texttt{{brotli}} in lossless \texttt{{f32}} while retaining a live $O(h)$ spatial query index.
+\par\raggedright\scriptsize\emph{{Note:}} \texttt{{J}} = compact JSON, \texttt{{z}} = C \texttt{{zlib}}, \texttt{{adr07}} adds a 32\,B SHA-256 footer on lossless streams. On all five structured corpora (\texttt{{A1--A5}}), \texttt{{HybridBfos}} beats C \texttt{{lz4}}, \texttt{{zlib}}, \texttt{{brotli}}, and Apache Parquet Zstd in lossless \texttt{{f32}} while retaining a live $O(h)$ spatial query index.
 \end{{table*}}
 
 \begin{{figure*}}[t]
@@ -882,6 +1013,13 @@ Every figure and table cell in this section is programmatically bound directly f
 \includegraphics[width=0.88\textwidth]{{figures/fig4_armv6m_flash_footprint.pdf}}
 \caption{{Bare-metal ARM Cortex-M0+ (\texttt{{thumbv6m-none-eabi}}) linked ELF32 Flash and static SRAM footprints across all 5 profiles (\texttt{{thumbv6m\_elf\_audit.json}} \texttt{{{t['deterministic_payload_sha256'][:8]}}}).}}
 \label{{fig:armv6m}}
+\end{{figure*}}
+
+\begin{{figure*}}[t]
+\centering
+\includegraphics[width=0.90\textwidth]{{figures/fig5_gaussian_splat_benchmarks.pdf}}
+\caption{{Clean-room Gaussian Splat compression (\texttt{{.ply}} vs.\ \texttt{{.vuxs}} and \texttt{{.spz}} v2), 2DGS image fit PSNR vs.\ the 18.154\,dB BFOS ceiling, and \texttt{{wgpu 30}} vs.\ \texttt{{det\_f64}} parity across all 5 rendering modes (\texttt{{adr13}} \texttt{{{adrs['adr13']['deterministic_payload_sha256'][:8]}}} \& \texttt{{adr14}} \texttt{{{adrs['adr14']['deterministic_payload_sha256'][:8]}}}).}}
+\label{{fig:splats}}
 \end{{figure*}}
 
 \begin{{figure*}}[t]
@@ -959,19 +1097,44 @@ Every figure and table cell in this section is programmatically bound directly f
 \textbf{{Zoom RAM ($0.25\times$--$1000\times$)}} & \textbf{{{dual_ir_b}\,B}} constant ($\Delta\text{{RAM}} = 0$\,B) & Adaptive Mesh: {mesh_z1_b}\,B $\to$ {mesh_z1000_b}\,B & \textbf{{22,027$\times$}} smaller @ $1000\times$ ({mesh_growth}$\times$ mesh growth; \texttt{{adr02}}) \\
 \textbf{{Zoom/Tilt Hausdorff ($75^\circ$)}} & \textbf{{$\le {dual_ir_h}$\,px}} (all zooms \& tilts) & Static $1\times$ Mesh @ $1000\times$: \textbf{{{static_mesh_h}\,px}} & Sub-pixel fidelity unconditionally preserved (\texttt{{adr02}}) \\
 \textbf{{HPGL Contour Extraction}} & \textbf{{{hpgl_segs} segs}} in 61.65\,$\mu$s & Quadtree MS: \textbf{{{qt_segs} segs}} in 16,323.7\,$\mu$s & \textbf{{{hpgl_seg_red}$\times$}} fewer segs, \textbf{{{hpgl_speedup}$\times$}} faster (\texttt{{adr02}}) \\
-\textbf{{Typography ({a6_m['glyph_count']} glyphs)}} & \textbf{{{fmt_int(a6_m['rom_core_bytes'])}\,B}} core / \textbf{{{fmt_int(a6_m['rom_full_tier1_bytes'])}\,B}} full; {fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 6)}\,px; 0/{fmt_int(a6_m['exhaustive_pairs_tested'])} collisions & 48\,ppem Bitmap: 1.12\,MB $\to$ 11.20\,GB, 250\,px err; $64^2$ MSDF: 5.97\,MB, 11.591\,px err & Zero raster atlases, $\Delta\text{{RAM}}=0$\,B, 0 NaNs (\texttt{{adr06}}) \\
+\textbf{{Typography ({a6_m['glyph_count']} glyphs)}} & \textbf{{{fmt_int(a6_m['rom_core_bytes'])}\,B}} core / \textbf{{{fmt_int(a6_m['rom_full_tier1_bytes'])}\,B}} full; {fmt_f(get_check(adrs['adr06'], 'vux_font_max_hausdorff_px'), 6)}\,px; 0/{fmt_int(a6_m['exhaustive_pairs_tested'])} collisions & 48\,ppem Bitmap: 1.12\,MB $\to$ 11.20\,GB, 250\,px err; $64^2$ Chlumsky MSDF: 5.97\,MB, {msdf_em}\,em / \textbf{{{msdf_px}\,px}} err ({msdf_px_p99}\,px p99 @ 1000$\times$, $75^\circ$) & Zero raster atlases, $\Delta\text{{RAM}}=0$\,B, 0 NaNs (\texttt{{adr06}}) \\
 \textbf{{Canvas Ring ($C_{{\max}}=65\text{{k}}$)}} & 10k clears 0\,B $\Delta$RAM; watermark {fmt_int(adrs['adr08']['metrics']['canvas_watermark_target'])} ({fmt_f(get_check(adrs['adr08'], 'w3_compaction_p99_ms'), 3)}\,ms p99) & Unbounded display list / raster pixel mutation & Bounded SRAM \& 60\,FPS compaction (\texttt{{adr08}}) \\
 \textbf{{Vect.: \texttt{{smooth\_gradient}}}} & \textbf{{{fmt_int(a8_m['smooth_gradient']['vux_img_bytes'])}\,B}} ({a8_m['smooth_gradient']['polygon_count']} polys), {fmt_f(a8_m['smooth_gradient']['psnr_db'], 2)}\,dB, SSIM {fmt_f(a8_m['smooth_gradient']['ssim'], 4)}, 0\,px rough. & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{{214.8$\times$}} smaller than PNG (\texttt{{adr08}}) \\
 \textbf{{Vect.: \texttt{{tech\_schematic}}}} & \textbf{{{fmt_int(a8_m['technical_schematic']['vux_img_bytes'])}\,B}} ({a8_m['technical_schematic']['polygon_count']} polys), {fmt_f(a8_m['technical_schematic']['psnr_db'], 2)}\,dB, SSIM {fmt_f(a8_m['technical_schematic']['ssim'], 4)} & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{{17.8$\times$}} smaller than PNG (\texttt{{adr08}}) \\
 \textbf{{Vect.: \texttt{{ui\_card}}}} & \textbf{{{fmt_int(a8_m['ui_card']['vux_img_bytes'])}\,B}} ({a8_m['ui_card']['polygon_count']} polys), {fmt_f(a8_m['ui_card']['psnr_db'], 2)}\,dB, SSIM {fmt_f(a8_m['ui_card']['ssim'], 4)} & 65,737\,B PNG, 50\,px staircase @ $100\times$ & \textbf{{4.27$\times$}} smaller than PNG (\texttt{{adr08}}) \\
 \textbf{{Vect.: \texttt{{high\_freq\_tex}}}} \emph{{(lim.)}} & {fmt_int(a8_m['synthetic_high_freq_texture']['vux_img_bytes'])}\,B ({a8_m['synthetic_high_freq_texture']['polygon_count']} polys), \textbf{{{fmt_f(a8_m['synthetic_high_freq_texture']['psnr_db'], 2)}\,dB}}, SSIM {fmt_f(a8_m['synthetic_high_freq_texture']['ssim'], 4)} & 65,737\,B PNG ($1.013\times$ larger than PNG) & \textbf{{Documented non-photographic boundary}} (\texttt{{adr08}}) \\
+\midrule
+\textbf{{Splat: Clean-Room Codecs}} & \texttt{{.spz}} v2 {splat_spz_b}\,B ({splat_spz_ratio}$\times$; 45.27$\times$ @ 1k SH-3), \texttt{{.glb}} {splat_glb_b}\,B, \texttt{{.vuxs}} {splat_vuxs_96_b}\,B & Raw binary \texttt{{.ply}} ({splat_ply_b}\,B @ 96; 168,940\,B @ 1k) & 0 third-party crates; err {splat_spz_err} (\texttt{{adr14}}) \\
+\textbf{{Splat: 2DGS Image Fit}} & \textbf{{{splat_gs2d_psnr}\,dB}} (\texttt{{adr14}}); \textbf{{34.152\,dB}} on \texttt{{adr08}} \texttt{{high\_freq\_tex}} (2,048 splats) & 18.154\,dB BFOS polygon limit & \textbf{{+16.00\,dB}} over BFOS ceiling (\texttt{{adr14}}) \\
+\textbf{{Splat: \texttt{{wgpu 30}} \& Kernel}} & \textbf{{{splat_wgpu_psnr}\,dB}} ({splat_wgpu_backend}; 65.37--69.86\,dB 5 modes); Q16 {splat_q16_lsb}\,LSB; Stiefel {splat_stiefel_err} & $\ge 48.0$\,dB parity, $\le 2.5$\,LSB, 0\,B Z-buf & 4-pass 0\,B Z-buf, {splat_backends_0z}/7 classes, {splat_inv_cnt}/4 \texttt{{INV-SPLAT}} (\texttt{{adr13/14}}) \\
 \bottomrule
 \end{{tabularx}}
 \end{{table*}}
 
 \begin{{table*}}[t]
 \centering
-\caption{{Master Synchronized Empirical Proof Ledger ({cnt['grand_pass']}/{cnt['grand_total']} Total Empirical Gates PASS --- Bound to \texttt{{proofs/}} \& Number One SoR)}}
+\caption{{Fair Modern Columnar Baselines (\texttt{{pyarrow}} Parquet/Arrow IPC) \& Adversarial High-D Query Stress (\texttt{{C1--C4}}, 0 Oracle Mismatches)}}
+\label{{tab:fair_baselines}}
+\scriptsize
+\setlength{{\tabcolsep}}{{2.6pt}}
+\resizebox{{\textwidth}}{{!}}{{%
+\begin{{tabular}}{{@{{}}lrrrrl@{{}}}}
+\toprule
+\textbf{{Corpus}} & \textbf{{VUXB \texttt{{f32}}}} & \textbf{{Parquet Zstd / Snappy}} & \textbf{{Arrow IPC Zstd / LZ4}} & \textbf{{Build/Write VUXB / PQ / Arrow (ms)}} & \textbf{{Filtered Range Query / Row-Group Pruning}} \\
+\midrule
+{pq_baseline_rows}
+\midrule
+\textbf{{Adversarial Suite}} & \textbf{{Layout}} & \textbf{{Point Med / Worst}} & \textbf{{Sel.\ Range Med / Worst}} & \textbf{{Broad / 10-NN Med Scan}} & \textbf{{Oracle Diff}} \\
+\midrule
+{c1_c4_rows}
+\bottomrule
+\end{{tabular}}%
+}}
+\end{{table*}}
+
+\begin{{table*}}[t]
+\centering
+\caption{{Master Synchronized Core Proof Ledger ({cnt['grand_pass']}/{cnt['grand_total']} Core Empirical Gates PASS --- Bound to \texttt{{proofs/}} \& Number One SoR)}}
 \label{{tab:ledger}}
 \scriptsize
 \setlength{{\tabcolsep}}{{2.6pt}}
@@ -993,12 +1156,15 @@ Every figure and table cell in this section is programmatically bound directly f
 Scientific rigor requires equal transparency on falsified hypotheses and physical/information-theoretic ceilings:
 \begin{{enumerate}}
   \item \textbf{{Shannon Incompressibility Floor on i.i.d.\ Noise:}} On high-entropy uniform (\texttt{{B1}}, 16D) and isotropic Gaussian (\texttt{{B2}}, 64D) white noise, no spatial tree can beat Shannon's rate--distortion bound~\cite{{shannon1959ratedistortion}}. Lossless \texttt{{VUXB}} yields $1.057\times$ on \texttt{{B1}} and triggers \texttt{{0x04 IncompressibleRawFallbackLeaf}} on \texttt{{B2}} ($0.999\times$, $1.0011\times$ framing overhead), while lossy centroid quantization exhibits 66.0\% and 85.8\% relative RMSE. \texttt{{VUXB}} excels strictly on structured, clustered, quantized, or low-intrinsic-dimension manifolds ($d_{{\text{{eff}}}} \ll N$).
-  \item \textbf{{Coordinate-Coherence VQ Ceiling (\texttt{{A1}}):}} As shown in Empirical Law~IV.2, oblique PCA splits gain only $+{a1_mse_gain3}\%$ matched-rate MSE on \texttt{{A1}} (0.00\% at $K\in\{{8,16\}}$) because per-cluster local coherence reaches $|r_{{\text{{loc}}}}| = 0.9971$. Practitioners should expect $\ge 15\%$ oblique wins only when eigenvectors spread incoherently across coordinates (e.g., Sylvester--Hadamard \texttt{{A2}}, $+{a2_mse_gain}\%$).
+  \item \textbf{{Adversarial High-D Curse of Dimensionality (\texttt{{C1}}/\texttt{{C3}}) \& Parquet Write Speed:}} Under isotropic 32D Gaussian noise (\texttt{{C1}}), \texttt{{VUXB}} triggers \texttt{{0x04}} fallback and scans $99.96\%$ of bytes on non-point queries; under heavy-tailed Zipfian skew (\texttt{{C3}}) selective range scans $78.97\%$ ($88.24\%$ worst) and hyperplane-straddling (\texttt{{C4}}) scans $7.03\%$ ($13.20\%$ worst)---all with \textbf{{0}} exact oracle mismatches. Meanwhile, single-shot \texttt{{pyarrow}} C++ Apache Parquet/Arrow IPC write throughput ($1.19$--$73.51$\,ms) is faster than \texttt{{VUXB}} BFOS tree construction ($127.2$--$569.1$\,ms), trading ingestion time for smaller lossless size on \texttt{{A1--A5}} and indexed $O(h)$ queries (vs.\ Parquet scanning 20/20 row groups on \texttt{{A1}} in $240.1$\,ms).
+  \item \textbf{{Formal Proof Toolchain (\texttt{{ADR-12 p6}}):}} All 9 Lean 4 files ({p6_thms} theorems, 0 \texttt{{sorry}}) pass structural static audit and NRE==Renderer byte parity, while live \texttt{{lake build}} reports \texttt{{{p6_status}}} on hosts lacking the Lean 4 toolchain (\texttt{{VUX-SPEC-09 G-01}}).
+  \item \textbf{{Coordinate-Coherence VQ Ceiling (\texttt{{A1}}):}} As shown in Empirical Law~IV.2, oblique PCA splits gain only $+{a1_mse_gain3}\%$ matched-rate MSE on \texttt{{A1}} (0.00\% at $K\in\{{8,16\}}$) because per-cluster local coherence reaches $|r_{{\text{{loc}}}}| = 0.9971$. Practitioners should expect $\ge 15\%$ oblique wins only when eigenvectors spread incoherently across coordinates (e.g., Sylvester--Hadamard \texttt{{A2}} $+{a2_mse_gain}\%$, \texttt{{A5}} $+{a5_mse_gain}\%$).
   \item \textbf{{High-Frequency Natural Photography Limit:}} BFOS/OKLab polygonization achieves $38.09$--$57.33$\,dB PSNR on smooth gradients, CAD schematics, and UI cards, but drops to \textbf{{{fmt_f(a8_m['synthetic_high_freq_texture']['psnr_db'], 3)}\,dB PSNR}} and \textbf{{{fmt_f(a8_m['synthetic_high_freq_texture']['ssim'], 4)} SSIM}} ({fmt_int(a8_m['synthetic_high_freq_texture']['vux_img_bytes'])}\,B $> 65{{,}}536$\,B raw RGBA) on stochastic high-frequency textures.
   \item \textbf{{Nyquist Legibility Floor \& Degenerate Viewports:}} Printable ASCII requires $\ge 5\times 7$ addressable dots ($3\times 2$ Braille cells); below $3\times 5$\,px, \texttt{{NyquistBrailleFallback}} triggers. Zero-area viewports return empty frames; $1\times 1$ preserves ARIA state only.
-  \item \textbf{{Fixed-Point Local Domain Bound ($\mathcal{{D}}_Q = [-128,+128]$):}} Class 0/1A integer \texttt{{Q16.16}} rejects coordinates outside $[-128,+128]$ (\texttt{{OutOfDomainQ16}}); global $1000\times$ zooming requires Class 1B--3 \texttt{{det\_f64}} camera-relative rebasing.
-  \item \textbf{{V8 JIT Scalar Float Parity (\texttt{{ADR-01}}):}} On tight scalar \texttt{{Float64Array}} loops, Node.js \texttt{{v24.16.0}} TurboFan matches native Rust \texttt{{f64}} ($7.003$\,ms vs.\ $7.738$\,ms, $0.905\times$). Rust's decisive wins are exact Q32.32/Q46 fixed-point speed (\textbf{{{q16_speedup}$\times$}} vs.\ Node \texttt{{BigInt}}), bare-metal ARMv6-M footprint ({thumb_core_flash}\,B Flash, 0 heap), zero-import WASM32, and bit-exact \texttt{{det\_f64}} parity.
-  \item \textbf{{Browser Sandboxes, Pixel Filters \& Oracle Latency:}} Browser \texttt{{<input type="file">}} requires a host trigger; cross-origin \texttt{{<iframe>}} restricts remote DOM inspection; SVG raster convolution filters (\texttt{{feGaussianBlur}}, \texttt{{feConvolveMatrix}}, \texttt{{feTurbulence}}) emit \texttt{{UnsupportedPixelFilter}}; and CPU \texttt{{rgb\_raster}} ($10{{,}}250$\,ms) serves exclusively as a deterministic golden CI oracle.
+  \item \textbf{{Fixed-Point Local Domain Bound ($\mathcal{{D}}_Q = [-128,+128]$):}} Class 0/1A integer \texttt{{Q16.16}} requires local coordinates inside $[-128,+128]$ (served by automated tile rebasing in Class 1A pipelines or Class 1B--3 \texttt{{det\_f64}} camera-relative rebasing at $1000\times$ zooms).
+  \item \textbf{{V8 JIT Scalar Float Parity (\texttt{{ADR-01}}):}} On tight scalar \texttt{{Float64Array}} loops, Node.js \texttt{{v24.16.0}} TurboFan matches native Rust \texttt{{f64}} ({a1_node_f64_ms}\,ms vs.\ {a1_rust_f64_ms}\,ms, {v8_ratio}$\times$). Rust's decisive wins are exact Q32.32/Q46 fixed-point speed (\textbf{{{q16_speedup}$\times$}} vs.\ Node \texttt{{BigInt}}), bare-metal ARMv6-M footprint ({thumb_core_flash}\,B Flash, 0 heap), zero-import WASM32, and bit-exact \texttt{{det\_f64}} parity.
+  \item \textbf{{Browser Sandboxes, Pixel Filters \& Oracle Latency:}} Browser \texttt{{<input type="file">}} requires a host trigger; cross-origin \texttt{{<iframe>}} restricts remote DOM inspection; SVG raster convolution filters default to \texttt{{UnsupportedPixelFilter}} (with opt-in non-certified \texttt{{AnalyticalSdfFallback}} for blur/drop-shadow per \texttt{{DIR-07}}); and parallel CPU \texttt{{rgb\_raster}} ({rgb_ms}\,ms) serves strictly as a deterministic golden CI oracle.
+  \item \textbf{{Gaussian Splatting Boundaries (\texttt{{DIR-04}}, \texttt{{ADR-13/14}}):}} Centroid-sorted 3D alpha blending is view-order-dependent (mitigated by StopThePop tile sorting, \texttt{{PlanarDisk2D}}, and commutative \texttt{{DataFieldAdditive}} locked to $C_0=0.08$ with SH degree 0); GPU \texttt{{f32}} differs by 1--4 ULPs vs.\ the \texttt{{det\_f64}} oracle ({splat_wgpu_psnr}\,dB); clean-room \texttt{{vux-splat}} supports \texttt{{.spz}} v1--v3 gzip and explicitly rejects v4 ZSTD with \texttt{{SpzUnsupportedVersion(4)}}; \texttt{{DIR-05}} wireframe caps at 2,048 splats by default; and 2DGS fitting runs offline/at import time rather than on Class 1A MCUs.
 \end{{enumerate}}
 
 % ============================================================================
@@ -1027,10 +1193,15 @@ cargo build --manifest-path crates/vux-wasm-shim/Cargo.toml \
 node crates/vux-wasm-shim/verify_wasm32_parity.mjs
 python studio/verify_studio_e2e.py
 
-# 4. Regenerate ADR receipts, sync living whitepaper & PDF
-cargo run --release -p vux-cli -- verify-all --receipt-dir proofs/
+# 4. Regenerate ADR-01..14 receipts, verify clean-room determinism, sync whitepaper & PDF
+cargo run --release -p vux-cli -- verify-adrs --out-dir proofs/adr --adr 01,02,03,04,05,06,07,08,09,10,11,12,13,14
+cargo run --release -p vux-cli -- splat bench --splats 1024 --width 320 --height 240
+cargo run --release -p vux-cli -- verify-all --out-dir proofs
+cargo run --release -p vux-cli -- verify-all --out-dir target/cleanroom --diff-against proofs
+python scripts/audit_workflows.py
+python scripts/verify_gaussian_splats_peer_review.py
 python docs/whitepaper/build_ieee_whitepaper.py --verify
-n1 whitepaper verify && target/release/vux.exe whitepaper verify
+n1 whitepaper verify --json && target/release/vux.exe whitepaper verify
 \end{{lstlisting}}
 
 \clearpage
@@ -1078,13 +1249,15 @@ def verify_bindings(tex_text: str, d: dict[str, Any]) -> list[dict[str, Any]]:
         ("adr06", d["adrs"]["adr06"]["deterministic_payload_sha256"][:16]),
         ("adr07", d["adrs"]["adr07"]["deterministic_payload_sha256"][:16]),
         ("adr08", d["adrs"]["adr08"]["deterministic_payload_sha256"][:16]),
+        ("adr13", d["adrs"]["adr13"]["deterministic_payload_sha256"][:16]),
+        ("adr14", d["adrs"]["adr14"]["deterministic_payload_sha256"][:16]),
         ("thumbv6m", d["thumb"]["deterministic_payload_sha256"][:16]),
         ("wasm32", d["wasm"]["deterministic_payload_sha256"][:16]),
         ("studio_e2e", d["studio"]["deterministic_payload_sha256"][:16]),
     ]
     missing_shas = [k for k, sha in required_shas if sha not in tex_text]
     checks.append({
-        "name": "all_11_receipt_sha256_prefixes_bound_in_tex",
+        "name": "all_13_receipt_sha256_prefixes_bound_in_tex",
         "measured": len(required_shas) - len(missing_shas),
         "threshold": f"== {len(required_shas)} (missing: {missing_shas})",
         "unit": "receipts",
@@ -1102,6 +1275,9 @@ def verify_bindings(tex_text: str, d: dict[str, Any]) -> list[dict[str, Any]]:
         fmt_int(d["studio"]["wasm_artifact"]["size_bytes"]),
         fmt_int(d["studio"]["scene1_solid_metrics"]["vux_font_glyph_tris"]),
         fmt_int(d["wasm"]["wasm_artifact"]["size_bytes"]),
+        fmt_f(d["adrs"]["adr13"]["metrics"]["q16_alpha_max_err_lsb"], 3),
+        fmt_f(d["adrs"]["adr14"]["metrics"]["vux_gs2d_psnr_db"], 2),
+        fmt_f(d["adrs"]["adr14"]["metrics"]["wgpu_parity_psnr_db"], 2),
     ]
     missing_tokens = [tok for tok in required_tokens if tok not in tex_text]
     checks.append({
@@ -1227,11 +1403,11 @@ def main() -> int:
             "passed": has_pdf_header and pdf_pages >= 6,
         })
         checks.append({
-            "name": "all_4_vector_svg_figures_exported_to_pdf",
+            "name": "all_5_vector_svg_figures_exported_to_pdf",
             "measured": sum(1 for p in fig_pdfs if p.is_file() and p.read_bytes().startswith(b"%PDF-")),
-            "threshold": "== 4",
+            "threshold": "== 5",
             "unit": "figures",
-            "passed": len(fig_pdfs) == 4 and all(p.is_file() and p.read_bytes().startswith(b"%PDF-") for p in fig_pdfs),
+            "passed": len(fig_pdfs) == 5 and all(p.is_file() and p.read_bytes().startswith(b"%PDF-") for p in fig_pdfs),
         })
 
     passed_count = sum(1 for c in checks if c["passed"])

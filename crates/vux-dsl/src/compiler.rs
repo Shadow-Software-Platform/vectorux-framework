@@ -136,6 +136,25 @@ pub const KNOWN_NODE_PROPS: &[&str] = &[
     "z_near",
     "z_far",
     "fov",
+    // Gaussian Splat Viewport & Rendering Properties
+    "source",
+    "projection",
+    "mode",
+    "color_map",
+    "contours",
+    "wireframe",
+    "wireframe_budget",
+    "max_splats",
+    "a11y_summary",
+    "slice_plane",
+    "camera_eye",
+    "camera_target",
+    "camera_up",
+    "camera_fov",
+    "camera_near",
+    "camera_far",
+    "orthographic",
+    "peak_luma_upper_bound",
 ];
 
 /// Resolved theme palette used during lowering.
@@ -1364,6 +1383,18 @@ impl<'a> ScreenBuilder<'a> {
                 prop_vals.insert(p.key.clone(), (v, p.value.span()));
             }
         }
+        let mut evaluated_call_args: Vec<DslValue> = Vec::new();
+        for ca in &node.call_args {
+            if let Ok(v) = evaluate_dsl_expr(ca, local_env) {
+                evaluated_call_args.push(v);
+            }
+        }
+        if matches!(node.kind.as_str(), "splat_view" | "data_splat")
+            && !prop_vals.contains_key("source")
+            && let Some(first) = evaluated_call_args.first()
+        {
+            prop_vals.insert(String::from("source"), (first.clone(), node.span));
+        }
 
         let is_container = matches!(
             node.kind.as_str(),
@@ -1391,6 +1422,8 @@ impl<'a> ScreenBuilder<'a> {
                 | "tabs"
                 | "breadcrumb"
                 | "menu"
+                | "splat_view"
+                | "data_splat"
         );
         let scope_level = if is_container || !node.children.is_empty() {
             ScopeLevel::Group
@@ -1650,8 +1683,7 @@ impl<'a> ScreenBuilder<'a> {
         });
 
         let spring = prop_vals.get("spring").and_then(|(v, _)| match v {
-            DslValue::Text(s) => SpringPreset::from_name(s)
-                .map(|p| SpringBinding::from_preset(p, SpringState::new(Vec3::ZERO, Vec3::ZERO))),
+            DslValue::Text(s) => parse_spring_spec(s),
             DslValue::Vec2([omega0, zeta]) if *omega0 > 0.0 && *zeta >= 0.0 => {
                 Some(SpringBinding {
                     preset: SpringPreset::Snappy,
@@ -1755,6 +1787,27 @@ impl<'a> ScreenBuilder<'a> {
         let mut attrs: BTreeMap<String, DslValue> = BTreeMap::new();
         for (k, (v, _)) in &prop_vals {
             attrs.insert(k.clone(), v.clone());
+        }
+        if !evaluated_call_args.is_empty() {
+            attrs.insert(String::from("call_args"), DslValue::List(evaluated_call_args));
+        }
+        if let Some((v, _)) = prop_vals.get("camera_near")
+            && !attrs.contains_key("camera_z_near")
+        {
+            attrs.insert(String::from("camera_z_near"), v.clone());
+        }
+        if let Some((v, _)) = prop_vals.get("camera_far")
+            && !attrs.contains_key("camera_z_far")
+        {
+            attrs.insert(String::from("camera_z_far"), v.clone());
+        }
+        if let Some((v, _)) = prop_vals.get("orthographic")
+            && !attrs.contains_key("camera_orthographic")
+        {
+            attrs.insert(String::from("camera_orthographic"), v.clone());
+        }
+        if let Some((cam_val, _)) = prop_vals.get("camera") {
+            normalize_camera_attr(cam_val, &mut attrs);
         }
         attrs.insert(String::from("x"), DslValue::Number(norm_zero(x)));
         attrs.insert(String::from("y"), DslValue::Number(norm_zero(y)));
@@ -2565,6 +2618,215 @@ fn check_token_refs_depth(
     }
 }
 
+fn parse_spring_spec(spec: &str) -> Option<SpringBinding> {
+    if let Some(p) = SpringPreset::from_name(spec) {
+        return Some(SpringBinding::from_preset(
+            p,
+            SpringState::new(Vec3::ZERO, Vec3::ZERO),
+        ));
+    }
+    let inner = spec.strip_prefix("spring(")?.strip_suffix(')')?.trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let mut pos_nums: Vec<f64> = Vec::new();
+    let mut omega0_named: Option<f64> = None;
+    let mut zeta_named: Option<f64> = None;
+    for part in split_top_level_args(inner) {
+        let trimmed = part.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            if k == "preset" {
+                let unquoted = v.trim_matches('"');
+                if let Some(p) = SpringPreset::from_name(unquoted) {
+                    return Some(SpringBinding::from_preset(
+                        p,
+                        SpringState::new(Vec3::ZERO, Vec3::ZERO),
+                    ));
+                }
+            } else if matches!(k, "omega0" | "stiffness")
+                && let Ok(n) = v.parse::<f64>()
+            {
+                omega0_named = Some(n);
+            } else if matches!(k, "zeta" | "damping")
+                && let Ok(n) = v.parse::<f64>()
+            {
+                zeta_named = Some(n);
+            }
+        } else if trimmed.starts_with('"') && trimmed.ends_with('"') {
+            let unquoted = trimmed.trim_matches('"');
+            if let Some(p) = SpringPreset::from_name(unquoted) {
+                return Some(SpringBinding::from_preset(
+                    p,
+                    SpringState::new(Vec3::ZERO, Vec3::ZERO),
+                ));
+            }
+        } else if let Ok(n) = trimmed.parse::<f64>() {
+            pos_nums.push(n);
+        }
+    }
+    let omega0 = omega0_named.or_else(|| pos_nums.first().copied())?;
+    let zeta = zeta_named.or_else(|| pos_nums.get(1).copied()).unwrap_or(0.85);
+    if omega0 > 0.0 && zeta >= 0.0 && omega0.is_finite() && zeta.is_finite() {
+        Some(SpringBinding {
+            preset: SpringPreset::Snappy,
+            params: SpringParams {
+                omega0,
+                zeta,
+                eps_pos: 1.0e-4,
+                eps_vel: 1.0e-4,
+            },
+            initial: SpringState::new(Vec3::ZERO, Vec3::ZERO),
+        })
+    } else {
+        None
+    }
+}
+
+fn split_top_level_args(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut in_str = false;
+    let mut prev_bs = false;
+    for (i, ch) in s.char_indices() {
+        if in_str {
+            if prev_bs {
+                prev_bs = false;
+            } else if ch == '\\' {
+                prev_bs = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            ',' if paren == 0 && bracket == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start <= s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+fn parse_canonical_vec3(s: &str) -> Option<[f64; 3]> {
+    let t = s.trim();
+    let inner = t
+        .strip_prefix("vec3(")
+        .and_then(|x| x.strip_suffix(')'))
+        .or_else(|| t.strip_prefix('[').and_then(|x| x.strip_suffix(']')))?;
+    let mut nums = [0.0_f64; 3];
+    let mut count = 0usize;
+    for part in inner.split(',') {
+        if count >= 3 {
+            return None;
+        }
+        nums[count] = norm_zero(part.trim().parse::<f64>().ok()?);
+        if !nums[count].is_finite() {
+            return None;
+        }
+        count += 1;
+    }
+    if count == 3 { Some(nums) } else { None }
+}
+
+fn normalize_camera_attr(cam_val: &DslValue, attrs: &mut BTreeMap<String, DslValue>) {
+    match cam_val {
+        DslValue::Vec3(v) => {
+            attrs
+                .entry(String::from("camera_eye"))
+                .or_insert(DslValue::Vec3(*v));
+        }
+        DslValue::Text(s) => {
+            let Some(inner) = s.trim().strip_prefix("camera(").and_then(|x| x.strip_suffix(')')) else {
+                return;
+            };
+            let mut pos_idx = 0usize;
+            for part in split_top_level_args(inner) {
+                let p = part.trim();
+                if p.is_empty() {
+                    continue;
+                }
+                if let Some((k, v)) = p.split_once('=') {
+                    let k = k.trim();
+                    let v = v.trim();
+                    match k {
+                        "eye" | "camera_eye" => {
+                            if let Some(vec3) = parse_canonical_vec3(v) {
+                                attrs.entry(String::from("camera_eye")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        "target" | "camera_target" => {
+                            if let Some(vec3) = parse_canonical_vec3(v) {
+                                attrs.entry(String::from("camera_target")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        "up" | "camera_up" => {
+                            if let Some(vec3) = parse_canonical_vec3(v) {
+                                attrs.entry(String::from("camera_up")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        "fov" | "camera_fov" => {
+                            if let Ok(n) = v.parse::<f64>() {
+                                attrs.entry(String::from("camera_fov")).or_insert(DslValue::Number(norm_zero(n)));
+                            }
+                        }
+                        "near" | "camera_near" | "camera_z_near" => {
+                            if let Ok(n) = v.parse::<f64>() {
+                                attrs.entry(String::from("camera_z_near")).or_insert(DslValue::Number(norm_zero(n)));
+                            }
+                        }
+                        "far" | "camera_far" | "camera_z_far" => {
+                            if let Ok(n) = v.parse::<f64>() {
+                                attrs.entry(String::from("camera_z_far")).or_insert(DslValue::Number(norm_zero(n)));
+                            }
+                        }
+                        "orthographic" | "camera_orthographic" => {
+                            if let Ok(b) = v.parse::<bool>() {
+                                attrs.entry(String::from("camera_orthographic")).or_insert(DslValue::Bool(b));
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    match pos_idx {
+                        0 => {
+                            if let Some(vec3) = parse_canonical_vec3(p) {
+                                attrs.entry(String::from("camera_eye")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        1 => {
+                            if let Some(vec3) = parse_canonical_vec3(p) {
+                                attrs.entry(String::from("camera_target")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        2 => {
+                            if let Some(vec3) = parse_canonical_vec3(p) {
+                                attrs.entry(String::from("camera_up")).or_insert(DslValue::Vec3(vec3));
+                            }
+                        }
+                        _ => {}
+                    }
+                    pos_idx += 1;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn default_dimensions(kind: &str, avail_w: f64) -> (f64, f64, f64) {
     match kind {
         "header" | "footer" | "nav" | "breadcrumb" => (avail_w.max(120.0), 48.0, 2.0),
@@ -2572,6 +2834,7 @@ fn default_dimensions(kind: &str, avail_w: f64) -> (f64, f64, f64) {
         "col" | "panel" | "frame" | "section" | "main" | "form" | "card" | "dialog" | "modal" => {
             (avail_w.clamp(24.0, 540.0), 220.0, 3.0)
         }
+        "splat_view" | "data_splat" => (avail_w.clamp(120.0, 640.0), 360.0, 4.0),
         "button" => (132.0, 36.0, 2.5),
         "input" | "select" => (220.0, 36.0, 1.5),
         "checkbox" | "radio" | "switch" => (120.0, 28.0, 2.0),
@@ -2602,6 +2865,7 @@ fn default_fill(kind: &str, theme: ResolvedTheme) -> OklchColor {
         "input" | "select" => OklchColor::new((theme.surface.l - 0.04).clamp(0.05, 0.95), theme.surface.c, theme.surface.h, 1.0),
         "text" => OklchColor::new(theme.bg.l, 0.0, 0.0, 0.0),
         "row" | "col" | "group" => OklchColor::new(theme.surface.l, theme.surface.c, theme.surface.h, 0.35),
+        "splat_view" | "data_splat" => OklchColor::new(0.14, 0.015, theme.bg.h, 1.0),
         _ => theme.surface,
     }
 }

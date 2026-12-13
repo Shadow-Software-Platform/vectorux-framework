@@ -84,8 +84,8 @@
   ],
   "deterministic_payload_sha256": "7a1b30f667d502080646ba773a354d8e9ae0228c164f7d715cb6257fa1360be5",
   "run_metadata": {
-    "timestamp_utc": "2026-12-07T03:02:28.775470+00:00",
-    "wall_clock_ms": 4985.88,
+    "timestamp_utc": "2026-12-07T22:09:52.051201+00:00",
+    "wall_clock_ms": 12391.06,
     "viewport": [
       1280,
       720

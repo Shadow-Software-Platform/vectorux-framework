@@ -1183,3 +1183,223 @@ impl DisplayBackend for SvgPathBackend {
         ))
     }
 }
+
+#[cfg(feature = "splat")]
+impl SvgPathBackend {
+    /// Renders a Gaussian splat scene into resolution-independent SVG 2.0 `<path>` +
+    /// `<radialGradient>` primitives (`0` `<text>` tags, `0` `<feGaussianBlur>` tags, `0 B` Z-buffer).
+    pub fn render_splats(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RenderOutput, VuxError> {
+        use vux_math::splat::{SplatRenderMode, wireframe_ellipsoid_polylines};
+        use vux_math::{atan2_f64, exp_f64};
+
+        crate::splat_render::validate_splat_render_input(input)?;
+        let mime = "image/svg+xml; charset=utf-8";
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(RenderOutput::empty_semantic(
+                BackendId::SvgPath,
+                mime,
+                input.viewport,
+            ));
+        }
+
+        let projected = crate::splat_render::project_and_sort_splats(input, false)?;
+        let bg_s = linear_srgb_to_srgb8(input.background);
+        let vw = input.viewport.width;
+        let vh = input.viewport.height;
+
+        let mut defs = String::new();
+        let mut body = String::new();
+        let mut drawn = 0u32;
+        const RAD_TO_DEG: f64 = 180.0 / vux_math::PI;
+
+        for (i, item) in projected.iter().enumerate() {
+            let p = &item.splat_2d;
+            let s2 = p.to_splat_2d();
+            let ([ax1, ax2], _) = s2.eigen_ellipse_axes(3.0);
+            let r1 = ax1.length().max(0.5);
+            let r2 = ax2.length().max(0.5);
+            let angle_deg = atan2_f64(ax1.y, ax1.x) * RAD_TO_DEG;
+
+            let col = if input.mode == SplatRenderMode::DataFieldAdditive {
+                let d_ok = crate::splat_render::map_density_to_data_cylinder(p.opacity)?;
+                linear_srgb_to_srgb8(oklch_to_linear_srgb_clamped(d_ok)?)
+            } else {
+                linear_srgb_to_srgb8(item.linear_color)
+            };
+            let eff_a = (p.opacity * item.linear_color.a).clamp(0.0, 1.0);
+            if eff_a <= 0.0 {
+                continue;
+            }
+
+            let mut hex = String::with_capacity(7);
+            push_srgb_hex(&mut hex, col);
+
+            let _ = write!(
+                defs,
+                "<radialGradient id=\"sg{i}\" cx=\"0\" cy=\"0\" r=\"1\" gradientUnits=\"userSpaceOnUse\">"
+            );
+            for (stop_idx, offset) in [0.0f64, 0.25, 0.5, 0.75, 1.0].iter().enumerate() {
+                let g = if stop_idx == 4 {
+                    0.0
+                } else {
+                    let q = 0.5 * (3.0 * offset) * (3.0 * offset);
+                    eff_a * exp_f64(-q)
+                };
+                defs.push_str("<stop offset=\"");
+                push_f64_fixed(&mut defs, *offset, self.decimals);
+                defs.push_str("\" stop-color=\"");
+                defs.push_str(&hex);
+                defs.push_str("\" stop-opacity=\"");
+                push_f64_fixed(&mut defs, g, 4);
+                defs.push_str("\"/>");
+            }
+            defs.push_str("</radialGradient>");
+
+            body.push_str("<path transform=\"translate(");
+            push_f64_fixed(&mut body, p.center_px.x, self.decimals);
+            body.push(' ');
+            push_f64_fixed(&mut body, p.center_px.y, self.decimals);
+            body.push_str(") rotate(");
+            push_f64_fixed(&mut body, angle_deg, self.decimals);
+            body.push_str(") scale(");
+            push_f64_fixed(&mut body, r1, self.decimals);
+            body.push(' ');
+            push_f64_fixed(&mut body, r2, self.decimals);
+            body.push_str(")\" d=\"M1 0C1 ");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push(' ');
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" 1 0 1C-");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" 1 -1 ");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" -1 0C-1 -");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" -");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" -1 0 -1C");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" -1 1 -");
+            push_f64_fixed(&mut body, CIRCLE_KAPPA, self.decimals);
+            body.push_str(" 1 0Z\" fill=\"url(#sg");
+            let _ = writeln!(body, "{i})\"/>");
+            drawn = drawn.saturating_add(1);
+        }
+
+        // Analytical iso-density vector contour paths.
+        let iso_segs = crate::splat_render::extract_iso_contour_segments(input, &projected);
+        if !iso_segs.is_empty() {
+            body.push_str("<path d=\"");
+            for &(a, b) in &iso_segs {
+                body.push('M');
+                push_pt(&mut body, a, self.decimals);
+                body.push('L');
+                push_pt(&mut body, b, self.decimals);
+            }
+            body.push_str("\" fill=\"none\" stroke=\"#f5f7fa\" stroke-width=\"1.2\" stroke-linecap=\"round\"/>\n");
+        }
+
+        // DIR-05 wireframe meridian ellipses capped by `wireframe_budget`.
+        if input.wireframe {
+            let selected = crate::splat_render::select_wireframe_3d_indices(
+                input.splats_3d,
+                input.wireframe_budget,
+            );
+            let mut wd = String::new();
+            for &idx in &selected {
+                wireframe_ellipsoid_polylines(
+                    &input.splats_3d[idx],
+                    input.wireframe_k_sigma,
+                    24,
+                    |seg| {
+                        if let Some((sa, sb)) =
+                            input.camera.clip_and_project_segment(seg[0], seg[1])
+                        {
+                            wd.push('M');
+                            push_pt(&mut wd, sa, self.decimals);
+                            wd.push('L');
+                            push_pt(&mut wd, sb, self.decimals);
+                        }
+                    },
+                );
+            }
+            let rem = input.wireframe_budget.saturating_sub(selected.len());
+            for s in input.splats_2d.iter().take(rem) {
+                let ([ax1, ax2], _) = s.eigen_ellipse_axes(input.wireframe_k_sigma);
+                let c0 = s.center + ax1;
+                let c1 = s.center + ax2;
+                let c2 = s.center - ax1;
+                let c3 = s.center - ax2;
+                wd.push('M');
+                push_pt(&mut wd, c0, self.decimals);
+                wd.push('C');
+                push_pt(&mut wd, c0 + ax2 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c1 + ax1 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c1, self.decimals);
+                wd.push('C');
+                push_pt(&mut wd, c1 - ax1 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c2 + ax2 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c2, self.decimals);
+                wd.push('C');
+                push_pt(&mut wd, c2 - ax2 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c3 - ax1 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c3, self.decimals);
+                wd.push('C');
+                push_pt(&mut wd, c3 + ax1 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c0 - ax2 * CIRCLE_KAPPA, self.decimals);
+                wd.push(' ');
+                push_pt(&mut wd, c0, self.decimals);
+                wd.push('Z');
+            }
+            if !wd.is_empty() {
+                body.push_str("<path d=\"");
+                body.push_str(&wd);
+                body.push_str("\" fill=\"none\" stroke=\"#f2f7ff\" stroke-opacity=\"0.85\" stroke-width=\"1\"/>\n");
+            }
+        }
+
+        let mut svg = String::with_capacity(256 + defs.len() + body.len());
+        let _ = writeln!(
+            svg,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{vw}\" height=\"{vh}\" viewBox=\"0 0 {vw} {vh}\">"
+        );
+        if !defs.is_empty() {
+            svg.push_str("<defs>");
+            svg.push_str(&defs);
+            svg.push_str("</defs>\n");
+        }
+        svg.push_str("<rect x=\"0\" y=\"0\" width=\"");
+        let _ = write!(svg, "{vw}\" height=\"{vh}\" fill=\"");
+        push_srgb_hex(&mut svg, bg_s);
+        svg.push('"');
+        if input.background.a < 0.999 {
+            svg.push_str(" fill-opacity=\"");
+            push_f64_fixed(&mut svg, input.background.a, self.decimals);
+            svg.push('"');
+        }
+        svg.push_str("/>\n");
+        svg.push_str(&body);
+        svg.push_str("</svg>\n");
+
+        Ok(RenderOutput::from_bytes(
+            BackendId::SvgPath,
+            mime,
+            input.viewport,
+            svg.into_bytes(),
+            drawn,
+            0,
+            0,
+            None,
+        ))
+    }
+}

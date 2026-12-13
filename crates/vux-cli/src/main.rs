@@ -13,6 +13,7 @@ mod library_cmd;
 mod screen_cmd;
 mod serve;
 mod showcase;
+mod splat_cmd;
 mod verify_adrs;
 mod whitepaper;
 
@@ -73,7 +74,8 @@ fn print_usage() {
            vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]\n\
            vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]\n\
            vux library <catalog|template> [args]\n\
-           vux sim <profiles|run|export-flipper> [args]"
+           vux sim <profiles|run|export-flipper> [args]\n\
+           vux splat <convert|inspect|fit2d|bench> [args]"
     );
 }
 
@@ -95,6 +97,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "dsl" => dsl_cmd::run_dsl_cli(&args[1..]),
         "library" => library_cmd::run_library_cli(&args[1..]),
         "sim" => library_cmd::run_sim_cli(&args[1..]),
+        "splat" => splat_cmd::run_splat_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),
         other => Err(format!("unknown subcommand '{}'", other)),
     }
@@ -692,8 +695,8 @@ fn parse_adr_filter(args: &[String]) -> Result<Vec<u8>, String> {
             .trim_start_matches("adr")
             .parse()
             .map_err(|_| format!("invalid ADR selector '{}'", tok))?;
-        if !(1..=12).contains(&n) {
-            return Err(format!("ADR id out of range 1..=12: {}", n));
+        if !(1..=14).contains(&n) {
+            return Err(format!("ADR id out of range 1..=14: {}", n));
         }
         ids.push(n);
     }
@@ -742,9 +745,10 @@ fn cmd_verify_all(args: &[String]) -> Result<u8, String> {
     let out_dir = PathBuf::from(
         find_flag_val(args, &["--out-dir", "--receipt-dir"]).unwrap_or("proofs"),
     );
+    let diff_against = find_flag_val(args, &["--diff-against"]).map(PathBuf::from);
     let (summaries, renders) = run_verify_all(&out_dir)
         .map_err(|e| format!("verify-all failed: {:?}", e))?;
-    let exit_code = print_adr_table(&summaries);
+    let mut exit_code = print_adr_table(&summaries);
     println!("\nMulti-Display 7-Backend Showcase ({}/renders):", out_dir.display());
     for r in &renders {
         println!(
@@ -762,6 +766,86 @@ fn cmd_verify_all(args: &[String]) -> Result<u8, String> {
         );
     }
     println!("JUnit XML written to {}/junit.xml", out_dir.display());
+
+    if let Some(base_dir) = diff_against {
+        println!("\nClean-Room --diff-against ({} vs {}):", out_dir.display(), base_dir.display());
+        let mut diff_mismatches = 0usize;
+
+        for s in &summaries {
+            let base_path = base_dir.join("adr").join(&s.file_name);
+            match whitepaper::read_json_file(&base_path) {
+                Ok(base_json) => {
+                    let base_sha = whitepaper::j_str(&base_json, &["deterministic_payload_sha256"]);
+                    if !base_sha.is_empty() && base_sha == s.deterministic_payload_sha256 {
+                        println!("  [DIFF] MATCH    adr/{} ({}..)", s.file_name, &s.deterministic_payload_sha256[..16]);
+                    } else {
+                        println!(
+                            "  [DIFF] MISMATCH adr/{}: got {} vs base {}",
+                            s.file_name, s.deterministic_payload_sha256, base_sha
+                        );
+                        diff_mismatches += 1;
+                    }
+                }
+                Err(e) => {
+                    println!("  [DIFF] MISSING  adr/{}: {}", s.file_name, e);
+                    diff_mismatches += 1;
+                }
+            }
+        }
+
+        let new_manifest_path = out_dir.join("renders").join("manifest.json");
+        let base_manifest_path = base_dir.join("renders").join("manifest.json");
+        match (
+            whitepaper::read_json_file(&new_manifest_path),
+            whitepaper::read_json_file(&base_manifest_path),
+        ) {
+            (Ok(new_m), Ok(base_m)) => {
+                let new_arr = match whitepaper::j_get(&new_m, &["backends"]) {
+                    Some(crate::codec_io::JsonVal::Arr(a)) => a.as_slice(),
+                    _ => &[],
+                };
+                let base_arr = match whitepaper::j_get(&base_m, &["backends"]) {
+                    Some(crate::codec_io::JsonVal::Arr(a)) => a.as_slice(),
+                    _ => &[],
+                };
+                if new_arr.len() != base_arr.len() || new_arr.is_empty() {
+                    println!(
+                        "  [DIFF] MISMATCH renders/manifest.json backend count ({} vs {})",
+                        new_arr.len(),
+                        base_arr.len()
+                    );
+                    diff_mismatches += 1;
+                } else {
+                    for (nb, bb) in new_arr.iter().zip(base_arr.iter()) {
+                        let name_n = whitepaper::j_str(nb, &["backend"]);
+                        let name_b = whitepaper::j_str(bb, &["backend"]);
+                        let sha_n = whitepaper::j_str(nb, &["sha256"]);
+                        let sha_b = whitepaper::j_str(bb, &["sha256"]);
+                        let bytes_n = whitepaper::j_u64(nb, &["bytes"]);
+                        let bytes_b = whitepaper::j_u64(bb, &["bytes"]);
+                        if name_n == name_b && !sha_n.is_empty() && sha_n == sha_b && bytes_n == bytes_b {
+                            println!("  [DIFF] MATCH    renders/{} ({} B, {}..)", name_n, bytes_n, &sha_n[..16]);
+                        } else {
+                            println!(
+                                "  [DIFF] MISMATCH renders/{} vs {}: ({} B, {}) vs ({} B, {})",
+                                name_n, name_b, bytes_n, sha_n, bytes_b, sha_b
+                            );
+                            diff_mismatches += 1;
+                        }
+                    }
+                }
+            }
+            (r_new, r_base) => {
+                println!("  [DIFF] MISSING  renders/manifest.json ({:?} vs {:?})", r_new.err(), r_base.err());
+                diff_mismatches += 1;
+            }
+        }
+
+        if diff_mismatches > 0 {
+            exit_code = 2;
+        }
+    }
+
     Ok(exit_code)
 }
 

@@ -16,6 +16,8 @@ use crate::diagnostics::Span;
 
 /// Hard recursion bound for pure-data AST expression evaluation (`NFR-DSL-05`).
 pub const MAX_EXPR_DEPTH: usize = 64;
+/// Hard byte cap for canonical constructor descriptor strings (`O(N)` anti-blowup guard).
+pub const MAX_CANONICAL_CALL_BYTES: usize = 65_536;
 
 /// Normalize IEEE-754 `-0.0` to `+0.0` for cross-ISA bit-exact hashing.
 #[inline]
@@ -224,6 +226,14 @@ fn evaluate_dsl_expr_inner(
     env: &DslEvalEnv,
     depth: usize,
 ) -> Result<DslValue, VuxError> {
+    Ok(evaluate_dsl_expr_tagged(expr, env, depth)?.0)
+}
+
+fn evaluate_dsl_expr_tagged(
+    expr: &Expr,
+    env: &DslEvalEnv,
+    depth: usize,
+) -> Result<(DslValue, bool), VuxError> {
     if depth >= MAX_EXPR_DEPTH {
         return Err(VuxError::MaxNestingExceeded {
             limit: MAX_EXPR_DEPTH as u16,
@@ -231,71 +241,87 @@ fn evaluate_dsl_expr_inner(
     }
     match expr {
         Expr::Literal(DslValue::Text(s), _) if s.contains("{$") => {
-            Ok(DslValue::Text(interpolate_dsl_template(s, env)))
+            Ok((DslValue::Text(interpolate_dsl_template(s, env)), false))
         }
-        Expr::Literal(v, _) => Ok(v.clone()),
+        Expr::Literal(v, _) => Ok((v.clone(), false)),
         Expr::TokenRef(name, _) => {
             if let Some(v) = env.vars.get(name) {
-                return Ok(v.clone());
+                return Ok((v.clone(), false));
             }
             if let Some(v) = env.tokens.get(name) {
-                return Ok(v.clone());
+                return Ok((v.clone(), false));
             }
-            Ok(DslValue::Null)
+            Ok((DslValue::Null, false))
         }
         Expr::IdentPath(parts, _) => {
             let joined = parts.join(".");
             if let Some(v) = env.vars.get(&joined) {
-                return Ok(v.clone());
+                return Ok((v.clone(), false));
             }
             if let Some(v) = env.tokens.get(&joined) {
-                return Ok(v.clone());
+                return Ok((v.clone(), false));
             }
             if parts.len() == 1 {
                 match parts[0].as_str() {
-                    "true" => return Ok(DslValue::Bool(true)),
-                    "false" => return Ok(DslValue::Bool(false)),
-                    "null" => return Ok(DslValue::Null),
+                    "true" => return Ok((DslValue::Bool(true), false)),
+                    "false" => return Ok((DslValue::Bool(false), false)),
+                    "null" => return Ok((DslValue::Null, false)),
                     _ => {}
                 }
             }
-            Ok(DslValue::Text(joined))
+            Ok((DslValue::Text(joined), false))
         }
         Expr::List(items, _) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
-                out.push(evaluate_dsl_expr_inner(item, env, depth + 1)?);
+                out.push(evaluate_dsl_expr_tagged(item, env, depth + 1)?.0);
             }
-            Ok(DslValue::List(out))
+            Ok((DslValue::List(out), false))
         }
         Expr::Tuple(items, _) => {
             let mut vals = Vec::with_capacity(items.len());
             for item in items {
-                vals.push(evaluate_dsl_expr_inner(item, env, depth + 1)?);
+                vals.push(evaluate_dsl_expr_tagged(item, env, depth + 1)?.0);
             }
             if vals.len() == 2 {
                 if let (Some(a), Some(b)) = (vals[0].as_f64(), vals[1].as_f64()) {
-                    return Ok(DslValue::Vec2([norm_zero(a), norm_zero(b)]));
+                    return Ok((DslValue::Vec2([norm_zero(a), norm_zero(b)]), false));
                 }
             } else if vals.len() == 3
                 && let (Some(a), Some(b), Some(c)) =
                     (vals[0].as_f64(), vals[1].as_f64(), vals[2].as_f64())
                 {
-                    return Ok(DslValue::Vec3([norm_zero(a), norm_zero(b), norm_zero(c)]));
+                    return Ok((DslValue::Vec3([norm_zero(a), norm_zero(b), norm_zero(c)]), false));
                 }
-            Ok(DslValue::List(vals))
+            Ok((DslValue::List(vals), false))
         }
-        Expr::Call { name, args, .. } => {
+        Expr::Call {
+            name,
+            args,
+            named_args,
+            ..
+        } => {
             let mut eval_args = Vec::with_capacity(args.len());
             for a in args {
-                eval_args.push(evaluate_dsl_expr_inner(a, env, depth + 1)?);
+                eval_args.push(evaluate_dsl_expr_tagged(a, env, depth + 1)?);
             }
+            let mut eval_named = Vec::with_capacity(named_args.len());
+            for (k, v) in named_args {
+                let (ev, is_call) = evaluate_dsl_expr_tagged(v, env, depth + 1)?;
+                eval_named.push((k.clone(), ev, is_call));
+            }
+            let get_named_num = |key: &str| -> Option<f64> {
+                eval_named
+                    .iter()
+                    .find(|(k, _, _)| k == key)
+                    .and_then(|(_, v, _)| v.as_f64())
+            };
             match name.as_str() {
                 "oklch" => {
-                    let l = eval_args.first().and_then(DslValue::as_f64).unwrap_or(0.5);
-                    let c = eval_args.get(1).and_then(DslValue::as_f64).unwrap_or(0.0);
-                    let h = eval_args.get(2).and_then(DslValue::as_f64).unwrap_or(0.0);
-                    let a = eval_args.get(3).and_then(DslValue::as_f64).unwrap_or(1.0);
+                    let l = eval_args.first().and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("l")).unwrap_or(0.5);
+                    let c = eval_args.get(1).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("c")).unwrap_or(0.0);
+                    let h = eval_args.get(2).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("h")).unwrap_or(0.0);
+                    let a = eval_args.get(3).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("a")).unwrap_or(1.0);
                     require_finite(l)?;
                     require_finite(c)?;
                     require_finite(h)?;
@@ -306,93 +332,108 @@ fn evaluate_dsl_expr_inner(
                     } else {
                         h
                     };
-                    Ok(DslValue::Color(OklchColor::new(
-                        l.clamp(0.0, 1.0),
-                        c.clamp(0.0, 0.5),
-                        norm_zero(h_rad),
-                        a.clamp(0.0, 1.0),
-                    )))
+                    Ok((
+                        DslValue::Color(OklchColor::new(
+                            l.clamp(0.0, 1.0),
+                            c.clamp(0.0, 0.5),
+                            norm_zero(h_rad),
+                            a.clamp(0.0, 1.0),
+                        )),
+                        false,
+                    ))
                 }
                 "rgb" | "rgba" => {
-                    let r = eval_args.first().and_then(DslValue::as_f64).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
-                    let g = eval_args.get(1).and_then(DslValue::as_f64).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
-                    let b = eval_args.get(2).and_then(DslValue::as_f64).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
-                    let a = eval_args.get(3).and_then(DslValue::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
+                    let r = eval_args.first().and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("r")).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
+                    let g = eval_args.get(1).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("g")).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
+                    let b = eval_args.get(2).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("b")).unwrap_or(0.0).clamp(0.0, 255.0) as u8;
+                    let a = eval_args.get(3).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("a")).unwrap_or(1.0).clamp(0.0, 1.0);
                     let mut col = srgb8_to_oklch(Srgb8::new(r, g, b, 255));
                     col.a = a;
-                    Ok(DslValue::Color(col))
+                    Ok((DslValue::Color(col), false))
                 }
                 "vec2" => {
-                    let x = eval_args.first().and_then(DslValue::as_f64).unwrap_or(0.0);
-                    let y = eval_args.get(1).and_then(DslValue::as_f64).unwrap_or(0.0);
+                    let x = eval_args.first().and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("x")).unwrap_or(0.0);
+                    let y = eval_args.get(1).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("y")).unwrap_or(0.0);
                     require_finite(x)?;
                     require_finite(y)?;
-                    Ok(DslValue::Vec2([norm_zero(x), norm_zero(y)]))
+                    Ok((DslValue::Vec2([norm_zero(x), norm_zero(y)]), false))
                 }
                 "vec3" => {
-                    let x = eval_args.first().and_then(DslValue::as_f64).unwrap_or(0.0);
-                    let y = eval_args.get(1).and_then(DslValue::as_f64).unwrap_or(0.0);
-                    let z = eval_args.get(2).and_then(DslValue::as_f64).unwrap_or(0.0);
+                    let x = eval_args.first().and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("x")).unwrap_or(0.0);
+                    let y = eval_args.get(1).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("y")).unwrap_or(0.0);
+                    let z = eval_args.get(2).and_then(|(v, _)| v.as_f64()).or_else(|| get_named_num("z")).unwrap_or(0.0);
                     require_finite(x)?;
                     require_finite(y)?;
                     require_finite(z)?;
-                    Ok(DslValue::Vec3([norm_zero(x), norm_zero(y), norm_zero(z)]))
+                    Ok((DslValue::Vec3([norm_zero(x), norm_zero(y), norm_zero(z)]), false))
                 }
                 "min" => {
-                    let a = eval_args.first().and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    let b = eval_args.get(1).and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    Ok(DslValue::Number(norm_zero(if a < b { a } else { b })))
+                    let a = eval_args.first().and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    let b = eval_args.get(1).and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    Ok((DslValue::Number(norm_zero(if a < b { a } else { b })), false))
                 }
                 "max" => {
-                    let a = eval_args.first().and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    let b = eval_args.get(1).and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    Ok(DslValue::Number(norm_zero(if a > b { a } else { b })))
+                    let a = eval_args.first().and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    let b = eval_args.get(1).and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    Ok((DslValue::Number(norm_zero(if a > b { a } else { b })), false))
                 }
                 "abs" => {
-                    let a = eval_args.first().and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    Ok(DslValue::Number(norm_zero(abs_f64(a))))
+                    let a = eval_args.first().and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    Ok((DslValue::Number(norm_zero(abs_f64(a))), false))
                 }
                 "clamp" => {
-                    let x = eval_args.first().and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    let lo = eval_args.get(1).and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
-                    let hi = eval_args.get(2).and_then(DslValue::as_f64).ok_or(VuxError::InvalidDimension)?;
+                    let x = eval_args.first().and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    let lo = eval_args.get(1).and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
+                    let hi = eval_args.get(2).and_then(|(v, _)| v.as_f64()).ok_or(VuxError::InvalidDimension)?;
                     let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-                    Ok(DslValue::Number(norm_zero(x.clamp(a, b))))
+                    Ok((DslValue::Number(norm_zero(x.clamp(a, b))), false))
                 }
-                _ => Ok(DslValue::Text(name.clone())),
+                _ => Ok((
+                    DslValue::Text(format_canonical_call_tagged_bounded(
+                        name.as_str(),
+                        &eval_args,
+                        &eval_named,
+                    )?),
+                    false,
+                )),
             }
         }
         Expr::Unary { op, expr, .. } => {
-            let v = evaluate_dsl_expr_inner(expr, env, depth + 1)?;
+            let (v, _) = evaluate_dsl_expr_tagged(expr, env, depth + 1)?;
             match op {
                 UnOp::Neg => {
                     let n = v.as_f64().ok_or(VuxError::InvalidDimension)?;
                     let r = -n;
                     require_finite(r)?;
-                    Ok(DslValue::Number(norm_zero(r)))
+                    Ok((DslValue::Number(norm_zero(r)), false))
                 }
-                UnOp::Not => Ok(DslValue::Bool(!v.as_bool())),
+                UnOp::Not => Ok((DslValue::Bool(!v.as_bool()), false)),
             }
         }
         Expr::Binary { op, lhs, rhs, .. } => {
-            let lv = evaluate_dsl_expr_inner(lhs, env, depth + 1)?;
-            let rv = evaluate_dsl_expr_inner(rhs, env, depth + 1)?;
+            let (lv, _) = evaluate_dsl_expr_tagged(lhs, env, depth + 1)?;
+            let (rv, _) = evaluate_dsl_expr_tagged(rhs, env, depth + 1)?;
             match op {
-                BinOp::And => Ok(DslValue::Bool(lv.as_bool() && rv.as_bool())),
-                BinOp::Or => Ok(DslValue::Bool(lv.as_bool() || rv.as_bool())),
-                BinOp::Eq => Ok(DslValue::Bool(values_equal(&lv, &rv))),
-                BinOp::NotEq => Ok(DslValue::Bool(!values_equal(&lv, &rv))),
+                BinOp::And => Ok((DslValue::Bool(lv.as_bool() && rv.as_bool()), false)),
+                BinOp::Or => Ok((DslValue::Bool(lv.as_bool() || rv.as_bool()), false)),
+                BinOp::Eq => Ok((DslValue::Bool(values_equal(&lv, &rv)), false)),
+                BinOp::NotEq => Ok((DslValue::Bool(!values_equal(&lv, &rv)), false)),
                 BinOp::Add => {
                     if let (Some(a), Some(b)) = (lv.as_f64(), rv.as_f64()) {
                         let r = a + b;
                         require_finite(r)?;
-                        Ok(DslValue::Number(norm_zero(r)))
+                        Ok((DslValue::Number(norm_zero(r)), false))
                     } else {
-                        Ok(DslValue::Text(format!(
-                            "{}{}",
-                            lv.to_display_string(),
-                            rv.to_display_string()
-                        )))
+                        let ls = lv.to_display_string();
+                        let rs = rv.to_display_string();
+                        let total = ls.len().saturating_add(rs.len());
+                        if total > MAX_CANONICAL_CALL_BYTES {
+                            return Err(VuxError::ResourceLimitExceeded {
+                                limit: MAX_CANONICAL_CALL_BYTES,
+                                requested: total,
+                            });
+                        }
+                        Ok((DslValue::Text(format!("{ls}{rs}")), false))
                     }
                 }
                 BinOp::Sub => {
@@ -400,14 +441,14 @@ fn evaluate_dsl_expr_inner(
                     let b = rv.as_f64().ok_or(VuxError::InvalidDimension)?;
                     let r = a - b;
                     require_finite(r)?;
-                    Ok(DslValue::Number(norm_zero(r)))
+                    Ok((DslValue::Number(norm_zero(r)), false))
                 }
                 BinOp::Mul => {
                     let a = lv.as_f64().ok_or(VuxError::InvalidDimension)?;
                     let b = rv.as_f64().ok_or(VuxError::InvalidDimension)?;
                     let r = a * b;
                     require_finite(r)?;
-                    Ok(DslValue::Number(norm_zero(r)))
+                    Ok((DslValue::Number(norm_zero(r)), false))
                 }
                 BinOp::Div => {
                     let a = lv.as_f64().ok_or(VuxError::InvalidDimension)?;
@@ -417,7 +458,7 @@ fn evaluate_dsl_expr_inner(
                     }
                     let r = a / b;
                     require_finite(r)?;
-                    Ok(DslValue::Number(norm_zero(r)))
+                    Ok((DslValue::Number(norm_zero(r)), false))
                 }
                 BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                     let a = lv.as_f64().ok_or(VuxError::InvalidDimension)?;
@@ -429,7 +470,7 @@ fn evaluate_dsl_expr_inner(
                         BinOp::GtEq => a >= b,
                         _ => false,
                     };
-                    Ok(DslValue::Bool(res))
+                    Ok((DslValue::Bool(res), false))
                 }
             }
         }
@@ -441,6 +482,145 @@ fn values_equal(a: &DslValue, b: &DslValue) -> bool {
         (DslValue::Number(x), DslValue::Number(y)) => abs_f64(x - y) <= 1.0e-9,
         _ => a == b,
     }
+}
+
+/// Deterministically formats any `DslValue` into a canonical lossless descriptor token
+/// bit-exact across `x86_64` and `wasm32`.
+pub fn format_canonical_dsl_value(val: &DslValue) -> String {
+    let mut out = String::new();
+    let _ = push_canonical_dsl_value(val, false, &mut out);
+    out
+}
+
+/// Deterministically formats a DSL constructor call `name(pos..., key=val...)` preserving
+/// every positional and named argument losslessly (`x86_64 == wasm32` bit-exact).
+pub fn format_canonical_call(
+    name: &str,
+    args: &[DslValue],
+    named_args: &[(String, DslValue)],
+) -> String {
+    let tagged_args: Vec<(DslValue, bool)> = args.iter().map(|v| (v.clone(), false)).collect();
+    let tagged_named: Vec<(String, DslValue, bool)> = named_args
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone(), false))
+        .collect();
+    format_canonical_call_tagged_bounded(name, &tagged_args, &tagged_named)
+        .unwrap_or_else(|_| format!("{name}(/* truncated */)"))
+}
+
+fn push_checked_str(out: &mut String, s: &str) -> Result<(), VuxError> {
+    let next = out.len().saturating_add(s.len());
+    if next > MAX_CANONICAL_CALL_BYTES {
+        return Err(VuxError::ResourceLimitExceeded {
+            limit: MAX_CANONICAL_CALL_BYTES,
+            requested: next,
+        });
+    }
+    out.push_str(s);
+    Ok(())
+}
+
+fn push_canonical_dsl_value(
+    val: &DslValue,
+    is_call_expr: bool,
+    out: &mut String,
+) -> Result<(), VuxError> {
+    match val {
+        DslValue::Null => push_checked_str(out, "null"),
+        DslValue::Bool(b) => push_checked_str(out, if *b { "true" } else { "false" }),
+        DslValue::Number(n) => {
+            if n.is_finite() {
+                push_checked_str(out, &format!("{}", norm_zero(*n)))
+            } else {
+                push_checked_str(out, "0")
+            }
+        }
+        DslValue::Text(s) if is_call_expr => push_checked_str(out, s),
+        DslValue::Text(s) => {
+            push_checked_str(out, "\"")?;
+            for ch in s.chars() {
+                match ch {
+                    '\\' => push_checked_str(out, "\\\\")?,
+                    '"' => push_checked_str(out, "\\\"")?,
+                    '\n' => push_checked_str(out, "\\n")?,
+                    '\r' => push_checked_str(out, "\\r")?,
+                    '\t' => push_checked_str(out, "\\t")?,
+                    c => {
+                        let next = out.len().saturating_add(c.len_utf8());
+                        if next > MAX_CANONICAL_CALL_BYTES {
+                            return Err(VuxError::ResourceLimitExceeded {
+                                limit: MAX_CANONICAL_CALL_BYTES,
+                                requested: next,
+                            });
+                        }
+                        out.push(c);
+                    }
+                }
+            }
+            push_checked_str(out, "\"")
+        }
+        DslValue::Color(c) => push_checked_str(
+            out,
+            &format!(
+                "oklch({}, {}, {}, {})",
+                norm_zero(c.l),
+                norm_zero(c.c),
+                norm_zero(c.h),
+                norm_zero(c.a)
+            ),
+        ),
+        DslValue::Vec2(v) => {
+            push_checked_str(out, &format!("vec2({}, {})", norm_zero(v[0]), norm_zero(v[1])))
+        }
+        DslValue::Vec3(v) => push_checked_str(
+            out,
+            &format!(
+                "vec3({}, {}, {})",
+                norm_zero(v[0]),
+                norm_zero(v[1]),
+                norm_zero(v[2])
+            ),
+        ),
+        DslValue::List(items) => {
+            push_checked_str(out, "[")?;
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    push_checked_str(out, ", ")?;
+                }
+                push_canonical_dsl_value(item, false, out)?;
+            }
+            push_checked_str(out, "]")
+        }
+    }
+}
+
+fn format_canonical_call_tagged_bounded(
+    name: &str,
+    args: &[(DslValue, bool)],
+    named_args: &[(String, DslValue, bool)],
+) -> Result<String, VuxError> {
+    let mut out = String::with_capacity(name.len() + 16);
+    push_checked_str(&mut out, name)?;
+    push_checked_str(&mut out, "(")?;
+    let mut first = true;
+    for (a, is_call) in args {
+        if !first {
+            push_checked_str(&mut out, ", ")?;
+        }
+        first = false;
+        push_canonical_dsl_value(a, *is_call, &mut out)?;
+    }
+    for (k, v, is_call) in named_args {
+        if !first {
+            push_checked_str(&mut out, ", ")?;
+        }
+        first = false;
+        push_checked_str(&mut out, k)?;
+        push_checked_str(&mut out, "=")?;
+        push_canonical_dsl_value(v, *is_call, &mut out)?;
+    }
+    push_checked_str(&mut out, ")")?;
+    Ok(out)
 }
 
 /// Interpolates `{$var}` and `{$token.path}` placeholders inside a DSL string literal using

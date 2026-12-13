@@ -31,8 +31,8 @@ use crate::parser::{
     parse_css_color, parse_css_length, parse_finite_f64,
 };
 use crate::scene_ir::{
-    ChildControl, CompileCtx, ElementEquations, SemanticElementRecord, VectorFieldKind,
-    VectorFieldNode,
+    ChildControl, CompileCtx, ElementEquations, HostCapabilityKind, SemanticElementRecord,
+    SvgFilterPolicy, VectorFieldKind, VectorFieldNode,
 };
 use crate::tags::{HtmlTag, InteractiveApiFlag, MathCoreTag, SvgCoreTag, VuxElementKind};
 
@@ -2134,6 +2134,24 @@ fn parse_svg_viewbox_transform(
 }
 
 #[derive(Debug, Clone, Copy)]
+struct SvgDropShadow {
+    dx: f64,
+    dy: f64,
+    feather: f64,
+    color: OklchColor,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SvgFilterDef {
+    feather: f64,
+    drop_dx: f64,
+    drop_dy: f64,
+    drop_color: OklchColor,
+    has_drop_shadow: bool,
+    has_analytical_fallback: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct SvgInheritedStyle {
     fill: PaintStyle,
     fill_none: bool,
@@ -2145,6 +2163,7 @@ struct SvgInheritedStyle {
     clip_id: Option<u32>,
     mask_id: Option<u32>,
     sdf_feather: f64,
+    drop_shadow: Option<SvgDropShadow>,
     font_size: f64,
     text_anchor: SvgTextAnchor,
 }
@@ -2169,6 +2188,7 @@ impl Default for SvgInheritedStyle {
             clip_id: None,
             mask_id: None,
             sdf_feather: 0.0,
+            drop_shadow: None,
             font_size: 16.0,
             text_anchor: SvgTextAnchor::Start,
         }
@@ -2180,7 +2200,7 @@ struct SvgDefsRegistry {
     paints: BTreeMap<String, PaintStyle>,
     clips: BTreeMap<String, u32>,
     masks: BTreeMap<String, u32>,
-    filter_feathers: BTreeMap<String, f64>,
+    filters: BTreeMap<String, SvgFilterDef>,
     views: BTreeMap<String, [f64; 4]>,
     scoped_rules: Vec<CssRule>,
     title_text: Option<String>,
@@ -2194,7 +2214,7 @@ impl SvgDefsRegistry {
             paints: BTreeMap::new(),
             clips: BTreeMap::new(),
             masks: BTreeMap::new(),
-            filter_feathers: BTreeMap::new(),
+            filters: BTreeMap::new(),
             views: BTreeMap::new(),
             scoped_rules: Vec::new(),
             title_text: None,
@@ -2723,12 +2743,14 @@ fn svg_prescan_defs(
             }
             DomNodeKind::Element { raw_tag, .. } if is_svg_pixel_filter_tag(raw_tag) => {
                 ctx.emit_diagnostic(VuxWarningCode::UnsupportedPixelFilter, nid, 0.0, 0.0);
-                // Extract optional analytical feather radius from `feGaussianBlur stdDeviation`!
+                // Extract bounded analytical fallback metadata ONLY for explicit opt-in
+                // (`SvgFilterPolicy::AnalyticalSdfFallback`); never rasterized and never
+                // enabled for convolution/displacement/turbulence primitives.
                 if raw_tag.eq_ignore_ascii_case("filter")
                     && let Some(fid) = node.attr("id")
                 {
-                    let feather = find_filter_std_deviation(ctx.dom, nid);
-                    defs.filter_feathers.insert(String::from(fid), feather);
+                    let def = scan_svg_filter_def(ctx.dom, nid);
+                    defs.filters.insert(String::from(fid), def);
                 }
             }
             _ => {}
@@ -3110,21 +3132,118 @@ fn is_svg_pixel_filter_tag(raw_tag: &str) -> bool {
             && raw_tag.as_bytes()[1].eq_ignore_ascii_case(&b'e'))
 }
 
-fn find_filter_std_deviation(dom: &DomTree, filter_id: NodeId) -> f64 {
-    let Some(fnode) = dom.get(filter_id) else {
-        return 0.0;
+fn scan_svg_filter_def(dom: &DomTree, filter_id: NodeId) -> SvgFilterDef {
+    let mut def = SvgFilterDef {
+        feather: 0.0,
+        drop_dx: 0.0,
+        drop_dy: 0.0,
+        drop_color: OklchColor::new(0.0, 0.0, 0.0, 0.45),
+        has_drop_shadow: false,
+        has_analytical_fallback: false,
     };
+    let Some(fnode) = dom.get(filter_id) else {
+        return def;
+    };
+    let mut has_non_analytical = false;
+    let mut has_supported_primitive = false;
     for &cid in &fnode.children {
-        if let Some(child) = dom.get(cid)
-            && let Some(raw) = child.raw_tag()
-            && raw.eq_ignore_ascii_case("fegaussianblur")
-            && let Some(sd) = child.attr("stddeviation")
-            && let Some(v) = parse_svg_number_list(sd).first().copied()
-        {
-            return v.max(0.0);
+        let Some(child) = dom.get(cid) else {
+            continue;
+        };
+        let Some(raw) = child.raw_tag() else {
+            continue;
+        };
+        if raw.eq_ignore_ascii_case("fegaussianblur") {
+            has_supported_primitive = true;
+            if let Some(sd) = child.attr("stddeviation")
+                && let Some(v) = parse_svg_number_list(sd).first().copied()
+            {
+                def.feather = def.feather.max(v.max(0.0).clamp(0.0, 64.0));
+            }
+        } else if raw.eq_ignore_ascii_case("fedropshadow") {
+            has_supported_primitive = true;
+            def.has_drop_shadow = true;
+            if let Some(sd) = child.attr("stddeviation")
+                && let Some(v) = parse_svg_number_list(sd).first().copied()
+            {
+                def.feather = def.feather.max(v.max(0.0).clamp(0.0, 64.0));
+            }
+            if let Some(dx) = child.attr("dx").and_then(parse_finite_f64) {
+                def.drop_dx = dx.clamp(-256.0, 256.0);
+            }
+            if let Some(dy) = child.attr("dy").and_then(parse_finite_f64) {
+                def.drop_dy = dy.clamp(-256.0, 256.0);
+            }
+            if let Some(fc) = child.attr("flood-color")
+                && let Some(mut col) = parse_css_color(fc)
+            {
+                if let Some(fo) = child.attr("flood-opacity").and_then(parse_finite_f64) {
+                    col.a = (col.a * fo.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                } else {
+                    col.a = col.a.min(0.65);
+                }
+                def.drop_color = col;
+            }
+        } else if is_svg_pixel_filter_tag(raw) {
+            has_non_analytical = true;
         }
     }
-    0.0
+    def.has_analytical_fallback = has_supported_primitive && !has_non_analytical;
+    if !def.has_analytical_fallback {
+        def.feather = 0.0;
+        def.has_drop_shadow = false;
+    }
+    def
+}
+
+fn apply_svg_filter_ref(
+    filter_val: &str,
+    defs: &SvgDefsRegistry,
+    style: &mut SvgInheritedStyle,
+    node_id: NodeId,
+    ctx: &mut CompileCtx<'_>,
+) {
+    ctx.emit_diagnostic(VuxWarningCode::UnsupportedPixelFilter, node_id, 0.0, 0.0);
+    if ctx.svg_filter_policy != SvgFilterPolicy::AnalyticalSdfFallback {
+        // StrictReject (Certified VectorUX default): zero silent feather mutation!
+        style.sdf_feather = 0.0;
+        style.drop_shadow = None;
+        return;
+    }
+    if let Some(fdef) = extract_url_id(filter_val).and_then(|k| defs.filters.get(k).copied())
+        && fdef.has_analytical_fallback
+    {
+        let feather = fdef.feather.clamp(0.0, 64.0);
+        style.sdf_feather = feather;
+        if fdef.has_drop_shadow {
+            style.drop_shadow = Some(SvgDropShadow {
+                dx: fdef.drop_dx,
+                dy: fdef.drop_dy,
+                feather,
+                color: fdef.drop_color,
+            });
+        }
+        let shadow_offset = if fdef.has_drop_shadow {
+            hypot_f64(fdef.drop_dx, fdef.drop_dy)
+        } else {
+            0.0
+        };
+        ctx.emit_diagnostic(
+            VuxWarningCode::AnalyticalFilterApproximation,
+            node_id,
+            feather,
+            shadow_offset,
+        );
+        ctx.require_host_capability(
+            HostCapabilityKind::PixelFilterFallback,
+            node_id,
+            "SVG filter approximated via bounded SDF feather; conformance_certified = false",
+        );
+        ctx.conformance_certified = false;
+    } else {
+        style.sdf_feather = 0.0;
+        style.drop_shadow = None;
+    }
 }
 
 fn parse_svg_scoped_rules(css: &str, out: &mut Vec<CssRule>) {
@@ -3210,11 +3329,7 @@ fn apply_svg_presentation(
     if let Some(v) = node.attr("filter")
         && !v.trim().eq_ignore_ascii_case("none")
     {
-        ctx.emit_diagnostic(VuxWarningCode::UnsupportedPixelFilter, node.id, 0.0, 0.0);
-        if let Some(feather) = extract_url_id(v).and_then(|k| defs.filter_feathers.get(k).copied())
-        {
-            style.sdf_feather = feather;
-        }
+        apply_svg_filter_ref(v, defs, style, node.id, ctx);
     }
     if let Some(v) = node.attr("font-size")
         && let Some(fs) = parse_css_length(v, style.font_size)
@@ -3275,11 +3390,7 @@ fn apply_svg_decl_list(
                 style.mask_id = Some(mid);
             }
         } else if prop.eq_ignore_ascii_case("filter") && !val.eq_ignore_ascii_case("none") {
-            ctx.emit_diagnostic(VuxWarningCode::UnsupportedPixelFilter, node_id, 0.0, 0.0);
-            if let Some(f) = extract_url_id(val).and_then(|k| defs.filter_feathers.get(k).copied())
-            {
-                style.sdf_feather = f;
-            }
+            apply_svg_filter_ref(val, defs, style, node_id, ctx);
         } else if prop.eq_ignore_ascii_case("font-size")
             && let Some(fs) = parse_css_length(val, style.font_size)
             && fs > 0.0
@@ -3343,6 +3454,17 @@ fn extract_url_id(val: &str) -> Option<&str> {
         .trim_matches('\'')
         .trim();
     inner.strip_prefix('#')
+}
+
+fn svg_drop_shadow_material(ds: SvgDropShadow) -> MaterialStyle {
+    let mut mat = CompileCtx::solid_material(
+        ds.color,
+        OklchColor::new(0.0, 0.0, 0.0, 0.0),
+        0.0,
+        0.0,
+    );
+    mat.sdf_feather = ds.feather;
+    mat
 }
 
 fn svg_material(style: SvgInheritedStyle, xf: Affine2D) -> MaterialStyle {
@@ -3666,6 +3788,21 @@ fn compile_svg_rect_elem(
                 .mul_mat(&Transform3D::translation(-center)?)
         };
 
+        if let Some(ds) = style.drop_shadow {
+            let d_world = xf.transform_vec(Vec2::new(ds.dx, ds.dy));
+            let shadow_center = Vec3::new(wc.x + d_world.x, wc.y + d_world.y, z_layer - 0.00005);
+            let _ = ctx.emit_extruded_rounded_rect(
+                node.id,
+                shadow_center,
+                [hx, hy],
+                cr,
+                0.20,
+                0.0,
+                final_tf,
+                svg_drop_shadow_material(ds),
+            )?;
+        }
+
         let _ = ctx.emit_extruded_rounded_rect(
             node.id,
             center,
@@ -3716,8 +3853,21 @@ fn compile_svg_circle_elem(
         let ry_w = vy.length();
         let center = Vec3::new(wc.x, wc.y, z_layer);
         let mat = svg_material(style, xf);
+        let is_circle =
+            abs_f64(rx_w - ry_w) <= 1.0e-6 * rx_w.max(1.0) && abs_f64(vx.dot(vy)) <= 1.0e-6;
 
-        if abs_f64(rx_w - ry_w) <= 1.0e-6 * rx_w.max(1.0) && abs_f64(vx.dot(vy)) <= 1.0e-6 {
+        if let Some(ds) = style.drop_shadow {
+            let d_world = xf.transform_vec(Vec2::new(ds.dx, ds.dy));
+            let shadow_center = Vec3::new(wc.x + d_world.x, wc.y + d_world.y, z_layer - 0.00005);
+            let smat = svg_drop_shadow_material(ds);
+            if is_circle {
+                let _ = ctx.emit_sphere(node.id, shadow_center, rx_w, smat)?;
+            } else {
+                emit_transformed_superellipse(node.id, shadow_center, vx, vy, smat, ctx);
+            }
+        }
+
+        if is_circle {
             let _ = ctx.emit_sphere(node.id, center, rx_w, mat)?;
         } else {
             emit_transformed_superellipse(node.id, center, vx, vy, mat, ctx);
@@ -3761,6 +3911,18 @@ fn compile_svg_ellipse_elem(
         let vy = xf.transform_vec(Vec2::new(0.0, ry));
         let center = Vec3::new(wc.x, wc.y, z_layer);
         let mat = svg_material(style, xf);
+        if let Some(ds) = style.drop_shadow {
+            let d_world = xf.transform_vec(Vec2::new(ds.dx, ds.dy));
+            let shadow_center = Vec3::new(wc.x + d_world.x, wc.y + d_world.y, z_layer - 0.00005);
+            emit_transformed_superellipse(
+                node.id,
+                shadow_center,
+                vx,
+                vy,
+                svg_drop_shadow_material(ds),
+                ctx,
+            );
+        }
         emit_transformed_superellipse(node.id, center, vx, vy, mat, ctx);
         ctx.primitives.last().map_or(Aabb3D::from_point(center), |p| p.aabb)
     } else {

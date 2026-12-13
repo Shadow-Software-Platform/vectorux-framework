@@ -100,6 +100,14 @@
     {
       "deterministic": true,
       "measured": 1,
+      "name": "multiscript_bidi_cjk_tilt75_ok",
+      "passed": true,
+      "threshold": "== 1",
+      "unit": "bool"
+    },
+    {
+      "deterministic": true,
+      "measured": 1,
       "name": "nyquist_5x7_floor_enforced",
       "passed": true,
       "threshold": "== 1",
@@ -107,7 +115,7 @@
     }
   ],
   "conditional_reasons": [],
-  "deterministic_payload_sha256": "728ff517ca40a9caa91029c556ef537c1f26cfdf1fa09a85f4d6aa4c41d3ccba",
+  "deterministic_payload_sha256": "15d124f40836cc91e2f6bd5ff72c004378baae27d643349513b47c5ca3089ffe",
   "failed_count": 0,
   "gate_id": "ADR-06",
   "metrics": {
@@ -117,7 +125,12 @@
     "exhaustive_pairs_tested": 236196,
     "glyph_count": 486,
     "msdf_64x64_rgb_vram_bytes": 5971968,
-    "msdf_z1000_tilt75_err_px": 11.591,
+    "msdf_bake_method": "chlumsky_rgb8_64x64_bilinear_median",
+    "msdf_empirical_glyphs_baked": 6,
+    "msdf_empirical_max_err_em": 0.035743,
+    "msdf_empirical_p99_err_em": 0.033037,
+    "msdf_z1000_tilt75_err_px": 3314.411,
+    "msdf_z1000_tilt75_p99_err_px": 3063.509,
     "rom_cjk_bytes": 5951,
     "rom_core_bytes": 6088,
     "rom_full_tier1_bytes": 20254,
@@ -125,10 +138,10 @@
     "rom_rtl_bytes": 4091,
     "slug_bands_verified": 44
   },
-  "passed_count": 13,
+  "passed_count": 14,
   "run_metadata": {
-    "timestamp_utc": "2026-11-30T21:10:59Z",
-    "wall_clock_ms": 3436.926
+    "timestamp_utc": "2026-12-13T02:24:59Z",
+    "wall_clock_ms": 5919.58
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,

@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
-use vux_math::{OklchColor, linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use vux_math::splat::{GaussianSplat2D, GaussianSplat3D, SplatRenderMode};
+use vux_math::{Camera3D, OklchColor, Vec2, Vec3, linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped};
 
 /// Unique node identifier within a [`UiTree`].
 pub type UiNodeId = u64;
@@ -187,6 +188,192 @@ pub struct A11yProps {
     pub focused: bool,
 }
 
+/// Source backing a [`UiNodeKind::SplatViewport`] node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SplatSourceRef {
+    Procedural(Vec<GaussianSplat3D>),
+    Procedural2D(Vec<GaussianSplat2D>),
+    AssetUri(String),
+}
+
+impl Default for SplatSourceRef {
+    fn default() -> Self {
+        Self::Procedural(Vec::new())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Splat3DDto {
+    center: [f64; 3],
+    scale: [f64; 3],
+    rot_quat: [f64; 4],
+    opacity: f64,
+    color: [f64; 4],
+    sh_offset: u32,
+    sh_degree: u8,
+    cluster_id: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Splat2DDto {
+    center: [f64; 2],
+    inv_cov_upper: [f64; 3],
+    opacity: f64,
+    color: [f64; 4],
+}
+
+#[derive(Serialize, Deserialize)]
+enum SplatSourceRefDto {
+    Procedural(Vec<Splat3DDto>),
+    Procedural2D(Vec<Splat2DDto>),
+    AssetUri(String),
+}
+
+impl Serialize for SplatSourceRef {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let dto = match self {
+            Self::Procedural(items) => SplatSourceRefDto::Procedural(
+                items
+                    .iter()
+                    .map(|s| Splat3DDto {
+                        center: [s.center.x, s.center.y, s.center.z],
+                        scale: [s.scale.x, s.scale.y, s.scale.z],
+                        rot_quat: s.rot_quat,
+                        opacity: s.opacity,
+                        color: [s.color.l, s.color.c, s.color.h, s.color.a],
+                        sh_offset: s.sh_offset,
+                        sh_degree: s.sh_degree,
+                        cluster_id: s.cluster_id,
+                    })
+                    .collect(),
+            ),
+            Self::Procedural2D(items) => SplatSourceRefDto::Procedural2D(
+                items
+                    .iter()
+                    .map(|s| Splat2DDto {
+                        center: [s.center.x, s.center.y],
+                        inv_cov_upper: s.inv_cov_upper,
+                        opacity: s.opacity,
+                        color: [s.color.l, s.color.c, s.color.h, s.color.a],
+                    })
+                    .collect(),
+            ),
+            Self::AssetUri(uri) => SplatSourceRefDto::AssetUri(uri.clone()),
+        };
+        dto.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SplatSourceRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let dto = SplatSourceRefDto::deserialize(deserializer)?;
+        match dto {
+            SplatSourceRefDto::Procedural(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for s in items {
+                    out.push(GaussianSplat3D {
+                        center: Vec3::new(s.center[0], s.center[1], s.center[2]),
+                        scale: Vec3::new(s.scale[0], s.scale[1], s.scale[2]),
+                        rot_quat: s.rot_quat,
+                        opacity: s.opacity,
+                        color: OklchColor::new(s.color[0], s.color[1], s.color[2], s.color[3]),
+                        sh_offset: s.sh_offset,
+                        sh_degree: s.sh_degree,
+                        cluster_id: s.cluster_id,
+                    });
+                }
+                Ok(Self::Procedural(out))
+            }
+            SplatSourceRefDto::Procedural2D(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for s in items {
+                    out.push(GaussianSplat2D {
+                        center: Vec2::new(s.center[0], s.center[1]),
+                        inv_cov_upper: s.inv_cov_upper,
+                        opacity: s.opacity,
+                        color: OklchColor::new(s.color[0], s.color[1], s.color[2], s.color[3]),
+                    });
+                }
+                Ok(Self::Procedural2D(out))
+            }
+            SplatSourceRefDto::AssetUri(uri) => Ok(Self::AssetUri(uri)),
+        }
+    }
+}
+
+mod splat_mode_serde {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(mode: &SplatRenderMode, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(mode.as_str())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SplatRenderMode, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        SplatRenderMode::parse_mode(&s)
+            .map_err(|_| serde::de::Error::custom(format!("unknown SplatRenderMode '{s}'")))
+    }
+}
+
+/// Camera configuration for a [`UiNodeKind::SplatViewport`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SplatCamera {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    pub fov_y_rad: f64,
+    pub z_near: f64,
+    pub z_far: f64,
+    pub orthographic: bool,
+}
+
+impl Default for SplatCamera {
+    fn default() -> Self {
+        Self {
+            eye: [0.0, 0.0, 5.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            fov_y_rad: core::f64::consts::FRAC_PI_3,
+            z_near: 0.1,
+            z_far: 100.0,
+            orthographic: false,
+        }
+    }
+}
+
+impl SplatCamera {
+    /// Converts this camera specification into a Tier 0 [`vux_math::Camera3D`].
+    pub fn to_camera3d(&self) -> Camera3D {
+        Camera3D {
+            eye: Vec3::new(self.eye[0], self.eye[1], self.eye[2]),
+            target: Vec3::new(self.target[0], self.target[1], self.target[2]),
+            up: Vec3::new(self.up[0], self.up[1], self.up[2]),
+            fov_y_rad: self.fov_y_rad,
+            z_near: self.z_near,
+            z_far: self.z_far,
+            zoom: 1.0,
+            orthographic: self.orthographic,
+        }
+    }
+}
+
+/// Accessibility summary and peak luminance estimate for a [`UiNodeKind::SplatViewport`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SplatAccessibilitySummary {
+    pub summary: String,
+    pub peak_luma_upper_bound: f32,
+}
+
+/// Semantic cluster landmark exposed as `Role::GraphicsObject` under `Role::GraphicsDocument`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SplatClusterLandmark {
+    pub id: u32,
+    pub label: String,
+    pub centroid: [f64; 3],
+    pub spread_1sigma: [f64; 3],
+    pub sample_count: u32,
+}
+
 /// Widget semantics with real interactive state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UiNodeKind {
@@ -236,6 +423,20 @@ pub enum UiNodeKind {
         title: String,
         open: bool,
         scrim_color: [u8; 4],
+    },
+    /// First-class analytical & 3D/2D Gaussian splat viewport composited in `wgpu 30` with `0 B` Z-buffer.
+    SplatViewport {
+        source: SplatSourceRef,
+        #[serde(with = "splat_mode_serde")]
+        mode: SplatRenderMode,
+        camera: SplatCamera,
+        wireframe: bool,
+        wireframe_budget: u32,
+        max_splats: u32,
+        slice_plane: Option<[f32; 4]>,
+        iso_contours: Vec<f64>,
+        semantics: SplatAccessibilitySummary,
+        clusters: Vec<SplatClusterLandmark>,
     },
 }
 
@@ -342,6 +543,13 @@ impl UiNode {
                 paint.shadow_blur = 20.0;
                 paint.shadow_offset_y = 8.0;
                 paint.shadow_color = Some([0, 0, 0, 180]);
+            }
+            UiNodeKind::SplatViewport { .. } => {
+                layout.min_width = SizeLength::Px(120.0);
+                layout.min_height = SizeLength::Px(80.0);
+                layout.clip_overflow = true;
+                paint.background = None;
+                paint.corner_radius = 8.0;
             }
             UiNodeKind::Container | UiNodeKind::Text { .. } => {}
         }
@@ -1001,6 +1209,141 @@ impl UiTree {
                     open: ent.visible,
                     scrim_color: [6, 10, 18, 185],
                 },
+                "splat_view" | "data_splat" | "splat_viewport" => {
+                    let source = ent
+                        .attrs
+                        .get("source")
+                        .and_then(vux_dsl::DslValue::as_str)
+                        .map(|s| SplatSourceRef::AssetUri(String::from(s)))
+                        .unwrap_or_default();
+                    let default_mode = if kind_lc == "data_splat" {
+                        SplatRenderMode::DataFieldAdditive
+                    } else {
+                        SplatRenderMode::Radiance3D
+                    };
+                    let mode = ent
+                        .attrs
+                        .get("mode")
+                        .or_else(|| ent.attrs.get("render_mode"))
+                        .and_then(vux_dsl::DslValue::as_str)
+                        .and_then(|s| SplatRenderMode::parse_mode(s).ok())
+                        .unwrap_or(default_mode);
+                    let wireframe = ent
+                        .attrs
+                        .get("wireframe")
+                        .is_some_and(vux_dsl::DslValue::as_bool);
+                    let wireframe_budget = ent
+                        .attrs
+                        .get("wireframe_budget")
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                        .map(|v| v.round() as u32)
+                        .unwrap_or(2_048);
+                    let max_splats = ent
+                        .attrs
+                        .get("max_splats")
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v >= 1.0)
+                        .map(|v| v.round() as u32)
+                        .unwrap_or(250_000);
+                    let slice_plane = ent.attrs.get("slice_plane").and_then(dsl_value_to_vec4_f32);
+                    let iso_contours = ent
+                        .attrs
+                        .get("contours")
+                        .or_else(|| ent.attrs.get("iso_contours"))
+                        .map(dsl_value_to_f64_vec)
+                        .unwrap_or_default();
+                    let summary = ent
+                        .attrs
+                        .get("a11y_summary")
+                        .or_else(|| ent.attrs.get("summary"))
+                        .and_then(vux_dsl::DslValue::as_str)
+                        .map(String::from)
+                        .unwrap_or_else(|| {
+                            if !label.is_empty() {
+                                label.clone()
+                            } else {
+                                format!("Gaussian splat viewport {}", ent.dom_id)
+                            }
+                        });
+                    let peak_luma_upper_bound = ent
+                        .attrs
+                        .get("peak_luma_upper_bound")
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite())
+                        .map(|v| v.clamp(0.0, 1.0) as f32)
+                        .unwrap_or(0.9);
+                    let mut camera = SplatCamera::default();
+                    if let Some(eye) = ent.attrs.get("camera_eye").and_then(dsl_value_to_vec3_f64) {
+                        camera.eye = eye;
+                    }
+                    if let Some(target) = ent
+                        .attrs
+                        .get("camera_target")
+                        .and_then(dsl_value_to_vec3_f64)
+                    {
+                        camera.target = target;
+                    }
+                    if let Some(up) = ent.attrs.get("camera_up").and_then(dsl_value_to_vec3_f64) {
+                        camera.up = up;
+                    }
+                    if let Some(fov) = ent
+                        .attrs
+                        .get("camera_fov_y_rad")
+                        .or_else(|| ent.attrs.get("camera_fov"))
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                    {
+                        camera.fov_y_rad = if fov > core::f64::consts::PI {
+                            fov.to_radians()
+                        } else {
+                            fov
+                        };
+                    }
+                    if let Some(zn) = ent
+                        .attrs
+                        .get("camera_z_near")
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                    {
+                        camera.z_near = zn;
+                    }
+                    if let Some(zf) = ent
+                        .attrs
+                        .get("camera_z_far")
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v > camera.z_near)
+                    {
+                        camera.z_far = zf;
+                    }
+                    if ent
+                        .attrs
+                        .get("camera_orthographic")
+                        .is_some_and(vux_dsl::DslValue::as_bool)
+                        || ent
+                            .attrs
+                            .get("projection")
+                            .and_then(vux_dsl::DslValue::as_str)
+                            .is_some_and(|p| p.eq_ignore_ascii_case("ortho") || p.eq_ignore_ascii_case("orthographic"))
+                    {
+                        camera.orthographic = true;
+                    }
+                    UiNodeKind::SplatViewport {
+                        source,
+                        mode,
+                        camera,
+                        wireframe,
+                        wireframe_budget,
+                        max_splats,
+                        slice_plane,
+                        iso_contours,
+                        semantics: SplatAccessibilitySummary {
+                            summary,
+                            peak_luma_upper_bound,
+                        },
+                        clusters: Vec::new(),
+                    }
+                }
                 _ => UiNodeKind::Container,
             };
 
@@ -1079,7 +1422,7 @@ impl UiTree {
                 if let vux_math::PaintStyle::Solid(fill) = ent.node.material.fill
                     && !matches!(
                         kind_lc.as_str(),
-                        "text" | "heading" | "label" | "header" | "checkbox" | "switch"
+                        "text" | "heading" | "label" | "header" | "checkbox" | "switch" | "splat_view" | "data_splat" | "splat_viewport"
                     )
                 {
                     if fill.a > 0.01 {
@@ -1099,6 +1442,31 @@ impl UiTree {
                     n.paint.opacity = op.clamp(0.0, 1.0) as f32;
                 } else {
                     n.paint.opacity = 1.0;
+                }
+                if matches!(kind_lc.as_str(), "splat_view" | "data_splat" | "splat_viewport") {
+                    if let Some(w) = ent
+                        .attrs
+                        .get("w")
+                        .or_else(|| ent.attrs.get("width"))
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                    {
+                        n.layout.width = SizeLength::Px(w as f32);
+                    }
+                    if let Some(h) = ent
+                        .attrs
+                        .get("h")
+                        .or_else(|| ent.attrs.get("height"))
+                        .and_then(vux_dsl::DslValue::as_f64)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                    {
+                        n.layout.height = SizeLength::Px(h as f32);
+                    }
+                    if let UiNodeKind::SplatViewport { ref semantics, .. } = n.kind
+                        && !semantics.summary.is_empty()
+                    {
+                        n.a11y.description = Some(semantics.summary.clone());
+                    }
                 }
                 if let Some(ref txt) = ent.node.text {
                     n.text_style.color = oklch_to_srgb_u8(txt.color);
@@ -1150,5 +1518,41 @@ impl UiTree {
         }
 
         tree
+    }
+}
+
+fn dsl_value_to_vec3_f64(val: &vux_dsl::DslValue) -> Option<[f64; 3]> {
+    match val {
+        vux_dsl::DslValue::Vec3(v) if v.iter().all(|x| x.is_finite()) => Some(*v),
+        vux_dsl::DslValue::List(items) if items.len() >= 3 => {
+            let x = items[0].as_f64()?;
+            let y = items[1].as_f64()?;
+            let z = items[2].as_f64()?;
+            Some([x, y, z])
+        }
+        _ => None,
+    }
+}
+
+fn dsl_value_to_vec4_f32(val: &vux_dsl::DslValue) -> Option<[f32; 4]> {
+    if let vux_dsl::DslValue::List(items) = val
+        && items.len() >= 4
+    {
+        let a = items[0].as_f64()? as f32;
+        let b = items[1].as_f64()? as f32;
+        let c = items[2].as_f64()? as f32;
+        let d = items[3].as_f64()? as f32;
+        if a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite() {
+            return Some([a, b, c, d]);
+        }
+    }
+    None
+}
+
+fn dsl_value_to_f64_vec(val: &vux_dsl::DslValue) -> Vec<f64> {
+    match val {
+        vux_dsl::DslValue::List(items) => items.iter().filter_map(vux_dsl::DslValue::as_f64).collect(),
+        vux_dsl::DslValue::Number(v) if v.is_finite() => vec![*v],
+        _ => Vec::new(),
     }
 }

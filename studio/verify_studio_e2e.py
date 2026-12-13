@@ -307,7 +307,9 @@ def main():
 
             leak_audit = page.evaluate("""() => {
                 const s = window.__VUX_STUDIO__;
-                const headBefore = s.getSnapshot().arenaLiveHeadBytes;
+                const snapBefore = s.getSnapshot();
+                const headBefore = snapBefore.arenaLiveHeadBytes;
+                const cacheHitsBefore = snapBefore.uiCacheHitsTotal || 0;
                 const times = [];
                 for (let i = 0; i < 120; i++) {
                     const st = s.stepDeterministicFrame();
@@ -320,6 +322,9 @@ def main():
                     headAfter: after.arenaLiveHeadBytes,
                     peakBytes: after.arenaPeakBytes,
                     deltaHeadBytes: after.arenaLiveHeadBytes - headBefore,
+                    cacheHitsBefore,
+                    cacheHitsAfter: after.uiCacheHitsTotal || 0,
+                    deltaUiCacheHits: (after.uiCacheHitsTotal || 0) - cacheHitsBefore,
                     medianFrameMs: times[60],
                     p99FrameMs: times[118],
                 };
@@ -398,6 +403,47 @@ def main():
             p6 = PROOFS_RENDERS / "studio_06_vuxfont_mode2_wire.png"
             page.screenshot(path=str(p6))
 
+            # 6. Opt-in Hardware Z-Buffer (?bench_zbuf=1) comparison measurement on identical Scene 01 120-frame loop
+            zbuf_url = url + ("&" if "?" in url else "?") + "bench_zbuf=1"
+            page_z = browser.new_page(viewport={"width": 1280, "height": 720})
+            page_z.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+            page_z.on("pageerror", lambda e: page_errors.append(str(e)))
+            page_z.goto(zbuf_url, wait_until="load")
+            page_z.wait_for_function(
+                "() => window.__VUX_STUDIO__ && window.__VUX_STUDIO__.ready === true",
+                timeout=15000,
+            )
+            wait_frames(page_z, 6)
+            zbuf_audit = page_z.evaluate("""() => {
+                const s = window.__VUX_STUDIO__;
+                s.setLoopPaused(true);
+                s.setParam(1, 0, false);
+                s.setParam(0, 0, false);
+                s.setParam(12, 4, false);
+                s.setParam(13, 0, false);
+                s.setParam(14, 0, false);
+                s.setParam(3, 0, false);
+                s.setParam(4, 0.42, true);
+                s.setParam(5, 0.24, true);
+                s.setParam(6, 0.80, true);
+                s.stepDeterministicFrame();
+                const times = [];
+                for (let i = 0; i < 120; i++) {
+                    const st = s.stepDeterministicFrame();
+                    times.push(st.wasmFrameMs);
+                }
+                const after = s.getSnapshot();
+                times.sort((a, b) => a - b);
+                return {
+                    depthBits: after.depthBits,
+                    benchZbuf: after.benchZbuf,
+                    glError: after.glError,
+                    medianFrameMs: times[60],
+                    p99FrameMs: times[118],
+                };
+            }""")
+            page_z.close()
+
             browser.close()
     finally:
         proc.terminate()
@@ -422,6 +468,17 @@ def main():
         and snap_s3["renderMode"] == 1
     )
     extra_xray_px = xray_roi["lit"] - occ_roi["lit"]
+    ui_cache_ok = (
+        leak_audit["deltaUiCacheHits"] >= 100
+        and snap_w1["uiStaticGen"] > snap_a["uiStaticGen"]
+        and snap_w1["uiCacheHit"] is True
+    )
+    zbuf_opt_in_ok = (
+        zbuf_audit["benchZbuf"] is True
+        and zbuf_audit["depthBits"] >= 16
+        and zbuf_audit["glError"] == 0
+    )
+    p99_within_16ms = leak_audit["p99FrameMs"] <= 16.0
 
     checks = [
         {
@@ -517,6 +574,27 @@ def main():
             "unit": "combinations",
             "passed": shader_font_ok,
         },
+        {
+            "name": "ui_static_cache_hits_and_button_invalidation",
+            "measured": leak_audit["deltaUiCacheHits"],
+            "threshold": ">= 100 cache hits in 120 frames + uiStaticGen bump on click",
+            "unit": "hits",
+            "passed": ui_cache_ok,
+        },
+        {
+            "name": "opt_in_bench_zbuf_comparison_verified",
+            "measured": zbuf_audit["depthBits"],
+            "threshold": ">= 16 DEPTH_BITS when ?bench_zbuf=1 (default remains 0)",
+            "unit": "bits",
+            "passed": zbuf_opt_in_ok,
+        },
+        {
+            "name": "certified_120_frame_p99_within_16ms",
+            "measured": 1 if p99_within_16ms else 0,
+            "threshold": "== 1 (wasm_120_frame_p99_ms <= 16.0 ms)",
+            "unit": "bool",
+            "passed": p99_within_16ms,
+        },
     ]
 
     passed_count = sum(1 for c in checks if c["passed"])
@@ -597,6 +675,15 @@ def main():
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "wasm_120_frame_median_ms": round(leak_audit["medianFrameMs"], 3),
             "wasm_120_frame_p99_ms": round(leak_audit["p99FrameMs"], 3),
+            "zbuf_comparison": {
+                "certified_depth_bits": snap_a["depthBits"],
+                "certified_median_ms": round(leak_audit["medianFrameMs"], 3),
+                "certified_p99_ms": round(leak_audit["p99FrameMs"], 3),
+                "zbuf_depth_bits": zbuf_audit["depthBits"],
+                "zbuf_bench_enabled": zbuf_audit["benchZbuf"],
+                "zbuf_median_ms": round(zbuf_audit["medianFrameMs"], 3),
+                "zbuf_p99_ms": round(zbuf_audit["p99FrameMs"], 3),
+            },
             "wall_clock_ms": wall_ms,
         },
     }

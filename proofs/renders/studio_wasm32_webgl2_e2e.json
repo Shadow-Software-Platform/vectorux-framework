@@ -11,9 +11,9 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 4403581,
+    "size_bytes": 4853210,
     "import_count": 0,
-    "arena_peak_bytes": 18425608,
+    "arena_peak_bytes": 16960608,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
@@ -23,7 +23,7 @@
     "trans_tris": 408,
     "vux_font_glyph_tris": 14124,
     "bsp_max_depth": 4,
-    "frame_sha256": "08da1043c4a52822781ff2e1a33e43913fd07fbf8092fc22334646f7426dd613"
+    "frame_sha256": "4a38ebc0f5204e3f333f2a9252e1ea73fb9e4b5361e4b8a30b5121659ea38532"
   },
   "scene2_stiefel16d_bsp_depth": 6,
   "scene3_vuxfont_mode2_scene_tris": 1551,
@@ -35,8 +35,8 @@
   "scene5_live_html_metrics": {
     "hot_reload_rev_before": 1,
     "hot_reload_rev_after": 2,
-    "flatten_2d_scene_tris": 4743,
-    "bsp_3d_scene_tris": 4955,
+    "flatten_2d_scene_tris": 4731,
+    "bsp_3d_scene_tris": 4943,
     "flatten_2d_sort_bypassed": true,
     "dom_nodes_compiled": 126,
     "aria_nodes_compiled": 41,
@@ -145,13 +145,34 @@
       "threshold": "== 20 (5 shaders x 4 closed-outline fonts)",
       "unit": "combinations",
       "passed": true
+    },
+    {
+      "name": "ui_static_cache_hits_and_button_invalidation",
+      "measured": 120,
+      "threshold": ">= 100 cache hits in 120 frames + uiStaticGen bump on click",
+      "unit": "hits",
+      "passed": true
+    },
+    {
+      "name": "opt_in_bench_zbuf_comparison_verified",
+      "measured": 24,
+      "threshold": ">= 16 DEPTH_BITS when ?bench_zbuf=1 (default remains 0)",
+      "unit": "bits",
+      "passed": true
+    },
+    {
+      "name": "certified_120_frame_p99_within_16ms",
+      "measured": 1,
+      "threshold": "== 1 (wasm_120_frame_p99_ms <= 16.0 ms)",
+      "unit": "bool",
+      "passed": true
     }
   ],
-  "passed_count": 13,
+  "passed_count": 16,
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "5251e9a5910a5391c3661925395de65d6f8db495d9563aabb168bb4cd31fe7ca",
+  "deterministic_payload_sha256": "578fc252bc859d0860c358a7dee2a762fc7924706a6038a0be175af5f672c6fa",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -164,9 +185,18 @@
     "proofs/renders/studio_09_cyber_crt_eurostile.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-12-06T17:08:07Z",
-    "wasm_120_frame_median_ms": 22.6,
-    "wasm_120_frame_p99_ms": 28,
-    "wall_clock_ms": 14835.49
+    "timestamp_utc": "2026-12-08T18:40:22Z",
+    "wasm_120_frame_median_ms": 10.3,
+    "wasm_120_frame_p99_ms": 11.6,
+    "zbuf_comparison": {
+      "certified_depth_bits": 0,
+      "certified_median_ms": 10.3,
+      "certified_p99_ms": 11.6,
+      "zbuf_depth_bits": 24,
+      "zbuf_bench_enabled": true,
+      "zbuf_median_ms": 7.8,
+      "zbuf_p99_ms": 8.8
+    },
+    "wall_clock_ms": 12197.37
   }
 }

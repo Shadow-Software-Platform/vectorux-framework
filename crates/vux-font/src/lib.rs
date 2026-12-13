@@ -91,13 +91,16 @@ pub use ellipsis::{
     width_est_upper_bound,
 };
 #[cfg(all(feature = "alloc", feature = "f64"))]
+pub use metrics::CompiledMode1Glyph;
+#[cfg(all(feature = "alloc", feature = "f64"))]
 pub use shaper::{measure_text_advance_f64, shape_text_run};
 
 // Mode 2 Multi-Master closed outlines & Lengyel/Slug GPU band buffers.
 #[cfg(feature = "font-mode2")]
 pub use mode2_outline::{
-    ClosedContour2D, Mode2GlyphMeta, QuadCurve2D, SLUG_BAND_COUNT, SlugGlyphBuffers,
-    build_mode2_contours, eval_glyph_mode2_sdf_f64, mode2_glyph_meta, pack_slug_bands_f32,
+    ClosedContour2D, CompiledMode2Glyph, Mode2GlyphMeta, QuadCurve2D, SLUG_BAND_COUNT,
+    SlugGlyphBuffers, build_mode2_contours, eval_glyph_mode2_sdf_f64, mode2_glyph_meta,
+    pack_slug_bands_f32,
 };
 
 #[cfg(test)]

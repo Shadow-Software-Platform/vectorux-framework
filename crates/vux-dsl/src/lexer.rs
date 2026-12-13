@@ -207,6 +207,9 @@ pub const CONSTRUCT_KEYWORDS: &[&str] = &[
     "atomic",
     "artifact",
     "template",
+    // 3D & 2D Gaussian Splatting Viewports
+    "splat_view",
+    "data_splat",
     // PlantUML Salt Shorthand
     "salt",
 ];

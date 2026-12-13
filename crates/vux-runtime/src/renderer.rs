@@ -24,6 +24,33 @@ use crate::scene::{TextAlignMode, UiNode, UiNodeId, UiNodeKind, UiTree};
 /// Maximum physical framebuffer dimension on either axis (prevents OOM / allocation panics).
 pub const MAX_RENDER_DIM: u16 = 8192;
 
+/// Physical and logical bounds of a visible [`UiNodeKind::SplatViewport`] within a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplatViewportRect {
+    pub node_id: UiNodeId,
+    pub logical_rect: LayoutRect,
+    /// Clamped physical pixel rectangle `[x, y, width, height]` inside the compositor framebuffer.
+    pub physical_rect: [u32; 4],
+}
+
+/// Multi-layer compositor output separating normal UI from top-layer `Modal`s and exposing
+/// [`UiNodeKind::SplatViewport`] scissor regions (`SplatBackPass -> UiLayerPass -> SplatFrontPass -> ModalScrimPass`).
+pub struct CompositorLayersFrame {
+    pub width: u16,
+    pub height: u16,
+    pub scale_factor: f32,
+    /// Straight-alpha RGBA8 pixels (`width * height * 4`) for the normal UI layer, cleared to
+    /// transparent `[0, 0, 0, 0]` with `SplatViewport` backgrounds punched transparent so `SplatBackPass` shows through.
+    pub normal_layer_rgba8: Vec<u8>,
+    /// Straight-alpha RGBA8 pixels (`width * height * 4`) for open top-layer `Modal`s (scrim + card).
+    pub modal_layer_rgba8: Vec<u8>,
+    pub has_open_modals: bool,
+    pub splat_viewports: Vec<SplatViewportRect>,
+    pub render_time_ms: f64,
+    pub nodes_drawn: usize,
+    pub glyphs_drawn: usize,
+}
+
 /// Rendered RGBA8 frame with real wall-clock telemetry.
 pub struct RenderFrame {
     pub width: u16,
@@ -215,6 +242,369 @@ impl VelloVectorRenderer {
             render_time_ms: t0.elapsed().as_secs_f64() * 1000.0,
             nodes_drawn,
             glyphs_drawn,
+        }
+    }
+
+    /// Renders `tree` into separate compositor layers for the `wgpu 30` 4-pass compositor
+    /// (`SplatBackPass -> UiLayerPass -> SplatFrontPass -> ModalScrimPass`), leaving `SplatViewport`
+    /// interiors transparent in `normal_layer_rgba8` while preserving overlay callout children and
+    /// isolating open `Modal`s strictly into `modal_layer_rgba8`.
+    pub fn render_compositor_layers_scaled(
+        &mut self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        width: u16,
+        height: u16,
+        scale_factor: f32,
+    ) -> CompositorLayersFrame {
+        let t0 = Instant::now();
+        let w = width.clamp(1, MAX_RENDER_DIM);
+        let h = height.clamp(1, MAX_RENDER_DIM);
+        let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+            (scale_factor as f64).clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+        let logical_w = (w as f64) / sf;
+        let logical_h = (h as f64) / sf;
+
+        // Collect all visible normal-layer SplatViewports in document order.
+        let mut splat_viewports = Vec::new();
+        for &nid in &computed.normal_paint_order {
+            if let Some(node) = tree.get(nid)
+                && node.visible
+                && matches!(node.kind, UiNodeKind::SplatViewport { .. })
+                && let Some(&rect) = computed.rects.get(&nid)
+                && rect.is_finite()
+            {
+                let eff = match computed.clip_rects.get(&nid) {
+                    Some(c) => rect.intersect(c),
+                    None => rect,
+                };
+                let x0 = ((eff.x as f64 * sf).floor().max(0.0) as u32).min(w as u32);
+                let y0 = ((eff.y as f64 * sf).floor().max(0.0) as u32).min(h as u32);
+                let x1 = (((eff.x + eff.w) as f64 * sf).ceil().max(0.0) as u32).min(w as u32);
+                let y1 = (((eff.y + eff.h) as f64 * sf).ceil().max(0.0) as u32).min(h as u32);
+                let pw = x1.saturating_sub(x0);
+                let ph = y1.saturating_sub(y0);
+                if pw > 0 && ph > 0 {
+                    splat_viewports.push(SplatViewportRect {
+                        node_id: nid,
+                        logical_rect: eff,
+                        physical_rect: [x0, y0, pw, ph],
+                    });
+                }
+            }
+        }
+
+        let mut nodes_drawn = 0usize;
+        let mut glyphs_drawn = 0usize;
+
+        // 1. Render normal UI WITHOUT opaque tree.background fill and WITHOUT SplatViewport subtrees first,
+        //    then punch transparent holes inside SplatViewport rects so ancestor Card backgrounds never
+        //    occlude `SplatBackPass`, and finally composite SplatViewport borders + overlay children on top!
+        let mut ctx = match self.cached_ctx.take() {
+            Some((cw, ch, mut c)) if cw == w && ch == h => {
+                c.reset();
+                c
+            }
+            _ => RenderContext::new(w, h),
+        };
+        ctx.set_transform(Affine::scale(sf));
+        let mut visited = BTreeSet::new();
+        self.render_subtree_filtered(
+            &mut ctx,
+            tree,
+            computed,
+            tree.root,
+            false,
+            true,
+            &mut visited,
+            &mut nodes_drawn,
+            &mut glyphs_drawn,
+        );
+        ctx.flush();
+        let mut normal_pixmap = Pixmap::new(w, h);
+        ctx.render(&mut normal_pixmap, &mut self.resources);
+        let mut normal_layer_rgba8 = premul_pixmap_to_straight_rgba8(&normal_pixmap);
+
+        for sv in &splat_viewports {
+            let [rx, ry, rw, rh] = sv.physical_rect;
+            for py in ry..(ry + rh) {
+                let row = (py as usize) * (w as usize);
+                for px in rx..(rx + rw) {
+                    let o = (row + (px as usize)) * 4;
+                    normal_layer_rgba8[o] = 0;
+                    normal_layer_rgba8[o + 1] = 0;
+                    normal_layer_rgba8[o + 2] = 0;
+                    normal_layer_rgba8[o + 3] = 0;
+                }
+            }
+        }
+
+        if !splat_viewports.is_empty() {
+            ctx.reset();
+            ctx.set_transform(Affine::scale(sf));
+            for sv in &splat_viewports {
+                let mut sv_visited = BTreeSet::new();
+                self.render_subtree_filtered(
+                    &mut ctx,
+                    tree,
+                    computed,
+                    sv.node_id,
+                    false,
+                    false,
+                    &mut sv_visited,
+                    &mut nodes_drawn,
+                    &mut glyphs_drawn,
+                );
+            }
+            ctx.flush();
+            let mut overlay_pixmap = Pixmap::new(w, h);
+            ctx.render(&mut overlay_pixmap, &mut self.resources);
+            let overlay_rgba8 = premul_pixmap_to_straight_rgba8(&overlay_pixmap);
+            alpha_over_straight_rgba8(&mut normal_layer_rgba8, &overlay_rgba8);
+        }
+
+        // 2. Render open top-layer Modals strictly into isolated `modal_layer_rgba8`.
+        let live_modals: BTreeSet<UiNodeId> = tree.open_modal_roots().into_iter().collect();
+        let mut has_open_modals = false;
+        let mut modal_layer_rgba8 = vec![0u8; (w as usize) * (h as usize) * 4];
+        if !live_modals.is_empty() {
+            ctx.reset();
+            ctx.set_transform(Affine::scale(sf));
+            for &modal_id in &computed.modal_roots {
+                if !live_modals.contains(&modal_id)
+                    || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
+                {
+                    continue;
+                }
+                if let Some(m) = tree.get(modal_id)
+                    && m.visible
+                    && let UiNodeKind::Modal {
+                        open: true,
+                        scrim_color,
+                        ..
+                    } = m.kind
+                {
+                    has_open_modals = true;
+                    ctx.set_paint(rgba_color(scrim_color));
+                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                    let mut m_visited = BTreeSet::new();
+                    self.render_subtree(
+                        &mut ctx,
+                        tree,
+                        computed,
+                        modal_id,
+                        true,
+                        &mut m_visited,
+                        &mut nodes_drawn,
+                        &mut glyphs_drawn,
+                    );
+                }
+            }
+            if has_open_modals {
+                ctx.flush();
+                let mut modal_pixmap = Pixmap::new(w, h);
+                ctx.render(&mut modal_pixmap, &mut self.resources);
+                modal_layer_rgba8 = premul_pixmap_to_straight_rgba8(&modal_pixmap);
+            }
+        }
+
+        self.cached_ctx = Some((w, h, ctx));
+
+        CompositorLayersFrame {
+            width: w,
+            height: h,
+            scale_factor: sf as f32,
+            normal_layer_rgba8,
+            modal_layer_rgba8,
+            has_open_modals,
+            splat_viewports,
+            render_time_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            nodes_drawn,
+            glyphs_drawn,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_subtree_filtered(
+        &mut self,
+        ctx: &mut RenderContext,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        node_id: UiNodeId,
+        allow_modal: bool,
+        skip_splat_viewports: bool,
+        visited: &mut BTreeSet<UiNodeId>,
+        nodes_drawn: &mut usize,
+        glyphs_drawn: &mut usize,
+    ) {
+        if !visited.insert(node_id) {
+            return;
+        }
+        let Some(node) = tree.get(node_id) else {
+            return;
+        };
+        if !node.visible {
+            return;
+        }
+        if !allow_modal && matches!(node.kind, UiNodeKind::Modal { .. }) {
+            return;
+        }
+        let is_splat_vp = matches!(node.kind, UiNodeKind::SplatViewport { .. });
+        if skip_splat_viewports && is_splat_vp {
+            return;
+        }
+        let Some(&rect) = computed.rects.get(&node_id) else {
+            return;
+        };
+        if !rect.is_finite() {
+            return;
+        }
+
+        let op = if node.paint.opacity.is_finite() {
+            node.paint.opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let pushed_opacity = op < 0.999;
+        if pushed_opacity {
+            ctx.push_opacity_layer(op);
+        }
+
+        if is_splat_vp {
+            // Skip opaque background fill inside SplatViewport so `SplatBackPass` shows through;
+            // draw only border stroke / focus ring if present.
+            self.draw_node_border_only(ctx, node, rect);
+        } else {
+            self.draw_node_chrome(ctx, node, rect);
+        }
+        *nodes_drawn += 1;
+
+        let pushed_clip =
+            node.layout.clip_overflow || matches!(node.kind, UiNodeKind::ScrollView { .. });
+        if pushed_clip {
+            ctx.push_clip_rect(&Rect::new(
+                rect.x as f64,
+                rect.y as f64,
+                (rect.x + rect.w) as f64,
+                (rect.y + rect.h) as f64,
+            ));
+        }
+
+        if !is_splat_vp && let Some(pl) = computed.text_layouts.get(&node_id) {
+            self.draw_node_text(ctx, node, rect, pl, glyphs_drawn);
+        }
+
+        self.draw_widget_details(ctx, node, rect, computed.text_layouts.get(&node_id));
+
+        for &cid in &node.children {
+            self.render_subtree_filtered(
+                ctx,
+                tree,
+                computed,
+                cid,
+                false,
+                skip_splat_viewports,
+                visited,
+                nodes_drawn,
+                glyphs_drawn,
+            );
+        }
+
+        if pushed_clip {
+            ctx.pop_clip();
+        }
+        if pushed_opacity {
+            ctx.pop_layer();
+        }
+    }
+
+    fn draw_node_text(
+        &mut self,
+        ctx: &mut RenderContext,
+        node: &UiNode,
+        rect: LayoutRect,
+        pl: &parley::Layout<[u8; 4]>,
+        glyphs_drawn: &mut usize,
+    ) {
+        let pad_left_raw = if node.layout.padding[3].is_finite() {
+            node.layout.padding[3].max(0.0)
+        } else {
+            0.0
+        };
+        let pad_right_raw = if node.layout.padding[1].is_finite() {
+            node.layout.padding[1].max(0.0)
+        } else {
+            0.0
+        };
+        let pad_top_raw = if node.layout.padding[0].is_finite() {
+            node.layout.padding[0].max(0.0)
+        } else {
+            0.0
+        };
+        let pad_left = pad_left_raw
+            + match node.kind {
+                UiNodeKind::Checkbox { .. } => 26.0,
+                UiNodeKind::Switch { .. } => 46.0,
+                _ => 0.0,
+            };
+        let inner_w = (rect.w - pad_left - pad_right_raw).max(0.0);
+        let align_dx = if !node.text_style.wrap {
+            match node.text_style.align {
+                TextAlignMode::Start => 0.0,
+                TextAlignMode::Center => ((inner_w - pl.width()) * 0.5).max(0.0),
+                TextAlignMode::End => (inner_w - pl.width()).max(0.0),
+            }
+        } else {
+            0.0
+        };
+        let pad_top = match node.kind {
+            UiNodeKind::Button { .. }
+            | UiNodeKind::Input { .. }
+            | UiNodeKind::Badge { .. }
+            | UiNodeKind::Checkbox { .. }
+            | UiNodeKind::Switch { .. } => ((rect.h - pl.height()) * 0.5).max(pad_top_raw),
+            _ => pad_top_raw,
+        };
+        self.draw_parley_layout(
+            ctx,
+            pl,
+            rect.x + pad_left + align_dx,
+            rect.y + pad_top,
+            glyphs_drawn,
+        );
+    }
+
+    fn draw_node_border_only(&self, ctx: &mut RenderContext, node: &UiNode, r: LayoutRect) {
+        let kr = Rect::new(r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64);
+        let cr_raw = if node.paint.corner_radius.is_finite() {
+            node.paint.corner_radius.max(0.0)
+        } else {
+            0.0
+        };
+        let rad = (cr_raw as f64).min((r.w.min(r.h).max(0.0) * 0.5) as f64);
+        let bw = if node.paint.border_width.is_finite() {
+            node.paint.border_width.max(0.0)
+        } else {
+            0.0
+        };
+        if let Some(bc) = node.paint.border_color
+            && bw > 0.0
+        {
+            let stroke_col = if node.a11y.focused {
+                [108, 168, 255, 255]
+            } else {
+                bc
+            };
+            ctx.set_paint(rgba_color(stroke_col));
+            ctx.set_stroke(Stroke::new(bw as f64));
+            stroke_rounded(ctx, kr, rad);
+        } else if node.a11y.focused {
+            ctx.set_paint(rgba_color([108, 168, 255, 255]));
+            ctx.set_stroke(Stroke::new(2.0));
+            stroke_rounded(ctx, kr, rad);
         }
     }
 
@@ -677,5 +1067,57 @@ fn stroke_rounded(ctx: &mut RenderContext, r: Rect, rad: f64) {
     } else {
         let path = RoundedRect::from_rect(r, rad).to_path(0.1);
         ctx.stroke_path(&path);
+    }
+}
+
+fn premul_pixmap_to_straight_rgba8(pixmap: &Pixmap) -> Vec<u8> {
+    pixmap
+        .data_as_u8_slice()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            let a = p[3];
+            if a == 0 {
+                [0, 0, 0, 0]
+            } else if a == 255 {
+                [p[0], p[1], p[2], 255]
+            } else {
+                let af = a as f32 / 255.0;
+                [
+                    ((p[0] as f32 / af).round()).clamp(0.0, 255.0) as u8,
+                    ((p[1] as f32 / af).round()).clamp(0.0, 255.0) as u8,
+                    ((p[2] as f32 / af).round()).clamp(0.0, 255.0) as u8,
+                    a,
+                ]
+            }
+        })
+        .collect()
+}
+
+fn alpha_over_straight_rgba8(dst: &mut [u8], src: &[u8]) {
+    let (dst_chunks, _) = dst.as_chunks_mut::<4>();
+    let (src_chunks, _) = src.as_chunks::<4>();
+    for (d, s) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+        let sa = s[3] as f32 / 255.0;
+        if sa <= 0.0 {
+            continue;
+        }
+        if sa >= 1.0 {
+            d.copy_from_slice(s);
+            continue;
+        }
+        let da = d[3] as f32 / 255.0;
+        let out_a = (sa + da * (1.0 - sa)).clamp(0.0, 1.0);
+        if out_a <= 1.0e-6 {
+            d.copy_from_slice(&[0, 0, 0, 0]);
+            continue;
+        }
+        let inv_out = 1.0 / out_a;
+        let dw = da * (1.0 - sa);
+        d[0] = (((s[0] as f32 * sa + d[0] as f32 * dw) * inv_out).round()).clamp(0.0, 255.0) as u8;
+        d[1] = (((s[1] as f32 * sa + d[1] as f32 * dw) * inv_out).round()).clamp(0.0, 255.0) as u8;
+        d[2] = (((s[2] as f32 * sa + d[2] as f32 * dw) * inv_out).round()).clamp(0.0, 255.0) as u8;
+        d[3] = ((out_a * 255.0).round()).clamp(0.0, 255.0) as u8;
     }
 }

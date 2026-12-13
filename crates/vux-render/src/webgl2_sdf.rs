@@ -457,6 +457,194 @@ void main() {
 }
 "#;
 
+/// Canonical WebGL2 `#version 300 es` camera-relative EWA Gaussian Splat vertex shader
+/// (`RGBA32F` data texture + `texelFetch`, `DEPTH_BITS = 0`, zero VBO via `gl_VertexID`).
+#[cfg(feature = "splat")]
+pub const WEBGL2_SPLAT_VERTEX_SHADER_300_ES: &str = r#"#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+uniform vec3 u_cam_right;
+uniform vec3 u_cam_up;
+uniform vec3 u_cam_forward;
+uniform vec4 u_cam_proj;   // (half_w, half_h, ortho_w, ortho_h)
+uniform vec4 u_cam_meta;   // (z_near, z_far, orthographic_flag, viewport_w)
+uniform vec2 u_viewport;   // (width, height)
+uniform int u_splat_count;
+uniform sampler2D u_splat_tex; // 4 RGBA32F texels/splat: (ctr_rel,alpha), (scale,is2d), (quat_or_conic), (rgba)
+
+out vec2 v_delta_px;
+out vec3 v_inv_cov;
+out vec4 v_color;
+out float v_opacity;
+
+vec4 fetchSplatTexel(int idx) {
+  return texelFetch(u_splat_tex, ivec2(idx & 511, idx >> 9), 0);
+}
+
+mat3 quatToMat3(vec4 q) {
+  float n = max(length(q), 1e-12);
+  vec4 u = q / n;
+  float w = u.x, x = u.y, y = u.z, z = u.w;
+  float xx = x * x, yy = y * y, zz = z * z;
+  float xy = x * y, xz = x * z, yz = y * z;
+  float wx = w * x, wy = w * y, wz = w * z;
+  return mat3(
+    vec3(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy)),
+    vec3(2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)),
+    vec3(2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy))
+  );
+}
+
+void main() {
+  int splatIdx = gl_VertexID / 6;
+  int cornerIdx = gl_VertexID % 6;
+  if (splatIdx >= u_splat_count) {
+    gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+    v_delta_px = vec2(0.0);
+    v_inv_cov = vec3(1.0, 0.0, 1.0);
+    v_color = vec4(0.0);
+    v_opacity = 0.0;
+    return;
+  }
+
+  int base = splatIdx * 4;
+  vec4 t0 = fetchSplatTexel(base);
+  vec4 t1 = fetchSplatTexel(base + 1);
+  vec4 t2 = fetchSplatTexel(base + 2);
+  vec4 t3 = fetchSplatTexel(base + 3);
+
+  vec2 quadOffsets[6] = vec2[6](
+    vec2(-1.0, -1.0), vec2( 1.0, -1.0), vec2( 1.0,  1.0),
+    vec2(-1.0, -1.0), vec2( 1.0,  1.0), vec2(-1.0,  1.0)
+  );
+  vec2 corner = quadOffsets[cornerIdx];
+
+  vec2 centerPx;
+  vec3 invCov;
+  float rad3;
+
+  if (t1.w > 0.5) {
+    centerPx = t1.xy;
+    invCov = t2.xyz;
+    rad3 = max(t2.w, 1.0);
+  } else {
+    vec3 pRel = t0.xyz;
+    float tx = dot(pRel, u_cam_right);
+    float ty = dot(pRel, u_cam_up);
+    float zd = dot(pRel, u_cam_forward);
+    if (u_cam_meta.z < 0.5 && zd < u_cam_meta.x) {
+      gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+      v_delta_px = vec2(0.0);
+      v_inv_cov = vec3(1.0, 0.0, 1.0);
+      v_color = vec4(0.0);
+      v_opacity = 0.0;
+      return;
+    }
+
+    mat3 R = quatToMat3(t2);
+    mat3 M = mat3(R[0] * t1.x, R[1] * t1.y, R[2] * t1.z);
+    mat3 SigmaW = M * transpose(M);
+
+    // View rotation rows: right, up, -forward (`-Z` forward convention).
+    mat3 W = mat3(
+      vec3(u_cam_right.x, u_cam_up.x, -u_cam_forward.x),
+      vec3(u_cam_right.y, u_cam_up.y, -u_cam_forward.y),
+      vec3(u_cam_right.z, u_cam_up.z, -u_cam_forward.z)
+    );
+
+    vec3 jRow0;
+    vec3 jRow1;
+    vec2 ndcC;
+    if (u_cam_meta.z > 0.5) {
+      float fx = (0.5 * u_viewport.x) / u_cam_proj.z;
+      float fy = (0.5 * u_viewport.y) / u_cam_proj.w;
+      ndcC = vec2(tx / u_cam_proj.z, ty / u_cam_proj.w);
+      jRow0 = vec3(fx, 0.0, 0.0);
+      jRow1 = vec3(0.0, -fy, 0.0);
+    } else {
+      float fx = (0.5 * u_viewport.x) / u_cam_proj.x;
+      float fy = (0.5 * u_viewport.y) / u_cam_proj.y;
+      float limX = 1.3 * u_cam_proj.x;
+      float limY = 1.3 * u_cam_proj.y;
+      float txc = zd * clamp(tx / zd, -limX, limX);
+      float tyc = zd * clamp(ty / zd, -limY, limY);
+      float invZ = 1.0 / zd;
+      float invZ2 = invZ * invZ;
+      ndcC = vec2(tx / (zd * u_cam_proj.x), ty / (zd * u_cam_proj.y));
+      jRow0 = vec3(fx * invZ, 0.0, fx * txc * invZ2);
+      jRow1 = vec3(0.0, -fy * invZ, -fy * tyc * invZ2);
+    }
+    centerPx = vec2((ndcC.x + 1.0) * 0.5 * u_viewport.x, (1.0 - ndcC.y) * 0.5 * u_viewport.y);
+
+    vec3 tRow0 = jRow0.x * vec3(W[0][0], W[1][0], W[2][0]) + jRow0.z * vec3(W[0][2], W[1][2], W[2][2]);
+    vec3 tRow1 = jRow1.y * vec3(W[0][1], W[1][1], W[2][1]) + jRow1.z * vec3(W[0][2], W[1][2], W[2][2]);
+    vec3 ts0 = SigmaW * tRow0;
+    vec3 ts1 = SigmaW * tRow1;
+    float a = dot(tRow0, ts0) + 0.3;
+    float b = dot(tRow0, ts1);
+    float c = dot(tRow1, ts1) + 0.3;
+    float det = max(a * c - b * b, 1e-12);
+    invCov = vec3(c, -b, a) / det;
+    float halfTr = 0.5 * (a + c);
+    float disc = length(vec2(0.5 * (a - c), b));
+    rad3 = 3.0 * sqrt(max(halfTr + disc, 0.0));
+  }
+
+  vec2 delta = corner * (rad3 + 1.0);
+  vec2 pxPos = centerPx + delta;
+  vec2 ndcPos = vec2((pxPos.x / u_viewport.x) * 2.0 - 1.0, 1.0 - (pxPos.y / u_viewport.y) * 2.0);
+  gl_Position = vec4(ndcPos, 0.0, 1.0);
+  v_delta_px = delta;
+  v_inv_cov = invCov;
+  v_color = t3;
+  v_opacity = t0.w;
+}
+"#;
+
+/// Canonical WebGL2 `#version 300 es` analytical Gaussian splat fragment shader
+/// (`DEPTH_BITS = 0`, exact Mahalanobis EWA evaluation + `fwidth`-AA wireframe ring).
+#[cfg(feature = "splat")]
+pub const WEBGL2_SPLAT_FRAGMENT_SHADER_300_ES: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_delta_px;
+in vec3 v_inv_cov;
+in vec4 v_color;
+in float v_opacity;
+
+uniform vec2 u_wireframe; // (enabled_flag, k_sigma)
+
+out vec4 fragColor;
+
+float linearToSrgbCh(float x) {
+  float c = clamp(x, 0.0, 1.0);
+  return (c <= 0.0031308) ? (12.92 * c) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+void main() {
+  float q = 0.5 * (
+    v_inv_cov.x * v_delta_px.x * v_delta_px.x +
+    2.0 * v_inv_cov.y * v_delta_px.x * v_delta_px.y +
+    v_inv_cov.z * v_delta_px.y * v_delta_px.y
+  );
+  if (q > 4.5) {
+    discard;
+  }
+  float g = v_opacity * v_color.a * exp(-max(q, 0.0));
+  vec3 rgb = vec3(linearToSrgbCh(v_color.r), linearToSrgbCh(v_color.g), linearToSrgbCh(v_color.b));
+  if (u_wireframe.x > 0.5) {
+    float targetQ = 0.5 * u_wireframe.y * u_wireframe.y;
+    float fw = max(fwidth(q), 1e-4);
+    float ring = 1.0 - smoothstep(0.0, fw * 1.5, abs(q - targetQ));
+    rgb = mix(rgb, vec3(0.95, 0.97, 1.0), ring * 0.85);
+    g = max(g, ring * 0.85);
+  }
+  fragColor = vec4(rgb, clamp(g, 0.0, 1.0));
+}
+"#;
+
 /// Output container format for `Webgl2SdfBackend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Webgl2OutputFormat {
@@ -1732,6 +1920,374 @@ impl DisplayBackend for Webgl2SdfBackend {
             None,
         ))
     }
+}
+
+/// Camera-relative `f64 -> f32` rebased Gaussian splat descriptor ready for `RGBA32F` upload.
+#[cfg(feature = "splat")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RebasedSplatF32 {
+    pub cluster_id: u32,
+    pub is_2d: bool,
+    /// `(center_f64 - camera.eye_f64) as f32` — eliminates FP32 jitter at 1000x zoom.
+    pub center_rel: [f32; 3],
+    pub scale: [f32; 3],
+    pub rot_quat: [f32; 4],
+    pub center_px: [f32; 2],
+    pub inv_cov_px: [f32; 3],
+    pub radius_3sigma_px: f32,
+    pub depth_view: f32,
+    pub opacity: f32,
+    pub color_rgba: [f32; 4],
+}
+
+/// Complete CPU-rebased WebGL2 Gaussian splat payload (`depth_bits == 0`, `z_buffer_bytes == 0`).
+#[cfg(feature = "splat")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct RebasedSplatScenePayload {
+    pub viewport_w: u32,
+    pub viewport_h: u32,
+    pub depth_bits: u8,
+    pub z_buffer_bytes: usize,
+    pub mode: vux_math::splat::SplatRenderMode,
+    pub wireframe: bool,
+    pub wireframe_k_sigma: f32,
+    pub wireframe_budget: u32,
+    pub camera: RebasedCameraF32,
+    pub background_rgba: [f32; 4],
+    pub splats_btf: Vec<RebasedSplatF32>,
+}
+
+#[cfg(feature = "splat")]
+impl Webgl2SdfBackend {
+    /// Performs exact IEEE-754 `f64` camera-relative origin rebasing (`mu - eye`) before casting
+    /// to `f32` `RGBA32F` texels for WebGL2 (`DEPTH_BITS = 0`, `z_buffer_bytes = 0`).
+    pub fn build_rebased_splat_payload(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RebasedSplatScenePayload, VuxError> {
+        use vux_math::splat::SplatRenderMode;
+
+        crate::splat_render::validate_splat_render_input(input)?;
+        let rig = &input.camera;
+        let camera = RebasedCameraF32 {
+            eye_world_f64: [rig.eye.x, rig.eye.y, rig.eye.z],
+            eye_rebased_f32: [0.0, 0.0, 0.0],
+            right: [rig.right.x as f32, rig.right.y as f32, rig.right.z as f32],
+            up: [rig.up.x as f32, rig.up.y as f32, rig.up.z as f32],
+            forward: [
+                rig.forward.x as f32,
+                rig.forward.y as f32,
+                rig.forward.z as f32,
+            ],
+            half_w: rig.half_w as f32,
+            half_h: rig.half_h as f32,
+            ortho_w: rig.ortho_w as f32,
+            ortho_h: rig.ortho_h as f32,
+            z_near: rig.z_near as f32,
+            z_far: rig.z_far as f32,
+            zoom: rig.zoom as f32,
+            orthographic: rig.orthographic,
+        };
+
+        let projected = crate::splat_render::project_and_sort_splats(input, false)?;
+        let mut splats_btf = Vec::with_capacity(projected.len());
+
+        for item in &projected {
+            let p = &item.splat_2d;
+            let col = if input.mode == SplatRenderMode::DataFieldAdditive {
+                let d_ok = crate::splat_render::map_density_to_data_cylinder(p.opacity)?;
+                oklch_to_linear_srgb_clamped(d_ok)?
+            } else {
+                item.linear_color
+            };
+
+            if item.from_2d {
+                splats_btf.push(RebasedSplatF32 {
+                    cluster_id: p.cluster_id,
+                    is_2d: true,
+                    center_rel: [0.0, 0.0, -(rig.z_near as f32)],
+                    scale: [1.0, 1.0, 1.0],
+                    rot_quat: [1.0, 0.0, 0.0, 0.0],
+                    center_px: [p.center_px.x as f32, p.center_px.y as f32],
+                    inv_cov_px: [
+                        p.inv_cov_px[0] as f32,
+                        p.inv_cov_px[1] as f32,
+                        p.inv_cov_px[2] as f32,
+                    ],
+                    radius_3sigma_px: p.radius_3sigma_px as f32,
+                    depth_view: p.depth_view as f32,
+                    opacity: p.opacity as f32,
+                    color_rgba: [col.r as f32, col.g as f32, col.b as f32, col.a as f32],
+                });
+            } else {
+                let s = &input.splats_3d[item.source_index];
+                let rel = s.center - rig.eye;
+                splats_btf.push(RebasedSplatF32 {
+                    cluster_id: s.cluster_id,
+                    is_2d: false,
+                    center_rel: [rel.x as f32, rel.y as f32, rel.z as f32],
+                    scale: [s.scale.x as f32, s.scale.y as f32, s.scale.z as f32],
+                    rot_quat: [
+                        s.rot_quat[0] as f32,
+                        s.rot_quat[1] as f32,
+                        s.rot_quat[2] as f32,
+                        s.rot_quat[3] as f32,
+                    ],
+                    center_px: [p.center_px.x as f32, p.center_px.y as f32],
+                    inv_cov_px: [
+                        p.inv_cov_px[0] as f32,
+                        p.inv_cov_px[1] as f32,
+                        p.inv_cov_px[2] as f32,
+                    ],
+                    radius_3sigma_px: p.radius_3sigma_px as f32,
+                    depth_view: p.depth_view as f32,
+                    opacity: p.opacity as f32,
+                    color_rgba: [col.r as f32, col.g as f32, col.b as f32, col.a as f32],
+                });
+            }
+        }
+
+        Ok(RebasedSplatScenePayload {
+            viewport_w: input.viewport.width,
+            viewport_h: input.viewport.height,
+            depth_bits: 0,
+            z_buffer_bytes: 0,
+            mode: input.mode,
+            wireframe: input.wireframe,
+            wireframe_k_sigma: input.wireframe_k_sigma as f32,
+            wireframe_budget: input.wireframe_budget.min(u32::MAX as usize) as u32,
+            camera,
+            background_rgba: [
+                input.background.r as f32,
+                input.background.g as f32,
+                input.background.b as f32,
+                input.background.a as f32,
+            ],
+            splats_btf,
+        })
+    }
+
+    /// Renders a Gaussian splat scene into deterministic WebGL2 GLSL 300 es JSON or ES module
+    /// (`DEPTH_BITS = 0`, `RGBA32F` + `texelFetch`, passes `audit_js_banlist`).
+    pub fn render_splats(
+        &self,
+        input: &crate::splat_render::SplatRenderInput<'_>,
+    ) -> Result<RenderOutput, VuxError> {
+        crate::splat_render::validate_splat_render_input(input)?;
+        let mime = match self.format {
+            Webgl2OutputFormat::Json => "application/json; charset=utf-8",
+            Webgl2OutputFormat::JsModule => "text/javascript; charset=utf-8",
+        };
+        if input.viewport.is_degenerate_zero() || input.viewport.is_semantic_only() {
+            return Ok(RenderOutput::empty_semantic(
+                BackendId::Webgl2Sdf,
+                mime,
+                input.viewport,
+            ));
+        }
+
+        let payload = self.build_rebased_splat_payload(input)?;
+        let json = serialize_splat_payload_json(&payload, self.decimals);
+        let out_str = match self.format {
+            Webgl2OutputFormat::Json => json,
+            Webgl2OutputFormat::JsModule => serialize_splat_payload_js_module(&json),
+        };
+
+        debug_assert!(audit_js_banlist(&out_str).is_ok());
+
+        Ok(RenderOutput::from_bytes(
+            BackendId::Webgl2Sdf,
+            mime,
+            input.viewport,
+            out_str.into_bytes(),
+            payload.splats_btf.len() as u32,
+            0,
+            0,
+            None,
+        ))
+    }
+}
+
+#[cfg(feature = "splat")]
+fn serialize_splat_payload_json(payload: &RebasedSplatScenePayload, decimals: u8) -> String {
+    let mut j = String::with_capacity(8192 + payload.splats_btf.len() * 192);
+    j.push_str("{\n  \"backend\": \"webgl2_splat\",\n");
+    j.push_str("  \"shader_version\": \"300 es\",\n");
+    let _ = writeln!(j, "  \"viewport\": [{}, {}],", payload.viewport_w, payload.viewport_h);
+    let _ = writeln!(j, "  \"depth_bits\": {},", payload.depth_bits);
+    let _ = writeln!(j, "  \"z_buffer_bytes\": {},", payload.z_buffer_bytes);
+    let _ = writeln!(j, "  \"mode\": \"{}\",", payload.mode.as_str());
+    let _ = writeln!(
+        j,
+        "  \"wireframe\": {},\n  \"wireframe_k_sigma\": {},",
+        if payload.wireframe { "true" } else { "false" },
+        payload.wireframe_k_sigma
+    );
+    j.push_str("  \"vertex_shader\": ");
+    push_json_str(&mut j, WEBGL2_SPLAT_VERTEX_SHADER_300_ES);
+    j.push_str(",\n  \"fragment_shader\": ");
+    push_json_str(&mut j, WEBGL2_SPLAT_FRAGMENT_SHADER_300_ES);
+    j.push_str(",\n  \"camera_rebased\": {\n    \"eye_world_f64\": ");
+    push_f64_arr(&mut j, &payload.camera.eye_world_f64, 6);
+    j.push_str(",\n    \"eye_rebased_f32\": [0,0,0],\n    \"right\": ");
+    push_f32_arr(&mut j, &payload.camera.right, decimals);
+    j.push_str(",\n    \"up\": ");
+    push_f32_arr(&mut j, &payload.camera.up, decimals);
+    j.push_str(",\n    \"forward\": ");
+    push_f32_arr(&mut j, &payload.camera.forward, decimals);
+    j.push_str(",\n    \"proj\": ");
+    push_f32_arr(
+        &mut j,
+        &[
+            payload.camera.half_w,
+            payload.camera.half_h,
+            payload.camera.ortho_w,
+            payload.camera.ortho_h,
+        ],
+        decimals,
+    );
+    j.push_str(",\n    \"z_near\": ");
+    push_f64_fixed(&mut j, payload.camera.z_near as f64, decimals);
+    j.push_str(",\n    \"z_far\": ");
+    push_f64_fixed(&mut j, payload.camera.z_far as f64, decimals);
+    j.push_str(",\n    \"zoom\": ");
+    push_f64_fixed(&mut j, payload.camera.zoom as f64, decimals);
+    let _ = writeln!(
+        j,
+        ",\n    \"orthographic\": {}\n  }},",
+        if payload.camera.orthographic {
+            "true"
+        } else {
+            "false"
+        }
+    );
+    j.push_str("  \"background_rgba\": ");
+    push_f32_arr(&mut j, &payload.background_rgba, decimals);
+    j.push_str(",\n  \"splats_btf\": [");
+    for (i, s) in payload.splats_btf.iter().enumerate() {
+        if i > 0 {
+            j.push(',');
+        }
+        let _ = write!(
+            j,
+            "\n    {{\"cluster_id\":{},\"is_2d\":{},\"center_rel\":",
+            s.cluster_id,
+            if s.is_2d { "true" } else { "false" }
+        );
+        push_f32_arr(&mut j, &s.center_rel, decimals);
+        j.push_str(",\"scale\":");
+        push_f32_arr(&mut j, &s.scale, decimals);
+        j.push_str(",\"rot_quat\":");
+        push_f32_arr(&mut j, &s.rot_quat, decimals);
+        j.push_str(",\"center_px\":");
+        push_f32_arr(&mut j, &s.center_px, decimals);
+        j.push_str(",\"inv_cov_px\":");
+        push_f32_arr(&mut j, &s.inv_cov_px, decimals);
+        j.push_str(",\"radius_3sigma_px\":");
+        push_f64_fixed(&mut j, s.radius_3sigma_px as f64, decimals);
+        j.push_str(",\"depth_view\":");
+        push_f64_fixed(&mut j, s.depth_view as f64, decimals);
+        j.push_str(",\"opacity\":");
+        push_f64_fixed(&mut j, s.opacity as f64, decimals);
+        j.push_str(",\"color_rgba\":");
+        push_f32_arr(&mut j, &s.color_rgba, decimals);
+        j.push('}');
+    }
+    j.push_str("\n  ]\n}\n");
+    j
+}
+
+#[cfg(feature = "splat")]
+fn serialize_splat_payload_js_module(json: &str) -> String {
+    let mut js = String::with_capacity(json.len() + 2560);
+    js.push_str("// VectorUX WebGL2 Analytical Gaussian Splat Runtime (DEPTH_BITS = 0, RGBA32F texelFetch)\n");
+    js.push_str("export const VUX_WEBGL2_SPLATS = ");
+    js.push_str(json);
+    js.push_str(";\n");
+    js.push_str(
+        r#"export function mountVectorUXSplatWebGL2(gl) {
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(sh) || "GLSL compile error");
+    }
+    return sh;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VUX_WEBGL2_SPLATS.vertex_shader));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, VUX_WEBGL2_SPLATS.fragment_shader));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(prog) || "GLSL link error");
+  }
+  gl.useProgram(prog);
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.enable(gl.BLEND);
+  if (VUX_WEBGL2_SPLATS.mode === "data_field_additive" || VUX_WEBGL2_SPLATS.mode === "image_2d") {
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE);
+  } else {
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  const vp = VUX_WEBGL2_SPLATS.viewport;
+  gl.viewport(0, 0, vp[0], vp[1]);
+  const bg = VUX_WEBGL2_SPLATS.background_rgba;
+  gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  const splats = VUX_WEBGL2_SPLATS.splats_btf;
+  const TEX_W = 512;
+  const texels = Math.max(1, splats.length * 4);
+  const height = Math.max(1, Math.ceil(texels / TEX_W));
+  const data = new Float32Array(TEX_W * height * 4);
+  for (let i = 0; i < splats.length; i++) {
+    const s = splats[i];
+    const o = i * 16;
+    data[o + 0] = s.center_rel[0];
+    data[o + 1] = s.center_rel[1];
+    data[o + 2] = s.center_rel[2];
+    data[o + 3] = s.opacity;
+    data[o + 4] = s.is_2d ? s.center_px[0] : s.scale[0];
+    data[o + 5] = s.is_2d ? s.center_px[1] : s.scale[1];
+    data[o + 6] = s.scale[2];
+    data[o + 7] = s.is_2d ? 1.0 : 0.0;
+    data[o + 8] = s.is_2d ? s.inv_cov_px[0] : s.rot_quat[0];
+    data[o + 9] = s.is_2d ? s.inv_cov_px[1] : s.rot_quat[1];
+    data[o + 10] = s.is_2d ? s.inv_cov_px[2] : s.rot_quat[2];
+    data[o + 11] = s.is_2d ? s.radius_3sigma_px : s.rot_quat[3];
+    data[o + 12] = s.color_rgba[0];
+    data[o + 13] = s.color_rgba[1];
+    data[o + 14] = s.color_rgba[2];
+    data[o + 15] = s.color_rgba[3];
+  }
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TEX_W, height, 0, gl.RGBA, gl.FLOAT, data);
+
+  const cam = VUX_WEBGL2_SPLATS.camera_rebased;
+  gl.uniform3fv(gl.getUniformLocation(prog, "u_cam_right"), new Float32Array(cam.right));
+  gl.uniform3fv(gl.getUniformLocation(prog, "u_cam_up"), new Float32Array(cam.up));
+  gl.uniform3fv(gl.getUniformLocation(prog, "u_cam_forward"), new Float32Array(cam.forward));
+  gl.uniform4fv(gl.getUniformLocation(prog, "u_cam_proj"), new Float32Array(cam.proj));
+  gl.uniform4f(gl.getUniformLocation(prog, "u_cam_meta"), cam.z_near, cam.z_far, cam.orthographic ? 1.0 : 0.0, vp[0]);
+  gl.uniform2f(gl.getUniformLocation(prog, "u_viewport"), vp[0], vp[1]);
+  gl.uniform1i(gl.getUniformLocation(prog, "u_splat_count"), splats.length);
+  gl.uniform1i(gl.getUniformLocation(prog, "u_splat_tex"), 0);
+  gl.uniform2f(gl.getUniformLocation(prog, "u_wireframe"), VUX_WEBGL2_SPLATS.wireframe ? 1.0 : 0.0, VUX_WEBGL2_SPLATS.wireframe_k_sigma);
+  gl.drawArrays(gl.TRIANGLES, 0, splats.length * 6);
+  return prog;
+}
+"#,
+    );
+    js
 }
 
 #[cfg(test)]

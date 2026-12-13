@@ -7,11 +7,13 @@
 //! + Systemic coverage: `OverflowPolicy::{Clip, Wrap}`, `measure_text_advance_f64` parity with `VuxFontMetrics`.
 
 use vux_font::{
-    EllipsisError, FontMetricSource, FontMode, FontStyle, OverflowPolicy, TextDirection,
-    VuxFontMetrics, eval_glyph_3d_sdf_f64, lookup_glyph_mode1, measure_string_monotonic,
-    measure_text_advance_f64, truncate_with_ellipsis, verify_metric_monotonicity,
+    CompiledMode1Glyph, CompiledMode2Glyph, EllipsisError, FontMetricSource, FontMode, FontStyle,
+    MAX_COMBINING_MARKS, OverflowPolicy, TextDirection, VuxFontMetrics, eval_glyph_3d_sdf_f64,
+    eval_glyph_mode1_sdf_f64, eval_glyph_mode2_sdf_f64, lookup_glyph_mode1,
+    measure_string_monotonic, measure_text_advance_f64, shape_text_run, truncate_with_ellipsis,
+    verify_metric_monotonicity,
 };
-use vux_math::{Vec3, VuxDiagnostic, VuxError};
+use vux_math::{Vec2, Vec3, VuxDiagnostic, VuxError, VuxWarningCode};
 
 #[test]
 fn adv2_15_eval_glyph_3d_sdf_does_not_mask_distance_overflow_as_empty_glyph() {
@@ -180,4 +182,92 @@ fn systemic_coverage_overflow_policies_clip_and_wrap() {
         truncate_with_ellipsis(long, 60.0, OverflowPolicy::Error, &metrics),
         Err(EllipsisError::TextDoesNotFit)
     );
+}
+
+#[test]
+fn ws1_multiscript_bidi_cjk_zalgo_and_tilt75_determinism() {
+    let style_auto = FontStyle {
+        size_em: 18.0,
+        weight: 400,
+        slant_rad: 0.0,
+        extrude_depth: 0.0,
+        tracking: 0.0,
+        mode: FontMode::Mode1MinkowskiStroke,
+        direction: TextDirection::Auto,
+    };
+
+    // 1. Mixed Latin + Hebrew + Arabic + Digits BiDi run
+    let mixed = "Hello שלום مرحبا 123";
+    let mut g1 = Vec::new();
+    let mut d1 = Vec::new();
+    let (_, len1) = shape_text_run(mixed, &style_auto, &mut g1, &mut d1).unwrap();
+    let mut g2 = Vec::new();
+    let mut d2 = Vec::new();
+    let (_, len2) = shape_text_run(mixed, &style_auto, &mut g2, &mut d2).unwrap();
+    assert_eq!(len1, len2);
+    assert_eq!(g1, g2, "Mixed BiDi shaping must be bit-exact deterministic");
+    assert!(len1 >= 15);
+    assert!(g1.iter().all(|g| g.pen_x.is_finite() && g.pen_y.is_finite()));
+
+    // 2. CJK + Hiragana + Katakana shaping
+    let cjk = "漢字日本語東京あいうカタカナ";
+    let mut gc = Vec::new();
+    let mut dc = Vec::new();
+    let (_, len_c) = shape_text_run(cjk, &style_auto, &mut gc, &mut dc).unwrap();
+    assert_eq!(len_c, 14);
+    assert!(gc.windows(2).all(|w| w[1].pen_x > w[0].pen_x));
+
+    // 3. Zalgo combining mark clamping (100 marks -> max 1 base + 8 marks = 9 glyphs)
+    let mut zalgo = String::from("Z");
+    for i in 0..100u32 {
+        zalgo.push(char::from_u32(0x0300 + (i % 16)).unwrap());
+    }
+    let mut gz = Vec::new();
+    let mut dz = Vec::new();
+    let (_, len_z) = shape_text_run(&zalgo, &style_auto, &mut gz, &mut dz).unwrap();
+    assert_eq!(len_z, (1 + MAX_COMBINING_MARKS) as u32);
+    assert!(
+        dz.iter()
+            .any(|d| d.code == VuxWarningCode::ZalgoCombiningClamped)
+    );
+
+    // 4. 75-degree oblique 3D glyph SDF evaluation at heavy weight
+    let mut bold_style = style_auto;
+    bold_style.weight = 900;
+    let (idx_e, _, _) = lookup_glyph_mode1('é' as u32);
+    let tilt = 75.0_f64.to_radians();
+    let ray_dir = Vec3::new(0.0, tilt.sin(), -tilt.cos());
+    let d_tilt = eval_glyph_3d_sdf_f64(idx_e, Vec3::new(0.25, 0.35, 0.0), ray_dir, &bold_style, 0.0)
+        .expect("75-deg glyph SDF valid");
+    assert!(d_tilt.is_finite());
+}
+
+#[test]
+fn compiled_mode1_and_mode2_glyph_caches_match_direct_sdf_bit_for_bit() {
+    let cps = ['A', 'E', 'L', 'O', 'V', '8', '@', 'a', 'e', 'g', ' '];
+    let weights = [100u16, 400, 700, 900];
+    let pts = [
+        Vec2::new(-0.25, -0.25),
+        Vec2::new(0.15, 0.35),
+        Vec2::new(0.45, 0.50),
+        Vec2::new(0.72, 0.18),
+        Vec2::new(1.15, 1.05),
+    ];
+    for ch in cps {
+        let (idx, _, _) = lookup_glyph_mode1(ch as u32);
+        let c1 = CompiledMode1Glyph::compile(idx);
+        for &p in &pts {
+            let direct = eval_glyph_mode1_sdf_f64(idx, p, 0.045).unwrap();
+            let cached = c1.eval_sdf(p, 0.045).unwrap();
+            assert_eq!(direct.to_bits(), cached.to_bits(), "Mode1 mismatch for {:?} at {:?}", ch, p);
+        }
+        for &w in &weights {
+            let c2 = CompiledMode2Glyph::compile(idx, w);
+            for &p in &pts {
+                let direct = eval_glyph_mode2_sdf_f64(idx, w, p).unwrap();
+                let cached = c2.eval_sdf(p).unwrap();
+                assert_eq!(direct.to_bits(), cached.to_bits(), "Mode2 mismatch for {:?} w={} at {:?}", ch, w, p);
+            }
+        }
+    }
 }

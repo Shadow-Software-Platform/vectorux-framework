@@ -69,10 +69,11 @@ pub use parser::{
     parse_finite_f64, parse_html, parse_html_with_diagnostics, parse_inline_style,
 };
 pub use scene_ir::{
-    ChildControl, CompileContext, CompileCtx, ElementEquations, FormControlValue, FormState,
-    InteractiveState3D, SceneIr, SemanticElementRecord, VUX_IMG_MAGIC, VUX_VID_MAGIC,
-    VectorFieldKind, VectorFieldNode, VuxImageAsset, VuxImagePolygon, VuxVideoAsset,
-    VuxVideoKeyframe, polygons_to_primitives,
+    ChildControl, CompileContext, CompileCtx, CompileOptions, ElementEquations, FormControlValue,
+    FormState, HostCapabilityKind, HostCapabilityRequest, InteractiveState3D, SceneIr,
+    SemanticElementRecord, SvgFilterPolicy, VUX_IMG_MAGIC, VUX_VID_MAGIC, VectorFieldKind,
+    VectorFieldNode, VuxImageAsset, VuxImagePolygon, VuxVideoAsset, VuxVideoKeyframe,
+    polygons_to_primitives,
 };
 pub use tags::{
     HTML_TAG_COUNT, HtmlTag, INPUT_TYPE_COUNT, InputType, InteractiveApiFlag, MATH_CORE_TAG_COUNT,
@@ -104,6 +105,24 @@ pub fn compile_html_to_scene_for_class(
     time_sec: f64,
     display_class: DisplayClass,
 ) -> Result<SceneIr, VuxError> {
+    compile_html_to_scene_with_options(
+        html,
+        viewport,
+        time_sec,
+        CompileOptions {
+            display_class,
+            ..CompileOptions::default()
+        },
+    )
+}
+
+/// Compiles an HTML5/SVG/MathML string into a complete 3D `SceneIr` with explicit [`CompileOptions`].
+pub fn compile_html_to_scene_with_options(
+    html: &str,
+    viewport: Viewport,
+    time_sec: f64,
+    options: CompileOptions,
+) -> Result<SceneIr, VuxError> {
     require_finite(viewport.dpi_scale)?;
     require_finite(time_sec)?;
     if viewport.dpi_scale <= 0.0 {
@@ -125,8 +144,10 @@ pub fn compile_html_to_scene_for_class(
         &layout_boxes,
         viewport,
         time_sec,
-        display_class,
+        options.display_class,
     );
+    ctx.scripting_enabled = options.scripting_enabled;
+    ctx.svg_filter_policy = options.svg_filter_policy;
     ctx.diagnostics.extend(parse_diag);
 
     // Strictly iterative pre-order DOM compilation stack (zero recursion!) tracking inertness.
@@ -302,6 +323,9 @@ pub fn compile_html_to_scene_for_class(
         forms,
         canvases,
         diagnostics,
+        svg_filter_policy,
+        conformance_certified,
+        host_capabilities,
         ..
     } = ctx;
 
@@ -335,6 +359,9 @@ pub fn compile_html_to_scene_for_class(
         viewport,
         time_sec,
         diagnostics,
+        svg_filter_policy,
+        conformance_certified,
+        host_capabilities,
     })
 }
 

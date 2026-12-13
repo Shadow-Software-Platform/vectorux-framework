@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VectorUX 3D — WASM32 + WebGL2 Pure Analytical Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <style>
     html, body {
       margin: 0;
@@ -27,9 +28,10 @@
 <canvas id="vux" aria-label="VectorUX 3D WASM32 Pure Analytical Vector Studio (Zero HTML/CSS UI, 0-Byte Z-Buffer)"></canvas>
 <script type="module">
 const canvas = document.getElementById("vux");
+const BENCH_ZBUF = new URLSearchParams(window.location.search).get("bench_zbuf") === "1";
 const gl = canvas.getContext("webgl2", {
   alpha: false,
-  depth: false,
+  depth: BENCH_ZBUF,
   stencil: false,
   antialias: true,
   powerPreference: "high-performance",
@@ -121,9 +123,13 @@ const uBgColor = gl.getUniformLocation(prog, "u_bg_color");
 const uLightDir = gl.getUniformLocation(prog, "u_light_dir");
 const uEyePos = gl.getUniformLocation(prog, "u_eye_pos");
 
-const vao = gl.createVertexArray();
+const vaoScene = gl.createVertexArray();
+const vaoUi = gl.createVertexArray();
 const vboScene = gl.createBuffer();
 const vboUi = gl.createBuffer();
+let vboSceneCapBytes = 0;
+let vboUiCapBytes = 0;
+let lastUploadedUiGen = 0;
 const STRIDE_BYTES = 18 * 4;
 
 function bindVboAttrs(vbo) {
@@ -135,8 +141,11 @@ function bindVboAttrs(vbo) {
   gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, STRIDE_BYTES, 52);
   gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 2, gl.FLOAT, false, STRIDE_BYTES, 64);
 }
-gl.bindVertexArray(vao);
+gl.bindVertexArray(vaoScene);
 bindVboAttrs(vboScene);
+gl.bindVertexArray(vaoUi);
+bindVboAttrs(vboUi);
+gl.bindVertexArray(vaoScene);
 
 const SCENE_PTR = ex.wasm_studio_scene_ptr();
 const UI_PTR = ex.wasm_studio_ui_ptr();
@@ -255,8 +264,8 @@ let loopPaused = false;
 
 function readFrameMeta() {
   const buf = ex.memory.buffer;
-  const f32 = new Float32Array(buf, META_PTR, 96);
-  const u32 = new Uint32Array(buf, META_PTR, 96);
+  const f32 = new Float32Array(buf, META_PTR, 128);
+  const u32 = new Uint32Array(buf, META_PTR, 128);
   const shaBytes = new Uint8Array(buf, META_PTR + 54 * 4, 32);
   let shaHex = "";
   for (let i = 0; i < 32; i++) shaHex += shaBytes[i].toString(16).padStart(2, "0");
@@ -304,10 +313,13 @@ function drawFrame(dtSec) {
   } else {
     gl.clearColor(0.0157, 0.0314, 0.0706, 1.0);
   }
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  if (BENCH_ZBUF) {
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  } else {
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
 
   gl.useProgram(prog);
-  gl.bindVertexArray(vao);
   gl.uniform1i(uRenderMode, renderMode);
   gl.uniform1i(uShaderPreset, shaderPreset);
   gl.uniform1f(uFlat2d, flatten2d ? 1.0 : 0.0);
@@ -318,19 +330,55 @@ function drawFrame(dtSec) {
   gl.uniform3fv(uLightDir, LIGHT_DIR);
 
   // PASS 1: 3D/2D Analytical Scene (zero-copy view directly from Rust WASM32 linear memory!)
+  if (BENCH_ZBUF) {
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+  } else {
+    gl.disable(gl.DEPTH_TEST);
+  }
+  gl.bindVertexArray(vaoScene);
   gl.uniformMatrix4fv(uMvp, false, mvp3d);
   gl.uniform3fv(uEyePos, eye3d);
-  bindVboAttrs(vboScene);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vboScene);
+  const sceneBytes = sceneLen * 4;
+  if (sceneBytes > vboSceneCapBytes) {
+    vboSceneCapBytes = Math.max(sceneBytes + 65536, vboSceneCapBytes * 2);
+    gl.bufferData(gl.ARRAY_BUFFER, vboSceneCapBytes, gl.DYNAMIC_DRAW);
+  }
   const sceneView = new Float32Array(buf, SCENE_PTR, sceneLen);
-  gl.bufferData(gl.ARRAY_BUFFER, sceneView, flatten2d ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW);
+  if (sceneBytes > 0) {
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sceneView);
+  }
   gl.drawArrays(gl.TRIANGLES, 0, sceneTris * 3);
 
-  // PASS 2: 100% Pure-Vector UI & Closed-Outline Vector Typography (zero-copy from Rust WASM32!)
+  // PASS 2: 100% Pure-Vector UI & Closed-Outline Vector Typography (static prefix cached + dynamic tail bufferSubData!)
+  gl.disable(gl.DEPTH_TEST);
+  gl.bindVertexArray(vaoUi);
   gl.uniformMatrix4fv(uMvp, false, mvpUi);
   gl.uniform3f(uEyePos, W * 0.5, H * 0.5, 500.0);
-  bindVboAttrs(vboUi);
-  const uiView = new Float32Array(buf, UI_PTR, uiLen);
-  gl.bufferData(gl.ARRAY_BUFFER, uiView, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vboUi);
+  const totalUiBytes = uiLen * 4;
+  const uiStaticFloats = mu[94];
+  const uiDynFloats = mu[95];
+  const uiStaticGen = mu[96];
+  const uiCacheHit = mu[97] !== 0;
+  let needGrowUi = totalUiBytes > vboUiCapBytes;
+  if (needGrowUi) {
+    vboUiCapBytes = Math.max(totalUiBytes + 262144, vboUiCapBytes * 2);
+    gl.bufferData(gl.ARRAY_BUFFER, vboUiCapBytes, gl.DYNAMIC_DRAW);
+  }
+  if (!needGrowUi && uiCacheHit && uiStaticGen !== 0 && uiStaticGen === lastUploadedUiGen) {
+    if (uiDynFloats > 0) {
+      const uiDynView = new Float32Array(buf, UI_PTR + uiStaticFloats * 4, uiDynFloats);
+      gl.bufferSubData(gl.ARRAY_BUFFER, uiStaticFloats * 4, uiDynView);
+    }
+  } else {
+    if (totalUiBytes > 0) {
+      const uiView = new Float32Array(buf, UI_PTR, uiLen);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, uiView);
+    }
+    lastUploadedUiGen = uiStaticGen;
+  }
   gl.drawArrays(gl.TRIANGLES, 0, uiTris * 3);
   const glErr = gl.getError();
   if (glErr !== 0) lastGlError = glErr;
@@ -456,6 +504,7 @@ window.__VUX_STUDIO__ = {
     return {
       depthBits: DEPTH_BITS,
       stencilBits: STENCIL_BITS,
+      benchZbuf: BENCH_ZBUF,
       wasmImports: wasmImports.length,
       wasmBytes: wasmBytes.length,
       domUiElementCount,
@@ -507,6 +556,11 @@ window.__VUX_STUDIO__ = {
       brailleBytes: mu[82],
       selectedNodeId: mu[92],
       builderActive: mu[93] !== 0,
+      uiStaticFloats: mu[94],
+      uiDynFloats: mu[95],
+      uiStaticGen: mu[96],
+      uiCacheHit: mu[97] !== 0,
+      uiCacheHitsTotal: mu[98],
       hitZones
     };
   }

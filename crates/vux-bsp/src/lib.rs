@@ -44,6 +44,9 @@ pub mod vuxb;
 #[cfg(all(feature = "alloc", feature = "f64"))]
 pub mod stiefel;
 
+#[cfg(all(feature = "alloc", feature = "splat"))]
+pub mod vuxs;
+
 // Unconditional zero-f64 zero-alloc Tier 2 Q30 exports.
 pub use render_bsp_q30::{
     BspTraverseOrder, INVALID_NODE_IDX, INVALID_NODE_U16, MAX_RENDER_BSP_DEPTH, Plane3DQ30,
@@ -53,16 +56,16 @@ pub use render_bsp_q30::{
 // Host `f64` zero-alloc Tier 2 & `VUXB` view exports.
 #[cfg(feature = "f64")]
 pub use render_bsp::{
-    DynamicSlab, MAX_PORTAL_DEPTH, Plane3D, PortalAperture, PortalInterval, RenderBspNode,
-    RenderBspSlice, clip_ray_to_portal_planes, validate_portals,
+    DynamicBspStats, DynamicSlab, MAX_PORTAL_DEPTH, Plane3D, PortalAperture, PortalInterval,
+    RenderBspNode, RenderBspSlice, clip_ray_to_portal_planes, validate_portals,
 };
 #[cfg(feature = "f64")]
 pub use vuxb::{
     COL_CODEC_CENTROID_XOR, COL_CODEC_CONST, COL_CODEC_DICT, COL_CODEC_RAW,
     COL_CODEC_SORTABLE_BITPACK, DataBspConfig, DataPrecision, DecodeBudget, FLAG_F64_PRECISION,
     FLAG_HAS_INTERNAL_AABB, FLAG_HAS_INTERNAL_CENTROID, FLAG_HAS_LEAF_COV,
-    FLAG_HAS_SHA256_FOOTER, FLAG_HAS_STIEFEL_INIT, FLAG_INCOMPRESSIBLE_FALLBACK, FLAG_LOSSLESS,
-    FLAGS_KNOWN_MASK, LEAF_CODEC_ADAPTIVE_COL, LEAF_FLAG_CODEC_MASK, LEAF_FLAG_HAS_ROW_IDS,
+    FLAG_HAS_LEAF_LOWRANK_COV, FLAG_HAS_SHA256_FOOTER, FLAG_HAS_STIEFEL_INIT,
+    FLAG_INCOMPRESSIBLE_FALLBACK, FLAG_LOSSLESS, FLAGS_KNOWN_MASK, LEAF_CODEC_ADAPTIVE_COL, LEAF_FLAG_CODEC_MASK, LEAF_FLAG_HAS_ROW_IDS,
     LEAF_FLAG_RESERVED_MASK, LEAF_FLAG_ZERO_VARIANCE, MAX_COL_DICT_LEN, NODE_TAG_AXIS_ALIGNED,
     NODE_TAG_INCOMPRESSIBLE_RAW, NODE_TAG_LEAF, NODE_TAG_OBLIQUE_PCA, NODE_TAG_SPARSE_K,
     PointQueryHit, QueryStats, RESIDUAL_CODEC_ADAPTIVE_COL, RESIDUAL_CODEC_CENTROID_XOR,
@@ -82,5 +85,12 @@ pub use data_bsp::{
 pub use render_bsp::RenderBsp3D;
 #[cfg(all(feature = "alloc", feature = "f64"))]
 pub use stiefel::{ProjectedLeafVisual, StiefelFrame, trustworthiness_tk};
+#[cfg(all(feature = "alloc", feature = "splat"))]
+pub use stiefel::ProjectedLeafSplat;
 #[cfg(all(feature = "alloc", feature = "f64"))]
-pub use vuxb::{AggregateStats, LeafCellSummary, encode_vuxb};
+pub use vuxb::{AggregateStats, LeafCellSummary, LeafLowrankCov, encode_vuxb};
+#[cfg(all(feature = "alloc", feature = "splat"))]
+pub use vuxs::{
+    VUXS_HEADER_BYTES, VUXS_MAGIC_VERSION, VUXS_SPLAT_BYTES, VuxsHeader, VuxsView, encode_vuxs,
+    point_in_frustum,
+};

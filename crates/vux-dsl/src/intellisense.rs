@@ -966,6 +966,8 @@ fn construct_catalog() -> Vec<RawCand> {
         (String::from("bezier"), CompletionKind::Primitive, String::from("Analytical 3D Quadratic/Cubic Bézier"), String::from("Exact De Casteljau parametric 3D Bézier curve."), String::from("Provide `p0`, `p1`, `p2` (and optional `p3`) as `vec3(x,y,z)`."), String::from("bezier #${1:curve} w: 180 h: 64 stroke: oklch(0.78, 0.16, 200, 1.0)$0"), true),
         (String::from("atomic"), CompletionKind::Widget, String::from("14-Spec Catalog Atomic Instancer"), String::from("Instantiates any of the 64 built-in cross-platform VectorUX Atomics."), String::from("Trigger autocomplete inside `atomic(\"...\")` to browse all 64 atomics."), String::from("atomic(\"${1:web-btn-primary}\")$0"), true),
         (String::from("artifact"), CompletionKind::Construct, String::from("14-Spec Catalog Artifact Instancer"), String::from("Instantiates any of the 48 composed multi-node Molecules/Organisms."), String::from("Trigger autocomplete inside `artifact(\"...\")` to browse all 48 artifacts."), String::from("artifact(\"${1:web-navbar}\")$0"), true),
+        (String::from("splat_view"), CompletionKind::Construct, String::from("3D/2D Gaussian Splatting Viewport (`SplatViewport`)"), String::from("Renders 3D EWA/2DGS `.vuxs`/`.ply`/`.spz`/`.glb` splat clouds or 2D `.vuxb` splats with optional vector overlay children."), String::from("Set `a11y_summary`, `mode`, `max_splats`, and `peak_luma_upper_bound` for GenUI WCAG gate compliance."), String::from("splat_view #${1:splat_vp} source: vuxs(\"${2:scene.vuxs}\", lod: ${3:50000}) mode: \"splat_3d\" a11y_summary: \"${4:3D Gaussian splat telemetry}\" w: ${5:480} h: ${6:320} {\n    $0\n}"), true),
+        (String::from("data_splat"), CompletionKind::Construct, String::from("Data-Driven Gaussian Splat Viewport (`SplatViewport`)"), String::from("Binds scientific or telemetry data fields via `stiefel_pca(...)` / `oklch_cylinder(...)` into a Gaussian splat viewport."), String::from("Supports slice planes, iso-contours, wireframe overlays, and accessible cluster trees."), String::from("data_splat #${1:data_vp} source: stiefel_pca(k: ${2:3}, basis: \"vuxb\") mode: \"splat_3d\" projection: \"perspective\" a11y_summary: \"${3:Multivariate splat field}\" w: ${4:480} h: ${5:320} {\n    $0\n}"), true),
         (String::from("on"), CompletionKind::Event, String::from("on <event> [when: guard] { actions }"), String::from("Attaches a non-blocking event handler at this node's scope."), String::from("Events propagate Capture -> AtTarget -> Bubble across all 5 runtime scopes."), String::from("on ${1:click} {\n    emit(\"${2:event.name}\")\n}$0"), true),
         (String::from("context_menu"), CompletionKind::Keyword, String::from("context_menu { item \"...\" action: ... }"), String::from("Declares scope-aware right-click contextual menu items on this construct."), String::from("Automatically merges with parent Group, Viewport, Application, and Runtime menus."), String::from("context_menu {\n    item \"${1:Inspect}\" action: emit(\"${2:inspect}\")\n}$0"), true),
         (String::from("provide"), CompletionKind::Keyword, String::from("provide <key>: <value>"), String::from("Exposes a contextual variable to this scope and all descendant scopes."), String::from("Shadowable by inner scopes; queryable in guards and `assert_scope_value`."), String::from("provide ${1:editable}: ${2:true}$0"), true),
@@ -1064,9 +1066,33 @@ fn property_value_candidates(prop: &str, doc: &crate::ast::DslDocument) -> Vec<R
                 }
             }
         }
-        "visible" | "enabled" | "disabled" | "focusable" | "opaque" | "checked" | "selected" => {
+        "visible" | "enabled" | "disabled" | "focusable" | "opaque" | "checked" | "selected" | "wireframe" | "orthographic" => {
             out.push((String::from("true"), CompletionKind::Value, String::from("bool"), String::from("Boolean true."), String::from("Also accepts pure-data expressions like `$editable`."), String::from("true"), false));
             out.push((String::from("false"), CompletionKind::Value, String::from("bool"), String::from("Boolean false."), String::from("Also accepts pure-data expressions."), String::from("false"), false));
+        }
+        "mode" => {
+            for (m, d) in [
+                ("splat_3d", "Anisotropic 3D Ellipsoidal EWA Gaussian splatting"),
+                ("splat_2d", "2DGS oriented planar Gaussian surfel disks (`vux-math::PlanarDisk2D`)"),
+                ("splat_point", "3D point-sampled Gaussian centroid cloud"),
+                ("wireframe", "Analytical iso-ellipsoid wireframe contour lines"),
+                ("hybrid", "Composite EWA Gaussian splats + wireframe contour overlay"),
+            ] {
+                out.push((String::from(m), CompletionKind::Value, String::from("SplatRenderMode"), String::from(d), String::from("Zero Z-buffer exact front-to-back / BSP order."), format!("\"{}\"", m), false));
+            }
+        }
+        "projection" => {
+            for (p, d) in [
+                ("perspective", "Perspective pinhole projection via `camera_fov`, `camera_near`, `camera_far`"),
+                ("orthographic", "Orthographic CAD / data projection with zero foreshortening"),
+            ] {
+                out.push((String::from(p), CompletionKind::Value, String::from("SplatProjection"), String::from(d), String::from("Pairs with `camera_eye`, `camera_target`, and `camera_up`."), format!("\"{}\"", p), false));
+            }
+        }
+        "color_map" => {
+            for cm in ["oklch_cylinder", "viridis_oklch", "turbo_oklch", "thermal", "spectral"] {
+                out.push((String::from(cm), CompletionKind::Value, String::from("ColorMap"), String::from("Perceptually uniform OKLCH data color ramp."), String::from("Preserves WCAG luminance monotonicity."), format!("\"{}\"", cm), false));
+            }
         }
         _ => {}
     }
@@ -1098,6 +1124,25 @@ const PROPERTY_DOCS: &[(&str, &str, &str, &str, &str)] = &[
     ("aria_label", "String", "Accessible name for screen readers and Braille TTY.", "Required for icon-only controls.", "\"Action\""),
     ("visible", "bool", "Controls rendering, hit-testing, and `:visible` selector match.", "Can be mutated live via `world.select(...).hide()`.", "true"),
     ("opacity", "f64 (0..1)", "Surface alpha channel (`< 1.0` enables BSP order-independent transparency).", "Zero Z-buffer transparency handled automatically by Tier 2 BSP.", "1.0"),
+    ("source", "Uri | Constructor", "Splat asset URI or canonical constructor (`vuxs(...)`, `vuxb(...)`, `ply(...)`, `spz(...)`, `glb(...)`, `stiefel_pca(...)`).", "Preserves all positional and named codec/LOD parameters deterministically.", "vuxs(\"scene.vuxs\", lod: 50000)"),
+    ("projection", "perspective | orthographic", "Camera projection mode for `splat_view` / `data_splat`.", "Select `orthographic` for 2D/CAD isometric views.", "\"perspective\""),
+    ("mode", "splat_3d | splat_2d | wireframe | hybrid", "Gaussian splat rendering mode (`SplatRenderMode`).", "Combine `hybrid` with `wireframe_budget` for analytical CAD overlays.", "\"splat_3d\""),
+    ("color_map", "String | oklch_cylinder(...)", "Perceptual OKLCH color map for `data_splat` telemetry fields.", "Use `oklch_cylinder(...)` for hue-continuous manifold coloring.", "\"oklch_cylinder\""),
+    ("contours", "List<f64> | f64", "Iso-contour levels rendered over `data_splat` / `splat_view` fields.", "Evaluated deterministically in Tier 0.", "[0.25, 0.5, 0.75]"),
+    ("wireframe", "bool", "Enables analytical iso-ellipsoid wireframe contour lines (`120 B/splat` cap).", "Pair with `wireframe_budget` to bound Class 0..3 frame time.", "false"),
+    ("wireframe_budget", "u32", "Maximum number of wireframe ellipses emitted inside a splat viewport.", "Defaults to `DEFAULT_WIREFRAME_BUDGET`.", "128"),
+    ("max_splats", "u32", "Upper splat count budget (`<= 2_000_000` Class 3, `<= 4_096` inline A2UI).", "Enforced by GenUI `INV-SPLAT-02`.", "50000"),
+    ("a11y_summary", "String", "Mandatory semantic accessibility summary for AccessKit / Braille TTY (`INV-SPLAT-04`).", "Required on all GenUI `SplatView` surfaces.", "\"Gaussian splat viewport summary\""),
+    ("slice_plane", "List<f64; 4>", "Analytical 3D clip half-space `[nx, ny, nz, d]` applied across Tier 0/GPU splats.", "Slices volumetric splats cleanly without raster artifacts.", "[0.0, 1.0, 0.0, 0.0]"),
+    ("camera", "camera(...) | Vec3", "Packed camera constructor or eye vector (`camera(eye: vec3(...), target: vec3(...))`).", "Lowers cleanly into `SplatCamera` fields.", "camera(eye: vec3(0, 1.5, 4), target: vec3(0, 0, 0))"),
+    ("camera_eye", "Vec3", "3D camera eye position `vec3(x, y, z)`.", "Mirrors `SplatCamera.eye`.", "vec3(0, 1.5, 4)"),
+    ("camera_target", "Vec3", "3D camera look-at target `vec3(x, y, z)`.", "Mirrors `SplatCamera.target`.", "vec3(0, 0, 0)"),
+    ("camera_up", "Vec3", "3D camera up vector `vec3(x, y, z)`.", "Must not be collinear with view axis.", "vec3(0, 1, 0)"),
+    ("camera_fov", "f64 (rad)", "Vertical field-of-view in radians.", "Default ~45 deg (`0.7854 rad`).", "0.7854"),
+    ("camera_near", "f64", "Camera near clip plane distance (`> 0`).", "Lowers to `camera_z_near` in `SplatCamera`.", "0.1"),
+    ("camera_far", "f64", "Camera far clip plane distance (`> camera_near`).", "Lowers to `camera_z_far` in `SplatCamera`.", "100.0"),
+    ("orthographic", "bool", "Enables orthographic projection on `SplatCamera`.", "Mirrors `camera_orthographic` in `UiTree::from_dsl_world`.", "false"),
+    ("peak_luma_upper_bound", "f64 (0..1)", "Worst-case splat radiance bound used by GenUI `INV-SPLAT-03` overlay contrast audit.", "Combine with overlay scrims so overlaid text passes WCAG AA >= 4.5:1.", "0.75"),
 ];
 
 const EVENT_DOCS: &[(&str, &str, &str)] = &[
@@ -1218,6 +1263,60 @@ fn lookup_function_signature(name: &str, active_param: usize) -> Option<Signatur
             tip: String::from("Press Ctrl+Space inside the quotes to browse all built-in catalog IDs."),
             active_parameter: 0,
             parameters: vec![ParamDoc { name: String::from("catalog_id"), type_sig: String::from("Str"), default_val: String::from("\"web-btn-primary\""), description: String::from("Built-in 14-spec catalog identifier.") }],
+        }),
+        "vuxs" => Some(SignatureHelp {
+            label: String::from("vuxs(uri: Str, lod: Int, sh_degree: Int)"),
+            documentation: String::from("References a `.vuxs` spatial BSP Gaussian splat stream with progressive LOD budget."),
+            tip: String::from("Supports `lod: <max_splats>` and `sh_degree: 0..3`."),
+            active_parameter: active_param.min(2),
+            parameters: vec![
+                ParamDoc { name: String::from("uri"), type_sig: String::from("Str"), default_val: String::from("\"scene.vuxs\""), description: String::from("`.vuxs` asset path or URI.") },
+                ParamDoc { name: String::from("lod"), type_sig: String::from("Int"), default_val: String::from("50000"), description: String::from("Target LOD splat budget.") },
+                ParamDoc { name: String::from("sh_degree"), type_sig: String::from("Int [0..3]"), default_val: String::from("3"), description: String::from("Spherical harmonics degree cutoff.") },
+            ],
+        }),
+        "vuxb" => Some(SignatureHelp {
+            label: String::from("vuxb(uri: Str, target_psnr: f64)"),
+            documentation: String::from("References a 2D Gaussian splat `.vuxb` (`VUX_GS2D`) compact bitstream asset."),
+            tip: String::from("Encodes textured regions as anisotropic 2D Gaussians (`encode_vux_gs2d`)."),
+            active_parameter: active_param.min(1),
+            parameters: vec![
+                ParamDoc { name: String::from("uri"), type_sig: String::from("Str"), default_val: String::from("\"panel.vuxb\""), description: String::from("`.vuxb` bitstream asset path.") },
+                ParamDoc { name: String::from("target_psnr"), type_sig: String::from("f64 (dB)"), default_val: String::from("18.15"), description: String::from("Target reconstruction PSNR floor.") },
+            ],
+        }),
+        "ply" | "spz" | "glb" => Some(SignatureHelp {
+            label: format!("{}(uri: Str, sh_degree: Int, coord: Str)", name),
+            documentation: format!("References a clean-room `.{}` 3D Gaussian splat asset (`vux-splat`).", name),
+            tip: String::from("Use `vux splat convert` to pre-pack `.vuxs` for zero-jitter progressive LOD."),
+            active_parameter: active_param.min(2),
+            parameters: vec![
+                ParamDoc { name: String::from("uri"), type_sig: String::from("Str"), default_val: format!("\"cloud.{}\"", name), description: String::from("Asset path or URI.") },
+                ParamDoc { name: String::from("sh_degree"), type_sig: String::from("Int [0..3]"), default_val: String::from("0"), description: String::from("Active spherical harmonics degree.") },
+                ParamDoc { name: String::from("coord"), type_sig: String::from("Str"), default_val: String::from("\"rub\""), description: String::from("Source coordinate convention (`rub` / `rdf`).") },
+            ],
+        }),
+        "stiefel_pca" => Some(SignatureHelp {
+            label: String::from("stiefel_pca(k: Int, basis: Str, source: Str)"),
+            documentation: String::from("Projects high-dimensional data onto an orthonormal Stiefel `V_k(R^D)` subspace (`VUXB`) for covariance-preserving `data_splat` views."),
+            tip: String::from("Produces deterministic covariance projection in Tier 0 (`vux-bsp::stiefel`)."),
+            active_parameter: active_param.min(2),
+            parameters: vec![
+                ParamDoc { name: String::from("k"), type_sig: String::from("Int [2..3]"), default_val: String::from("3"), description: String::from("Target Stiefel projection dimension.") },
+                ParamDoc { name: String::from("basis"), type_sig: String::from("Str"), default_val: String::from("\"vuxb\""), description: String::from("Basis source identifier (`vuxb` or URI).") },
+                ParamDoc { name: String::from("source"), type_sig: String::from("Str"), default_val: String::from("\"telemetry\""), description: String::from("Input dataset stream URI.") },
+            ],
+        }),
+        "oklch_cylinder" => Some(SignatureHelp {
+            label: String::from("oklch_cylinder(l_min: f64, l_max: f64, chroma: f64)"),
+            documentation: String::from("Maps scalar field values onto a perceptual Ottosson OKLCH chromatic cylinder."),
+            tip: String::from("Bounds peak lightness (`l_max`) for `INV-SPLAT-03` overlay readability."),
+            active_parameter: active_param.min(2),
+            parameters: vec![
+                ParamDoc { name: String::from("l_min"), type_sig: String::from("f64 [0..1]"), default_val: String::from("0.22"), description: String::from("Minimum OKLCH lightness.") },
+                ParamDoc { name: String::from("l_max"), type_sig: String::from("f64 [0..1]"), default_val: String::from("0.78"), description: String::from("Maximum OKLCH lightness.") },
+                ParamDoc { name: String::from("chroma"), type_sig: String::from("f64 [0..0.4]"), default_val: String::from("0.16"), description: String::from("Cylinder chroma radius.") },
+            ],
         }),
         _ => None,
     }

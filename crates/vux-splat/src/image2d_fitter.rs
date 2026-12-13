@@ -646,8 +646,8 @@ impl OptState {
             let px = (floor_f64(p.cx) as usize).min(self.w - 1);
             let py = (floor_f64(p.cy) as usize).min(self.h - 1);
             let div = w_sum[py * self.w + px].max(1.0);
-            for ch in 0..3 {
-                p.amp[ch] = (p.amp[ch] / div).clamp(0.0, 1.0);
+            for a in &mut p.amp {
+                *a = (*a / div).clamp(0.0, 1.0);
             }
         }
     }

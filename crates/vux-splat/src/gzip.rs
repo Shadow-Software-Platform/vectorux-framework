@@ -344,8 +344,8 @@ fn dynamic_huffman_trees(
     }
 
     let mut cl_lens = [0u8; 19];
-    for i in 0..hclen {
-        cl_lens[CL_ORDER[i]] = reader.read_bits(3)? as u8;
+    for &sym in &CL_ORDER[..hclen] {
+        cl_lens[sym] = reader.read_bits(3)? as u8;
     }
     let cl_tree = CanonicalHuffman::from_lengths(&cl_lens)?;
 

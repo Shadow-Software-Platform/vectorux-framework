@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "c5f683a1d1e4d435cdce0f7d96e75b490f4de32b8bc65f09292fdcc7b51af91e",
+  "deterministic_ledger_root_sha256": "5bd5ceac6cb665073523cce997d5482975cba55a4be5f94099c4c9a3f84d323d",
   "files": [
     {
       "bytes": 6862,
@@ -52,7 +52,7 @@
     {
       "bytes": 104885,
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "sha256": "2ca3148cf29112746528f72260fff8c70d2ee215a3d2fd601a7086e9d2127e78"
+      "sha256": "b2b94eb2520d7f7a940919c73cec35872d2a2b04a9ded88802467fbeac9cbf2d"
     },
     {
       "bytes": 122754,

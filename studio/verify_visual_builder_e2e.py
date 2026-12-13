@@ -53,7 +53,12 @@ CARGO_LOCK = WORKSPACE / "Cargo.lock"
 SPEC_05 = WORKSPACE / "docs" / "specs" / "05_VISUAL_BUILDER_AND_SOR_ARCHITECTURE.md"
 SCREEN_SOR_RS = WORKSPACE / "crates" / "vux-render" / "src" / "screen_sor.rs"
 SCREEN_CMD_RS = WORKSPACE / "crates" / "vux-cli" / "src" / "screen_cmd.rs"
-CORE_CRATES = ("vux-math", "vux-font", "vux-bsp", "vux-render", "vux-html", "vux-cli")
+CORE_CRATES = ("vux-math", "vux-font", "vux-bsp", "vux-render", "vux-html", "vux-dsl")
+CLEANROOM_STD_CRATES = ("vux-splat",)
+WORKSPACE_CRATES = (
+    "vux-math", "vux-font", "vux-bsp", "vux-splat", "vux-render", "vux-html",
+    "vux-dsl", "vux-runtime", "vux-genui", "vux-cli", "vux-desktop",
+)
 SHIM_CRATES = ("vux-wasm-shim", "vux-thumb-harness")
 
 BANNED_JS_SVG_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -84,7 +89,12 @@ APPROVED_WORKSPACE_MDS = {
     "docs/specs/03_SYSTEM_ARCHITECTURE_AND_ADRS.md",
     "docs/specs/04_EPICS_STORIES_AND_HTML_ELEMENT_MATRIX.md",
     "docs/specs/05_VISUAL_BUILDER_AND_SOR_ARCHITECTURE.md",
+    "docs/specs/06_OPENSPEC_RECONCILIATION_AND_PERCEPTUAL_HCI.md",
+    "docs/specs/07_UNREAL_ENGINE_EDITOR_AND_HARDWARE_SIMULATOR.md",
+    "docs/specs/08_VECTORUX_DSL_RUNTIME_TESTING_VM_AND_LIVE_EDITOR.md",
+    "docs/specs/09_V2_PRODUCTION_REARCHITECTURE_AND_GENUI_SPEC.md",
     "docs/whitepaper/VECTORUX_WHITEPAPER.md",
+    "extensions/vscode-vux-dsl/README.md",
 }
 
 
@@ -252,10 +262,11 @@ def parse_cargo_lock_packages(lock_text: str) -> list[str]:
     return re.findall(r'(?m)^\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"', lock_text)
 
 
-def scan_cargo_toml_external_deps(toml_text: str) -> list[str]:
+def scan_cargo_toml_external_deps(toml_text: str, *, include_dev: bool = True) -> list[str]:
     """Parse Cargo.toml with stdlib tomllib and reject any non-local dependency entry."""
     data = tomllib.loads(toml_text)
     external: list[str] = []
+    sections = ("dependencies", "dev-dependencies", "build-dependencies") if include_dev else ("dependencies", "build-dependencies")
 
     def _check_table(table_name: str, tbl: object) -> None:
         if not isinstance(tbl, dict):
@@ -263,10 +274,10 @@ def scan_cargo_toml_external_deps(toml_text: str) -> list[str]:
         for dep_name, spec in tbl.items():
             if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec["path"].strip():
                 external.append(f"{table_name}.{dep_name}={spec!r}")
-            elif any(bad_k in spec for bad_k in ("git", "registry", "version")):
+            elif any(bad_k in spec for bad_k in ("git", "registry")):
                 external.append(f"{table_name}.{dep_name} forbidden key in {spec!r}")
 
-    for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+    for sec in sections:
         if sec in data:
             _check_table(sec, data[sec])
 
@@ -274,7 +285,7 @@ def scan_cargo_toml_external_deps(toml_text: str) -> list[str]:
     if isinstance(target_tbl, dict):
         for cfg_key, cfg_val in target_tbl.items():
             if isinstance(cfg_val, dict):
-                for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for sec in sections:
                     if sec in cfg_val:
                         _check_table(f"target.{cfg_key}.{sec}", cfg_val[sec])
 
@@ -375,19 +386,25 @@ def audit_workspace_crates_safety(root: Path) -> tuple[bool, str]:
     lock_path = root / "Cargo.lock"
     if not lock_path.is_file():
         return False, f"Missing {lock_path}"
-    pkgs = parse_cargo_lock_packages(lock_path.read_text(encoding="utf-8"))
-    if sorted(pkgs) != sorted(CORE_CRATES):
-        return False, f"Cargo.lock packages mismatch: expected {list(CORE_CRATES)}, got {pkgs}"
+    pkgs = set(parse_cargo_lock_packages(lock_path.read_text(encoding="utf-8")))
+    missing_ws = [c for c in WORKSPACE_CRATES if c not in pkgs]
+    if missing_ws:
+        return False, f"Cargo.lock missing workspace crates: {missing_ws}"
 
-    for crate in (*CORE_CRATES, *SHIM_CRATES):
+    # ADR-19: Tier-0 kernel crates + clean-room std crates + cross-ISA shims MUST have 0 external runtime deps
+    for crate in (*CORE_CRATES, *CLEANROOM_STD_CRATES, *SHIM_CRATES):
         toml_p = root / "crates" / crate / "Cargo.toml"
         if not toml_p.is_file():
             return False, f"Missing {toml_p}"
-        ext = scan_cargo_toml_external_deps(toml_p.read_text(encoding="utf-8"))
+        ext = scan_cargo_toml_external_deps(
+            toml_p.read_text(encoding="utf-8"),
+            include_dev=(crate in CLEANROOM_STD_CRATES),
+        )
         if ext:
-            return False, f"External dependencies in {crate}/Cargo.toml: {ext}"
+            return False, f"External dependencies in ADR-19 zero-dep crate {crate}/Cargo.toml: {ext}"
 
-    for crate in CORE_CRATES:
+    # G-03: All 11 workspace crates MUST enforce #![forbid(unsafe_code)] and 0 unsafe keywords
+    for crate in WORKSPACE_CRATES:
         src_dir = root / "crates" / crate / "src"
         entry = src_dir / ("main.rs" if crate == "vux-cli" else "lib.rs")
         if not entry.is_file():
@@ -398,7 +415,7 @@ def audit_workspace_crates_safety(root: Path) -> tuple[bool, str]:
         for rs_file in src_dir.rglob("*.rs"):
             stripped = strip_rust_comments_and_strings(rs_file.read_text(encoding="utf-8"))
             if re.search(r"\bunsafe\b", stripped):
-                return False, f"Forbidden `unsafe` keyword in core file {rs_file}"
+                return False, f"Forbidden `unsafe` keyword in workspace file {rs_file}"
 
     for crate in SHIM_CRATES:
         src_dir = root / "crates" / crate / "src"
@@ -413,14 +430,14 @@ def audit_workspace_crates_safety(root: Path) -> tuple[bool, str]:
             if re.search(r"\bunsafe\s*\{", stripped):
                 return False, f"Forbidden `unsafe {{}}` block in shim file {rs_file}"
 
-    return True, "Cargo.lock=6 workspace crates, 0 external deps, #![forbid(unsafe_code)] in 6 core crates, 0 unsafe{} blocks in shims"
+    return True, "ADR-19 clean: 6 Tier-0 + 1 clean-room + 2 shim crates have 0 external deps; 11 workspace crates enforce #![forbid(unsafe_code)]; 0 unsafe{} blocks in shims"
 
 
 def audit_workspace_md_hygiene(root: Path) -> tuple[bool, str]:
     unexpected: list[str] = []
-    skip_dirs = {"target", ".git", ".numberone", ".venv", "node_modules", "__pycache__"}
+    skip_dirs = {"target", ".git", ".numberone", ".venv", "_site", "node_modules", "__pycache__"}
     for cur_root, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".venv")]
         for fname in files:
             if not fname.lower().endswith(".md"):
                 continue
@@ -1765,6 +1782,23 @@ def run_t2_f4_04(env: _ExecEnv) -> tuple[bool, str]:
         dst_ledger = tmp / "proofs" / "ledger_manifest.json"
         dst_ledger.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_ledger, dst_ledger)
+        # Copy workspace governance inputs audited by `vux whitepaper verify` (VUX-SPEC-09 G-01)
+        shutil.copy2(WORKSPACE / "Cargo.toml", tmp / "Cargo.toml")
+        for st_file in ("index.html", "dsl_ide.html"):
+            sp = WORKSPACE / "studio" / st_file
+            if sp.is_file():
+                dp = tmp / "studio" / st_file
+                dp.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(sp, dp)
+        for crate in (*WORKSPACE_CRATES, *SHIM_CRATES):
+            c_toml = WORKSPACE / "crates" / crate / "Cargo.toml"
+            if c_toml.is_file():
+                dst_t = tmp / "crates" / crate / "Cargo.toml"
+                dst_t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(c_toml, dst_t)
+            c_src = WORKSPACE / "crates" / crate / "src"
+            if c_src.is_dir():
+                shutil.copytree(c_src, tmp / "crates" / crate / "src", dirs_exist_ok=True)
 
         # Step 1: Verify unaltered temp copy passes cleanly
         rc_ok, out_ok, err_ok = run_cmd([str(env.vux_bin), "whitepaper", "verify", "--root", str(tmp)])

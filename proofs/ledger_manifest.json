@@ -12,7 +12,7 @@
     "zero_third_party_deps": true,
     "zero_unsafe_blocks": true
   },
-  "deterministic_ledger_root_sha256": "1f4f50ea932fce30aa61e4df9645ed3ea8de4d13ff64a3f0387866c51bb9416a",
+  "deterministic_ledger_root_sha256": "c5f683a1d1e4d435cdce0f7d96e75b490f4de32b8bc65f09292fdcc7b51af91e",
   "files": [
     {
       "bytes": 6862,
@@ -45,9 +45,9 @@
       "sha256": "6d94d3dd8784aac6b84b46d2c19b9e695d542fa3062eacd36d5a5724c2b8312d"
     },
     {
-      "bytes": 70217,
+      "bytes": 68582,
       "path": "docs/specs/whatwg_html_elements.json",
-      "sha256": "0cd2426d0c5adaf8946690d7de0e0679167b33fed668ac24b7bba8fcb2835767"
+      "sha256": "d832803ec854574c90ed6df8ae8a03c9af23ff4bcd9ff4eab75adc3a983ddf21"
     },
     {
       "bytes": 104885,
@@ -250,9 +250,9 @@
       "sha256": "2f382d2a617d35581fe60f3ef975327b2ff7ebda68e41dcef929eb5f45ac24c0"
     },
     {
-      "bytes": 17255,
+      "bytes": 16622,
       "path": "proofs/cross_isa/thumbv6m_elf_audit.json",
-      "sha256": "d247a4dc5582a93e164b09ead8278da906a01f44b454ecdf9ae8ec67f8d944ed"
+      "sha256": "a590e022b07ce2af13e5400928a0802e3221c83c6d50285cd3f567257270f5d1"
     },
     {
       "bytes": 6770,

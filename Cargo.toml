@@ -24,7 +24,7 @@ edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Shadow-Software-Platform/vectorux-framework"
-homepage = "https://github.com/Shadow-Software-Platform/vectorux-framework"
+homepage = "https://shadow-software-platform.github.io/vectorux-framework/"
 keywords = ["vector-graphics", "ui", "gui", "genui", "no-std"]
 categories = ["gui", "graphics", "rendering"]
 

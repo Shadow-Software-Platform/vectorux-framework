@@ -73,6 +73,8 @@ jobs:
             libxcursor-dev \
             libxrandr-dev \
             libxi-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
             fonts-dejavu-core
 
       - name: Install Pillow & Playwright Chromium for backend interop tests

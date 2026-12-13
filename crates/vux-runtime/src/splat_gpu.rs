@@ -934,6 +934,7 @@ impl SplatUniformsData {
 /// Reusable `wgpu 30` Gaussian Splat + 4-Pass UI Compositor engine (`0 B` hardware Z-buffer).
 pub struct SplatGpuCompositor {
     comp_format: wgpu::TextureFormat,
+    accum_format: wgpu::TextureFormat,
     cull_pipeline: wgpu::ComputePipeline,
     cull_bgl: wgpu::BindGroupLayout,
     sort_pipeline: wgpu::ComputePipeline,
@@ -943,11 +944,13 @@ pub struct SplatGpuCompositor {
     raster_add_pipeline: wgpu::RenderPipeline,
     raster_data_bgl: wgpu::BindGroupLayout,
     resolve_add_pipeline: wgpu::RenderPipeline,
+    resolve_add_bgl: wgpu::BindGroupLayout,
     ui_comp_pipeline: wgpu::RenderPipeline,
     present_rgba8_pipeline: wgpu::RenderPipeline,
     present_surface_pipeline: Option<wgpu::RenderPipeline>,
     resolve_bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    nearest_sampler: wgpu::Sampler,
     uniform_align: u32,
     pass_filter_bgl_groups: [wgpu::BindGroup; 3],
     comp_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
@@ -978,8 +981,10 @@ impl SplatGpuCompositor {
         })
         .map_err(|e| format!("wgpu offscreen request_adapter failed: {e}"))?;
         let adapter_info = WgpuAdapterInfo::from_adapter(&adapter);
+        let req_features = adapter.features() & wgpu::Features::FLOAT32_BLENDABLE;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("vux-splat-offscreen-device"),
+            required_features: req_features,
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         }))
@@ -995,6 +1000,11 @@ impl SplatGpuCompositor {
         surface_format: Option<wgpu::TextureFormat>,
     ) -> Result<Self, String> {
         let comp_format = wgpu::TextureFormat::Rgba16Float;
+        let accum_format = if device.features().contains(wgpu::Features::FLOAT32_BLENDABLE) {
+            wgpu::TextureFormat::Rgba32Float
+        } else {
+            wgpu::TextureFormat::Rgba16Float
+        };
         let uniform_align = device.limits().min_uniform_buffer_offset_alignment.max(256);
 
         let cull_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1128,7 +1138,7 @@ impl SplatGpuCompositor {
                 module: &raster_mod,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: comp_format,
+                    format: accum_format,
                     blend: Some(additive_blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1139,6 +1149,34 @@ impl SplatGpuCompositor {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
+        });
+
+        let resolve_add_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vux-splat-resolve-add-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+                bgl_uniform(2, wgpu::ShaderStages::FRAGMENT, false),
+            ],
+        });
+        let resolve_add_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vux-splat-resolve-add-pl"),
+            bind_group_layouts: &[Some(&resolve_add_bgl)],
+            immediate_size: 0,
         });
 
         let resolve_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1197,12 +1235,31 @@ impl SplatGpuCompositor {
             })
         };
 
-        let resolve_add_pipeline = make_fullscreen_pipe(
-            "vux-splat-resolve-add",
-            "fs_resolve_additive",
-            comp_format,
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-        );
+        let resolve_add_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vux-splat-resolve-add"),
+            layout: Some(&resolve_add_pl),
+            vertex: wgpu::VertexState {
+                module: &resolve_mod,
+                entry_point: Some("vs_fullscreen"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &resolve_mod,
+                entry_point: Some("fs_resolve_additive"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: comp_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let ui_comp_pipeline = make_fullscreen_pipe(
             "vux-splat-ui-comp",
             "fs_composite_ui",
@@ -1227,6 +1284,11 @@ impl SplatGpuCompositor {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
 
@@ -1272,6 +1334,7 @@ impl SplatGpuCompositor {
 
         Ok(Self {
             comp_format,
+            accum_format,
             cull_pipeline,
             cull_bgl,
             sort_pipeline,
@@ -1281,11 +1344,13 @@ impl SplatGpuCompositor {
             raster_add_pipeline,
             raster_data_bgl,
             resolve_add_pipeline,
+            resolve_add_bgl,
             ui_comp_pipeline,
             present_rgba8_pipeline,
             present_surface_pipeline,
             resolve_bgl,
             sampler,
+            nearest_sampler,
             uniform_align,
             pass_filter_bgl_groups,
             comp_tex: None,
@@ -1361,7 +1426,7 @@ impl SplatGpuCompositor {
             "vux-comp-accum",
             w,
             h,
-            self.comp_format,
+            self.accum_format,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         Self::ensure_tex(
@@ -2138,7 +2203,7 @@ impl PreparedViewportJob {
             }
             let resolve_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("vux-add-resolve-bg"),
-                layout: &comp.resolve_bgl,
+                layout: &comp.resolve_add_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -2146,7 +2211,7 @@ impl PreparedViewportJob {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&comp.sampler),
+                        resource: wgpu::BindingResource::Sampler(&comp.nearest_sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -2232,7 +2297,7 @@ pub fn render_splats_wgpu_offscreen(
         "vux-offscreen-accum",
         w,
         h,
-        comp.comp_format,
+        comp.accum_format,
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
     );
     SplatGpuCompositor::ensure_tex(

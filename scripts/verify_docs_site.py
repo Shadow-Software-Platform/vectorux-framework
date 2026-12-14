@@ -252,6 +252,35 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     has_w6 = page.locator("#world-06").count() == 1 and page.locator('.depth-rail a[href="#world-06"]').count() == 1
                     if not has_w6:
                         failures.append("home: missing World 06 Training Course section or depth-rail entry")
+                    w6_txt = (page.text_content("#world-06") or "").lower()
+                    if "written by raul" in w6_txt:
+                        failures.append("home: World 06 still contains removed 'Written by Raul' prose")
+                    nav_geom = page.evaluate("""() => {
+                        const rail = document.querySelector('.nav-rail');
+                        const chip = document.querySelector('.course-nav-chip');
+                        const links = rail ? [...rail.querySelectorAll('a')] : [];
+                        const last = links.length ? links[links.length - 1] : null;
+                        const hud = document.querySelector('.hud-actions');
+                        return {
+                            railCount: links.length,
+                            lastLabel: last ? last.textContent.trim() : '',
+                            chipInsideRail: rail && chip ? rail.contains(chip) : true,
+                            studioRight: last ? Math.round(last.getBoundingClientRect().right) : 0,
+                            chipLeft: chip ? Math.round(chip.getBoundingClientRect().left) : 0,
+                            chipRight: chip ? Math.round(chip.getBoundingClientRect().right) : 0,
+                            hudLeft: hud ? Math.round(hud.getBoundingClientRect().left) : 0,
+                            railClipPx: rail ? Math.max(0, Math.round(rail.scrollWidth - rail.clientWidth)) : 999,
+                        };
+                    }""")
+                    if (
+                        nav_geom["railCount"] != 12
+                        or nav_geom["lastLabel"] != "Studio"
+                        or nav_geom["chipInsideRail"]
+                        or nav_geom["chipLeft"] <= nav_geom["studioRight"]
+                        or nav_geom["chipRight"] >= nav_geom["hudLeft"]
+                        or nav_geom["railClipPx"] != 0
+                    ):
+                        failures.append(f"home: separate accented Course nav geometry failed: {nav_geom}")
                     if shots_dir:
                         page.locator("#world-05").scroll_into_view_if_needed()
                         page.wait_for_timeout(450)
@@ -261,7 +290,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         page.screenshot(path=str(shots_dir / "prod_home_world06_course.png"), full_page=False)
                         page.evaluate("window.scrollTo(0, 0)")
                         page.wait_for_timeout(200)
-                    extra = {"search_hits_atari": search_hits, "public_crates": crate_rows, "has_world_06": has_w6}
+                    extra = {"search_hits_atari": search_hits, "public_crates": crate_rows, "has_world_06": has_w6, "nav_geom": nav_geom}
 
                 elif name == "guide":
                     has_bsp = page.locator("#why-bsp").count() == 1 and page.locator("#bsp-comparison").count() == 1
@@ -299,13 +328,16 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     page.click('#axPresets button[data-dev="flipper"]')
                     if "ADMISSIBLE" not in (page.text_content("#axVerdict") or ""):
                         failures.append("course: Lab 3B flipper did not pass A1-A4")
-                    # Lab 4A BSP Pinwheel Split & Lab 4B Carmack Early-Exit
+                    # Lab 4A BSP Pinwheel Split + live s(eye) trace & Lab 4B Carmack Early-Exit
                     page.locator("#lab-bsp-core").scroll_into_view_if_needed()
                     page.click('[data-bsp-map="pinwheel"]')
                     page.wait_for_timeout(160)
                     bsp_ord = page.text_content("#bspOrderReadout") or ""
                     if "→" not in bsp_ord:
                         failures.append(f"course: Lab 4A BSP order invalid: {bsp_ord}")
+                    trace_chips = page.locator("#bspTraceRibbon .trace-chip").count()
+                    if trace_chips < 3:
+                        failures.append(f"course: Lab 4A expected >= 3 live s(eye) trace chips, got {trace_chips}")
                     if shots_dir:
                         page.screenshot(path=str(shots_dir / "prod_course_bsp.png"), full_page=False)
                     page.locator("#lab-doom").scroll_into_view_if_needed()
@@ -313,35 +345,55 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     doom_culled = int((page.text_content("#doomCulled") or "0").strip() or 0)
                     if doom_culled < 1:
                         failures.append(f"course: Lab 4B Carmack expected >= 1 culled wall, got {doom_culled}")
-                    # Lab 4C Two-Tier Slab & Lab 5A/5B Splats
+                    # Lab 4C Two-Tier Slab + Mode 3 Theorem 4.1 Split-View & Lab 5A/5B Splats
                     page.locator("#lab-vux-bsp").scroll_into_view_if_needed()
                     page.click('[data-vuxbsp="slab"]')
                     page.click("#slabModeBtn")
                     page.click("#slabModeBtn")
+                    page.click('[data-vuxbsp="thm41"]')
+                    page.wait_for_timeout(240)
+                    inv_before = page.evaluate("() => window.__VUX_COURSE__.getStats().thm41Inversions")
+                    page.click("#thm41ModeBtn")
+                    page.wait_for_timeout(240)
+                    inv_after = page.evaluate("() => window.__VUX_COURSE__.getStats().thm41Inversions")
+                    if inv_before <= 0 or inv_after != 0:
+                        failures.append(f"course: Lab 4C Theorem 4.1 inversions mismatch: before={inv_before}, after={inv_after}")
+                    if shots_dir:
+                        page.screenshot(path=str(shots_dir / "prod_course_thm41.png"), full_page=False)
                     page.locator("#lab-splat-3d").scroll_into_view_if_needed()
                     page.wait_for_timeout(180)
                     if shots_dir:
                         page.screenshot(path=str(shots_dir / "prod_course_splats.png"), full_page=False)
-                    # Math & Engine depth toggle + 5/5 Mastery Check
+                    # Math & Engine global toggle + Glossary filter + 8/8 Mastery Exam
                     page.locator("#intro").scroll_into_view_if_needed()
                     page.click("#courseMathBtn")
-                    math_vis = page.locator(".math-drawer:visible").count()
-                    if math_vis < 5:
-                        failures.append(f"course: expected >= 5 visible math drawers, got {math_vis}")
+                    math_open = page.evaluate("() => [...document.querySelectorAll('details.math-drawer')].filter(d => d.open).length")
+                    if math_open < 5:
+                        failures.append(f"course: expected >= 5 open math drawers, got {math_open}")
                     page.click("#courseMathBtn")
+                    page.locator("#ch-glossary").scroll_into_view_if_needed()
+                    page.fill("#glossarySearch", "Stiefel")
+                    page.wait_for_timeout(120)
+                    gloss_cnt = page.text_content("#glossaryCount") or ""
+                    if "1 / 18" not in gloss_cnt:
+                        failures.append(f"course: Glossary filter failed for 'Stiefel' (got '{gloss_cnt}')")
+                    page.fill("#glossarySearch", "")
                     page.locator("#ch-quiz").scroll_into_view_if_needed()
-                    for qi, ans in [(0, 1), (1, 0), (2, 1), (3, 0), (4, 1)]:
+                    for qi, ans in [(0, 1), (1, 2), (2, 0), (3, 1), (4, 2), (5, 0), (6, 1), (7, 2)]:
                         page.click(f'.quiz-card[data-q="{qi}"] .quiz-opt[data-opt="{ans}"]')
                     q_score = page.text_content("#quizScore") or ""
-                    if "5 / 5" not in q_score:
-                        failures.append(f"course: Mastery quiz failed to reach 5 / 5 (got '{q_score}')")
+                    if "8 / 8" not in q_score:
+                        failures.append(f"course: Mastery exam failed to reach 8 / 8 (got '{q_score}')")
                     page.evaluate("window.scrollTo(0, 0)")
                     page.wait_for_timeout(160)
                     extra = {
                         "canvases": cstats.get("canvasCount"),
                         "bsp_order": bsp_ord,
+                        "trace_chips": trace_chips,
                         "doom_culled": doom_culled,
-                        "math_drawers": math_vis,
+                        "thm41_inversions": [inv_before, inv_after],
+                        "math_drawers": math_open,
+                        "glossary_filter": gloss_cnt,
                         "quiz_score": q_score,
                     }
 
@@ -593,14 +645,15 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_home_390.png"), full_page=False)
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(320)
-                            drawer_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
-                            if drawer_links != 13:
-                                failures.append(f"home_390: expected 13 nav routes in mobile drawer, got {drawer_links}")
+                            drawer_grid_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
+                            drawer_course_card = m_page.locator("#mobileDrawer a.mobile-course-card:visible").count()
+                            if drawer_grid_links != 12 or drawer_course_card != 1:
+                                failures.append(f"home_390: expected 12 grid links + 1 separate mobile-course-card, got {drawer_grid_links} + {drawer_course_card}")
                             if shots_dir:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_home_drawer_390.png"), full_page=False)
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(200)
-                            m_extra["drawer_links"] = drawer_links
+                            m_extra["drawer_links"] = drawer_grid_links + drawer_course_card
 
                         elif m_name in ("guide", "course", "reference", "whitepaper"):
                             # Verify H1 is immediately visible above the fold (TOC collapsed by default on mobile)

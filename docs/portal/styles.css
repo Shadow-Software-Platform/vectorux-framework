@@ -85,8 +85,8 @@ a:hover { color: var(--emerald); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-left: max(18px, env(safe-area-inset-left, 0px));
-  padding-right: max(18px, env(safe-area-inset-right, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
   gap: 10px;
   transition: background-color 0.55s var(--ease-io), border-color 0.55s var(--ease-io);
 }
@@ -107,10 +107,16 @@ a:hover { color: var(--emerald); }
 .brand:hover { color: var(--ink); }
 .brand .ver { color: var(--cyan); font-weight: 500; }
 
+.nav-cluster {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
 .nav-rail {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -120,7 +126,7 @@ a:hover { color: var(--emerald); }
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  letter-spacing: 0.045em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 16px 0 14px;
   border-bottom: 2px solid transparent;
@@ -130,6 +136,63 @@ a:hover { color: var(--emerald); }
 .nav-rail a:hover, .nav-rail a.active {
   color: var(--ink);
   border-bottom-color: var(--cyan);
+}
+.nav-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline);
+  margin: 0 10px;
+  flex-shrink: 0;
+}
+.course-nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: 3px;
+  color: #d1fae5;
+  background: rgba(52, 211, 153, 0.09);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  transition: background-color 0.25s var(--ease-io), border-color 0.25s var(--ease-io), color 0.25s var(--ease-io), box-shadow 0.25s var(--ease-io);
+}
+.course-nav-chip:hover {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: var(--emerald);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.18);
+}
+.course-nav-chip.active {
+  background: rgba(52, 211, 153, 0.17);
+  border-color: var(--emerald);
+  color: var(--emerald);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.22), inset 0 -2px 0 var(--emerald);
+}
+html[data-theme="light"] .course-nav-chip {
+  color: #065f46;
+  background: rgba(5, 150, 105, 0.08);
+  border-color: rgba(5, 150, 105, 0.38);
+}
+html[data-theme="light"] .course-nav-chip:hover,
+html[data-theme="light"] .course-nav-chip.active {
+  color: #064e3b;
+  background: rgba(5, 150, 105, 0.15);
+  border-color: #059669;
+}
+.course-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--emerald);
+  box-shadow: 0 0 6px var(--emerald);
+  flex-shrink: 0;
 }
 
 .hud-actions {
@@ -247,6 +310,31 @@ a:hover { color: var(--emerald); }
   color: var(--ink);
   border-left-color: var(--cyan);
   background: rgba(56, 189, 248, 0.08);
+}
+.mobile-course-card {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  min-height: 48px;
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--emerald);
+  background: rgba(52, 211, 153, 0.10);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  border-left: 3px solid var(--emerald);
+  border-radius: 3px;
+}
+html[data-theme="light"] .mobile-course-card {
+  color: #065f46;
+  background: rgba(5, 150, 105, 0.09);
+  border-color: rgba(5, 150, 105, 0.45);
+  border-left-color: #059669;
 }
 .mobile-drawer-controls {
   display: flex;
@@ -1212,6 +1300,7 @@ html[data-theme="light"] .f0-btn.ok { color: #7c2d12; }
     padding-right: max(14px, env(safe-area-inset-right, 0px));
     gap: 10px;
   }
+  .nav-cluster,
   .nav-rail,
   .kbd-hint { display: none; }
   .menu-toggle { display: inline-flex; align-items: center; min-height: 40px; padding: 0 6px; }

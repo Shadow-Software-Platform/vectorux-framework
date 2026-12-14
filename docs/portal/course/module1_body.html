@@ -1,0 +1,1207 @@
+  <!-- STICKY COURSE PROGRESS RIBBON -->
+  <div class="course-sticky-ribbon" aria-label="Course progress telemetry">
+    <div class="ribbon-left">
+      <span class="ribbon-chap" id="courseProgressLabel">MODULE 01 &middot; LAUNCHPAD</span>
+      <div class="course-progress-track"><div class="course-progress-fill" id="courseProgressFill"></div></div>
+    </div>
+    <div class="ribbon-right">
+      <span class="ribbon-stat ribbon-hide-sm">Labs: <strong id="ribbonLabs">0 / 11</strong></span>
+      <span class="ribbon-stat ribbon-hide-sm">Mastery: <strong id="ribbonQuiz">0 / 8</strong></span>
+      <button class="ribbon-btn" id="courseMathBtn" type="button" aria-pressed="false">Math &amp; Engine: OFF</button>
+    </div>
+  </div>
+
+  <div class="page-shell">
+    <aside class="toc-rail" aria-label="Module 1 Training Course syllabus">
+      <button class="toc-toggle" type="button" aria-expanded="false">
+        <span>Module 01 Syllabus &mdash; Atomics (26)</span>
+        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
+      </button>
+      <ul class="toc-list">
+        <li><a href="#intro" class="active"><span>00 &middot; Academy Launchpad</span></a></li>
+        <li><a href="#ch-vectors"><span>01 &middot; What Are Vectors?</span><span class="toc-dot" data-chap-dot="vectors"></span></a></li>
+        <li><a href="#vec-coords" class="sub">Coordinates &amp; Dot Products</a></li>
+        <li><a href="#lab-magnifier" class="sub">Lab 1A: 1000&times; Magnifier</a></li>
+        <li><a href="#vec-dual" class="sub">B&eacute;zier, SDF &amp; Dual-IR Fonts</a></li>
+        <li><a href="#lab-recipe" class="sub">Lab 1B: B&eacute;zier &amp; SDF Sonar</a></li>
+        <li><a href="#ch-displays"><span>02 &middot; How Displays Work</span><span class="toc-dot" data-chap-dot="displays"></span></a></li>
+        <li><a href="#disp-timeline" class="sub">6 Eras (1897&ndash;2026)</a></li>
+        <li><a href="#lab-displays" class="sub">Lab 2: 130-Yr Time Machine</a></li>
+        <li><a href="#disp-classes" class="sub">5 Unified Display Classes</a></li>
+        <li><a href="#ch-law"><span>03 &middot; The VectorUX Law</span><span class="toc-dot" data-chap-dot="law"></span></a></li>
+        <li><a href="#lab-napkin" class="sub">Lab 3A: Paper Blueprint</a></li>
+        <li><a href="#law-axioms" class="sub">Tuple D &amp; Axioms A1&ndash;A4</a></li>
+        <li><a href="#lab-axioms" class="sub">Lab 3B: Axiom Stress-Tester</a></li>
+        <li><a href="#ch-bsp"><span>04 &middot; Deep Dive: BSP</span><span class="toc-dot" data-chap-dot="bsp"></span></a></li>
+        <li><a href="#bsp-part1" class="sub">4A &middot; Painter, Knife &amp; Lab 4A</a></li>
+        <li><a href="#bsp-part2" class="sub">4B &middot; Z-Buffer Reality Check</a></li>
+        <li><a href="#bsp-part3" class="sub">4C &middot; Carmack's Doom &amp; Lab 4B</a></li>
+        <li><a href="#bsp-part4" class="sub">4D &middot; Theorem 4.1 Paradox</a></li>
+        <li><a href="#bsp-part5" class="sub">4E &middot; VectorUX Two-Tier &amp; Lab 4C</a></li>
+        <li><a href="#bsp-part6" class="sub">4F &middot; 3-Era Comparison Matrix</a></li>
+        <li><a href="#ch-splats"><span>05 &middot; Gaussian Splats</span><span class="toc-dot" data-chap-dot="splats"></span></a></li>
+        <li><a href="#lab-splat-atom" class="sub">Lab 5A: Bell Curve &amp; 1-Bit</a></li>
+        <li><a href="#lab-splat-3d" class="sub">Lab 5B: 3D Splat Sculptor</a></li>
+        <li><a href="#ch-glossary"><span>06 &middot; Atomic Glossary (18)</span></a></li>
+        <li><a href="#ch-quiz"><span>07 &middot; Mastery Exam (8)</span><span class="toc-dot" data-chap-dot="quiz"></span></a></li>
+      </ul>
+      <div class="roadmap-rail">
+        <div class="c-cyan" style="margin-bottom:4px;font-weight:700;">CURRICULUM ROADMAP</div>
+        <div class="c-em">01 &middot; Atomics of VectorUX (Live)</div>
+        <div>02 &middot; Vector Fonts &amp; OKLCH Color</div>
+        <div>03 &middot; Zero-Raster HTML &amp; VUX-DSL</div>
+        <div>04 &middot; Bare-Metal Q16 to WebGL2</div>
+      </div>
+    </aside>
+
+    <article class="doc-article">
+      <!-- 00 · ACADEMY LAUNCHPAD -->
+      <section class="doc-section" id="intro" data-chapter="LAUNCHPAD">
+        <div class="eyebrow">INTERACTIVE TRAINING ACADEMY &middot; MODULE 01 OF 04 // <span>ALL AGES &middot; ZERO CONTENT LOST</span></div>
+        <div class="course-hero-grid">
+          <div>
+            <h1>Introduction to the <span class="accent-grad">Atomics of VectorUX</span></h1>
+            <p>
+              Crafted so a <strong>curious 10-year-old</strong> and a <strong>veteran graphics engineer</strong> can both master every idea from first principles without losing a single technical detail. Every equation is unpacked step by step using concrete analogies, hand-verifiable numbers, guided experiments, and <strong>11 live 60&nbsp;FPS interactive lab modes</strong> you can drag, slice, zoom, and break.
+            </p>
+            <div class="meta-pills">
+              <span class="meta-pill"><strong>5</strong> Deep Chapters</span>
+              <span class="meta-pill"><strong>11</strong> Interactive Lab Modes</span>
+              <span class="meta-pill"><strong>18</strong> Atomic Glossary Terms</span>
+              <span class="meta-pill"><strong>8</strong> Mastery Scenarios</span>
+              <span class="meta-pill">Est. <strong>35&ndash;45 min</strong></span>
+            </div>
+            <div class="action-strip" style="margin-top:12px;">
+              <a class="link-action" href="#ch-vectors">Start Lesson 1.1 &rarr;</a>
+              <a class="link-action secondary" href="#ch-bsp">Jump to BSP Masterclass</a>
+              <a class="link-action secondary" href="../guide/#why-bsp">Back to Why BSP?</a>
+            </div>
+          </div>
+
+          <div class="dashboard-card">
+            <h4 style="color:var(--emerald);margin-bottom:8px;">Live Student Telemetry</h4>
+            <div class="dash-row"><span>Labs Explored</span><strong class="c-cyan" id="dashLabs">0 / 11</strong></div>
+            <div class="dash-row"><span>Mastery Score</span><strong class="c-em" id="dashQuiz">0 / 8</strong></div>
+            <div class="dash-row"><span>Proof Drawers</span><strong class="c-amb" id="dashDepth">Click Individually</strong></div>
+            <div class="depth-switch">
+              <button class="course-btn active" id="modeIntuitionBtn" type="button">Intuition Mode</button>
+              <button class="course-btn amb" id="modeEngineBtn" type="button">Full Math Mode</button>
+            </div>
+            <p style="font-size:12px;margin:10px 0 0;color:var(--ink-dim);">
+              Expand any single amber <strong>Math &amp; Engine</strong> box inline, or flip <strong>Full Math Mode</strong> to open every formal proof &amp; Rust crate reference at once.
+            </p>
+          </div>
+        </div>
+
+        <div class="split-3">
+          <div class="course-mini-panel">
+            <h4>1.1 &ndash; 1.2 &middot; Math &amp; Hardware</h4>
+            <p>From treasure-map vectors, De Casteljau ropes, and SDF sonar to a complete 130-year tour of every physical display ever engineered.</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>1.3 &ndash; 1.4 &middot; The Law &amp; BSP Masterclass</h4>
+            <p>How the Doom Law flipped into the VectorUX Law, followed by a 6-part deep dive into Painter's Order, Carmack's 1993 Doom, and VectorUX Two-Tier BSP.</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>1.5 &ndash; 1.7 &middot; Splats, Glossary &amp; Exam</h4>
+            <p>How soft 3D glowing bell-curve ellipsoids paint photorealism in pure math across GPUs and 1-bit Flipper screens, plus a glossary and 8-scenario exam.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.1: WHAT ARE VECTORS? -->
+      <section class="doc-section" id="ch-vectors" data-chapter="1.1 VECTORS">
+        <div class="eyebrow">CHAPTER 1.1 // <span>ATOM #1: COORDINATES, CURVES &amp; DISTANCE FIELDS</span></div>
+        <h2>What Are Vectors? (From Treasure Maps to Mathematical Recipes)</h2>
+
+        <h3 id="vec-coords">1.1.1 Zero Prerequisites: Coordinates, Arrows &amp; The Dot Product</h3>
+        <p>
+          Before we talk about graphics, let us start with a plain sheet of graph paper. Pick a starting dot called the <strong>origin</strong> <code>(0, 0)</code>. Every spot on the page is just two numbers: how far right (<code>x</code>) and how far up (<code>y</code>). Add a third number (<code>z</code>) for how far forward or back, and you can locate any point in the entire 3D universe!
+        </p>
+        <p>
+          A <strong>vector</strong> is simply an arrow with two properties: a <strong>direction</strong> and a <strong>length</strong>. Saying <em>&ldquo;walk 3 steps East and 4 steps North&rdquo;</em> is the 2D vector <code>v = (3, 4)</code> (its length by Pythagoras is <code>&radic;(3&sup2; + 4&sup2;) = 5</code> steps).
+        </p>
+        <div class="callout-analogy">
+          <span class="callout-tag">Everyday Analogy &middot; The Dot Product Is a Compass Agreement Meter</span><br />
+          Later in Chapter 1.4 (BSP!), you will see a tiny multiplication called the <strong>dot product</strong> written <code>a &middot; b = a_x b_x + a_y b_y</code>. Never be intimidated by it! Think of two arrows as two flashlights. If they point the <strong>same way</strong>, their dot product is <strong>positive (+)</strong>. If they meet at an exact <strong>90&deg; T-intersection</strong>, it is <strong>zero (0)</strong>. If they point in <strong>opposite directions</strong>, it is <strong>negative (&minus;)</strong>! That single test is how 3D engines know which side of a wall you are standing on.
+        </div>
+
+        <h3>1.1.2 Why Pixel Grids Break When You Zoom (The Mosaic Trap)</h3>
+        <p>
+          Almost every photo, web page, operating system button, and video game font you have ever seen is eventually frozen into a <strong>raster image</strong>: a fixed rectangular grid of tiny colored square tiles called <strong>pixels</strong>.
+        </p>
+        <p>
+          At standard 1080p resolution (<code>1920 &times; 1080</code> pixels), storing 4 bytes per pixel (Red, Green, Blue, Alpha) takes <code>1920 &times; 1080 &times; 4 = 8,294,400 bytes</code> (<strong>8.3 MB</strong>) for ONE flat static picture! Even worse, once you stamp a curved button or the letter <code>&ldquo;V&rdquo;</code> into pixels, all knowledge of the original curve is destroyed. Zoom <code>10&times;</code> closer and every diagonal edge breaks into jagged staircases (called <strong>aliasing</strong>). Re-draw the picture at <code>10&times;</code> resolution in both width and height, and memory explodes by <code>10 &times; 10 = 100&times;</code> (quadratic <code>O(z&sup2;)</code> blow-up)!
+        </p>
+
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Numerical Comparison &middot; Memory Explosion From 1&times; to 1000&times; Zoom (ADR-02)</span>
+          <div class="worked-steps">
+            <div class="worked-step"><strong>1&times; Zoom:</strong> Adaptive Mesh / Re-baked Raster = <code>540 KB</code> &nbsp;|&nbsp; VectorUX Equation Graph = <code>23,600 B</code> (<code>23 KB</code>)</div>
+            <div class="worked-step"><strong>100&times; Zoom:</strong> 48 ppem Bitmap Font Atlas explodes <code>1.12 MB &rarr; 11.20 GB</code> &nbsp;|&nbsp; VectorUX = <code>23,600 B</code> (<code>0 B</code> growth!)</div>
+            <div class="worked-step"><strong>1000&times; Zoom:</strong> Adaptive Mesh = <code>519.84 MB</code> (<code>962.7&times;</code> bloat) &nbsp;|&nbsp; VectorUX = <code>23,600 B</code> (<strong>22,027&times; smaller</strong>, max error <code>0.229 px</code>!)</div>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-magnifier" data-lab-id="lab1a">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 1A &middot; The Infinite Magnifier (1&times; to 1000&times;)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab1a">Unexplored</span>
+              <button class="course-btn active" id="magAutoBtn" type="button">Auto-Zoom: ON</button>
+              <button class="course-btn" id="magResetBtn" type="button">Reset 1&times;</button>
+            </div>
+          </div>
+          <div class="lab-controls">
+            <label class="ctrl-group">Zoom <input id="magSlider" type="range" min="1" max="100" value="18" aria-label="Zoom level" /> <strong id="magVal">6&times;</strong></label>
+            <span class="ctrl-group">Pixel Mosaic Re-Bake RAM: <strong class="c-amb" id="magRasRam">3.2 MB</strong></span>
+            <span class="ctrl-group">VectorUX Recipe RAM: <strong class="c-em">23,600 B (0 B &Delta;)</strong></span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas" id="cvMagnifier" aria-label="Split comparison of blurry pixel zoom versus crisp vector zoom"></canvas>
+          </div>
+          <div class="lab-foot">
+            <span>Left: <strong>Fixed Pixel Grid</strong> (jagged square tiles emerge immediately)</span>
+            <span>Right: <strong>VectorUX Live Equation</strong> (re-evaluated fresh at every zoom)</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 1A)</span>
+          <ol>
+            <li>Drag the <strong>Zoom</strong> slider slowly from <code>1&times;</code> past <code>100&times;</code> to <code>1000&times;</code>.</li>
+            <li>Watch the cyan diagonal stroke of the <code>V</code> on the left shatter into giant rectangular bricks while the right edge remains mathematically knife-sharp.</li>
+            <li>Compare the two RAM counters: the raster estimate climbs past <code>500 MB</code> while VectorUX never allocates a single extra byte.</li>
+          </ol>
+        </div>
+
+        <h3 id="vec-dual">1.1.3 Anatomy of a B&eacute;zier Curve (De Casteljau's Rope-Folding Trick)</h3>
+        <p>
+          How does a computer draw a smooth roller-coaster curve using just <strong>4 dots</strong> (<code>P0, P1, P2, P3</code>)? It uses a brilliantly simple 1959 trick invented by Paul de Casteljau at Citro&euml;n for designing car bodies. Pick any progress percentage <code>t</code> between <code>0.0</code> (start) and <code>1.0</code> (end):
+        </p>
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Example &middot; Finding the Exact Midpoint (t = 0.5) of a Cubic B&eacute;zier by Hand!</span>
+          <p style="margin:4px 0 8px;">Suppose <code>P0 = (0, 0)</code>, <code>P1 = (0, 8)</code>, <code>P2 = (8, 8)</code>, <code>P3 = (8, 0)</code>. To find the curve point at <code>t = 0.5</code> (halfway), just take averages three times:</p>
+          <div class="worked-steps">
+            <div class="worked-step"><strong>Round 1 (3 green beads):</strong> <code>Q0 = mid(P0,P1) = (0, 4)</code>, &nbsp;<code>Q1 = mid(P1,P2) = (4, 8)</code>, &nbsp;<code>Q2 = mid(P2,P3) = (8, 4)</code></div>
+            <div class="worked-step"><strong>Round 2 (2 amber beads):</strong> <code>R0 = mid(Q0,Q1) = (2, 6)</code>, &nbsp;<code>R1 = mid(Q1,Q2) = (6, 6)</code></div>
+            <div class="worked-step"><strong>Round 3 (final curve dot):</strong> <code>B(0.5) = mid(R0,R1) = <strong>(4, 6)</strong></code> &mdash; notice the curve glides gracefully beneath the outer roof without ever touching <code>P1</code> or <code>P2</code>!</div>
+          </div>
+        </div>
+        <p>
+          When sending a curve to a pen plotter or triangle mesh, how does VectorUX know how many tiny straight segments are needed so the human eye can NEVER spot a flat corner? It computes <strong>Wang's Formula</strong> from the curve's maximum bending sharpness (<code>max &Delta;&sup2;P</code>) and subdivides just enough times to guarantee error <code>&le; &frac12;</code> pixel!
+        </p>
+
+        <h3>1.1.4 Signed Distance Fields (SDFs), Liquid CSG &amp; Anti-Aliasing</h3>
+        <p>
+          B&eacute;zier curves are perfect for tracing outlines&mdash;but what if a GPU wants to shade a glowing rounded button with liquid-smooth edges and soft borders? For that, VectorUX gives every shape a second superpower: a <strong>Signed Distance Field (SDF)</strong>, written <code>f(p)</code>.
+        </p>
+        <p>
+          Give an SDF any point <code>p = (x, y)</code> on the screen, and it returns ONE number: the shortest distance to the shape's boundary, with a <strong>sign</strong> attached:
+        </p>
+        <ul>
+          <li><strong>Negative (<code>f(p) &lt; 0</code>):</strong> You are <em>inside</em> the solid shape (e.g., <code>-12 px</code> means 12 pixels deep inside).</li>
+          <li><strong>Zero (<code>f(p) = 0</code>):</strong> You are standing <em>precisely on the razor-sharp outline</em>!</li>
+          <li><strong>Positive (<code>f(p) &gt; 0</code>):</strong> You are <em>outside</em> in empty space (e.g., <code>+18 px</code> away from the nearest edge).</li>
+        </ul>
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Example &middot; A Circle SDF + 4 Magical Sculpting Operations (CSG)</span>
+          <p style="margin:4px 0 8px;">For a circle centered at <code>(0, 0)</code> with radius <code>r = 10</code>, the ENTIRE recipe is <code>f(p) = &radic;(x&sup2; + y&sup2;) &minus; 10</code>:</p>
+          <div class="worked-steps">
+            <div class="worked-step">Test <code>p = (3, 4)</code>: distance from center = <code>5</code> &rarr; <code>f(p) = 5 &minus; 10 = <strong>-5</strong></code> (5 units INSIDE!) &nbsp;|&nbsp; Test <code>p = (10, 0)</code>: <code>f(p) = <strong>0</strong></code> (ON EDGE!) &nbsp;|&nbsp; Test <code>p = (13, 0)</code>: <code>f(p) = <strong>+3</strong></code> (OUTSIDE!)</div>
+            <div class="worked-step"><strong>Combine ANY two shapes <code>a</code> and <code>b</code> with 1 line of math:</strong> &nbsp;Union (glue): <code>min(a, b)</code> &nbsp;|&nbsp; Intersect (overlap): <code>max(a, b)</code> &nbsp;|&nbsp; Carve Hole: <code>max(a, -b)</code> &nbsp;|&nbsp; Liquid Melt: <code>s_min(a, b, k)</code>!</div>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-recipe" data-lab-id="lab1b">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 1B &middot; Play With the Vector Recipe (2 Modes)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab1b">Unexplored</span>
+              <button class="course-btn active" data-rec-mode="bezier" type="button">1 &middot; B&eacute;zier String Art</button>
+              <button class="course-btn" data-rec-mode="sdf" type="button">2 &middot; SDF Sonar Radar</button>
+            </div>
+          </div>
+          <div class="lab-controls" id="recCtrlBezier">
+            <button class="course-btn em active" id="bezPlayBtn" type="button">Pause t</button>
+            <label class="ctrl-group">t = <input id="bezTSlider" type="range" min="0" max="100" value="50" aria-label="Bezier parameter t" /> <strong id="bezTVal">0.50</strong></label>
+            <button class="course-btn active" id="bezStringsBtn" type="button">De Casteljau Strings: ON</button>
+            <button class="course-btn" id="bezPolyBtn" type="button">Wang Polylines: OFF</button>
+            <span class="muted">Drag P0&ndash;P3 handles!</span>
+          </div>
+          <div class="lab-controls" id="recCtrlSdf" style="display:none;">
+            <label class="ctrl-group">Liquid Blend (s_min k) <input id="sdfKSlider" type="range" min="0" max="70" value="28" aria-label="Smooth union melt radius" /> <strong id="sdfKVal">28 px</strong></label>
+            <span class="ctrl-group">Probe Distance f(p): <strong class="c-cyan" id="sdfReadout">+42.0 px (OUTSIDE)</strong></span>
+            <span class="muted">Move pointer over canvas!</span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas interactive" id="cvRecipe" aria-label="Interactive Bezier curve and Signed Distance Field playground"></canvas>
+          </div>
+          <div class="lab-foot" id="recFoot">
+            <span>Formula: <code>B(t) = (1-t)&sup3;P0 + 3(1-t)&sup2;tP1 + 3(1-t)t&sup2;P2 + t&sup3;P3</code></span>
+            <span>Every drag updates the exact live curve with 0 pixels stored.</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 1B)</span>
+          <ol>
+            <li>In <strong>B&eacute;zier mode</strong>, drag <code>P1</code> and <code>P2</code> across each other to create a roller-coaster loop, then click <strong>Wang Polylines: ON</strong> to see how VectorUX approximates curves for pen plotters.</li>
+            <li>Switch to <strong>2 &middot; SDF Sonar Radar</strong>, move your pointer slowly across the glowing white boundary, and watch <code>f(p)</code> flip from <strong>+ (OUTSIDE)</strong> through <strong>0.0 (ON EDGE)</strong> to <strong>&minus; (INSIDE)</strong>!</li>
+            <li>Slide <strong>Liquid Blend (s_min k)</strong> from <code>0 px</code> (hard weld) up to <code>70 px</code> (liquid mercury fusion!).</li>
+          </ol>
+        </div>
+
+        <h3>1.1.5 Why Dual-IR + Analytical Vector Fonts (Zero Bitmap Atlases!)</h3>
+        <p>
+          Why does VectorUX store <strong>both</strong> parametric curves AND SDFs (called <strong>Dual-IR</strong>) instead of picking just one? Because a pen plotter needs a sequence of <code>(x, y)</code> points to drag a pen along (Parametric Curves excel at this &mdash; emitting <code>204</code> clean segments in <code>61.65 &mu;s</code> vs. <code>7,972</code> jagged marching-squares segments in <code>16,323 &mu;s</code>!), while a GPU pixel shader needs instant smooth anti-aliasing and liquid glass blending (SDFs excel at this!).
+        </p>
+        <p>
+          The exact same principle kills <strong>bitmap font atlases</strong>. Normal computers pre-render letters into tiny pixel grids (FreeType/MSDF textures) that blur at 75&deg; 3D tilt (empirically <code>3,314.4 px</code> error on 64&sup2; MSDF at 1000&times;/75&deg;!). VectorUX's <code>vux-font</code> stores all <strong>486 Tier-1 glyphs</strong> (ASCII, Latin-1, Greek/Math, Arabic RTL, Hebrew, Japanese Kana/Kanji) as tiny mathematical stroke &amp; quadratic B&eacute;zier outlines (<code>6,088 B</code> core ROM!). To know whether a pixel sits inside the letter <code>&ldquo;O&rdquo;</code> or inside its empty donut hole, VectorUX shoots an invisible horizontal ray and counts crossings (<strong>half-open winding rule</strong>): odd crossings = inside, even crossings = outside!
+        </p>
+
+        <div class="myth-grid">
+          <div class="myth-box myth">
+            <h4 class="c-rose">Common Myth</h4>
+            <p>&ldquo;Just render everything at 4K or 8K bitmap textures and nobody will ever notice the pixels.&rdquo;</p>
+          </div>
+          <div class="myth-box reality">
+            <h4 class="c-em">Engineering Reality</h4>
+            <p>A 4K UI layer eats 33 MB per surface, still blurs under steep 3D tilt or 100&times; zoom, and cannot physically run on a 32 KB microcontroller or 1016 DPI plotter. Equations stay razor-sharp everywhere at <code>0 B</code> growth.</p>
+          </div>
+        </div>
+
+        <details class="math-drawer">
+          <summary>Under the Hood &middot; vux-math &amp; vux-font Proofs (ADR-02, ADR-06)</summary>
+          <div class="math-drawer-body">
+            <strong>Wang/Peano Chordal Bound:</strong> After <code>D</code> De Casteljau midpoint splits, polyline error obeys <code>&epsilon;_chord &le; (3 / 4&middot;4^D) &middot; max(&Vert;&Delta;&sup2;P0&Vert;, &Vert;&Delta;&sup2;P1&Vert;)</code> (capped at <code>D_max = 16</code> on fixed-stack Class 0/1A).<br />
+            <strong>Screen-Space Analytical Coverage:</strong> <code>&alpha;(q) = clamp(0.5 &minus; f_v(q) / max(&delta;_D &Vert;&nabla;f_v(q)&Vert;_2, 10^-12), 0, 1)</code>.<br />
+            <strong>Dual-Mode Typography (<code>vux-font</code>):</strong> Mode 1 single-stroke ROM = <code>6,088 B</code> core / <code>20,254 B</code> full 486-glyph Tier-1; Mode 2 Lengyel/Slug banded ray-winding achieves <code>0.006132 px</code> max Hausdorff error across 0&deg;&ndash;75&deg; tilts with <strong>0 collisions</strong> across all <code>486&sup2; = 236,196</code> bold pairs!
+          </div>
+        </details>
+
+        <div class="takeaways-box">
+          <h4>Chapter 1.1 Key Takeaways</h4>
+          <ul>
+            <li><strong>Pixels</strong> freeze a scene at one fixed resolution; <strong>vectors</strong> store a live mathematical recipe that stays crisp from <code>0.25&times;</code> to <code>1000&times;</code> with <code>0 B</code> extra RAM.</li>
+            <li><strong>B&eacute;zier curves</strong> fold straight lines via De Casteljau midpoints; <strong>SDFs</strong> report exact signed distance (<code>&minus;</code> inside, <code>0</code> edge, <code>+</code> outside) enabling 1-line liquid CSG blending.</li>
+            <li><strong>Dot products</strong> measure how much two arrows point the same way (<code>+</code> same, <code>0</code> perpendicular, <code>&minus;</code> opposite)&mdash;the secret weapon we will reuse in Chapter 1.4!</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.2: HOW DO DISPLAYS WORK? (130-YEAR HISTORY) -->
+      <section class="doc-section" id="ch-displays" data-chapter="1.2 DISPLAYS">
+        <div class="eyebrow">CHAPTER 1.2 // <span>130 YEARS OF DISPLAY PHYSICS &amp; HARDWARE HISTORY</span></div>
+        <h2>How Do Displays Work? (And Why VectorUX Supports All of Them)</h2>
+        <p>
+          Why does a modern web app refuse to run on a retro 1985 home computer, a pocket microcontroller, an e-ink shelf tag, or a mechanical pen plotter? Because mainstream software was built around a single narrow assumption: <em>&ldquo;Every display is a fast grid of millions of RGB pixels wired to a gigabyte GPU.&rdquo;</em>
+        </p>
+        <p>
+          In reality, over the past <strong>130 years</strong>, engineers invented <strong>six completely different physical machines</strong> to turn electricity into visible (or touchable!) information. Some fire lightning beams inside glass vacuums, some drag real fountain pens over paper, some push metal pins into human fingertips, and some flip charged pigment balls that stay frozen forever even after you rip out the battery!
+        </p>
+
+        <div class="callout-analogy">
+          <span class="callout-tag">Everyday Analogy &middot; One Sheet of Music, Six Different Instruments</span><br />
+          Think of a pixel image as an MP3 recording locked to one speaker. Think of a <strong>VectorUX Equation Graph</strong> as <em>sheet music</em>: whether you hand that exact same mathematical score to a violin (XY Vector CRT), a typewriter (Braille TTY), a pencil sketcher (Pen Plotter), a 1985 synthesizer (Atari ST), a pocket metronome (Flipper Zero), or a symphony orchestra (OLED WebGL2 GPU), every instrument plays the exact same song faithfully within its own physics!
+        </div>
+
+        <h3 id="disp-timeline">1.2.1 The Six Great Eras of Display Engineering (1897&ndash;2026)</h3>
+        <div class="era-grid">
+          <div class="era-card">
+            <span class="era-year">Era 1 &middot; 1897&ndash;1979 &middot; Pure Analog Beams</span>
+            <h4>XY Vector CRTs (Oscilloscopes, Radar, Asteroids, Vectrex)</h4>
+            <p>Invented by Karl Ferdinand Braun in 1897. An electron gun shoots a narrow beam through a glass vacuum tube onto glowing phosphor dust. Electromagnets steer the beam <strong>directly from <code>(x1, y1)</code> to <code>(x2, y2)</code></strong>&mdash;there are <strong>ZERO pixels</strong>! Every diagonal line is infinitely smooth and glows like neon. <em>Limit:</em> draw too many lines before the phosphor fades and the image flickers.</p>
+            <div class="era-spec">VectorUX Class 2 &middot; Continuous Domain &Omega;_cont &middot; 0 Pixels &middot; 0 B Z-Buf</div>
+          </div>
+
+          <div class="era-card">
+            <span class="era-year">Era 2 &middot; 1959&ndash;1988 &middot; Irreversible Physical Ink</span>
+            <h4>Mechanical Pen Plotters (CalComp, HP-GL/2)</h4>
+            <p>Stepper motors slide a physical gantry holding real drafting pens over paper at <strong>1,016 DPI</strong> using two commands: <code>PU</code> (Pen Up) and <code>PD</code> (Pen Down). <em>Crucial Physics Lesson:</em> real ink on paper is <strong>irreversible</strong>! You cannot draw a background mountain and then &ldquo;paint over it&rdquo; with a tree&mdash;the ink bleeds together! VectorUX clips hidden lines <strong>Front-to-Back</strong> before the pen ever drops.</p>
+            <div class="era-spec">VectorUX Class 2 &middot; plotter_hpgl &middot; 0 Hz Permanent Ink &middot; FTB Hidden-Line Clip</div>
+          </div>
+
+          <div class="era-card">
+            <span class="era-year">Era 3 &middot; 1960s&ndash;Present &middot; Tactile &amp; Low-Bandwidth</span>
+            <h4>Teletypes, Terminals &amp; Refreshable Braille (TTY)</h4>
+            <p>Before graphical monitors existed, computers spoke pure text bytes over serial wires. Modern terminals and refreshable Braille displays pack <strong>8 dots (2 columns &times; 4 rows)</strong> into every single character cell (Unicode <code>U+2800..U+28FF</code> = 256 dot combinations), physically raising piezo-electric pins for blind users or drawing sharp 3D geometry inside an SSH window under <code>8,192 bytes</code> per frame!</p>
+            <div class="era-spec">VectorUX Class 0 &middot; braille_tty &middot; 5,784 B / 80&times;24 Frame &middot; 0 GPU</div>
+          </div>
+
+          <div class="era-card">
+            <span class="era-year">Era 4 &middot; 1970s&ndash;1995 &middot; Scanlines &amp; Home Computers</span>
+            <h4>Raster-Scan CRTs (Atari 520STfm, Amiga, VGA)</h4>
+            <p>Why did raster TVs beat vector tubes? Sweeping an electron beam strictly left-to-right, top-to-bottom 50&ndash;70 times per second was cheap and could fill solid colored shapes effortlessly. On a <strong>1985 Atari 520STfm</strong> (<code>8 MHz MC68000</code>, <code>512 KiB</code> RAM, <strong>0 FPU</strong>, <strong>0 Z-buffer</strong>), every byte and CPU cycle counted&mdash;proving VectorUX's pure-integer <code>Q16.16</code> math runs live even on 40-year-old silicon (<a href="../atari/">Boot live Atari ST &rarr;</a>)!</p>
+            <div class="era-spec">VectorUX Class 1A &middot; Pure Integer Q16.16 &middot; 0 Floats &middot; 0 B Z-Buf</div>
+          </div>
+
+          <div class="era-card">
+            <span class="era-year">Era 5 &middot; 1980s&ndash;Present &middot; Ultra-Low-Power 1-Bit</span>
+            <h4>1-Bit Monochrome LCDs &amp; Bistable E-Ink (Flipper Zero, Kindle)</h4>
+            <p>A Flipper Zero's ST7567 screen is <code>128 &times; 64</code> pure black-or-orange dots = exactly <code>1,024 bytes</code> of total video memory (<a href="../flipper/">Try Flipper Zero live &rarr;</a>)! E-Ink goes even further: microscopic capsules of charged black &amp; white pigment physically flip when pulsed and stay visible at <strong>0 Hz with zero battery power</strong>! To show smooth shadows and glowing splats with only ON/OFF dots, VectorUX uses <strong>4&times;4 Ordered Bayer Dithering</strong>.</p>
+            <div class="era-spec">VectorUX Class 1A &middot; mono_1bit &middot; 1,024 B VRAM &middot; 25,896 B ARMv6-M Flash</div>
+          </div>
+
+          <div class="era-card">
+            <span class="era-year">Era 6 &middot; 2000s&ndash;2026 &middot; High-DPI Emissive &amp; Spatial</span>
+            <h4>Active-Matrix RGB OLED, Retina &amp; Spatial XR Headsets</h4>
+            <p>Every pixel splits into microscopic self-lit <strong>Red, Green, and Blue subpixels</strong> controlled by millions of transistors and programmable GPU shaders at 90&ndash;120 Hz. Most apps treat this power as an excuse to waste gigabytes on raster textures. VectorUX turns that GPU power into pure analytical precision: evaluating Lengyel/Slug glyph curves, SDFs, and 3D Gaussian Splats live with <code>0 B</code> Z-buffer (<a href="../studio/">Launch WebGL2 Studio &rarr;</a>)!</p>
+            <div class="era-spec">VectorUX Class 3 &middot; webgl2_sdf &amp; wgpu 30 &middot; 0 B Texture Atlases &middot; 0 B Z-Buf</div>
+          </div>
+        </div>
+
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Trick &middot; How 4&times;4 Ordered Bayer Dithering Fakes 17 Shades of Gray With 1-Bit Dots!</span>
+          <p style="margin:4px 0 8px;">A 1-bit screen like Flipper Zero can ONLY turn a dot ON (<code>1</code>) or OFF (<code>0</code>)&mdash;no gray! If you just test <code>brightness &gt; 50%</code>, smooth shadows turn into ugly solid black blobs. Instead, VectorUX tiles a tiny <code>4&times;4</code> threshold checkerboard:</p>
+          <div class="worked-steps">
+            <div class="worked-step">Bayer 4&times;4 Thresholds (divided by 16): &nbsp;Row 0: <code>[ 0,  8,  2, 10]</code> &nbsp;|&nbsp; Row 1: <code>[12,  4, 14,  6]</code> &nbsp;|&nbsp; Row 2: <code>[ 3, 11,  1,  9]</code> &nbsp;|&nbsp; Row 3: <code>[15,  7, 13,  5]</code></div>
+            <div class="worked-step"><strong>Rule:</strong> Turn dot <code>(x, y)</code> ON if <code>brightness &gt; (BAYER[y % 4][x % 4] + 0.5) / 16</code>. At 25% brightness, exactly 4 of every 16 dots light up in an evenly spaced pattern&mdash;zero randomness, zero shimmer, pure integer math!</div>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-displays" data-lab-id="lab2">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 2 &middot; 130-Year Display History Simulator (6 Live Eras)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab2">Unexplored</span>
+              <button class="course-btn em" id="dispTourBtn" type="button">Auto-Tour Eras: OFF</button>
+              <button class="course-btn active" id="dispDitherBtn" type="button" style="display:none;">4&times;4 Bayer Dither: ON</button>
+            </div>
+          </div>
+          <div class="lab-controls" id="dispTabs">
+            <button class="course-btn active" data-era="xycrt" type="button">1897 &middot; XY Vector CRT</button>
+            <button class="course-btn" data-era="plotter" type="button">1959 &middot; Pen Plotter</button>
+            <button class="course-btn" data-era="braille" type="button">1970s &middot; Braille TTY</button>
+            <button class="course-btn" data-era="atari" type="button">1985 &middot; Raster CRT (Atari ST)</button>
+            <button class="course-btn" data-era="flipper" type="button">1-Bit LCD (Flipper / E-Ink)</button>
+            <button class="course-btn" data-era="oled" type="button">Modern RGB OLED &amp; XR</button>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas tall crosshair" id="cvDisplay" aria-label="Animated hardware display history simulator"></canvas>
+          </div>
+          <div class="lab-foot" id="dispStory">
+            <span><strong class="c-em">1897&ndash;1979 XY Vector CRT (Class 2):</strong> Magnets steer an electron beam continuously along math lines&mdash;ZERO pixels, glowing green phosphor trails!</span>
+            <span class="c-cyan">Same VectorUX scene &middot; 0 raster assets</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 2)</span>
+          <ol>
+            <li>Click <strong>1959 &middot; Pen Plotter</strong> and watch the physical gantry draw each stroke sequentially&mdash;notice how every line is permanent ink on drafting paper.</li>
+            <li>Click <strong>1-Bit LCD (Flipper / E-Ink)</strong>, then toggle <strong>4&times;4 Bayer Dither: OFF &harr; ON</strong> to see how ordered stipple recovers smooth circular shading inside <code>1,024 B</code> of 1-bit VRAM!</li>
+            <li>Click <strong>Modern RGB OLED &amp; XR</strong> and sweep your cursor over the spinning crystal to inspect the live Red-Green-Blue subpixel microscope loupe.</li>
+          </ol>
+        </div>
+
+        <h3 id="disp-classes">1.2.2 Unifying 130 Years Into 5 Canonical VectorUX Display Classes</h3>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr><th>VectorUX Class</th><th>Backend Module(s)</th><th>Hardware Targets</th><th>Math Kernel</th><th>Z-Buffer</th><th>Verified Receipt</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">Class 0</td><td class="mono">braille_tty</td><td>SSH terminals, VT100, refreshable tactile Braille</td><td>Pure Integer <code>Q16.16</code></td><td class="c-em"><strong>0 B</strong></td><td><code>5,784 B</code> / 80&times;24 (<code>0.914 ms</code>)</td></tr>
+              <tr><td class="mono c-cyan">Class 1A</td><td class="mono">mono_1bit</td><td>ARM Cortex-M0+ Flipper Zero, Atari SM124, E-Ink, OLED</td><td>100% Integer <code>Q16.16</code></td><td class="c-em"><strong>0 B</strong></td><td><code>25,896 B</code> Flash, <code>0</code> float symbols</td></tr>
+              <tr><td class="mono c-cyan">Class 1B</td><td class="mono">rgb_raster</td><td>Linux <code>/dev/fb0</code>, Atari STfm RGB, CI golden oracle</td><td><code>det_f64</code> / <code>Q16</code></td><td class="c-em"><strong>0 B</strong></td><td><code>100.0%</code> bit-exact SHA-256</td></tr>
+              <tr><td class="mono c-cyan">Class 2</td><td class="mono">svg_path, plotter_hpgl, canvas2d_js</td><td>SVG 2.0, 1016 DPI HP-GL/2 plotters, XY CRTs</td><td>Pure-Rust <code>det_f64</code></td><td class="c-em"><strong>0 B</strong></td><td><code>381 &lt;path&gt;</code>, <code>0 &lt;text&gt;</code>, clean JS</td></tr>
+              <tr><td class="mono c-cyan">Class 3</td><td class="mono">webgl2_sdf, wgpu</td><td>WebGL2 Studio, Vulkan/Metal/DX12 GPUs, XR HMDs</td><td><code>det_f64</code> rebase &rarr; <code>f32</code></td><td class="c-em"><strong>0 B</strong></td><td><code>DEPTH_BITS = 0</code>, <code>11.60 ms</code> p99</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="math-drawer">
+          <summary>Under the Hood &middot; Dual-Arithmetic Isolation (vux-math::q16 vs det_f64, ADR-03)</summary>
+          <div class="math-drawer-body">
+            Class 0/1A compiles with <code>--no-default-features</code> (zero IEEE floats, zero <code>__aeabi_d*</code>, zero heap allocations). Linked ARMv6-M ELF32 <code>q16_class1a_core</code> measures <strong>25,896 B Flash / 1,040 B SRAM</strong> (<code>3.7517&times;</code> smaller than soft-float control) and renders 64 primitives onto a <code>128&times;64</code> 1-bit OLED in <strong>227,507 weighted cycles</strong> (<code>16.18&times;</code> faster than soft-float, <code>&gt; 210 FPS</code> ceiling at 48 MHz). Class 1B&ndash;3 uses pure-Rust <code>det_f64</code> (banning OS <code>libm</code> and FMA contraction) achieving <strong>100.0% bit-exact SHA-256 parity</strong> across <code>x86_64 -O0/-O3</code> and 0-import <code>wasm32</code>!
+          </div>
+        </details>
+
+        <div class="takeaways-box">
+          <h4>Chapter 1.2 Key Takeaways</h4>
+          <ul>
+            <li>Not all displays have pixels (XY CRTs, Pen Plotters) and not all displays refresh at 60 Hz (<code>0 Hz</code> E-Ink and ink-on-paper).</li>
+            <li>Every display's physics dictates its rules&mdash;irreversible ink forces Front-to-Back clipping; 1-bit VRAM needs ordered <code>4&times;4</code> Bayer dithering.</li>
+            <li>VectorUX unifies 130 years of hardware into <strong>5 Display Classes</strong> running the exact same Equation Graph with <strong>0 Bytes of Z-buffer</strong>.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.3: WHAT DOES THE VECTORUX LAW MEAN? -->
+      <section class="doc-section" id="ch-law" data-chapter="1.3 THE LAW">
+        <div class="eyebrow">CHAPTER 1.3 // <span>ORIGIN STORY: FROM THE DOOM LAW TO FORMAL AXIOMS</span></div>
+        <h2>What Does the VectorUX Law Mean?</h2>
+
+        <h3>1.3.1 The Origin Story: Flipping the Famous &ldquo;Doom Law&rdquo;</h3>
+        <p>
+          For over three decades, hardware hackers have celebrated an unofficial rule of computer science called the <strong>Doom Law</strong>:
+          <em>&ldquo;If it has a display, it can run Doom.&rdquo;</em>
+          People have ported id Software's 1993 shooter onto graphing calculators, ATM cash machines, office printers, smart thermostats, car dashboards, pianos, and even a tiny digital pregnancy test!
+        </p>
+        <div class="callout-analogy">
+          <span class="callout-tag">The Thought Experiment That Created VectorUX</span><br />
+          Think about that for a second: <em>Doom</em> is an entire 1993 video game needing megabytes of level maps, monster sprites, sound effects, and a 32-bit CPU. <strong>What if we stripped away everything in Doom and asked: what if we ran something 100&times; simpler than Doom&mdash;just a pure mathematical set of vectors?</strong> How simple can a piece of hardware get and STILL draw a real, interactive, razor-sharp user interface?
+        </div>
+
+        <h3>1.3.2 How Does a VectorUX Interface Literally Look on Paper?</h3>
+        <p>
+          Imagine you are sitting at a cafe with a pen and a single sheet of graph paper. You want to design a live dashboard card&mdash;not by coloring in two million pixel squares, but by writing a <strong>4-line mathematical contract</strong> so clear that a human artist, a 1959 pen plotter, a 1985 Atari ST, or a 2026 WebGL2 GPU will ALL draw the exact same card within half a dot of accuracy!
+        </p>
+        <p>
+          Notice what is written on that napkin:
+          <strong>(1) Normalized Coordinates <code>[-1, +1]&sup2;</code></strong> so it fits any screen shape,
+          <strong>(2) Analytical Primitives</strong> (a rounded rectangle, a cubic B&eacute;zier wave, a pulsing circle SDF, and stroke glyphs),
+          <strong>(3) Perceptual OKLCH Color</strong> (which gracefully maps to RGB, 1-bit Bayer, or raised Braille), and
+          <strong>(4) Semantic ARIA Meaning</strong> (<code>&ldquo;OK &middot; 98%&rdquo;</code>) so even a blind screen reader understands it.
+          Total size on paper? <strong>164 bytes</strong>&mdash;compared to <strong>8,294,400 bytes</strong> for a 1080p bitmap!
+        </p>
+
+        <div class="lab-box" id="lab-napkin" data-lab-id="lab3a">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 3A &middot; How a VectorUX Interface Looks on Paper</div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span class="lab-badge-done" data-badge-for="lab3a">Unexplored</span>
+              <span class="mono muted" style="font-size:11px;">Click or hover any paper equation!</span>
+            </div>
+          </div>
+          <div class="napkin-split">
+            <div class="napkin-paper" id="napkinLines">
+              <div class="mono c-cyan" style="font-size:10.5px;letter-spacing:0.12em;">PAPER SPECIFICATION (4 PURE EQUATIONS &middot; 164 BYTES)</div>
+              <button class="napkin-line active" data-prim="card" type="button">
+                1. RoundedRect(center=(0, 0), size=(0.82, 0.56), r=0.08)
+                <span class="ln-sub">Draws the smooth card frame&mdash;zero corner stairsteps at any resolution.</span>
+              </button>
+              <button class="napkin-line" data-prim="wave" type="button">
+                2. CubicBezier(P0=(-0.34, 0.05), P1=(-0.12, -0.22), P2=(0.14, 0.24), P3=(0.34, -0.06))
+                <span class="ln-sub">Live animated telemetry wave evaluated analytically across the card.</span>
+              </button>
+              <button class="napkin-line" data-prim="dot" type="button">
+                3. CircleSDF(center=(0.34, -0.06), radius=0.045, color=OKLCH)
+                <span class="ln-sub">Pulsing beacon at the tip using exact distance math.</span>
+              </button>
+              <button class="napkin-line" data-prim="label" type="button">
+                4. VectorGlyphs(&quot;OK &middot; 98%&quot;, mode=DualAnalytical, aria=&quot;Status 98%&quot;)
+                <span class="ln-sub">Geometric strokes + ARIA meaning&mdash;zero bitmap font image needed!</span>
+              </button>
+            </div>
+            <div class="lab-canvas-wrap">
+              <canvas class="lab-canvas" id="cvNapkin" aria-label="Live graph-paper blueprint rendering of four vector equations"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <h3 id="law-axioms">1.3.3 The Formal Display Tuple &amp; The 4 Admissibility Axioms (A1&ndash;A4)</h3>
+        <p>
+          Once you write the blueprint down on paper, you can ask a rigorous scientific question: <em>exactly which physical devices in the universe can draw it?</em> VectorUX models ANY display&mdash;past, present, or future&mdash;as a 4-part tuple <code>D = (&Omega;, &Phi;, &Gamma;, &kappa;)</code>:
+          <strong>&Omega;</strong> (Space: grid or continuous beam),
+          <strong>&Phi;</strong> (Time: refresh rate, including <code>0 Hz</code>!),
+          <strong>&Gamma;</strong> (Contrast: light/dark colors or raised/flat tactile states), and
+          <strong>&kappa;</strong> (Compute class: SRAM, Flash, integer vs. float).
+        </p>
+        <p>
+          A device satisfies <strong>The VectorUX Law</strong> if and only if it obeys <strong>four tiny, physical minimum rules (Axioms A1&ndash;A4)</strong>:
+        </p>
+        <div class="split-2">
+          <div class="course-mini-panel">
+            <h4>A1 &middot; Spatial Separability (&ge; 2&times;2)</h4>
+            <p>The surface must separate at least 2 spots horizontally and 2 vertically (<code>|&Omega;| &ge; 4</code>). <em>Edge cases:</em> a <code>0&times;0</code> null viewport is a safe empty no-op, and a <code>1&times;1</code> single blinking LED cannot draw geometry&mdash;so VectorUX cleanly emits ARIA status only!</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>A2 &middot; State Contrast (|&Gamma;| &ge; 2)</h4>
+            <p>At least 2 physically distinguishable states must exist: lit vs. dark, ink vs. paper, OR raised vs. flat Braille pin. A dead 1-color screen conveys <code>log2(1) = 0</code> bits of visual information and fails A2.</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>A3 &middot; Finite Temporal Realizability</h4>
+            <p>Drawing a finite curve or lattice must finish in finite time (<code>T_frame &lt; &infin;</code>). Crucially, <strong><code>0 Hz</code> bistable E-Ink and ink on paper PASS A3</strong>&mdash;a display does NOT have to flicker at 60 FPS!</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>A4 &middot; Deterministic Addressability</h4>
+            <p>When VectorUX maps normalized coordinate <code>(x, y) &isin; [-1, 1]&sup2;</code> onto the display, the physical mark lands predictably within half a dot (<code>&le; &frac12;&delta;_D</code>) per axis every single time.</p>
+          </div>
+        </div>
+
+        <div class="callout-worked">
+          <span class="callout-tag">Honest Physics Limit &middot; The Nyquist Legibility Floor (Why 4&times;4 Can't Spell &ldquo;Hello&rdquo;)</span>
+          <p style="margin:4px 0 0;">Passing Axioms A1&ndash;A4 proves a device can draw bounded geometry&mdash;but physics still rules typography! To distinguish <code>&ldquo;B&rdquo;</code> from <code>&ldquo;8&rdquo;</code> or <code>&ldquo;E&rdquo;</code> from <code>&ldquo;F&rdquo;</code>, information theory (Nyquist sampling) requires at least <strong><code>5&times;7</code> addressable dots</strong> per ASCII character (or a <code>3&times;2</code> Braille cell). Drop below <code>3&times;5 px</code> and VectorUX does NOT smear unreadable mud&mdash;it deterministically triggers <code>NyquistBrailleFallback</code>!</p>
+        </div>
+
+        <div class="lab-box" id="lab-axioms" data-lab-id="lab3b">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 3B &middot; &ldquo;Can It Run VectorUX?&rdquo; Axiom Stress-Tester</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab3b">Unexplored</span>
+              <span class="verdict-badge pass" id="axVerdict">ADMISSIBLE &middot; RUNS VECTORUX</span>
+            </div>
+          </div>
+          <div class="lab-controls" id="axPresets">
+            <button class="course-btn active" data-dev="flipper" type="button">Flipper Zero (128&times;64)</button>
+            <button class="course-btn" data-dev="atari" type="button">Atari 520ST (640&times;200)</button>
+            <button class="course-btn" data-dev="plotter" type="button">Pen Plotter (0 Hz Ink)</button>
+            <button class="course-btn" data-dev="toaster" type="button">Toaster LED (16&times;8)</button>
+            <button class="course-btn" data-dev="eink" type="button">E-Ink Tag (0 Hz)</button>
+            <button class="course-btn" data-dev="tiny" type="button">4&times;4 Mini Grid</button>
+            <button class="course-btn" data-dev="led1" type="button">1&times;1 Power LED</button>
+            <button class="course-btn" data-dev="dead" type="button">1-Color Dead Screen</button>
+          </div>
+          <div class="lab-controls">
+            <label class="ctrl-group">Width <input id="axW" type="range" min="1" max="128" value="128" /> <strong id="axWVal">128</strong></label>
+            <label class="ctrl-group">Height <input id="axH" type="range" min="1" max="64" value="64" /> <strong id="axHVal">64</strong></label>
+            <label class="ctrl-group">Color States <input id="axC" type="range" min="1" max="16" value="2" /> <strong id="axCVal">2</strong></label>
+            <label class="ctrl-group">Refresh <strong id="axHzVal">60 Hz</strong></label>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas compact" id="cvAxiom" aria-label="Simulated target device rendering under VectorUX Law axioms"></canvas>
+          </div>
+          <div class="axiom-grid" id="axiomGrid">
+            <div class="axiom-card pass" id="axCard1"><span><strong>A1 &middot; Separable Space</strong> (&ge; 2&times;2)</span><span class="c-em">PASS</span></div>
+            <div class="axiom-card pass" id="axCard2"><span><strong>A2 &middot; State Contrast</strong> (&ge; 2 states)</span><span class="c-em">PASS</span></div>
+            <div class="axiom-card pass" id="axCard3"><span><strong>A3 &middot; Finite Time</strong> (incl. 0 Hz)</span><span class="c-em">PASS</span></div>
+            <div class="axiom-card pass" id="axCard4"><span><strong>A4 &middot; Addressable</strong> (&le; &frac12;&delta;)</span><span class="c-em">PASS</span></div>
+          </div>
+          <div class="lab-foot" id="axNote">
+            <span><strong>Nyquist Check:</strong> Readable ASCII letters need at least <code>5&times;7</code> dots. Drop below that and VectorUX switches to symbolic Braille!</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 3B)</span>
+          <ol>
+            <li>Test <strong>E-Ink Tag (0 Hz)</strong> and <strong>Toaster LED (16&times;8)</strong> &mdash; both PASS all 4 axioms!</li>
+            <li>Click <strong>4&times;4 Mini Grid</strong> &mdash; notice it is <em>Admissible</em> yet triggers the amber <strong>Nyquist Fallback</strong> because letters can't fit in 4 dots!</li>
+            <li>Click <strong>1&times;1 Power LED</strong> (breaks A1) and <strong>1-Color Dead Screen</strong> (breaks A2) to see the exact red mathematical boundary!</li>
+          </ol>
+        </div>
+
+        <details class="math-drawer">
+          <summary>Under the Hood &middot; Theorem 1.2 (Vector Law Computability &amp; Bounded Projection)</summary>
+          <div class="math-drawer-body">
+            For any admissible display <code>D = (&Omega;, &Phi;, &Gamma;, &kappa;)</code>, perspective/orthographic projection <code>&Pi;</code> with <code>z_near &gt; 0</code>, and finite VectorUX Equation Graph <code>G_EQ</code> subdivided in view space until <code>z_i &ge; z_near</code> under rounding error <code>&epsilon;_arith &lt; &frac12;&delta;_D</code>, there exists a deterministic terminating operator <code>&Phi;_c</code> guaranteeing total Hausdorff error <code>&epsilon;_total &le; &frac12;&delta;_D</code> for curves, <code>&le; &frac12;&delta;_D</code> per-axis SDF boundary localization, and exact global 3D visibility in <strong>0 B Z-buffer</strong> via Tier-2 Render-BSP (<code>h_render &le; 64</code>).
+          </div>
+        </details>
+
+        <div class="takeaways-box">
+          <h4>Chapter 1.3 Key Takeaways</h4>
+          <ul>
+            <li>The VectorUX Law generalizes the Doom Law from a 4 MB game down to a <strong>minimal mathematical blueprint</strong> (<code>164 B</code> on paper!).</li>
+            <li>A display needs ONLY <strong>4 axioms</strong>: <code>&ge; 2&times;2</code> space (A1), <code>&ge; 2</code> contrast states (A2), finite update time including <code>0 Hz</code> (A3), and predictable coordinates (A4).</li>
+            <li>Below <code>5&times;7</code> dots, VectorUX obeys Nyquist sampling physics by switching deterministically to tactile/Braille fallbacks.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.4: DEEP DIVE INTO BSP (6-PART MASTERCLASS) -->
+      <section class="doc-section" id="ch-bsp" data-chapter="1.4 BSP MASTERCLASS">
+        <div class="eyebrow">CHAPTER 1.4 // <span>EXTENDED 6-PART MASTERCLASS &middot; THE ENGINE OF ORDER</span></div>
+        <h2>Introduction to BSP: From Paper Cuts to Doom to VectorUX</h2>
+        <p>
+          This chapter is the crown jewel of Module 1, so we are going to take our time and unpack <strong>Binary Space Partitioning (BSP)</strong> completely&mdash;from kindergarten-simple painting rules, to John Carmack's legendary 1993 <em>Doom</em> engine, all the way to VectorUX's modern Two-Tier decoupled 3D UI and 32-dimensional data engine!
+        </p>
+
+        <h3 id="bsp-part1">Part 4A &middot; The Painter's Dilemma, Cyclic Overlap &amp; The Hyperplane Knife</h3>
+        <p>
+          Suppose you are painting a sunny scene on canvas: a faraway blue mountain, a red cabin in the middle, and a green pine tree right in front of you. If you paint the <strong>tree first</strong> and the <strong>mountain second</strong>, the mountain accidentally covers up the tree! A real oil painter solves this with the <strong>Painter's Algorithm</strong>: always paint strictly <strong>Back-to-Front</strong> (sky &rarr; mountain &rarr; cabin &rarr; tree).
+        </p>
+        <div class="callout-analogy">
+          <span class="callout-tag">The 3-Card Pinwheel Trap (Why Sorting by Distance Fails!)</span><br />
+          &ldquo;Wait,&rdquo; you might ask, &ldquo;can't the computer just measure how far away each wall's center is and sort them farthest-to-nearest?&rdquo; <strong>No&mdash;and here is why!</strong> Try tucking three playing cards into a triangle pinwheel on a table: Card A rests on top of Card B, Card B rests on top of Card C, and Card C rests on top of Card A! There is <em>no valid drawing order</em> for those three uncut cards&mdash;and even two long diagonal walls can fool center-distance sorting!
+        </div>
+        <p>
+          In <strong>1980</strong>, Henry Fuchs, Zvi Kedem, and Bruce Naylor discovered an astonishingly clean cure called <strong>Binary Space Partitioning (BSP)</strong>:
+        </p>
+        <ol>
+          <li><strong>Pick one wall and extend it into an infinite laser knife</strong> (a straight line in 2D, or an infinite flat sheet called a <em>hyperplane</em> in 3D/<em>N</em>-D). This knife cuts the entire universe cleanly in half: a <strong>Front (<code>+</code>)</strong> side and a <strong>Back (<code>&minus;</code>)</strong> side!</li>
+          <li><strong>Classify every other wall:</strong> If a wall lies completely on the Front side, put it in the Front bucket. If completely on the Back side, put it in the Back bucket. <strong>What if a wall crosses right through the laser knife (like in the Pinwheel Trap)?</strong> The laser cleanly <strong>slices that wall into two smaller pieces</strong> at the exact intersection point <code>t = d_a / (d_a &minus; d_b)</code>&mdash;one piece goes to Front, the other goes to Back! Cyclic overlap is now <em>mathematically impossible</em>!</li>
+          <li><strong>Repeat inside each bucket</strong> until every bucket holds 0 or 1 walls. You now have a <strong>Binary Tree</strong> of spatial cuts!</li>
+        </ol>
+
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Example &middot; The 2-Multiplication Plane Test You Can Do In Your Head!</span>
+          <p style="margin:4px 0 8px;">Remember the <strong>dot product</strong> from Chapter 1.1? Every cutting wall stores a tiny arrow sticking straight out its front face (its <em>normal</em> <code>n = (n_x, n_y)</code>) and its offset <code>d</code>. To check which side the camera <code>eye = (e_x, e_y)</code> stands on, compute ONE number: <code>s(eye) = n &middot; eye &minus; d</code>.</p>
+          <div class="worked-steps">
+            <div class="worked-step"><strong>Example Wall:</strong> Vertical fence along <code>x = 2</code> facing East &rarr; normal <code>n = (1, 0)</code>, offset <code>d = 2</code>, so <code>s(eye) = 1&middot;e_x + 0&middot;e_y &minus; 2 = e_x &minus; 2</code>.</div>
+            <div class="worked-step"><strong>Eye at <code>(5, 3)</code>:</strong> <code>s = 5 &minus; 2 = <strong>+3</strong> &gt; 0</code> &rarr; You are on the <strong>FRONT (+)</strong> side! &nbsp;|&nbsp; <strong>Eye at <code>(-1, 3)</code>:</strong> <code>s = -1 &minus; 2 = <strong>-3</strong> &lt; 0</code> &rarr; <strong>BACK (&minus;)</strong> side! &nbsp;|&nbsp; <strong>Eye at <code>(2, 3)</code>:</strong> <code>s = <strong>0</strong></code> &rarr; standing edge-on <strong>COPLANAR</strong>!</div>
+          </div>
+        </div>
+
+        <p>
+          <strong>Now comes the magic trick:</strong> Once the BSP tree is built, you <strong>NEVER sort walls again</strong>! As your camera flies anywhere in 3D, you walk the tree with just 4 lines of logic:
+        </p>
+<pre><code>// Exact Back-to-Front Painter's Order (for Glass Transparency &amp; 0 B Z-Buffer)
+fn walk_back_to_front(node, eye):
+    s = dot(node.normal, eye) - node.d
+    if s &gt;= 0:   // Eye is on FRONT (+) side -&gt; BACK is farther!
+        walk_back_to_front(node.back, eye)    // 1. Paint FAR side first
+        draw(node.wall)                       // 2. Paint cutting wall (handles s == 0 cleanly!)
+        walk_back_to_front(node.front, eye)   // 3. Paint NEAR side last
+    else:        // Eye is on BACK (-) side -&gt; FRONT is farther!
+        walk_back_to_front(node.front, eye)   // 1. Paint FAR side first
+        draw(node.wall)                       // 2. Paint cutting wall
+        walk_back_to_front(node.back, eye)    // 3. Paint NEAR side last</code></pre>
+        <p>
+          Want <strong>Front-to-Back order</strong> (like John Carmack's Doom or a pen plotter)? Simply swap Step 1 and Step 3&mdash;visit the <strong>NEAR</strong> side first!
+        </p>
+
+        <div class="lab-box" id="lab-bsp-core" data-lab-id="lab4a">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 4A &middot; Build &amp; Walk a Live BSP Tree</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab4a">Unexplored</span>
+              <button class="course-btn active" data-bsp-map="room" type="button">4-Wall Room</button>
+              <button class="course-btn" data-bsp-map="corridor" type="button">L-Corridor</button>
+              <button class="course-btn" data-bsp-map="pinwheel" type="button">Pinwheel Split Trap!</button>
+            </div>
+          </div>
+          <div class="lab-controls">
+            <button class="course-btn em active" data-bsp-order="btf" type="button">Back-to-Front (Painter)</button>
+            <button class="course-btn" data-bsp-order="ftb" type="button">Front-to-Back (Doom)</button>
+            <button class="course-btn" id="bspStepCutBtn" type="button">Step Cuts: ALL</button>
+            <button class="course-btn amb" id="bspReplayBtn" type="button">&#9654; Slow-Mo Paint Replay</button>
+            <span class="muted">Drag the glowing Eye around the room!</span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas tall interactive" id="cvBspCore" aria-label="Interactive 2D BSP space partitioner, synchronized binary tree, and 1st-person painter strip"></canvas>
+          </div>
+          <div class="trace-ribbon" id="bspTraceRibbon">
+            <span>LIVE <code>s(eye) = n&middot;eye &minus; d</code> TRACE:</span>
+          </div>
+          <div class="lab-foot" id="bspCoreFoot">
+            <span>Dashed lines = infinite hyperplane cuts; numbered circles = exact draw order.</span>
+            <span class="c-em" id="bspOrderReadout">Draw order: &mdash;</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 4A)</span>
+          <ol>
+            <li>Click <strong>Pinwheel Split Trap!</strong> &mdash; look at the right tree! Notice how wall <code>B</code> and wall <code>C</code> were sliced cleanly into <code>B1/B2</code> and <code>C1/C2</code> so the cyclic overlap vanished!</li>
+            <li>Drag the glowing cyan <strong>EYE</strong> slowly across the dashed blue root cut of wall <code>A</code>. Watch the live <code>s(eye)</code> trace flip from <code>+</code> (Front) to <code>&minus;</code> (Back) and watch the entire draw order reverse automatically!</li>
+            <li>Click <strong>&#9654; Slow-Mo Paint Replay</strong> and watch the bottom 0-byte Z-buffer painter strip assemble the view wall-by-wall with zero sorting errors!</li>
+          </ol>
+        </div>
+
+        <h3 id="bsp-part2">Part 4B &middot; Hardware Reality Check: What Is a Z-Buffer (and 4 Ways It Breaks)?</h3>
+        <p>
+          If you have ever played a modern 3D game, you have probably heard of a <strong>Z-buffer (depth buffer)</strong>. Alongside the color picture on your GPU, the hardware allocates a second giant pixel grid storing <em>how far away</em> the closest drawn pixel is at every <code>(x, y)</code> dot. Before drawing a new pixel, the GPU checks: <em>&ldquo;Is my new depth smaller than the stored depth? If yes, overwrite both color and depth!&rdquo;</em>
+        </p>
+        <p>
+          Sounds easy! So why does VectorUX eliminate the Z-buffer completely? Because Z-buffers suffer from <strong>four fundamental engineering failures</strong>:
+        </p>
+        <div class="split-2">
+          <div class="course-mini-panel">
+            <h4>1 &middot; Massive Memory Footprint</h4>
+            <p>At <code>1920&times;1080&times;32-bit</code>, a Z-buffer consumes <strong>8.3 MB of VRAM</strong> before drawing a single letter. On an ARM Cortex-M0+ microcontroller driving a <code>400&times;240</code> Sharp Memory LCD (only <code>32 KB</code> total SRAM!), a 16-bit Z-buffer demands <strong>192,000 bytes (6&times; total chip RAM!)</strong>.</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>2 &middot; Broken Glass &amp; Transparency</h4>
+            <p>A Z-buffer slot can only remember <strong>ONE depth number</strong> per pixel. If you draw a semi-transparent frosted glass popup first, it stamps its depth into the Z-buffer&mdash;and every card behind the glass gets brutally discarded and vanishes!</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>3 &middot; Z-Fighting Flicker</h4>
+            <p>UI buttons, borders, and drop shadows sit millimeters apart in 3D. Finite 16/24-bit floating depth precision rounds close depths to identical bits, creating ugly shimmering zebra stripes (<em>Z-fighting</em>).</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>4 &middot; Physically Impossible on Classic Displays</h4>
+            <p>An 8 MHz 1985 Atari 520STfm, a Flipper Zero (<code>1,024 B</code> VRAM), an XY vector oscilloscope, a Braille terminal, and an irreversible HP-GL/2 ink pen plotter literally <strong>cannot have a Z-buffer</strong>!</p>
+          </div>
+        </div>
+
+        <h3 id="bsp-part3">Part 4C &middot; How John Carmack Engineered Doom's BSP (1993 Deep-Dive)</h3>
+        <p>
+          Jump back to <strong>December 1993</strong>. A mainstream home PC had a 25&ndash;33 MHz Intel 386/486 CPU, <strong>4 MB of RAM</strong>, and <strong>NO 3D graphics card</strong>&mdash;no GPU, no shaders, and no Z-buffer!
+        </p>
+        <p>
+          One year earlier, John Carmack built <em>Wolfenstein 3D</em> (1992) using 2D grid raycasting: fast, but EVERY wall had to be a strict 90&deg; cube at identical ceiling height on a flat floor. For <em>Doom</em>, Carmack wanted diagonal hallways, soaring outdoor courtyards, spiral staircases, flickering light shafts, and multi-height ledges&mdash;all running smoothly at 35 FPS on a 486!
+        </p>
+        <p>
+          Reading Bruce Naylor's academic BSP papers, Carmack realized a brilliant insight: <strong>don't build the BSP tree while the player is playing&mdash;pre-compile the entire map offline into <code>DOOM.WAD</code>, and walk it FRONT-TO-BACK!</strong>
+        </p>
+
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr><th>DOOM.WAD Lump</th><th>Plain-English Meaning</th><th>Role Inside One 1993 Doom Frame</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">VERTEXES &amp; LINEDEFS</td><td>Map corners &amp; designer walls</td><td>Raw 2D architectural blueprint authored by John Romero / Sandy Petersen.</td></tr>
+              <tr><td class="mono c-cyan">NODES</td><td>The BSP laser-cut tree</td><td>Each internal node stores one infinite partition line <code>(x, y, dx, dy)</code> + two 2D bounding boxes for its Right &amp; Left children.</td></tr>
+              <tr><td class="mono c-cyan">SSECTORS (Subsectors)</td><td>Convex floor pockets (leaves)</td><td>Guaranteed convex rooms&mdash;no wall inside a Subsector can EVER hide another wall in that same Subsector!</td></tr>
+              <tr><td class="mono c-cyan">SEGS</td><td>Split wall segments</td><td>Pieces of original walls sliced by BSP cuts (exactly like <code>C1/C2</code> in Lab 4A!).</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout-worked">
+          <span class="callout-tag">5-Step Trace of ONE Live Doom Frame (R_RenderBSPNode in Doom's C Source)</span>
+          <div class="worked-steps">
+            <div class="worked-step"><strong>Step 1 &middot; Test Side (<code>R_PointOnSide</code>):</strong> Stand at the root BSP node and test player <code>(x, y)</code> against the partition line.</div>
+            <div class="worked-step"><strong>Step 2 &middot; Visit NEAR Child FIRST (Front-to-Back!):</strong> Draw the closest rooms first so solid nearby walls lock down the screen early!</div>
+            <div class="worked-step"><strong>Step 3 &middot; Stamp the 1D <code>solidsegs</code> Shield:</strong> Doom's screen is 320 vertical columns wide. Every solid wall marks its column range (e.g., columns <code>40..145</code>) as <strong>SEALED CLOSED!</strong></div>
+            <div class="worked-step"><strong>Step 4 &middot; Bounding-Box Early Exit (<code>R_CheckBBox</code>):</strong> Before entering the FAR child, check if its 2D bounding box hits ANY open unsealed column. If all columns are already sealed, <strong>SKIP THE ENTIRE WING OF THE CASTLE!</strong></div>
+            <div class="worked-step"><strong>Step 5 &middot; Zero-Overdraw Halt:</strong> The instant all 320 columns are sealed, Doom stops traversing the tree completely&mdash;<strong>0.0&times; wall overdraw</strong> and <strong>0 Bytes of Z-buffer!</strong></div>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-doom" data-lab-id="lab4b">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 4B &middot; Carmack's 1993 Front-to-Back Doom Occlusion Engine</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab4b">Unexplored</span>
+              <button class="course-btn em active" id="doomOptBtn" type="button">Carmack Early-Exit: ON</button>
+              <button class="course-btn active" id="doomSpinBtn" type="button">Auto-Look: ON</button>
+            </div>
+          </div>
+          <div class="lab-controls">
+            <label class="ctrl-group">Look Angle <input id="doomAngSlider" type="range" min="-180" max="180" value="-35" aria-label="Player look angle" /> <strong id="doomAngVal">-35&deg;</strong></label>
+            <span class="ctrl-group">Walls Drawn: <strong class="c-em" id="doomDrawn">0</strong></span>
+            <span class="ctrl-group">Skipped (Culled!): <strong class="c-cyan" id="doomCulled">0</strong></span>
+            <span class="ctrl-group">Overdraw: <strong class="c-amb" id="doomOverdraw">0.0&times;</strong></span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas tall interactive" id="cvDoom" aria-label="Interactive Doom front-to-back BSP traversal with 1D horizontal column occlusion bar"></canvas>
+          </div>
+          <div class="lab-foot">
+            <span>Drag the green Doom player arrow or aim slider. Watch the green <strong>1D <code>solidsegs</code> bar</strong> seal off hidden rooms!</span>
+            <span><strong>Z-Buffer Used: 0 Bytes</strong></span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 4B)</span>
+          <ol>
+            <li>Watch the cyan <strong>CULLED!</strong> stamps on walls hidden behind the green doorway jambs and angled blue pillar&mdash;notice <strong>Overdraw = 0.0&times;</strong>!</li>
+            <li>Now click <strong>Carmack Early-Exit: OFF (Naive)</strong> to turn off the 1D column shield. Watch <strong>Walls Drawn</strong> jump and <strong>Overdraw</strong> climb as the poor 486 wastes CPU painting hidden vaults!</li>
+            <li>Drag the player right up close to a green jamb wall and watch nearly all 80/80 columns snap green at once!</li>
+          </ol>
+        </div>
+
+        <p>
+          <strong>The Famous 1993 Limitation:</strong> Because Carmack's offline tool (<code>NODEBSP</code>) froze all 2D cutting lines on disk inside <code>DOOM.WAD</code>, <em>walls in Doom could never slide sideways or rotate</em>&mdash;only slide straight up and down as doors, elevators, and crushers! That single historical quirk created a 30-year engineering myth: <em>&ldquo;BSP only works on frozen 1990s corridors!&rdquo;</em>
+        </p>
+
+        <h3 id="bsp-part4">Part 4D &middot; The Geometric Trap VectorUX Solved (Theorem 4.1 &mdash; Two-Story House Paradox)</h3>
+        <p>
+          VectorUX wanted BSP to do TWO completely different jobs: (1) compress &amp; index huge <strong>16-dimensional and 32-dimensional datasets</strong> (telemetry, sensors, embeddings), AND (2) render <strong>full 3D user interfaces &amp; data clouds with 0 B Z-buffer</strong>!
+        </p>
+        <div class="callout-analogy">
+          <span class="callout-tag">The Two-Story House Paradox (Why You MUST Separate Tier 1 From Tier 2!)</span><br />
+          Imagine cutting a 3D two-story house cleanly in half with a horizontal floor slab: <em>Upstairs (+)</em> vs. <em>Downstairs (&minus;)</em>. Now squash that house flat onto a 2D photograph taken from directly above! Suddenly the upstairs bedroom lands right ON TOP of the downstairs kitchen&mdash;the original horizontal cut no longer separates them in 2D! The exact same geometric collision happens when you project a 16D Data-BSP directly down into 3D: whenever a high-dimensional cut normal has <em>any</em> piece sticking outside your 3D viewing axes (<code>n_&perp; &ne; 0</code>), Front and Back regions overlap in 3D and produce <strong>1,616 occlusion inversions</strong>!
+        </div>
+        <p>
+          VectorUX solves this rigorously via <strong>Theorem 4.1 (Two-Tier Decoupled BSP Architecture)</strong>:
+        </p>
+        <div class="split-3">
+          <div class="course-mini-panel">
+            <h4>Tier 1 &middot; Data BSP (<code>T_N</code> in &Ropf;^N)</h4>
+            <p>Lives strictly in <em>N</em>-D space inside <code>VUXB v1.0</code>. Owns BFOS rate-distortion compression, 0-ULP adaptive columnar leaves, and <code>O(h)</code> zero-unzip queries.</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>Bridge &middot; Stiefel Pad&eacute;(13)</h4>
+            <p>Rotates hidden dimensions <code>4..N</code> smoothly into 3D along exact <code>SO(N)</code> geodesics in <code>O(N)</code> time (orthogonality drift = <code>0.0 &le; 10^-14</code>!).</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>Tier 2 &middot; Render BSP (<code>T_3D</code> in &Ropf;&sup3;)</h4>
+            <p>Lives strictly in 3D camera/world space. Partitions projected 3D volumes or UI slabs cleanly along 3D planes &rarr; <strong>0 inversions</strong> across all 36 orbital poses!</p>
+          </div>
+        </div>
+
+        <h3 id="bsp-part5">Part 4E &middot; Inside VectorUX's Two Tiers: Zero-Unzip <code>VUXB</code> &amp; 120 FPS Dynamic Glass Slabs</h3>
+        <div class="split-2">
+          <div class="course-mini-panel">
+            <h4>Inside Tier 1 &middot; <code>VUXB</code> Compressed Spatial Engine</h4>
+            <p>Tests <code>AxisAligned</code>, <code>SparseKAxis</code>, and <code>ObliquePca</code> hyperplanes, then prunes to the exact globally optimal frontier via <code>O(|T_0|)</code> <strong>BFOS Dynamic Programming</strong>. Every internal node writes a 64-bit <code>right_skip_bytes</code> jump offset so queries leap straight over <strong>97%+</strong> of compressed bytes (<code>1.1&ndash;2.6 &mu;s</code> point / <code>47&ndash;168 &mu;s</code> range, <code>0.83%&ndash;2.65%</code> scanned!). Honest physics: on pure white noise, VectorUX detects the Shannon floor and cleanly writes <code>0x04 IncompressibleRawFallbackLeaf</code> (<code>0.999&times;</code>).</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>Inside Tier 2 &middot; <code>RenderBsp3D</code> + Dynamic Slabs</h4>
+            <p>Breaks the 1993 static-map curse! VectorUX splits a UI into a <strong>Static Backdrop BSP</strong> (2,000 UI primitives built once in <code>1.63&ndash;2.45 ms</code>) plus lightweight <strong>Dynamic Slabs</strong> for moving windows, hover tooltips, and frosted glass modals&mdash;updating 32&ndash;64 moving slabs in <strong><code>0.008&ndash;0.013 ms</code> (130&times;&ndash;168&times; faster than rebuild!)</strong>. Runs with an explicit stack (<code>&le; 64</code> depth, <code>512 B</code> SRAM) using un-truncated <code>Q46</code> integer math (<code>0 / 50,000</code> sign flips!).</p>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-vux-bsp" data-lab-id="lab4c">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 4C &middot; VectorUX Two-Tier BSP Sandbox (3 Live Modes!)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab4c">Unexplored</span>
+              <button class="course-btn active" data-vuxbsp="skip" type="button">1 &middot; VUXB Skip-Jump</button>
+              <button class="course-btn" data-vuxbsp="slab" type="button">2 &middot; Dynamic Glass Slab</button>
+              <button class="course-btn amb" data-vuxbsp="thm41" type="button">3 &middot; Theorem 4.1 (N-D vs 2-Tier)</button>
+            </div>
+          </div>
+          <div class="lab-controls" id="vuxBspCtrlSkip">
+            <span class="ctrl-group">VUXB Bytes Touched: <strong class="c-em" id="skipPct">2.4%</strong></span>
+            <span class="ctrl-group">Traditional gzip/JSON: <strong class="c-amb">100.0% (Full Unzip)</strong></span>
+            <span class="ctrl-group">Points Matched: <strong class="c-cyan" id="skipHits">14</strong></span>
+            <span class="muted">Drag the cyan Query Box across clusters!</span>
+          </div>
+          <div class="lab-controls" id="vuxBspCtrlSlab" style="display:none;">
+            <button class="course-btn em active" id="slabModeBtn" type="button">VectorUX BSP (0 B Z-Buf): EXACT ALPHA</button>
+            <span class="ctrl-group">Dynamic Slab Update: <strong class="c-em">0.011 ms (168&times; faster)</strong></span>
+            <span class="muted">Drag the frosted glass modal over the 3D panels!</span>
+          </div>
+          <div class="lab-controls" id="vuxBspCtrlThm41" style="display:none;">
+            <button class="course-btn rose active" id="thm41ModeBtn" type="button">Direct N-D Projection (BROKEN: 1,616 Inv.)</button>
+            <label class="ctrl-group">Stiefel Angle <input id="thm41Slider" type="range" min="0" max="360" value="12" /> <strong id="thm41Ang">12&deg;</strong></label>
+            <span class="ctrl-group">Occlusion Inversions: <strong class="c-rose" id="thm41Inv">5</strong></span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas tall interactive" id="cvVuxBsp" aria-label="Interactive VectorUX VUXB skip-jump query, Dynamic Translucent UI Slab, and Theorem 4.1 Two-Tier visualizer"></canvas>
+          </div>
+          <div class="lab-foot" id="vuxBspFoot">
+            <span>Bottom byte ribbon shows glowing <code>right_skip_bytes</code> laser hops leaping straight over untouched compressed chunks!</span>
+            <span>Honest limit: pure white noise falls back cleanly to <code>0x04 Raw</code> (Shannon floor).</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try All 3 Experiments (Lab 4C)</span>
+          <ol>
+            <li><strong>Mode 1 (VUXB Skip-Jump):</strong> Drag the cyan Query Box onto just one cluster corner&mdash;watch the green <code>SKIP!</code> laser arcs jump over ~85% of the compressed file without reading it!</li>
+            <li><strong>Mode 2 (Dynamic Glass Slab):</strong> Toggle <strong>Traditional Z-Buffer: BROKEN ALPHA</strong> and drag the glass modal over the telemetry cards&mdash;watch cards behind the glass vanish! Flip back to <strong>VectorUX BSP</strong> to restore silky exact glass!</li>
+            <li><strong>Mode 3 (Theorem 4.1):</strong> Watch red <code>INVERSION!</code> collisions erupt when an N-D hyperplane is projected naively into 3D, then click the toggle to engage <strong>VectorUX Two-Tier (Stiefel &rarr; T_3D)</strong> and watch inversions snap instantly to <strong>0</strong>!</li>
+          </ol>
+        </div>
+
+        <h3 id="bsp-part6">Part 4F &middot; Master 3-Era Comparison: 1980 vs. 1993 Doom vs. 2026 VectorUX</h3>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr><th>Dimension</th><th>1980 Fuchs-Kedem-Naylor</th><th>1993 John Carmack (Doom)</th><th>2026 VectorUX (<code>vux-bsp</code>)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">Dimensions</td><td>3D static polygons</td><td>2D floorplan + vertical heights (2.5D)</td><td><strong>Two-Tier:</strong> <em>N</em>-D Data (<code>T_N</code>) + True 3D UI/Data (<code>T_3D</code>)</td></tr>
+              <tr><td class="mono c-cyan">Traversal</td><td>Back-to-Front Painter</td><td>Front-to-Back + 1D <code>solidsegs</code></td><td><strong>Both:</strong> BTF (exact glass/splats) + FTB (HPGL plotter clip)</td></tr>
+              <tr><td class="mono c-cyan">Hardware Z-Buf</td><td>0 Bytes</td><td>0 Bytes</td><td><strong>0 Bytes</strong> across all 7 backends (<code>&le; 512 B</code> Q30 stack)</td></tr>
+              <tr><td class="mono c-cyan">Moving Objects</td><td>Static world only</td><td>Vertical doors/lifts only (offline WAD)</td><td><strong>60/120 FPS Dynamic Slabs</strong> (<code>0.008&ndash;0.013 ms</code>, <code>168&times;</code> faster)</td></tr>
+              <tr><td class="mono c-cyan">Data Compression</td><td>None</td><td>Uncompressed WAD geometry</td><td><strong><code>VUXB</code> BFOS 0-ULP:</strong> <code>3.4&ndash;6.1&times;</code> vs JSON, beats C <code>zlib</code> &amp; Parquet</td></tr>
+              <tr><td class="mono c-cyan">Spatial Queries</td><td>None</td><td>Player sector lookup</td><td><strong>Zero-unzip <code>O(h)</code></strong> point/range/k-NN scanning <code>0.83&ndash;2.65%</code> bytes</td></tr>
+              <tr><td class="mono c-cyan">Math Safety</td><td>Floating point</td><td>16.16 fixed point (386/486)</td><td>Dual <strong>Q46 integer</strong> (<code>0/50k</code> flips) + <strong><code>det_f64</code></strong> (<code>0</code> unsafe Rust)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="myth-grid">
+          <div class="myth-box myth">
+            <h4 class="c-rose">Common Myth</h4>
+            <p>&ldquo;BSP trees died in the 1990s because you have to recompile the whole world whenever a single button or window moves.&rdquo;</p>
+          </div>
+          <div class="myth-box reality">
+            <h4 class="c-em">Engineering Reality</h4>
+            <p>VectorUX separates the static UI backdrop from lightweight <code>DynamicSlab</code> movers (updating in <code>0.011 ms</code> with <code>0</code> inversions over 500 frames) and unlocks exact glass transparency + zero-unzip <em>N</em>-D search with <code>0 B</code> Z-buffer.</p>
+          </div>
+        </div>
+
+        <details class="math-drawer">
+          <summary>Under the Hood &middot; Sealed BSP Proofs &amp; Coordinate-Coherence Law (ADR-04, ADR-05, ADR-07)</summary>
+          <div class="math-drawer-body">
+            <strong>BFOS Direct-Cost DP:</strong> Selects globally optimal subtree <code>T* = argmin[D(T) + &lambda;R(T)]</code> using additive direct cost <code>J_leaf(v) &le; &lambda;(1 + B_type + B(H_v) + B_meta) + J*(T_L) + J*(T_R)</code> (immune to <code>&Delta;R &le; 0</code> divide-by-zero).<br />
+            <strong>Coordinate-Coherence Law (Law 4.2):</strong> Oblique PCA-BSP wins decisively on coordinate-incoherent manifolds (<strong>+16.38%</strong> matched-rate MSE on 16D Hadamard A2; <strong>+39.38%</strong> on 32D A5), whereas single-axis coherent clusters (A1, <code>|r_loc| = 0.9971</code>) bound oblique VQ gains to <code>+1.50%</code> (0.00% overhead on axis-aligned A3).<br />
+            <strong>Fuzz &amp; Integrity:</strong> <code>0</code> panics across <code>100,000</code> fuzz mutations, full rejection of 34 GB OOM bombs, and <code>0</code> ray-oracle inversions across 36 poses + 500 dynamic frames (<code>&rho; = 1.111</code>).
+          </div>
+        </details>
+
+        <div class="takeaways-box">
+          <h4>Chapter 1.4 Key Takeaways</h4>
+          <ul>
+            <li>BSP slices space with infinite hyperplanes into Front (<code>+</code>) and Back (<code>&minus;</code>), splitting straddling walls so cyclic Pinwheel traps vanish forever.</li>
+            <li>John Carmack's 1993 <em>Doom</em> walked pre-baked WAD BSP trees <strong>Front-to-Back</strong> with a 320-column <code>solidsegs</code> shield for <code>0.0&times;</code> overdraw and <code>0 B</code> Z-buffer.</li>
+            <li>VectorUX decouples <strong>Tier 1 Data-BSP (<code>VUXB</code>)</strong> from <strong>Tier 2 Render-BSP (<code>RenderBsp3D</code>)</strong> via Stiefel <code>Pad&eacute;(13)</code> geodesics (Theorem 4.1 &rarr; <code>0</code> inversions), adding <code>0.011 ms</code> Dynamic Slabs and <code>&lt; 2.7%</code> byte-scan compressed queries!</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.5: INTRODUCTION TO GAUSSIAN SPLATS -->
+      <section class="doc-section" id="ch-splats" data-chapter="1.5 GAUSSIAN SPLATS">
+        <div class="eyebrow">CHAPTER 1.5 // <span>ATOM #5: PAINTING SOFT REALITY WITH GLOWING MATH CLOUDS</span></div>
+        <h2>Introduction to Gaussian Splats</h2>
+
+        <h3>1.5.1 Honest Engineering: Where Sharp Vectors Hit a Natural Wall</h3>
+        <p>
+          Sharp analytical curves, SDFs, and BSP planes are unbeatable for letters, UI cards, schematics, and 3D widgets (achieving <code>38.09&ndash;57.33 dB</code> quality and up to <code>214.8&times;</code> smaller size than PNG!).
+          <strong>Now let us be brutally honest like good scientists:</strong> what happens if you try to turn a misty koi pond, glowing aurora borealis, fluffy cloud, or noisy natural photograph into sharp, hard-edged vector polygons?
+        </p>
+        <p>
+          In VectorUX's own sealed benchmarks (<code>ADR-08</code>), hard polygonization of a high-frequency stochastic texture drops to just <strong><code>18.154 dB</code> PSNR</strong>&mdash;it looks stiff and blocky! Nature isn't made exclusively of crisp architectural corners; nature is full of <strong>soft gradients, mist, firelight, bokeh, and shimmering reflections</strong>.
+        </p>
+
+        <div class="callout-analogy">
+          <span class="callout-tag">Everyday Analogy &middot; The Glowing Jellybean Cloud Secret</span><br />
+          How do you paint misty forests, glowing lanterns, and photorealistic 3D scenes using <strong>ZERO image textures and 100% pure math</strong>? Meet the <strong>3D Gaussian Splat</strong>! Imagine filling 3D air with thousands of tiny, soft, translucent <strong>glowing jellybeans (3D ellipsoids)</strong>. Each jellybean is brightest in its center belly and smoothly fades into invisible mist at its outer rim following nature's famous <strong>Bell Curve</strong> (the Gaussian function)!
+        </div>
+
+        <h3>1.5.2 The 5 Math Numbers Inside One Splat &amp; Why We Cut at 3&sigma;</h3>
+        <p>
+          Every single Gaussian Splat is NOT a texture&mdash;it is just <strong>5 compact math ingredients</strong> (packed into <code>64 bytes</code> on GPU, or <code>36 bytes</code> in integer <code>Q16.16</code> on bare-metal microcontrollers!):
+        </p>
+        <ol>
+          <li><strong>Center Position <code>&mu; = (x, y, z)</code>:</strong> Where the glowing jellybean floats in 3D space.</li>
+          <li><strong>Stretch Scale <code>s = (s_x, s_y, s_z)</code>:</strong> Squish it into a flat lily-pad pancake, stretch it into a neon laser needle, or keep it a round glowing pearl!</li>
+          <li><strong>3D Tilt (Unit Quaternion <code>q</code>):</strong> Aim the stretched jellybean cleanly in any 3D direction without gimbal lock.</li>
+          <li><strong>Opacity <code>&alpha; &isin; [0, 1]</code>:</strong> How solid or misty the core is.</li>
+          <li><strong>Color &amp; View-Dependent Shimmer (<code>OKLCH</code> + Spherical Harmonics <code>SH-0..SH-3</code>):</strong> Its base color&mdash;and optionally how its sheen shifts like a beetle shell or sunlit ripple as your camera orbits!</li>
+        </ol>
+
+        <div class="callout-worked">
+          <span class="callout-tag">Worked Bell Curve Numbers &middot; Why VectorUX Clips Every Splat at 3&sigma; (q &le; 4.5)</span>
+          <p style="margin:4px 0 8px;">The brightness of a splat at distance <code>d</code> (measured in standard deviations <code>&sigma;</code>) is <code>G(d) = &alpha; &middot; exp(&minus;&frac12; (d/&sigma;)&sup2;)</code>. Plug in <code>0&sigma;, 1&sigma;, 2&sigma;, 3&sigma;</code>:</p>
+          <div class="worked-steps">
+            <div class="worked-step"><strong>Center (<code>0&sigma;</code>):</strong> <code>exp(0) = <strong>100.0%</strong></code> brightness &nbsp;|&nbsp; <strong>Inner Ring (<code>1&sigma;</code>):</strong> <code>exp(-0.5) = <strong>60.7%</strong></code></div>
+            <div class="worked-step"><strong>Mid Halo (<code>2&sigma;</code>):</strong> <code>exp(-2.0) = <strong>13.5%</strong></code> &nbsp;|&nbsp; <strong>Outer Cutoff (<code>3&sigma;</code>, <code>q = 4.5</code>):</strong> <code>exp(-4.5) = <strong>1.1%</strong></code> (virtually invisible &rarr; stop drawing so GPU time isn't wasted!)</div>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-splat-atom" data-lab-id="lab5a">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 5A &middot; Anatomy of One Gaussian Splat (Live Bell Curve + 1-Bit)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab5a">Unexplored</span>
+              <button class="course-btn active" id="splatRingsBtn" type="button">1&sigma;/2&sigma;/3&sigma; X-Ray: ON</button>
+              <button class="course-btn amb" id="splatBayerBtn" type="button">1-Bit Flipper Bayer: OFF</button>
+            </div>
+          </div>
+          <div class="lab-controls">
+            <label class="ctrl-group">Stretch X <input id="spSx" type="range" min="18" max="115" value="76" /> <strong id="spSxVal">76</strong></label>
+            <label class="ctrl-group">Stretch Y <input id="spSy" type="range" min="12" max="95" value="34" /> <strong id="spSyVal">34</strong></label>
+            <label class="ctrl-group">Tilt <input id="spAng" type="range" min="-90" max="90" value="-24" /> <strong id="spAngVal">-24&deg;</strong></label>
+            <label class="ctrl-group">Opacity &alpha; <input id="spAlpha" type="range" min="15" max="100" value="88" /> <strong id="spAlphaVal">0.88</strong></label>
+            <label class="ctrl-group">Hue <input id="spHue" type="range" min="0" max="360" value="196" /></label>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas" id="cvSplatAtom" aria-label="Single 2D Gaussian splat ellipsoid with live synchronized 1D bell curve cross-section"></canvas>
+          </div>
+          <div class="lab-foot">
+            <span>Left: <strong>Analytical Splat</strong> <code>G(d) = &alpha; &middot; exp(-q(d))</code></span>
+            <span>Right: <strong>Live Bell Curve Slice</strong> across the horizontal dashed axis</span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 5A)</span>
+          <ol>
+            <li>Slide <strong>Stretch X</strong> wide and <strong>Stretch Y</strong> thin, then rotate <strong>Tilt</strong> to <code>90&deg;</code>&mdash;watch the emerald Bell Curve on the right squeeze taller/narrower as the horizontal cross-section slices the thin waist!</li>
+            <li>Click <strong>1-Bit Flipper Bayer: ON</strong> to see how VectorUX renders this exact analytical Gaussian splat on a <code>1-bit</code> orange-and-black Flipper Zero LCD with <code>0</code> floats and <code>2.286 LSB</code> accuracy!</li>
+          </ol>
+        </div>
+
+        <h3>1.5.3 From 3D Ellipsoid to Your Eye: EWA Projection, Sunglasses Transmittance &amp; Zero-Z Sorting</h3>
+        <div class="split-3">
+          <div class="course-mini-panel">
+            <h4>1 &middot; EWA Camera Shadow</h4>
+            <p>Think of shining a flashlight onto a 3D stretched soap bubble: its flat shadow on the camera lens is a 2D ellipse computed via the <strong>EWA Jacobian</strong> plus a tiny <code>0.3 px&sup2;</code> low-pass floor so distant splats stay silky instead of flickering like TV static!</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>2 &middot; Stacking Sunglasses (Transmittance <code>T</code>)</h4>
+            <p>Each splat lets remaining light <code>T</code> pass through: <code>C_out = C_in + T &middot; &alpha; &middot; color</code>, then dims remaining light <code>T &larr; T(1 &minus; &alpha;)</code>. Once <code>T &lt; 0.004</code> (99.6% blocked), the ray stops early!</p>
+          </div>
+          <div class="course-mini-panel">
+            <h4>3 &middot; 0 B Z-Buf + <code>O(N)</code> Radix Sort</h4>
+            <p>Because splats are translucent, a Z-buffer cannot blend them! VectorUX sorts up to <code>100,000</code> splats on the GPU via a <strong>4-pass 8-bit <code>O(N)</code> LSD Radix Sort (16 fixed dispatches)</strong> inside a <strong>4-pass 0 B Z-buffer compositor</strong> (<code>SplatBack &rarr; UiLayer &rarr; SplatFront &rarr; ModalScrim</code>) guaranteeing <code>0.0%</code> UI bleed-through!</p>
+          </div>
+        </div>
+
+        <div class="lab-box" id="lab-splat-3d" data-lab-id="lab5b">
+          <div class="lab-head">
+            <div class="lab-title"><span class="live-dot"></span> Interactive Lab 5B &middot; 3D Gaussian Splat Cloud Sculptor (0 B Z-Buffer)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="lab-badge-done" data-badge-for="lab5b">Unexplored</span>
+              <button class="course-btn active" data-sp-scene="lantern" type="button">Lantern &amp; Koi Pond</button>
+              <button class="course-btn" data-sp-scene="aurora" type="button">Planetary Aurora Ring</button>
+              <button class="course-btn em active" id="spOrbitBtn" type="button">Auto-Orbit: ON</button>
+            </div>
+          </div>
+          <div class="lab-controls">
+            <label class="ctrl-group">Splat Count <input id="spCount" type="range" min="16" max="360" value="260" aria-label="Number of 3D Gaussian splats" /> <strong id="spCountVal">260</strong></label>
+            <label class="ctrl-group">Ellipsoid X-Ray Curtain <input id="spCurtain" type="range" min="0" max="100" value="50" aria-label="Split curtain X-ray reveal" /> <strong id="spCurtainVal">50%</strong></label>
+            <span class="muted">Drag horizontally or vertically to orbit in 3D!</span>
+          </div>
+          <div class="lab-canvas-wrap">
+            <canvas class="lab-canvas tall interactive" id="cvSplat3d" aria-label="Interactive 3D orbiting Gaussian Splat cloud with split-curtain ellipsoid wireframe X-ray"></canvas>
+          </div>
+          <div class="lab-foot">
+            <span>Left of cyan curtain = raw <code>1.45&sigma;</code> math skeletons; Right = blended 3D radiance cloud!</span>
+            <span>Sorted Back-to-Front &middot; <strong>0 Textures &middot; 0 B Z-Buffer</strong></span>
+          </div>
+        </div>
+        <div class="callout-try">
+          <span class="callout-tag">Try This Experiment (Lab 5B)</span>
+          <ol>
+            <li>Pull <strong>Splat Count</strong> all the way down to <code>16</code> to see individual glowing jellybeans, then slowly raise it to <code>360</code> to watch the lantern, pine roof, koi fish, and petals crystallize out of pure math!</li>
+            <li>Sweep the <strong>Ellipsoid X-Ray Curtain</strong> from <code>0%</code> to <code>100%</code> to peel back the glowing skin and prove there are zero polygons and zero image textures underneath!</li>
+            <li>Switch to <strong>Planetary Aurora Ring</strong> and drag vertically to tilt over the glowing polar auroral curtains!</li>
+          </ol>
+        </div>
+
+        <h3>1.5.4 Clean-Room Gaussian Splat Codecs &amp; Honest Trade-Offs (<code>vux-splat</code>)</h3>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr><th>Format / Engine</th><th>1,024 Noisy SH-3 Size</th><th>Ratio vs .ply</th><th>Superpower &amp; Honest Engineering Trade-Off</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan">.ply (Binary)</td><td class="mono">255,481 B</td><td class="mono">1.00&times;</td><td>Uncompressed float archive baseline; largest on disk, no spatial index.</td></tr>
+              <tr><td class="mono c-cyan">.glb (KHR_gaussian_splatting)</td><td class="mono">245,408 B</td><td class="mono">1.04&times;</td><td>Ratified Khronos glTF 2.0 interchange standard; clean-room parser with 0 external crates.</td></tr>
+              <tr><td class="mono c-em">.spz v2 (Clean-Room Gzip)</td><td class="mono"><strong>12,264 B</strong></td><td class="mono c-em"><strong>20.83&times;</strong></td><td><strong>Cold-archive winner</strong> (<code>2.00e-4</code> pos error); must decompress sequentially before querying.</td></tr>
+              <tr><td class="mono c-cyan">.vuxs v1 (3D VUXB BSP)</td><td class="mono">17,812 B (SH-0)</td><td class="mono">14.34&times;</td><td><strong>Live spatial index winner:</strong> 10k cloud = <code>170,393 B</code> (<code>17 B/splat</code>), <strong><code>6.66&times;</code> faster exact <em>k</em>-NN</strong> &amp; frustum queries!</td></tr>
+              <tr><td class="mono c-amb">vux-gs2d (2DGS Image)</td><td class="mono">64,780 B (899 splats)</td><td class="mono">0.985&times; PNG</td><td>Matches ADR-08 budget on stochastic noise: <strong>19.81 dB PSNR</strong> (beats <code>18.154 dB</code> BFOS; <code>20.85 dB</code> Bayes floor; 8.57 s offline CPU fit).</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="math-drawer">
+          <summary>Under the Hood &middot; EWA Covariance, Bare-Metal Q16 &amp; wgpu 30 Parity (ADR-13, ADR-14)</summary>
+          <div class="math-drawer-body">
+            <strong>3D &rarr; 2D EWA Projection:</strong> World covariance <code>&Sigma; = R(q) diag(s&sup2;) R(q)&top;</code> is camera-rebased in exact <code>det_f64</code> and projected via Jacobian <code>J</code>: <code>&Sigma;_2D = (J W &Sigma; W&top; J&top;)_0:2 + 0.3 I_2</code>.<br />
+            <strong>wgpu 30 Hardware Verification:</strong> 4-pass zero-Z compositor (<code>depth_stencil_attachment: None</code>) delivers <strong>66.19 dB</strong> Vulkan parity on RTX 4080 SUPER (<code>68.50&ndash;70.18 dB</code> across all 5 rendering modes), <code>16</code> fixed dispatches for <code>100,000</code> splats, and <code>0.0%</code> modal bleed-through.<br />
+            <strong>Bare-Metal ARMv6-M:</strong> Linked <code>q16_splat_summary</code> ELF32 measures <strong>11,440 B Flash / 1,040 B SRAM</strong> (0 float/alloc symbols) with <code>2.286 LSB</code> max error (<code>&le; 2.5 LSB</code>). Live portal demos: <a href="../lumina/">/lumina/</a> (44,015 2.5D depth-lifted splats, 34.41 dB, 488 KB VUXP) &amp; <a href="../splats/">/splats/</a>.
+          </div>
+        </details>
+
+        <div class="takeaways-box">
+          <h4>Chapter 1.5 Key Takeaways</h4>
+          <ul>
+            <li>Gaussian Splats complement sharp vectors by painting mist, foliage, bokeh, and 3D radiance using soft <strong>3D Bell-Curve ellipsoids</strong> with <strong>0 image textures</strong>.</li>
+            <li>Every splat stores 5 compact parameters, clips cleanly at <code>3&sigma;</code> (<code>1.1%</code> tail), blends via sunglasses transmittance <code>T</code>, and renders with <strong>0 B Z-buffer</strong> on both RTX GPUs and 1-bit Flipper screens!</li>
+            <li>Clean-room <code>vux-splat</code> offers honest codec specialization: <code>.spz v2</code> (<code>20.83&times;</code>) for cold archives vs. <code>.vuxs</code> (<code>6.66&times;</code> faster <em>k</em>-NN) for live spatial querying.</li>
+          </ul>
+        </div>
+        <div class="action-strip">
+          <a class="link-action" href="../lumina/">Explore 44,015 Splats Live in Lumina &rarr;</a>
+          <a class="link-action" href="../splats/">Explore 4-Layer Planetary Splat Observatory &rarr;</a>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.6: SEARCHABLE 18-TERM ATOMIC GLOSSARY -->
+      <section class="doc-section" id="ch-glossary" data-chapter="1.6 GLOSSARY">
+        <div class="eyebrow">CHAPTER 1.6 // <span>DUAL-DEPTH ATOMIC REFERENCE CHEAT-SHEET</span></div>
+        <h2>Interactive Atomic Glossary (18 Core Terms)</h2>
+        <p>
+          Need a quick refresher on any word from Module 1? Filter instantly below&mdash;every term includes both a <strong>Plain-English / Kid</strong> definition and its exact <strong>Engine / Math</strong> specification.
+        </p>
+        <div style="margin:12px 0 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <input class="inline-input" id="glossarySearch" type="text" placeholder="Filter 18 atomic terms (e.g. BSP, Bayer, SDF, Stiefel, Z-Buffer, Splat)..." aria-label="Filter atomic glossary terms" />
+          <span class="mono muted" id="glossaryCount" style="font-size:11.5px;">Showing 18 / 18 terms</span>
+        </div>
+        <div class="table-wrap">
+          <table class="ledger-table" id="glossaryTable">
+            <thead>
+              <tr><th>Term</th><th>Plain-English Meaning (All Ages)</th><th>VectorUX Engine / Math Spec</th><th>Lesson</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono c-cyan"><strong>Vector</strong></td><td>An arrow with direction &amp; length&mdash;or a live math recipe for a shape that stays crisp at any zoom.</td><td><code>PrimitiveGeom</code>, parametric curves &amp; SDFs; <code>0 B</code> zoom RAM growth.</td><td class="mono"><a href="#ch-vectors">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Raster / Pixel</strong></td><td>A fixed grid of colored square tiles (like a LEGO mosaic) that turns blocky when zoomed.</td><td><code>W&times;H&times;4 B</code> RGBA bitmap; quadratic <code>O(z&sup2;)</code> re-bake explosion.</td><td class="mono"><a href="#ch-vectors">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Dot Product</strong></td><td>Compass agreement meter between two arrows: <code>+</code> same way, <code>0</code> 90&deg;, <code>&minus;</code> opposite.</td><td><code>a&middot;b = &Sigma; a_i b_i</code>; drives BSP plane test <code>s(p) = n&middot;p &minus; d</code>.</td><td class="mono"><a href="#vec-coords">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>B&eacute;zier / De Casteljau</strong></td><td>Drawing smooth curves by repeatedly finding midpoints along taut strings between 4 dots.</td><td><code>B_3(t)</code> cubic + Wang chordal bound <code>&epsilon; &le; &frac12;&delta;_D</code>.</td><td class="mono"><a href="#vec-dual">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>SDF (Signed Distance)</strong></td><td>Bat sonar telling any point its exact distance to a shape's edge (<code>&minus;</code> inside, <code>0</code> edge, <code>+</code> outside).</td><td>Exact 2D/3D primitives + smooth CSG <code>s_min(a,b;k)</code> + analytical AA.</td><td class="mono"><a href="#vec-dual">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Dual-IR</strong></td><td>Keeping BOTH outline curves (for plotters) AND distance fields (for GPUs) in one tiny recipe.</td><td><code>vux-math</code> unified Copy IR: <code>23,600 B</code> constant (<code>&le; 0.229 px</code> error).</td><td class="mono"><a href="#vec-dual">1.1</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>4&times;4 Bayer Dithering</strong></td><td>Turning pure ON/OFF 1-bit dots into 17 crisp shades of gray using an ordered 4&times;4 checkerboard.</td><td>Deterministic integer matrix on Class 0/1A (Flipper Zero, E-Ink).</td><td class="mono"><a href="#ch-displays">1.2</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Bistable (0 Hz)</strong></td><td>A screen like E-Ink or ink-on-paper that holds a picture forever with zero power and zero flicker.</td><td>Admissible under VectorUX Axiom A3 (<code>f_min = 0 Hz</code>, <code>T_frame &lt; &infin;</code>).</td><td class="mono"><a href="#ch-displays">1.2</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Axioms A1&ndash;A4</strong></td><td>The 4 tiny physical minimums a screen needs to run VectorUX: <code>&ge;2&times;2</code>, <code>&ge;2</code> states, finite time, addressable.</td><td>Formal display tuple <code>D = (&Omega;, &Phi;, &Gamma;, &kappa;)</code>, Theorem 1.2.</td><td class="mono"><a href="#law-axioms">1.3</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Nyquist Floor</strong></td><td>Minimum dots required to recognize a letter (<code>5&times;7</code> for ASCII) before physics blurs shapes together.</td><td>Below <code>3&times;5 px</code> triggers deterministic <code>NyquistBrailleFallback</code>.</td><td class="mono"><a href="#law-axioms">1.3</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Hyperplane / BSP</strong></td><td>An infinite straight laser knife that slices space into Front (<code>+</code>) and Back (<code>&minus;</code>) trees, curing overlap cycles.</td><td>Fuchs-Kedem-Naylor (1980); splits straddling walls at <code>t = da/(da-db)</code>.</td><td class="mono"><a href="#bsp-part1">1.4A</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Z-Buffer</strong></td><td>A hidden memory grid storing pixel depths; heavy (<code>8.3 MB</code>) and broken on glass &amp; 1-bit screens.</td><td>VectorUX enforces <strong>0 B Z-buffer</strong> across all 7 display backends.</td><td class="mono"><a href="#bsp-part2">1.4B</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>solidsegs (Doom)</strong></td><td>John Carmack's 320-slot 1D screen column shield that skipped hidden rooms behind solid walls.</td><td>Front-to-Back BSP + <code>R_CheckBBox</code> &rarr; <code>0.0&times;</code> overdraw in 1993.</td><td class="mono"><a href="#bsp-part3">1.4C</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Theorem 4.1 (Two-Tier)</strong></td><td>Keeping the <em>N</em>-D compressed data tree separate from the 3D render tree so dimensions don't collide.</td><td>Eliminates <code>1,616</code> direct <em>N</em>-D inversions &rarr; <strong>0 inversions</strong> in <code>T_3D</code>.</td><td class="mono"><a href="#bsp-part4">1.4D</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>VUXB &amp; right_skip_bytes</strong></td><td>VectorUX's compressed spatial file where branches carry jump offsets to skip 97%+ of untouched bytes.</td><td>BFOS DP 0-ULP lossless; <code>1.1&ndash;168 &mu;s</code> queries scanning <code>0.83&ndash;2.65%</code>.</td><td class="mono"><a href="#bsp-part5">1.4E</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Stiefel Geodesic</strong></td><td>Smooth shortest rotation path bringing hidden dimensions <code>4..N</code> into your 3D view without distortion.</td><td><code>O(N)</code> Jacobi thin SVD + Higham Pad&eacute;[13/13] (<code>&Vert;Y&top;Y &minus; I&Vert; = 0.0</code>).</td><td class="mono"><a href="#bsp-part4">1.4D</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Gaussian Splat</strong></td><td>A soft 3D glowing bell-curve ellipsoid (5 math numbers, 0 textures) that blends into photorealistic clouds.</td><td><code>64 B</code> GPU / <code>36 B</code> Q16; EWA Jacobian + <code>3&sigma;</code> clip (<code>q &le; 4.5</code>).</td><td class="mono"><a href="#ch-splats">1.5</a></td></tr>
+              <tr><td class="mono c-cyan"><strong>Transmittance (T)</strong></td><td>How much light still gets through stacked translucent splats (like stacking tinted sunglasses).</td><td><code>C += T&middot;&alpha;&middot;c</code>, <code>T *= (1&minus;&alpha;)</code>; early stop at <code>T &lt; 0.004</code>.</td><td class="mono"><a href="#ch-splats">1.5</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CHAPTER 1.7: 8-SCENARIO MASTERY EXAM -->
+      <section class="doc-section" id="ch-quiz" data-chapter="1.7 MASTERY EXAM">
+        <div class="eyebrow">MODULE 01 CAPSTONE // <span>8-SCENARIO ATOMICS MASTERY EXAM</span></div>
+        <h2>Test Your Intuition (8 Real Engineering Scenarios)</h2>
+        <p>
+          Every scenario below tests a concrete insight from Chapters 1.1&ndash;1.5. Every choice gives specific feedback&mdash;even wrong choices explain the exact misconception so you walk away 100% solid!
+        </p>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border:1px solid var(--hairline-bright);background:var(--code-bg);">
+          <span class="mono c-cyan" style="font-size:12.5px;">MODULE 01 SCORE: <strong id="quizScore">0 / 8</strong></span>
+          <button class="course-btn" id="quizResetBtn" type="button">Reset Exam</button>
+        </div>
+
+        <div class="quiz-list" id="quizList">
+          <div class="quiz-card" data-q="0" data-ans="1">
+            <div class="quiz-q">1. You zoom 1,000&times; closer into a VectorUX button. How much extra memory does the button's mathematical recipe allocate?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="That is what happens to fixed pixel tiles (quadratic O(z^2) blow-up!). Vector equations never store pre-baked pixel grids." type="button">1,000,000&times; more RAM to re-bake sharper pixel tiles</button>
+              <button class="quiz-opt" data-opt="1" data-why="Exact! Re-baking meshes explodes from 540 KB to 519.84 MB at 1000x, while VectorUX stays constant at 23,600 B (0 B growth)!" type="button">0 extra bytes&mdash;it simply re-evaluates the equations fresh!</button>
+              <button class="quiz-opt" data-opt="2" data-why="Double memory would only give 1.4x resolution in pixels—still blurry at 1000x! Pure math needs 0 extra bytes." type="button">2&times; more RAM for double-buffered anti-aliasing</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="1" data-ans="2">
+            <div class="quiz-q">2. In an SDF (Signed Distance Field), your probe returns <code>f(p) = &minus;14.5 px</code>. Where is point <code>p</code> located?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Positive numbers (+14.5) mean outside in empty space! Negative numbers always mean inside." type="button">14.5 pixels outside the shape in empty space</button>
+              <button class="quiz-opt" data-opt="1" data-why="Standing exactly on the razor-sharp outline always gives f(p) = 0.0!" type="button">Standing precisely on the outline boundary</button>
+              <button class="quiz-opt" data-opt="2" data-why="Spot on! Negative = inside (-14.5 px deep), Zero = exact boundary, Positive = outside!" type="button">14.5 pixels deep INSIDE the solid shape</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="2" data-ans="0">
+            <div class="quiz-q">3. Why can't a 1959 HP-GL/2 ink pen plotter simply draw hidden background walls first and &ldquo;paint over them&rdquo; with closer walls?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Exactly! Real ink on paper is irreversible. VectorUX walks the BSP Front-to-Back to clip occluded lines before the pen drops!" type="button">Physical ink on paper cannot be erased&mdash;hidden lines must be clipped Front-to-Back first!</button>
+              <button class="quiz-opt" data-opt="1" data-why="Pen plotters have zero Z-buffer hardware—they are mechanical motors moving real pens." type="button">Because plotters require a 32-bit GPU Z-buffer</button>
+              <button class="quiz-opt" data-opt="2" data-why="Plotters draw at 1,016 DPI vector precision! The issue is irreversible physical ink, not resolution." type="button">Because plotters only support 4&times;4 Bayer dithering</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="3" data-ans="1">
+            <div class="quiz-q">4. Under the VectorUX Law (Axioms A1&ndash;A4), what is the verdict for (i) a 0 Hz E-Ink price tag and (ii) a 1&times;1 single blinking LED?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Axiom A3 explicitly allows 0 Hz bistable displays! A screen does NOT need 60 Hz or RGB color to run VectorUX." type="button">Both FAIL&mdash;VectorUX requires 60 Hz RGB refresh</button>
+              <button class="quiz-opt" data-opt="1" data-why="Nailed it! Axiom A3 permits 0 Hz finite updates, while Axiom A1 requires at least a 2x2 separable space (1x1 keeps ARIA state only)." type="button">E-Ink PASSES (0 Hz &ge; 2&times;2); 1&times;1 LED FAILS Axiom A1!</button>
+              <button class="quiz-opt" data-opt="2" data-why="A 1x1 dot cannot separate two spatial points (violates Axiom A1), so it cannot draw 2D geometry." type="button">Both PASS&mdash;even 1&times;1 draws full 3D buttons</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="4" data-ans="2">
+            <div class="quiz-q">5. How does a BSP tree permanently cure the 3-card &ldquo;Pinwheel Trap&rdquo; cyclic overlap where A covers B, B covers C, and C covers A?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Sorting by center distance is the exact method that FAILS on pinwheel cycles!" type="button">By sorting all three cards by distance to their center points</button>
+              <button class="quiz-opt" data-opt="1" data-why="Deleting a card would corrupt the scene! BSP preserves every pixel of geometry without deletion." type="button">By deleting whichever card is farthest away</button>
+              <button class="quiz-opt" data-opt="2" data-why="Yes! Extending one wall into a hyperplane knife splits straddling walls into non-overlapping pieces (like C1/C2 in Lab 4A), making cycles impossible!" type="button">Its hyperplane knife slices straddling walls into clean non-overlapping pieces</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="5" data-ans="0">
+            <div class="quiz-q">6. How did John Carmack's 1993 Doom engine achieve 0.0&times; wall overdraw on a 486 CPU with zero GPU and zero Z-buffer?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Spot on! Walking Front-to-Back + sealing screen columns in solidsegs let R_CheckBBox prune entire hidden wings of a level!" type="button">Front-to-Back BSP traversal + a 1D column occlusion shield (<code>solidsegs</code>) with early exit</button>
+              <button class="quiz-opt" data-opt="1" data-why="Back-to-Front Painter's order paints hidden distant rooms first—wasting precious 486 CPU cycles on overdraw!" type="button">Back-to-Front Painter's order drawing every single wall in the entire level</button>
+              <button class="quiz-opt" data-opt="2" data-why="1993 consumer PCs had no GPU depth hardware or 8.3 MB VRAM buffers." type="button">Allocating an 8.3 MB 32-bit hardware Z-buffer</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="6" data-ans="1">
+            <div class="quiz-q">7. According to VectorUX Theorem 4.1, why can't you project an <em>N</em>-D <code>VUXB</code> Data-BSP directly into 3D for Painter's order?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="VUXB uses 0-ULP adaptive columnar encoding—precision is exact! The problem is geometric half-space overlap under projection." type="button">Because <code>VUXB</code> loses floating-point precision during decompression</button>
+              <button class="quiz-opt" data-opt="1" data-why="Bullseye! Whenever n_perp != 0, N-D half-spaces overlap in 3D (1,616 inversions!). Decoupling Tier 1 (T_N) -> Stiefel -> Tier 2 (T_3D) guarantees 0 inversions!" type="button">Orthogonal N-D cuts project into overlapping 3D volumes (1,616 inversions)&mdash;forcing separate Tier-2 <code>T_3D</code>!</button>
+              <button class="quiz-opt" data-opt="2" data-why="VUXB actually uses right_skip_bytes to skip 97%+ of bytes—queries run in 1.1–168 microseconds!" type="button">Because <code>VUXB</code> files must be 100% unzipped before reading</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+
+          <div class="quiz-card" data-q="7" data-ans="2">
+            <div class="quiz-q">8. Why does VectorUX pair Gaussian Splats alongside sharp vectors&mdash;and how can a splat still render on a 1-bit Flipper Zero?</div>
+            <div class="quiz-opts">
+              <button class="quiz-opt" data-opt="0" data-why="Gaussian Splats use ZERO JPEG/PNG textures! They are 100% analytical 3D bell-curve ellipsoids." type="button">To embed JPEG photographs inside GPU textures; Flipper skips them completely</button>
+              <button class="quiz-opt" data-opt="1" data-why="Splats are translucent—they composite strictly with 0 B Z-buffer via depth sorting, not a 32-bit Z-buffer!" type="button">To accelerate hardware 32-bit Z-buffers on gaming monitors only</button>
+              <button class="quiz-opt" data-opt="2" data-why="Mastery achieved! Soft 3D bell-curve ellipsoids beat sharp polygons on natural scenes (19.81 vs 18.154 dB) with 0 textures, 0 B Z-buf, and 36 B Q16 Bayer dithering on 1-bit MCUs!" type="button">Soft bell-curve math paints misty/photorealistic scenes with 0 textures &amp; 0 B Z-buf&mdash;and Q16 + 4&times;4 Bayer dithers them onto 1-bit LCDs!</button>
+            </div>
+            <div class="quiz-fb"></div>
+          </div>
+        </div>
+
+        <div class="action-strip" style="margin-top:26px;">
+          <a class="link-action" href="../atari/">Test on Live 1985 Atari 520STfm &rarr;</a>
+          <a class="link-action" href="../flipper/">Test on Live Flipper Zero &rarr;</a>
+          <a class="link-action" href="../lumina/">Explore 44k Splats in Lumina &rarr;</a>
+          <a class="link-action secondary" href="../studio/">Open Pure-Vector 3D Studio</a>
+          <a class="link-action secondary" href="../whitepaper/">Read Full Scientific Whitepaper</a>
+        </div>
+      </section>
+    </article>
+  </div>

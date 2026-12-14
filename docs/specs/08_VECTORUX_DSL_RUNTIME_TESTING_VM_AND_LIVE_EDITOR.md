@@ -3,7 +3,7 @@
 **Document ID:** `VUX-SPEC-08`  
 **Document Status:** BMAD Finalized Normative Specification (Phases 1–4 Complete; Pre-Code Adversarial Review Signed Off)  
 **Target ADR:** `ADR-18`  
-**Authoring Party:** BMAD Core & Domain Specialists (PM, BA, Systems Architect, UX/UI Lead Designer, Compiler & Language Engineer, Real-Time Runtime Engineer, QA & Verification Architect, Adversarial Red-Team Auditor)  
+**Author:** Raul Astudillo Markoch  
 **Toolchain & Targets:** `rustc 1.98.1` (`edition = "2024"`, `x86_64-pc-windows-msvc`, `wasm32-unknown-unknown`, `thumbv6m-none-eabi`), `Node.js v24.16.0`, `Python 3.12.5` + Playwright Chromium.
 
 ---

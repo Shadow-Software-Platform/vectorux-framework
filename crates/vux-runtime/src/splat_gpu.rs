@@ -134,8 +134,23 @@ impl<'a> WgpuSplatRenderInput<'a> {
             wireframe_budget: 2_048,
             iso_contours: &[],
             slice_plane: None,
-            max_splats: 250_000,
+            max_splats: 1_048_576,
         }
+    }
+}
+
+/// Number of 8-bit LSD passes executed by the `O(N)` GPU radix sorter (32-bit key -> 4 passes).
+pub const GPU_RADIX_SORT_PASSES: u32 = 4;
+/// Fixed compute dispatches for the `O(N)` 4-pass GPU radix sort (`4 passes x 4 kernels = 16`, independent of `N`).
+pub const GPU_RADIX_SORT_DISPATCHES: u32 = 16;
+
+/// Returns the deterministic GPU sort compute dispatch count for `splat_count` entries.
+#[inline]
+pub const fn gpu_sort_dispatch_count(splat_count: u32) -> u32 {
+    if splat_count <= 1 {
+        0
+    } else {
+        GPU_RADIX_SORT_DISPATCHES
     }
 }
 
@@ -443,47 +458,147 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
-/// WGSL Compute Shader: deterministic GPU Bitonic Merge Sort over `SortEntry`.
-const BITONIC_SORT_WGSL: &str = r#"
+/// WGSL Compute Shader: deterministic `O(N)` 4-pass 8-bit LSD stable GPU Radix Sort over `SortEntry`.
+///
+/// Executes a constant `16` compute dispatches (`4 passes x 4 kernels`) for any splat count `N`
+/// (up to `1,048,576+` splats with zero power-of-two padding), preserving exact ascending
+/// `orig_idx` tie-breaking stability on duplicate keys.
+const RADIX_SORT_WGSL: &str = r#"
 struct SortEntry {
     key: u32,
     orig_idx: u32,
 };
 
-struct SortStepUniform {
-    k: u32,
-    j: u32,
-    padded_n: u32,
+struct RadixPassUniform {
+    count: u32,
+    num_blocks: u32,
+    shift: u32,
     pad0: u32,
 };
 
-@group(0) @binding(0) var<storage, read_write> entries: array<SortEntry>;
-@group(1) @binding(0) var<uniform> step: SortStepUniform;
+@group(0) @binding(0) var<storage, read> src_entries: array<SortEntry>;
+@group(0) @binding(1) var<storage, read_write> dst_entries: array<SortEntry>;
+@group(0) @binding(2) var<storage, read_write> block_hist: array<u32>;
+@group(0) @binding(3) var<storage, read_write> digit_totals: array<u32>;
+@group(1) @binding(0) var<uniform> params: RadixPassUniform;
 
-fn entry_less(a: SortEntry, b: SortEntry) -> bool {
-    if (a.key != b.key) {
-        return a.key < b.key;
+var<workgroup> local_hist: array<atomic<u32>, 256>;
+var<workgroup> s_scan: array<u32, 256>;
+var<workgroup> s_digits: array<u32, 256>;
+
+@compute @workgroup_size(256, 1, 1)
+fn radix_histogram(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let b = wid.x;
+    let i = b * 256u + lid;
+    atomicStore(&local_hist[lid], 0u);
+    workgroupBarrier();
+
+    if (i < params.count) {
+        let digit = (src_entries[i].key >> params.shift) & 0xFFu;
+        atomicAdd(&local_hist[digit], 1u);
     }
-    return a.orig_idx < b.orig_idx;
+    workgroupBarrier();
+
+    block_hist[lid * params.num_blocks + b] = atomicLoad(&local_hist[lid]);
 }
 
-@compute @workgroup_size(64, 1, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x;
-    if (i >= step.padded_n) {
-        return;
+@compute @workgroup_size(256, 1, 1)
+fn radix_scan_digits(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let d = wid.x;
+    let base = d * params.num_blocks;
+    var carry: u32 = 0u;
+    var chunk: u32 = 0u;
+
+    loop {
+        if (chunk >= params.num_blocks) {
+            break;
+        }
+        let b = chunk + lid;
+        var val: u32 = 0u;
+        if (b < params.num_blocks) {
+            val = block_hist[base + b];
+        }
+        s_scan[lid] = val;
+        workgroupBarrier();
+
+        var off: u32 = 1u;
+        for (var step: u32 = 0u; step < 8u; step = step + 1u) {
+            var add_v: u32 = 0u;
+            if (lid >= off) {
+                add_v = s_scan[lid - off];
+            }
+            workgroupBarrier();
+            s_scan[lid] = s_scan[lid] + add_v;
+            workgroupBarrier();
+            off = off << 1u;
+        }
+
+        if (b < params.num_blocks) {
+            block_hist[base + b] = carry + (s_scan[lid] - val);
+        }
+        carry = carry + s_scan[255u];
+        workgroupBarrier();
+        chunk = chunk + 256u;
     }
-    let ixj = i ^ step.j;
-    if (ixj <= i || ixj >= step.padded_n) {
-        return;
+
+    if (lid == 0u) {
+        digit_totals[d] = carry;
     }
-    let a = entries[i];
-    let b = entries[ixj];
-    let ascending = (i & step.k) == 0u;
-    let swap_needed = select(entry_less(a, b), entry_less(b, a), ascending);
-    if (swap_needed) {
-        entries[i] = b;
-        entries[ixj] = a;
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn radix_scan_totals(@builtin(local_invocation_index) lid: u32) {
+    let val = digit_totals[lid];
+    s_scan[lid] = val;
+    workgroupBarrier();
+
+    var off: u32 = 1u;
+    for (var step: u32 = 0u; step < 8u; step = step + 1u) {
+        var add_v: u32 = 0u;
+        if (lid >= off) {
+            add_v = s_scan[lid - off];
+        }
+        workgroupBarrier();
+        s_scan[lid] = s_scan[lid] + add_v;
+        workgroupBarrier();
+        off = off << 1u;
+    }
+
+    digit_totals[lid] = s_scan[lid] - val;
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn radix_scatter(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let b = wid.x;
+    let i = b * 256u + lid;
+    var entry = SortEntry(0xFFFFFFFFu, 0u);
+    var digit: u32 = 256u;
+
+    if (i < params.count) {
+        entry = src_entries[i];
+        digit = (entry.key >> params.shift) & 0xFFu;
+    }
+    s_digits[lid] = digit;
+    workgroupBarrier();
+
+    if (i < params.count) {
+        var local_rank: u32 = 0u;
+        for (var k: u32 = 0u; k < lid; k = k + 1u) {
+            if (s_digits[k] == digit) {
+                local_rank = local_rank + 1u;
+            }
+        }
+        let dst = digit_totals[digit] + block_hist[digit * params.num_blocks + b] + local_rank;
+        dst_entries[dst] = entry;
     }
 }
 "#;
@@ -938,7 +1053,10 @@ pub struct SplatGpuCompositor {
     accum_format: wgpu::TextureFormat,
     cull_pipeline: wgpu::ComputePipeline,
     cull_bgl: wgpu::BindGroupLayout,
-    sort_pipeline: wgpu::ComputePipeline,
+    radix_hist_pipeline: wgpu::ComputePipeline,
+    radix_scan_digits_pipeline: wgpu::ComputePipeline,
+    radix_scan_totals_pipeline: wgpu::ComputePipeline,
+    radix_scatter_pipeline: wgpu::ComputePipeline,
     sort_data_bgl: wgpu::BindGroupLayout,
     sort_step_bgl: wgpu::BindGroupLayout,
     raster_oit_pipeline: wgpu::RenderPipeline,
@@ -983,10 +1101,16 @@ impl SplatGpuCompositor {
         .map_err(|e| format!("wgpu offscreen request_adapter failed: {e}"))?;
         let adapter_info = WgpuAdapterInfo::from_adapter(&adapter);
         let req_features = adapter.features() & wgpu::Features::FLOAT32_BLENDABLE;
+        let adapter_limits = adapter.limits();
+        let mut req_limits = wgpu::Limits::default().using_resolution(adapter_limits.clone());
+        req_limits.max_storage_buffer_binding_size = adapter_limits
+            .max_storage_buffer_binding_size
+            .min(512 * 1024 * 1024);
+        req_limits.max_buffer_size = adapter_limits.max_buffer_size.min(512 * 1024 * 1024);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("vux-splat-offscreen-device"),
             required_features: req_features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits: req_limits,
             ..Default::default()
         }))
         .map_err(|e| format!("wgpu offscreen request_device failed: {e}"))?;
@@ -1013,8 +1137,8 @@ impl SplatGpuCompositor {
             source: wgpu::ShaderSource::Wgsl(CULL_PROJECT_WGSL.into()),
         });
         let sort_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("vux-splat-sort-shader"),
-            source: wgpu::ShaderSource::Wgsl(BITONIC_SORT_WGSL.into()),
+            label: Some("vux-splat-radix-sort-shader"),
+            source: wgpu::ShaderSource::Wgsl(RADIX_SORT_WGSL.into()),
         });
         let raster_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("vux-splat-raster-shader"),
@@ -1049,26 +1173,39 @@ impl SplatGpuCompositor {
         });
 
         let sort_data_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vux-splat-sort-data-bgl"),
-            entries: &[bgl_storage(0, wgpu::ShaderStages::COMPUTE, false)],
+            label: Some("vux-splat-radix-data-bgl"),
+            entries: &[
+                bgl_storage(0, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(1, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(2, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(3, wgpu::ShaderStages::COMPUTE, false),
+            ],
         });
         let sort_step_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vux-splat-sort-step-bgl"),
+            label: Some("vux-splat-radix-pass-bgl"),
             entries: &[bgl_uniform(0, wgpu::ShaderStages::COMPUTE, true)],
         });
         let sort_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("vux-splat-sort-pl"),
+            label: Some("vux-splat-radix-pl"),
             bind_group_layouts: &[Some(&sort_data_bgl), Some(&sort_step_bgl)],
             immediate_size: 0,
         });
-        let sort_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("vux-splat-sort-pipeline"),
-            layout: Some(&sort_pl),
-            module: &sort_mod,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let make_radix_pipe = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&sort_pl),
+                module: &sort_mod,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let radix_hist_pipeline = make_radix_pipe("vux-splat-radix-hist", "radix_histogram");
+        let radix_scan_digits_pipeline =
+            make_radix_pipe("vux-splat-radix-scan-digits", "radix_scan_digits");
+        let radix_scan_totals_pipeline =
+            make_radix_pipe("vux-splat-radix-scan-totals", "radix_scan_totals");
+        let radix_scatter_pipeline = make_radix_pipe("vux-splat-radix-scatter", "radix_scatter");
 
         let raster_data_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vux-splat-raster-data-bgl"),
@@ -1338,7 +1475,10 @@ impl SplatGpuCompositor {
             accum_format,
             cull_pipeline,
             cull_bgl,
-            sort_pipeline,
+            radix_hist_pipeline,
+            radix_scan_digits_pipeline,
+            radix_scan_totals_pipeline,
+            radix_scatter_pipeline,
             sort_data_bgl,
             sort_step_bgl,
             raster_oit_pipeline,
@@ -1839,7 +1979,9 @@ impl SplatGpuCompositor {
             max_splats,
         )?;
         let splat_count = packed.len() as u32;
-        let padded_count = (splat_count.max(1)).next_power_of_two();
+        // O(N) GPU radix sort requires zero power-of-two buffer padding!
+        let padded_count = splat_count.max(1);
+        let num_blocks = padded_count.div_ceil(256);
 
         let rebased_plane = match slice_plane {
             Some([nx, ny, nz, d_world]) => {
@@ -1928,10 +2070,28 @@ impl SplatGpuCompositor {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        // SortEntry is 8 bytes per padded_count
+        // Ping-pong SortEntry buffers (8 bytes per splat, no power-of-two bloat)
         let sort_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vux-splat-sort-buf"),
+            label: Some("vux-splat-sort-buf-a"),
             size: (padded_count as u64) * 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let sort_buf_b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vux-splat-sort-buf-b"),
+            size: (padded_count as u64) * 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let block_hist_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vux-splat-radix-block-hist"),
+            size: (256u64 * (num_blocks as u64)) * 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let digit_totals_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vux-splat-radix-digit-totals"),
+            size: 256 * 4,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -1959,46 +2119,72 @@ impl SplatGpuCompositor {
             ],
         });
 
-        let sort_data_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vux-splat-sort-data-bg"),
+        let sort_ab_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vux-splat-radix-ab-bg"),
             layout: &self.sort_data_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: sort_buf.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sort_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: sort_buf_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: block_hist_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: digit_totals_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let sort_ba_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vux-splat-radix-ba-bg"),
+            layout: &self.sort_data_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sort_buf_b.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: sort_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: block_hist_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: digit_totals_buf.as_entire_binding(),
+                },
+            ],
         });
 
-        // Build all bitonic sort steps in one dynamic uniform buffer
+        // Fixed 4-pass 8-bit LSD radix uniform table (shift = 0, 8, 16, 24)
         let stride = self.uniform_align as usize;
-        let mut step_offsets = Vec::new();
-        let mut step_bytes = Vec::new();
-        if splat_count > 1 {
-            let mut k = 2u32;
-            while k <= padded_count {
-                let mut j = k >> 1;
-                while j > 0 {
-                    let off = step_bytes.len() as u32;
-                    step_offsets.push(off);
-                    step_bytes.extend_from_slice(&k.to_le_bytes());
-                    step_bytes.extend_from_slice(&j.to_le_bytes());
-                    step_bytes.extend_from_slice(&padded_count.to_le_bytes());
-                    step_bytes.extend_from_slice(&0u32.to_le_bytes());
-                    step_bytes.resize(off as usize + stride, 0);
-                    j >>= 1;
-                }
-                k <<= 1;
-            }
-        } else {
-            step_bytes.resize(stride, 0);
+        let mut step_offsets = [0u32; 4];
+        let mut step_bytes = Vec::with_capacity(stride * 4);
+        for (pass_idx, shift) in [0u32, 8, 16, 24].iter().enumerate() {
+            let off = step_bytes.len() as u32;
+            step_offsets[pass_idx] = off;
+            step_bytes.extend_from_slice(&splat_count.to_le_bytes());
+            step_bytes.extend_from_slice(&num_blocks.to_le_bytes());
+            step_bytes.extend_from_slice(&shift.to_le_bytes());
+            step_bytes.extend_from_slice(&0u32.to_le_bytes());
+            step_bytes.resize(off as usize + stride, 0);
         }
         let sort_step_buf = create_buf_with_bytes(
             device,
-            "vux-splat-sort-steps",
+            "vux-splat-radix-passes",
             &step_bytes,
             wgpu::BufferUsages::UNIFORM,
         )?;
         let sort_step_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vux-splat-sort-step-bg"),
+            label: Some("vux-splat-radix-pass-bg"),
             layout: &self.sort_step_bgl,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -2032,12 +2218,14 @@ impl SplatGpuCompositor {
         Ok(PreparedViewportJob {
             splat_count,
             padded_count,
+            num_blocks,
             mode,
             viewport_rect: [rx, ry, rw, rh],
             has_slice_plane,
             uniform_buf,
             cull_bg,
-            sort_data_bg,
+            sort_ab_bg,
+            sort_ba_bg,
             sort_step_bg,
             step_offsets,
             raster_data_bg,
@@ -2123,14 +2311,16 @@ impl SplatGpuCompositor {
 struct PreparedViewportJob {
     splat_count: u32,
     padded_count: u32,
+    num_blocks: u32,
     mode: SplatRenderMode,
     viewport_rect: [u32; 4],
     has_slice_plane: bool,
     uniform_buf: wgpu::Buffer,
     cull_bg: wgpu::BindGroup,
-    sort_data_bg: wgpu::BindGroup,
+    sort_ab_bg: wgpu::BindGroup,
+    sort_ba_bg: wgpu::BindGroup,
     sort_step_bg: wgpu::BindGroup,
-    step_offsets: Vec<u32>,
+    step_offsets: [u32; 4],
     raster_data_bg: wgpu::BindGroup,
 }
 
@@ -2140,20 +2330,36 @@ impl PreparedViewportJob {
             return;
         }
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("vux-splat-cull-sort"),
+            label: Some("vux-splat-cull-radix-sort"),
             timestamp_writes: None,
         });
-        let wg = self.padded_count.div_ceil(64);
+        let cull_wg = self.padded_count.div_ceil(64);
         cpass.set_pipeline(&comp.cull_pipeline);
         cpass.set_bind_group(0, &self.cull_bg, &[]);
-        cpass.dispatch_workgroups(wg, 1, 1);
+        cpass.dispatch_workgroups(cull_wg, 1, 1);
 
-        if !self.step_offsets.is_empty() {
-            cpass.set_pipeline(&comp.sort_pipeline);
-            cpass.set_bind_group(0, &self.sort_data_bg, &[]);
-            for &off in &self.step_offsets {
+        if self.splat_count > 1 {
+            // Fixed 4-pass O(N) 8-bit LSD stable GPU radix sort (16 dispatches for any N)
+            for (pass_idx, &off) in self.step_offsets.iter().enumerate() {
+                let data_bg = if pass_idx % 2 == 0 {
+                    &self.sort_ab_bg
+                } else {
+                    &self.sort_ba_bg
+                };
+                cpass.set_bind_group(0, data_bg, &[]);
                 cpass.set_bind_group(1, &self.sort_step_bg, &[off]);
-                cpass.dispatch_workgroups(wg, 1, 1);
+
+                cpass.set_pipeline(&comp.radix_hist_pipeline);
+                cpass.dispatch_workgroups(self.num_blocks, 1, 1);
+
+                cpass.set_pipeline(&comp.radix_scan_digits_pipeline);
+                cpass.dispatch_workgroups(256, 1, 1);
+
+                cpass.set_pipeline(&comp.radix_scan_totals_pipeline);
+                cpass.dispatch_workgroups(1, 1, 1);
+
+                cpass.set_pipeline(&comp.radix_scatter_pipeline);
+                cpass.dispatch_workgroups(self.num_blocks, 1, 1);
             }
         }
     }

@@ -126,13 +126,21 @@ jobs:
         run: |
           set -euo pipefail
           cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render --no-default-features --target thumbv6m-none-eabi
+          cargo check -p vux-math -p vux-render --no-default-features --features splat_q16 --target thumbv6m-none-eabi
 
-      - name: Link bare-metal q16_class1a_core ELF32 & audit symbols/Flash/SRAM
+      - name: Link bare-metal q16_class1a_core & q16_splat_summary ELF32s & audit symbols/Flash/SRAM
         run: |
           set -euo pipefail
           cargo rustc --manifest-path crates/vux-thumb-harness/Cargo.toml \
             --target thumbv6m-none-eabi --release --no-default-features \
             --features q16_class1a_core -- \
+            -C link-arg=-Tcrates/vux-thumb-harness/link.x \
+            -C link-arg=--gc-sections
+          cargo run --release -p vux-cli -- audit-elf \
+            crates/vux-thumb-harness/target/thumbv6m-none-eabi/release/vux-thumb-harness
+          cargo rustc --manifest-path crates/vux-thumb-harness/Cargo.toml \
+            --target thumbv6m-none-eabi --release --no-default-features \
+            --features q16_splat_summary -- \
             -C link-arg=-Tcrates/vux-thumb-harness/link.x \
             -C link-arg=--gc-sections
           cargo run --release -p vux-cli -- audit-elf \

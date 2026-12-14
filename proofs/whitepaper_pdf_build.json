@@ -4,40 +4,40 @@
   "compiler": "Tectonic 0.17.0",
   "artifacts": {
     "tex_path": "docs/whitepaper/vectorux_whitepaper.tex",
-    "tex_bytes": 78537,
-    "tex_sha256": "0dba3edeea8d57aaf7f1954297f790ff436e5193eab9c139ae1aeb0ad3ceaac5",
+    "tex_bytes": 80133,
+    "tex_sha256": "6069a067295c6f943d13edaab7a23393b809ab8f57bc607d07d8a7f84cb982f6",
     "bib_path": "docs/whitepaper/references.bib",
     "bib_bytes": 9356,
     "bib_sha256": "cf63061bde816ac7710a55d68dd323b49f4b3280ec9f9b8ef4c2f90c0f902f64",
     "pdf_path": "docs/whitepaper/vectorux_whitepaper.pdf",
-    "pdf_bytes": 1804746,
-    "pdf_sha256": "36c8e820255bb81d544e17f9cbbf8f919a4961c75b7009eb546d942849b34d0d",
+    "pdf_bytes": 1856468,
+    "pdf_sha256": "3c7327642b6a47bacaa1386eaba08049b28dac6f353b589ffea3254d1c89ab48",
     "pdf_pages": 14,
     "vector_figures": [
       {
         "path": "docs/whitepaper/figures/fig1_compression_comparison.pdf",
         "bytes": 145603,
-        "sha256": "8874f0b1456572c97baea036ad534f184992bc974cfb07a63c1eb1a181abf21e"
+        "sha256": "fd2e51aee285fa5fd8dd8f5e94b9d3d57ae7a4be0a8885e1b8e8bf5954b1f6cd"
       },
       {
         "path": "docs/whitepaper/figures/fig2_rate_distortion_curves.pdf",
         "bytes": 99980,
-        "sha256": "c99f30ca99e72c610521284c42754718b270beb26107ebf3bc127597e75ab7f7"
+        "sha256": "784aa07f80a50f46c69d99b07bec29c6a50f9423191ca9ab8de850848d798ac3"
       },
       {
         "path": "docs/whitepaper/figures/fig3_zoom_ram_scaling.pdf",
         "bytes": 173770,
-        "sha256": "c3f3721208dc7df6ce56f1160aec1a8d1e35a85ecfaf3b2bdaa1d02d0ff968fd"
+        "sha256": "9cf620cf085fdebfc9784480b1ca0b9f1bc3a97185699e85fc204504ebcddad6"
       },
       {
         "path": "docs/whitepaper/figures/fig4_armv6m_flash_footprint.pdf",
         "bytes": 164202,
-        "sha256": "8061b7b27d673a2998179adf364470b2c63543a88790f9d0a3d6b86c4d994200"
+        "sha256": "e36cbbf7307b7305bca215ed3f4fe375ace3129ce317cc10a78b7cb23d35f6d1"
       },
       {
         "path": "docs/whitepaper/figures/fig5_gaussian_splat_benchmarks.pdf",
-        "bytes": 202977,
-        "sha256": "848ad8d08d19d5267e77f77fc9e5fbc89965a9f85385abab7cd111c19ac66782"
+        "bytes": 252717,
+        "sha256": "97b0a0650a5094e0badb26b38919effbd660b23cad47caf3658260b8219a354a"
       }
     ]
   },
@@ -50,14 +50,14 @@
     "adr06": "15d124f40836cc91e2f6bd5ff72c004378baae27d643349513b47c5ca3089ffe",
     "adr07": "123fec219cb431ca4073fac4d3da6f4f9c60f1a8017c0b5d8f135e674edfd0d5",
     "adr08": "202b85564a1b85e545a8527ec085aec783f84498a175b2f510674fe257c33c14",
-    "adr13": "214342485d39613439bf352e40bb35270f7db86eaf4bf756a93904463d7984bc",
-    "adr14": "1f3cc9d48966e04f59963635b7080cbb3c678976315701d179a5302e5968ccde",
+    "adr13": "e40950d2213fd15e5e5317533073525285d6f591a9f8c81cc33e51ac6fe619e6",
+    "adr14": "7f31a515c5c07b4f886ed9b30fa029edaab07f42ae3e51ae6bf9b3554887a3ac",
     "thumbv6m": "b17d13f632cfb3fcef04f04543251e40da9840b62561ec420daf5cc416b9bac4",
     "wasm32": "3a031ec051ae58532fa7b5bf2bbf576fced9304005bcc62676b4f34fe3f3c3d4",
     "studio_e2e": "578fc252bc859d0860c358a7dee2a762fc7924706a6038a0be175af5f672c6fa"
   },
   "diagnostics": {
-    "warning_count": 1540,
+    "warning_count": 1536,
     "undefined_ref_count": 0,
     "overfull_hbox_count": 0,
     "overfull_hboxes": [],
@@ -139,8 +139,8 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "bb44b83d3e67bb3f628ea95425b413fc060e74633ed98de45027e50afe4b3818",
+  "deterministic_payload_sha256": "c10e64dc6869e3bf9bc59b1b1bd46db8c2c13919081aca6860d21e6383a7726d",
   "run_metadata": {
-    "timestamp_utc": "2026-12-13T02:25:53Z"
+    "timestamp_utc": "2026-12-14T17:39:47Z"
   }
 }

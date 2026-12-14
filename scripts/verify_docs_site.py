@@ -111,6 +111,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         "star trek",
         "okuda",
         "javadoc",
+        "vectoruxframework research",
+        "systems engineering party",
     )
     text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".svg"}
     ip_violations: list[str] = []

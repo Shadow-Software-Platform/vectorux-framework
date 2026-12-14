@@ -7,8 +7,10 @@ Deterministic, zero-external-dep verification script auditing:
   2. Clean-room zero-external-dep & #![forbid(unsafe_code)] compliance (scripts/audit_workflows.py)
   3. Cryptographic proof ledger integrity (proofs/ledger_manifest.json + adr13 + adr14 + fig5)
   4. Non-trivial numerical accuracy & parity thresholds (Q16 <= 2.5 LSB, Stiefel <= 1e-11,
-     12/12 KNN, 7/7 0B Z-buf, ARMv6-M <= 25,896 B, 2DGS >= 32 dB > 18.154 BFOS, wgpu >= 48 dB)
-  5. Honest DIR-04 limitation disclosure in Markdown + IEEEtran LaTeX
+     10k .vuxs 12/12 KNN, 7/7 0B Z-buf, ARMv6-M core <= 25,896 B & splat_q16 <= 16,384 B,
+     1024 SH-3 .spz >= 8x, same-image 128x128 2DGS > 18.154 dB BFOS @ <= 66,606 B,
+     wgpu >= 48 dB + O(N) 16-dispatch radix sort at 100k/70k scale)
+  5. Honest DIR-04 limitation disclosure & anti-theatrics regression guard in Markdown + IEEEtran LaTeX
   6. Dual-verifier whitepaper & IEEEtran PDF sync + GitHub Pages portal verification
 """
 
@@ -138,34 +140,47 @@ def main() -> int:
     adr13_ok = (
         adr13.get("all_passed") is True
         and adr13.get("verdict") == "PASS"
+        and adr13.get("passed_count") == 6
         and m13.get("q16_alpha_max_err_lsb", 99.0) <= 2.5
         and m13.get("stiefel_ortho_err", 1.0) <= 1.0e-11
+        and m13.get("vuxs_splat_count", 0) >= 10000
         and m13.get("vuxs_knn_matches") == 12
         and m13.get("backends_verified_zero_zbuf") == 7
         and 0 < m13.get("thumbv6m_flash_bytes", 999999) <= 25896
+        and 0 < m13.get("thumbv6m_splat_summary_flash_bytes", 999999) <= 16384
     )
     adr14_ok = (
         adr14.get("all_passed") is True
         and adr14.get("verdict") == "PASS"
-        and m14.get("spz_compression_ratio", 0.0) >= 2.0
-        and m14.get("vux_gs2d_psnr_db", 0.0) >= 32.0
+        and adr14.get("passed_count") == 6
+        and m14.get("codec_bench_splat_count", 0) >= 1024
+        and m14.get("codec_bench_sh_degree") == 3
+        and m14.get("spz_compression_ratio", 0.0) >= 8.0
+        and m14.get("vux_gs2d_psnr_db", 0.0) > 18.154
+        and 0 < m14.get("vux_gs2d_bytes", 999999) <= 66606
         and m14.get("wgpu_parity_psnr_db", 0.0) >= 48.0
+        and m14.get("wgpu_radix_sort_dispatches") == 16
+        and m14.get("wgpu_radix_scale_splats", 0) >= 70000
         and m14.get("genui_splat_invariants_verified") == 4
     )
     checks.append(make_check(
         "adr13_adr14_non_trivial_parity_and_thresholds",
         adr13_ok and adr14_ok,
-        f"ADR-13({adr13.get('passed_count')}/5, Q16={m13.get('q16_alpha_max_err_lsb', 0):.3f} LSB, Flash={m13.get('thumbv6m_flash_bytes')} B) | "
-        f"ADR-14({adr14.get('passed_count')}/5, 2DGS={m14.get('vux_gs2d_psnr_db', 0):.2f} dB, wgpu={m14.get('wgpu_parity_psnr_db', 0):.2f} dB)",
+        f"ADR-13({adr13.get('passed_count')}/6, Q16={m13.get('q16_alpha_max_err_lsb', 0):.3f} LSB, "
+        f"Core={m13.get('thumbv6m_flash_bytes')} B, SplatELF={m13.get('thumbv6m_splat_summary_flash_bytes')} B) | "
+        f"ADR-14({adr14.get('passed_count')}/6, .spz={m14.get('spz_compression_ratio', 0):.2f}x, "
+        f"2DGS={m14.get('vux_gs2d_psnr_db', 0):.2f} dB @ {m14.get('vux_gs2d_bytes')} B, "
+        f"wgpu={m14.get('wgpu_parity_psnr_db', 0):.2f} dB, radix={m14.get('wgpu_radix_sort_dispatches')} disp/{m14.get('wgpu_radix_scale_splats')} splats)",
     ))
 
-    # 4. Honest DIR-04 limitation disclosure in both MD & LaTeX
+    # 4. Honest DIR-04 limitation disclosure + anti-theatrics guard in both MD & LaTeX
     dir04_tokens_md = [
         "SpzUnsupportedVersion(4)",
         "wireframe_budget = 2_048",
         "StopThePop",
         "OKLCH_CYLINDER_C0 = 0.08",
         "Class 1A",
+        "radix sort",
     ]
     dir04_tokens_tex = [
         "SpzUnsupportedVersion(4)",
@@ -173,13 +188,23 @@ def main() -> int:
         "StopThePop",
         "C_0=0.08",
         "Class 1A",
+        "radix sort",
+    ]
+    banned_theatrics = [
+        "with StopThePop per-tile",
+        "mitigated by StopThePop",
+        "34.152",
+        "45.27",
+        "46.38",
     ]
     missing_md_lim = [t for t in dir04_tokens_md if t not in wp_md]
     missing_tex_lim = [t for t in dir04_tokens_tex if t not in wp_tex]
+    found_theatrics_md = [t for t in banned_theatrics if t in wp_md]
+    found_theatrics_tex = [t for t in banned_theatrics if t in wp_tex]
     checks.append(make_check(
         "dir04_honest_limitation_disclosure",
-        not missing_md_lim and not missing_tex_lim,
-        f"missing_md={missing_md_lim}, missing_tex={missing_tex_lim}",
+        not missing_md_lim and not missing_tex_lim and not found_theatrics_md and not found_theatrics_tex,
+        f"missing_md={missing_md_lim}, missing_tex={missing_tex_lim}, theatrics_md={found_theatrics_md}, theatrics_tex={found_theatrics_tex}",
     ))
 
     # 5. Whitepaper & PDF verification (vux whitepaper verify + n1 whitepaper verify + build_ieee_whitepaper.py --verify)
@@ -188,11 +213,11 @@ def main() -> int:
     if tectonic_dir.is_dir():
         env_wp["PATH"] = f"{tectonic_dir}{os.pathsep}{env_wp.get('PATH', '')}"
     env_wp.setdefault("CARGO_BUILD_JOBS", "8")
-    env_wp.setdefault("CARGO_TARGET_DIR", "D:\\vux-target")
 
-    vux_exe = Path(env_wp["CARGO_TARGET_DIR"]) / "release" / ("vux.exe" if os.name == "nt" else "vux")
-    if not vux_exe.is_file():
-        vux_exe = ROOT / "target" / "release" / ("vux.exe" if os.name == "nt" else "vux")
+    bin_name = "vux.exe" if os.name == "nt" else "vux"
+    vux_exe = ROOT / "target" / "release" / bin_name
+    if not vux_exe.is_file() and env_wp.get("CARGO_TARGET_DIR"):
+        vux_exe = Path(env_wp["CARGO_TARGET_DIR"]) / "release" / bin_name
     vux_cmd = [str(vux_exe), "whitepaper", "verify"] if vux_exe.is_file() else [
         "cargo", "run", "--release", "-p", "vux-cli", "--", "whitepaper", "verify"
     ]

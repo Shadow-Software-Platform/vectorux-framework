@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-05`  
 **Document Status:** BMAD Finalized Deliverable (Grounded in `screen_sor.rs`, `vux-cli`, `proofs/`, and `TEST_INFRA.md`)  
-**Authoring Party:** BMAD Core Architecture & Dual-Audience UX Party (PM, BA, Systems Architect, UX/UI Lead, Tech Lead, QA Architect, Red-Team Auditor)  
+**Author:** Raul Astudillo Markoch  
 **Upstream Normative Specifications:**
 - `VUX-SPEC-01`: `docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md`
 - `VUX-SPEC-02`: `docs/specs/02_PRD.md`

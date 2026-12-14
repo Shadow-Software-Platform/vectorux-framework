@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-01`  
 **Document Status:** BMAD Phase 1 Finalized Deliverable (Post-Red-Team Harmonized & Empirically Verified)  
-**Authoring Party:** BMAD Core Architecture & Domain Analysis Party (PM, BA, Systems Architect, UX/UI Lead, Computational Geometry SME)  
+**Author:** Raul Astudillo Markoch  
 **Normative HTML Snapshot:** Pinned `2026-11-27` WHATWG HTML Living Standard (`whatwg_html_elements.json`: 115 concrete named elements + 1 `autonomous-custom-element` = 116 elements; 22 `<input>` type states; **138 element/control specifications**, plus normative 2025/2026 non-tag interactive APIs & explicit SVG 2.0 / MathML Core analytical subsets)  
 **Empirical Proof Receipt:** `verify_phase1_fixes.py` (14 verification suites, 100% pass across all Phase 1A and Phase 1B adversarial red-team counterexamples, exit code `0`)  
 **Governance Rule:** Every mathematical equation, error bound, complexity claim, and hardware budget in this specification is either formally derived or explicitly tagged as a falsifiable hypothesis (**H1–H6**) scheduled for empirical measurement in Phase 5. Zero raster assets, zero OS/bitmap fonts, zero ungrounded claims.

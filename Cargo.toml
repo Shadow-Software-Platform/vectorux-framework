@@ -22,6 +22,7 @@ exclude = [
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
+authors = ["Raul Astudillo Markoch"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Shadow-Software-Platform/vectorux-framework"
 homepage = "https://shadow-software-platform.github.io/vectorux-framework/"

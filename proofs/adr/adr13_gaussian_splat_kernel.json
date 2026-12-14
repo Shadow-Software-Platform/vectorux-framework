@@ -20,7 +20,7 @@
     {
       "deterministic": true,
       "measured": 12,
-      "name": "vuxs_knn12_exact_parity_matches",
+      "name": "vuxs_10k_knn12_exact_parity_matches",
       "passed": true,
       "threshold": "== 12",
       "unit": "matches"
@@ -36,35 +36,52 @@
     {
       "deterministic": true,
       "measured": 25896,
-      "name": "thumbv6m_class1a_flash_le_25896_bytes",
+      "name": "core_thumbv6m_no_splat_regression_bytes",
       "passed": true,
       "threshold": "<= 25896",
+      "unit": "bytes"
+    },
+    {
+      "deterministic": true,
+      "measured": 11440,
+      "name": "splat_thumbv6m_q16_summary_elf_bytes",
+      "passed": true,
+      "threshold": "<= 16384",
       "unit": "bytes"
     }
   ],
   "conditional_reasons": [],
-  "deterministic_payload_sha256": "214342485d39613439bf352e40bb35270f7db86eaf4bf756a93904463d7984bc",
+  "deterministic_payload_sha256": "e40950d2213fd15e5e5317533073525285d6f591a9f8c81cc33e51ac6fe619e6",
   "failed_count": 0,
   "gate_id": "ADR-13",
   "metrics": {
     "backends_verified_zero_zbuf": 7,
+    "display_class_scope": "Classes 0/1A/2 = Q16-dithered & wireframe schematic fallback; Class 3 = full EWA radiance/density",
     "gpu_splat_packed_bytes": 64,
     "q16_alpha_max_err_lsb": 2.2858857211176655,
     "stiefel_ortho_err": 0.0000000000000005221618517732213,
     "thumbv6m_flash_bytes": 25896,
-    "vuxs_bytes": 4564,
+    "thumbv6m_splat_summary_flash_bytes": 11440,
+    "thumbv6m_splat_summary_sram_bytes": 1040,
+    "vuxs_bytes": 170393,
+    "vuxs_bytes_per_splat": 17.039,
     "vuxs_knn_matches": 12,
-    "vuxs_lod_count": 2,
+    "vuxs_lod_count": 247,
+    "vuxs_splat_count": 10000,
     "wireframe_segments_per_splat": 72
   },
-  "passed_count": 5,
+  "passed_count": 6,
   "run_metadata": {
-    "timestamp_utc": "2026-12-13T02:25:14Z",
-    "wall_clock_ms": 141.682
+    "timestamp_utc": "2026-12-14T17:30:34Z",
+    "wall_clock_ms": 358.717
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
-  "timings": {},
+  "timings": {
+    "linear_10k_knn_us": 2579.478,
+    "vuxs_10k_knn_speedup_vs_linear": 6.656,
+    "vuxs_10k_knn_us": 387.547
+  },
   "toolchain": {
     "host_arch": "x86_64",
     "host_os": "windows",

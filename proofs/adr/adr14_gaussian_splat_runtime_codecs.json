@@ -3,18 +3,18 @@
   "checks": [
     {
       "deterministic": true,
-      "measured": 3.725174,
-      "name": "codecs_spz_compression_ratio_vs_ply",
+      "measured": 20.831784,
+      "name": "codecs_spz_sh3_1024_compression_ratio_vs_ply",
       "passed": true,
-      "threshold": ">= 2.0",
+      "threshold": ">= 8.0",
       "unit": "x"
     },
     {
       "deterministic": true,
-      "measured": 46.376257,
-      "name": "vux_gs2d_psnr_beats_bfos_18_154_db",
+      "measured": 19.807183,
+      "name": "vux_gs2d_same_image_adr08_high_freq_psnr_db",
       "passed": true,
-      "threshold": ">= 32.0",
+      "threshold": "> 18.154",
       "unit": "dB"
     },
     {
@@ -24,6 +24,14 @@
       "passed": true,
       "threshold": ">= 48.0",
       "unit": "dB"
+    },
+    {
+      "deterministic": true,
+      "measured": 16,
+      "name": "wgpu30_radix_sort_100k_scale_zero_zbuf",
+      "passed": true,
+      "threshold": "== 16",
+      "unit": "dispatches"
     },
     {
       "deterministic": true,
@@ -43,31 +51,50 @@
     }
   ],
   "conditional_reasons": [],
-  "deterministic_payload_sha256": "1f3cc9d48966e04f59963635b7080cbb3c678976315701d179a5302e5968ccde",
+  "deterministic_payload_sha256": "7f31a515c5c07b4f886ed9b30fa029edaab07f42ae3e51ae6bf9b3554887a3ac",
   "failed_count": 0,
   "gate_id": "ADR-14",
   "metrics": {
+    "bfos_same_image_bytes": 66606,
+    "bfos_same_image_psnr_db": 18.154,
+    "bfos_same_image_ssim": 0.315214,
+    "codec_bench_sh_degree": 3,
+    "codec_bench_splat_count": 1024,
     "genui_splat_invariants_verified": 4,
-    "glb_bytes": 6644,
-    "max_spz_pos_err": 0.00018806677267558183,
+    "glb_bytes": 245408,
+    "max_spz_pos_err": 0.00020006825472546446,
     "modal_bleed_pixels": 0,
-    "ply_bytes": 6940,
-    "spz_bytes": 1863,
-    "spz_compression_ratio": 3.725174449812131,
-    "vux_gs2d_psnr_db": 46.376257417726606,
-    "vuxs_bytes": 2084,
+    "ply_bytes": 255481,
+    "spz_bytes": 12264,
+    "spz_compression_ratio": 20.831784083496412,
+    "vux_gs2d_bayes_noise_ceiling_db": 20.85,
+    "vux_gs2d_bpp": 31.631,
+    "vux_gs2d_bytes": 64780,
+    "vux_gs2d_image_dims": "128x128 (exact ADR-08 synthetic_high_freq_texture)",
+    "vux_gs2d_png_bytes": 65737,
+    "vux_gs2d_psnr_db": 19.807183022606612,
+    "vux_gs2d_size_ratio_vs_png": 0.985,
+    "vux_gs2d_splats": 899,
+    "vux_gs2d_ssim": 0.304593,
+    "vuxs_bytes": 17812,
+    "vuxs_compression_ratio_vs_ply": 14.34319559847294,
     "wgpu_adapter_backend": "Vulkan",
     "wgpu_adapter_name": "NVIDIA GeForce RTX 4080 SUPER",
-    "wgpu_parity_psnr_db": 66.19260334851796
+    "wgpu_parity_psnr_db": 66.19260334851796,
+    "wgpu_radix_scale_splats": 100000,
+    "wgpu_radix_sort_dispatches": 16
   },
-  "passed_count": 5,
+  "passed_count": 6,
   "run_metadata": {
-    "timestamp_utc": "2026-12-13T02:25:19Z",
-    "wall_clock_ms": 5195.601
+    "timestamp_utc": "2026-12-14T17:30:46Z",
+    "wall_clock_ms": 11628.276
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
-  "timings": {},
+  "timings": {
+    "vux_gs2d_128x128_fit_ms": 8572.858,
+    "wgpu_radix_scale_render_ms": 549.502
+  },
   "toolchain": {
     "host_arch": "x86_64",
     "host_os": "windows",

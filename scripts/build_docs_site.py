@@ -92,7 +92,7 @@ SCREENSHOT_MANIFEST = [
     ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "web", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Cyber CRT Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
     ("splats_multimodal_global.png", "docs/portal/assets/screenshots/splats_multimodal_global.png", "web", "Class 3 · Gaussian Splats", "4-Layer Planetary Gaussian Splat Observatory (Globe 3D)", "Zero-CDN HDR16F 0-byte Z-buffer WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 observatory laser beacons (/splats/)."),
     ("splats_cross_section_slab.png", "docs/portal/assets/screenshots/splats_cross_section_slab.png", "web", "Class 3 · Gaussian Splats", "Above-Sky Aurora vs. Below-Crust Seismic Cross-Section Slab", "Interactive 0-byte Z-buffer cross-section showing skyward aurora curtains & observatory sightline lasers above 0 km crust and inward -652 km subduction needles below (/splats/)."),
-    ("lumina_photorealistic_3dgs.png", "docs/portal/assets/screenshots/lumina_photorealistic_3dgs.png", "web", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — 44,015 Photorealistic 3D Gaussian Splats (34.41 dB)", "Zero-CDN WebGL2 0-byte Z-buffer scene rendered purely from 44,015 oriented anisotropic 3D Gaussians (0 textures, 0 images, SSIM 0.9555) with live f/1.4–f/11 optical rack-focus bokeh (/lumina/)."),
+    ("lumina_photorealistic_3dgs.png", "docs/portal/assets/screenshots/lumina_photorealistic_3dgs.png", "web", "Class 3 · 2.5D-Lifted 3DGS", "VectorUX Lumina — 44,015 Oriented 3D Gaussian Splats (2.5D Depth-Lifted, 34.41 dB)", "Zero-CDN WebGL2 0-byte Z-buffer educational optical demo lifting a Kyoto garden plate via monocular depth into 44,015 oriented 3D Gaussians (488 KB VUXP, 0 textures, SSIM 0.9555) with live f/1.4–f/11 closed-form EWA bokeh (/lumina/)."),
     ("lumina_split_ellipsoids.png", "docs/portal/assets/screenshots/lumina_split_ellipsoids.png", "web", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — Split-Curtain Gaussian Ellipsoid Anatomy X-Ray", "Interactive split curtain peeling back the photorealistic Kyoto garden render to reveal the exact oriented 1.45-sigma Gaussian covariance ellipses underneath (/lumina/)."),
     ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
     ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
@@ -113,6 +113,8 @@ BANNED_PORTAL_TERMS = (
     "star trek",
     "okuda",
     "javadoc",
+    "vectoruxframework research",
+    "systems engineering party",
 )
 
 TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -156,6 +158,8 @@ TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"Vault-Tec", re.I), "Shadow Dojo"),
     (re.compile(r"\bJavadoc\b"), "Document Reference"),
     (re.compile(r"javadoc", re.I), "document reference"),
+    (re.compile(r'Never use "VectorUXFramework Research\s*(?:&amp;|&|\\&|and)\s*Systems Engineering Party"[^|]*', re.I), "Sole-author attribution enforced across all repository and GitHub Pages content. "),
+    (re.compile(r"VectorUXFramework\s+Research\s*(?:&amp;|&|\\&|and)\s*Systems\s+Engineering\s+Party", re.I), "Raul Astudillo Markoch"),
 ]
 
 
@@ -646,7 +650,7 @@ def render_search_overlay() -> str:
 
 def render_footer(root_prefix: str, ledger_sha: str) -> str:
     return f"""  <footer class="site-footer">
-    <div>VectorUXFramework v{VERSION} &mdash; Vectorized Framework for Anywhere Runtime &middot; Rust 2024 &middot; 0 External Deps &middot; 0 Unsafe</div>
+    <div>VectorUXFramework v{VERSION} &mdash; Vectorized Framework for Anywhere Runtime &middot; Author: Raul Astudillo Markoch &middot; Rust 2024 &middot; 0 External Deps &middot; 0 Unsafe</div>
     <div>
       Sealed Ledger Root: <span class="c-cyan">{esc(ledger_sha[:16])}...{esc(ledger_sha[-8:])}</span> &middot;
       <a href="{root_prefix}proofs/ledger_manifest.json">ledger_manifest.json</a> &middot;
@@ -674,6 +678,7 @@ def wrap_inner_page(
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>{esc(title)} — VectorUX Framework v{VERSION}</title>
   <meta name="description" content="{esc(description)}" />
+  <meta name="author" content="Raul Astudillo Markoch" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="{root_prefix}styles.css" />
   {extra_head}
@@ -728,6 +733,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>VectorUX Framework v{VERSION} — Vectorized UI &amp; Data Runtime for Anywhere</title>
   <meta name="description" content="One pure-vector mathematical equation graph running identically on 8 MHz Atari 520STfm, ARMv6-M Flipper Zero, zero-import WASM32 WebGL2, bare-metal Linux, and Unreal Engine 5.8." />
+  <meta name="author" content="Raul Astudillo Markoch" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -2139,7 +2145,7 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 11-crate constellation.", "featured": True},
         {"title": "Gaussian Splatting (ADR-13 & ADR-14) — EWA, 2DGS, .vuxs & Clean-Room Codecs", "category": "GAUSSIAN SPLATS", "url": "reference/#crate-vux-splat", "summary": "Zero-external-dep vux-splat (.ply/.spz/.glb/gzip + 2DGS fitter), Stiefel VUXB marginals, 4-pass 0 B Z-buf wgpu 30 compositor.", "featured": True},
         {"title": "Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "GAUSSIAN SPLATS", "url": "splats/", "summary": "Interactive 0 B Z-buf HDR16F WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 dark-sky observatory laser beacons.", "featured": True},
-        {"title": "VectorUX Lumina — Photorealistic 3D Gaussian Splatting Optical Lens (/lumina/)", "category": "GAUSSIAN SPLATS", "url": "lumina/", "summary": "Zero-CDN 0 B Z-buf WebGL2 demo rendering 44,015 CUDA-trained anisotropic 3D Gaussians (34.41 dB PSNR, SSIM 0.9555, 0 textures) with click-anywhere optical bokeh rack focus and split-curtain ellipsoid X-Ray.", "featured": True},
+        {"title": "VectorUX Lumina — 2.5D Depth-Lifted 3D Gaussian Splatting Optical Lens (/lumina/)", "category": "GAUSSIAN SPLATS", "url": "lumina/", "summary": "Zero-CDN 0 B Z-buf WebGL2 educational optical demo rendering 44,015 monocular depth-lifted 3D Gaussians (34.41 dB PSNR, SSIM 0.9555, 488 KB VUXP, 0 textures) with click-anywhere closed-form EWA bokeh and split-curtain ellipsoid X-Ray.", "featured": True},
         {"title": "Why BSP? — Zero-Z Visibility, Compressed O(h) Queries & Two-Tier Innovation", "category": "ARCHITECTURE", "url": "guide/#why-bsp", "summary": "Why VectorUX uses decoupled Two-Tier BSP (VUXB + 0 B Z-buffer Render-BSP + Stiefel Padé(13) + 0.010 ms dynamic slabs).", "featured": True},
         {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
         {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},

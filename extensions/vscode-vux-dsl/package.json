@@ -3,6 +3,7 @@
   "displayName": "VectorUX DSL (VUX-DSL v2.0)",
   "description": "Language support, zero-dependency LSP (completion, hover, diagnostics, go-to-definition, references, outline, formatting, semantic tokens), and live preview for VectorUX DSL (.vux, .vuxdsl).",
   "version": "0.2.0",
+  "author": "Raul Astudillo Markoch",
   "publisher": "shadow-software-platform",
   "license": "MIT",
   "engines": {

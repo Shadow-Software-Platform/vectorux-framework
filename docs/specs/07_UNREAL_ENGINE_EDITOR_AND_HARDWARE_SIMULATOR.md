@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-07`  
 **Document Status:** BMAD Finalized Normative Specification (Phases 1–4 Complete; Pre-Code Adversarial Review Signed Off)  
-**Authoring Party:** BMAD Core & Domain Specialists (PM, BA, Systems Architect, UX/UI Lead, Tech Lead, QA & Verification Architect, Adversarial Red-Team Auditor, Unreal Engine 5.8 Graphics/Slate Specialist, ArtCraft CAD/PBR Pipeline Engineer, Embedded Flipper Zero/Linux Systems Specialist)  
+**Author:** Raul Astudillo Markoch  
 **Target Engine & Toolchains (Empirically Verified on Host KAGE):**
 - **Unreal Engine:** `5.8.3-58210709+++UE5+Release-5.8-Windows` (`BuildSettingsVersion.V7`, `EngineIncludeOrderVersion.Unreal5_8`, `C:\Program Files (x86)\Epic Games\UE_5.8`)
 - **C++ Compiler / SDK:** MSVC `19.44.35229` (`14.44.35207` VS2022 BuildTools), Windows SDK `10.0.26100.0`, UE Bundled `.NET 10.0`

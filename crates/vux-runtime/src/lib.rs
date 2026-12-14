@@ -39,8 +39,9 @@ pub use scene::{
 };
 #[cfg(feature = "native-window")]
 pub use splat_gpu::{
-    GpuSplatPacked, SplatAssetCache, SplatGpuCompositor, WgpuAdapterInfo, WgpuCompositorOutput,
-    WgpuSplatRenderInput, WgpuSplatRenderOutput, render_compositor_wgpu_offscreen,
+    GPU_RADIX_SORT_DISPATCHES, GPU_RADIX_SORT_PASSES, GpuSplatPacked, SplatAssetCache,
+    SplatGpuCompositor, WgpuAdapterInfo, WgpuCompositorOutput, WgpuSplatRenderInput,
+    WgpuSplatRenderOutput, gpu_sort_dispatch_count, render_compositor_wgpu_offscreen,
     render_splats_wgpu_offscreen,
 };
 #[cfg(feature = "native-window")]

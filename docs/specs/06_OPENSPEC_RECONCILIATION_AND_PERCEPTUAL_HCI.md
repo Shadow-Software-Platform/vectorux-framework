@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-06`  
 **Document Status:** BMAD Finalized Deliverable (Ratified under `ADR-15` & `DIR-07`, `2026-12-01`; Post-Red-Team Remediated: `DEF-S6-01` – `DEF-S6-03` Resolved)  
-**Authoring Party:** BMAD Core Architecture & Verification Party (PM, BA, Systems Architect, UX/UI Lead, Tech Lead, QA & Verification Architect, Adversarial Red-Team Auditor)  
+**Author:** Raul Astudillo Markoch  
 **Upstream Normative Specifications & Directives:**
 - `VUX-SPEC-01` – `VUX-SPEC-05`: `docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md` through `05_VISUAL_BUILDER_AND_SOR_ARCHITECTURE.md`
 - Active Number One Directives: `DIR-01` through `DIR-06` + **`DIR-07`** (`seq #124`, Dual-Tier Conformance)

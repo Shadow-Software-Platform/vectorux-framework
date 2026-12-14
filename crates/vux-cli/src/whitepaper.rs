@@ -446,13 +446,13 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
             "ADR-13",
             "proofs/adr/adr13_gaussian_splat_kernel.json",
             "**`ACCEPTED`**",
-            "Tier 0 EWA/2DGS/`Q16` (`{Q16_LSB}` LSB), Stiefel `VUXB` (`{STIEFEL_ERR}`), `.vuxs` `{VUXS_BYTES}` B (`12/12` KNN), `{BACKENDS_0Z}/7` `0 B` Z-buf classes, ARMv6-M `{FLASH_B}` B.",
+            "Tier 0 EWA/2DGS/`Q16` (`{Q16_LSB}` LSB), Stiefel `VUXB` (`{STIEFEL_ERR}`), `.vuxs` 10k `{VUXS_BYTES}` B (`12/12` KNN), `{BACKENDS_0Z}/7` `0 B` Z-buf classes, ARMv6-M core `{FLASH_B}` B / splat `{SPLAT_FLASH_B}` B.",
         ),
         (
             "ADR-14",
             "proofs/adr/adr14_gaussian_splat_runtime_codecs.json",
             "**`ACCEPTED`**",
-            "`.spz` `{SPZ_RATIO}`× vs `.ply`, `2DGS` `{GS2D_PSNR}` dB (`> 18.154` BFOS), `wgpu 30` (`{WGPU_BACKEND}`) `{WGPU_PSNR}` dB parity, 4-pass `0 B` Z-buf, `{INV_SPLAT}/4` `INV-SPLAT`.",
+            "`.spz` 1k SH-3 `{SPZ_RATIO}`× vs `.ply`, same-img `2DGS` `{GS2D_PSNR}` dB (`> 18.154` BFOS, `{GS2D_B}` B), `wgpu 30` (`{WGPU_BACKEND}`) `{WGPU_PSNR}` dB & `{RADIX_DISP}`-disp `O(N)` radix (`{RADIX_N}`), 4-pass `0 B` Z-buf, `{INV_SPLAT}/4` `INV-SPLAT`.",
         ),
     ];
     let mut adrs_ext = Vec::new();
@@ -483,15 +483,19 @@ fn load_all_proofs(root: &Path) -> Result<LoadedProofs, String> {
                     .replace("{STIEFEL_ERR}", &format!("{:.1e}", j_f64(&val, &["metrics", "stiefel_ortho_err"])))
                     .replace("{VUXS_BYTES}", &fmt_commas(j_u64(&val, &["metrics", "vuxs_bytes"])))
                     .replace("{BACKENDS_0Z}", &j_u64(&val, &["metrics", "backends_verified_zero_zbuf"]).to_string())
-                    .replace("{FLASH_B}", &fmt_commas(j_u64(&val, &["metrics", "thumbv6m_flash_bytes"])));
+                    .replace("{FLASH_B}", &fmt_commas(j_u64(&val, &["metrics", "thumbv6m_flash_bytes"])))
+                    .replace("{SPLAT_FLASH_B}", &fmt_commas(j_u64(&val, &["metrics", "thumbv6m_splat_summary_flash_bytes"])));
             }
             if rendered_note.contains("{SPZ_RATIO}") {
                 let backend = j_str(&val, &["metrics", "wgpu_adapter_backend"]);
                 rendered_note = rendered_note
                     .replace("{SPZ_RATIO}", &format!("{:.2}", j_f64(&val, &["metrics", "spz_compression_ratio"])))
                     .replace("{GS2D_PSNR}", &format!("{:.2}", j_f64(&val, &["metrics", "vux_gs2d_psnr_db"])))
+                    .replace("{GS2D_B}", &fmt_commas(j_u64(&val, &["metrics", "vux_gs2d_bytes"])))
                     .replace("{WGPU_BACKEND}", if backend.is_empty() { "none" } else { backend })
                     .replace("{WGPU_PSNR}", &format!("{:.2}", j_f64(&val, &["metrics", "wgpu_parity_psnr_db"])))
+                    .replace("{RADIX_DISP}", &j_u64(&val, &["metrics", "wgpu_radix_sort_dispatches"]).to_string())
+                    .replace("{RADIX_N}", &fmt_commas(j_u64(&val, &["metrics", "wgpu_radix_scale_splats"])))
                     .replace("{INV_SPLAT}", &j_u64(&val, &["metrics", "genui_splat_invariants_verified"]).to_string());
             }
             adrs_ext.push((

@@ -84,6 +84,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("api_vux_genui", f"{base}/api/vux_genui/index.html"),
         ("whitepaper", f"{base}/whitepaper/"),
         ("splats", f"{base}/splats/"),
+        ("lumina", f"{base}/lumina/"),
         ("studio", f"{base}/studio/"),
         ("ide", f"{base}/ide/"),
         ("diag_arch", f"{base}/diagrams/anywhere-runtime-architecture.html"),
@@ -360,11 +361,48 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     page.wait_for_timeout(800)
                     extra = {"zbuf": zbuf, "hdr": hdr, "ring_of_fire_eyebrow": eye_q}
 
+                elif name == "lumina":
+                    page.wait_for_function("() => window.__VUX_LUMINA__ && window.__VUX_LUMINA__.ready === true", timeout=20000)
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    lstats = page.evaluate("() => window.__VUX_LUMINA__.getStats()")
+                    if lstats.get("splatCount", 0) < 40000:
+                        failures.append(f"lumina: expected >= 40000 splats, got {lstats.get('splatCount')}")
+                    if lstats.get("depthBits", -1) != 0:
+                        failures.append(f"lumina: expected 0-bit hardware Z-buffer, got {lstats.get('depthBits')}")
+                    if lstats.get("imgTags", -1) != 0:
+                        failures.append(f"lumina: expected 0 <img> tags, got {lstats.get('imgTags')}")
+                    if lstats.get("glError", -1) != 0:
+                        failures.append(f"lumina: WebGL error {lstats.get('glError')}")
+                    page.click("button[data-xray='ellipsoids']")
+                    page.wait_for_timeout(180)
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    if not page.locator("#split-line").is_visible():
+                        failures.append("lumina: Ellipsoids X-Ray split curtain did not appear")
+                    if shots_dir:
+                        page.screenshot(path=str(shots_dir / "prod_lumina_ellipsoids.png"), full_page=False)
+                    page.click("button[data-xray='off']")
+                    page.click("button[data-preset='koi']")
+                    page.evaluate("() => window.__VUX_LUMINA__.setInstant({ snapTargets: true })")
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    kstats = page.evaluate("() => window.__VUX_LUMINA__.getStats()")
+                    if kstats["state"]["aperture"] < 0.7:
+                        failures.append(f"lumina: koi preset did not open optical aperture ({kstats['state']['aperture']})")
+                    page.click("button[data-preset='master']")
+                    page.evaluate("() => window.__VUX_LUMINA__.setInstant({ snapTargets: true })")
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    extra = {
+                        "splatCount": lstats["splatCount"],
+                        "depthBits": lstats["depthBits"],
+                        "imgTags": lstats["imgTags"],
+                        "psnrDb": lstats["psnrDb"],
+                        "ssim": lstats["ssim"],
+                    }
+
                 elif name.startswith("diag_"):
                     if metrics["svgs"] < 1:
                         failures.append(f"{name}: expected rendered Archify <svg>, got 0")
 
-                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper", "splats"):
+                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper", "splats", "lumina"):
                     page.screenshot(path=str(shots_dir / f"prod_{name}.png"), full_page=False)
 
                 if bad_http:
@@ -402,6 +440,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 "flipper/vux_flipper_showcase.wasm",
                 "flipper/vectorux_showcase.fap",
                 "splats/observatory_data.js",
+                "lumina/kyoto_splats.js",
             ):
                 r = ctx.request.get(f"{base}/{asset_rel}")
                 if r.status != 200 or len(r.body()) < 100:
@@ -418,6 +457,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 ("reference", f"{base}/reference/"),
                 ("whitepaper", f"{base}/whitepaper/"),
                 ("splats", f"{base}/splats/"),
+                ("lumina", f"{base}/lumina/"),
             ]
             for vp_label, vw, vh in [("390", 390, 844), ("360", 360, 800)]:
                 m_ctx = browser.new_context(
@@ -470,8 +510,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(320)
                             drawer_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
-                            if drawer_links != 11:
-                                failures.append(f"home_390: expected 11 nav routes in mobile drawer, got {drawer_links}")
+                            if drawer_links != 12:
+                                failures.append(f"home_390: expected 12 nav routes in mobile drawer, got {drawer_links}")
                             if shots_dir:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_home_drawer_390.png"), full_page=False)
                             m_page.click("#menuBtn")
@@ -546,6 +586,15 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             m_page.click("#btn-close-inspector")
                             m_page.wait_for_timeout(150)
                             m_extra["inspector_toggle"] = True
+                        elif m_name == "lumina":
+                            m_page.wait_for_function("() => window.__VUX_LUMINA__ && window.__VUX_LUMINA__.ready === true", timeout=20000)
+                            m_page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                            if shots_dir:
+                                m_page.screenshot(path=str(shots_dir / "mobile_after_lumina_390.png"), full_page=False)
+                            m_page.click("#btn-hud")
+                            m_page.wait_for_timeout(150)
+                            m_page.click("#btn-hud")
+                            m_extra["hud_toggle"] = True
                     elif vp_label == "360" and shots_dir and m_name in ("home", "guide", "flipper"):
                         m_page.screenshot(path=str(shots_dir / f"mobile_after_{m_name}_360.png"), full_page=False)
 

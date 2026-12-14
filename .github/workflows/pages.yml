@@ -79,6 +79,8 @@ jobs:
           test -f _site/whitepaper/vectorux_whitepaper.pdf
           test -f _site/splats/index.html
           test -f _site/splats/observatory_data.js
+          test -f _site/lumina/index.html
+          test -f _site/lumina/kyoto_splats.js
           test -f _site/studio/index.html
           test -f _site/studio/vux_wasm_shim.wasm
           test -f _site/ide/index.html

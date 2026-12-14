@@ -16,6 +16,7 @@ Builds `_site/` containing:
   - /studio/        : Untouched DIR-05 Zero-HTML/CSS WebGL2 Pure-Vector Studio
   - /ide/           : Untouched DIR-05 Pure-Vector Live VUX-DSL IDE
   - /splats/        : Live 4-Layer Planetary Gaussian Splat Observatory (Zero-CDN WebGL2 HDR16F, 0 B Z-Buf)
+  - /lumina/        : Photorealistic 3D Gaussian Splatting Optical Lens (44k EWA Splats, 34.41 dB, 0 B Z-Buf)
   - /diagrams/      : Finalized standalone Archify interactive blueprints
   - /proofs/        : Cryptographic proof ledger & ADR receipts
 """
@@ -91,6 +92,8 @@ SCREENSHOT_MANIFEST = [
     ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "web", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Cyber CRT Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
     ("splats_multimodal_global.png", "docs/portal/assets/screenshots/splats_multimodal_global.png", "web", "Class 3 · Gaussian Splats", "4-Layer Planetary Gaussian Splat Observatory (Globe 3D)", "Zero-CDN HDR16F 0-byte Z-buffer WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 observatory laser beacons (/splats/)."),
     ("splats_cross_section_slab.png", "docs/portal/assets/screenshots/splats_cross_section_slab.png", "web", "Class 3 · Gaussian Splats", "Above-Sky Aurora vs. Below-Crust Seismic Cross-Section Slab", "Interactive 0-byte Z-buffer cross-section showing skyward aurora curtains & observatory sightline lasers above 0 km crust and inward -652 km subduction needles below (/splats/)."),
+    ("lumina_photorealistic_3dgs.png", "docs/portal/assets/screenshots/lumina_photorealistic_3dgs.png", "web", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — 44,015 Photorealistic 3D Gaussian Splats (34.41 dB)", "Zero-CDN WebGL2 0-byte Z-buffer scene rendered purely from 44,015 oriented anisotropic 3D Gaussians (0 textures, 0 images, SSIM 0.9555) with live f/1.4–f/11 optical rack-focus bokeh (/lumina/)."),
+    ("lumina_split_ellipsoids.png", "docs/portal/assets/screenshots/lumina_split_ellipsoids.png", "web", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — Split-Curtain Gaussian Ellipsoid Anatomy X-Ray", "Interactive split curtain peeling back the photorealistic Kyoto garden render to reveal the exact oriented 1.45-sigma Gaussian covariance ellipses underneath (/lumina/)."),
     ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
     ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
     ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "xr", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
@@ -567,6 +570,7 @@ def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
         ("api", "API", f"{root_prefix}api/"),
         ("whitepaper", "Whitepaper", f"{root_prefix}whitepaper/"),
         ("splats", "Splats", f"{root_prefix}splats/"),
+        ("lumina", "Lumina", f"{root_prefix}lumina/"),
         ("studio", "Studio", f"{root_prefix}studio/"),
     ]
     nav_html = "".join(
@@ -768,6 +772,7 @@ def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) ->
           <strong>1985 8&nbsp;MHz Atari&nbsp;520STfm</strong> and a pocket <strong>Flipper&nbsp;Zero</strong> to <strong>WebGL2</strong>, bare-metal <strong>Linux</strong>, and <strong>Unreal Engine&nbsp;5.8</strong>.
         </p>
         <div class="action-strip">
+          <a class="link-action" href="lumina/">Photorealistic 3DGS Lens &rarr;</a>
           <a class="link-action" href="splats/">Explore 4-Layer Splat Observatory &rarr;</a>
           <a class="link-action" href="atari/">Boot Live Atari 520STfm &rarr;</a>
           <a class="link-action" href="flipper/">Launch Flipper Zero Emulator &rarr;</a>
@@ -1328,6 +1333,7 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
           <button class="tab-btn" data-sandbox="../studio/" data-poster="../assets/screenshots/studio_01_solid.png" type="button">03 &middot; Pure-Vector 3D Studio (/studio/)</button>
           <button class="tab-btn" data-sandbox="../ide/" data-poster="../assets/screenshots/studio_07_webui_live_html_2d.png" type="button">04 &middot; Live VUX-DSL IDE (/ide/)</button>
           <button class="tab-btn" data-sandbox="../splats/" data-poster="../assets/screenshots/splats_multimodal_global.png" type="button">05 &middot; 4-Layer Gaussian Splat Observatory (/splats/)</button>
+          <button class="tab-btn" data-sandbox="../lumina/" data-poster="../assets/screenshots/lumina_photorealistic_3dgs.png" type="button">06 &middot; Photorealistic 3DGS Optical Lens (/lumina/)</button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
           <span class="mono c-em" id="sandboxStatus" style="font-size:12px;">READY // Click Activate Inline or Open Fullscreen to run live in-browser</span>
@@ -1352,7 +1358,7 @@ def build_examples_page(ledger: dict[str, Any]) -> str:
           <button class="tab-btn active" data-grp="all" type="button">All ({len(SCREENSHOT_MANIFEST)})</button>
           <button class="tab-btn" data-grp="atari" type="button" id="grp-atari">Atari 520STfm 68k (7)</button>
           <button class="tab-btn" data-grp="embedded" type="button">Flipper Zero &amp; Braille TTY (4)</button>
-          <button class="tab-btn" data-grp="web" type="button">WebGL2 Studio &amp; Splats (8)</button>
+          <button class="tab-btn" data-grp="web" type="button">WebGL2 Studio &amp; Splats (10)</button>
           <button class="tab-btn" data-grp="linux" type="button" id="linux">Linux /dev/fb0 OS (2)</button>
           <button class="tab-btn" data-grp="xr" type="button" id="xr">Spatial XR (1)</button>
         </div>
@@ -2133,6 +2139,7 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "5 interactive Three.js 3D worlds, Fresnel/Thermal shaders, hardware monolith ring, 11-crate constellation.", "featured": True},
         {"title": "Gaussian Splatting (ADR-13 & ADR-14) — EWA, 2DGS, .vuxs & Clean-Room Codecs", "category": "GAUSSIAN SPLATS", "url": "reference/#crate-vux-splat", "summary": "Zero-external-dep vux-splat (.ply/.spz/.glb/gzip + 2DGS fitter), Stiefel VUXB marginals, 4-pass 0 B Z-buf wgpu 30 compositor.", "featured": True},
         {"title": "Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "GAUSSIAN SPLATS", "url": "splats/", "summary": "Interactive 0 B Z-buf HDR16F WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 dark-sky observatory laser beacons.", "featured": True},
+        {"title": "VectorUX Lumina — Photorealistic 3D Gaussian Splatting Optical Lens (/lumina/)", "category": "GAUSSIAN SPLATS", "url": "lumina/", "summary": "Zero-CDN 0 B Z-buf WebGL2 demo rendering 44,015 CUDA-trained anisotropic 3D Gaussians (34.41 dB PSNR, SSIM 0.9555, 0 textures) with click-anywhere optical bokeh rack focus and split-curtain ellipsoid X-Ray.", "featured": True},
         {"title": "Why BSP? — Zero-Z Visibility, Compressed O(h) Queries & Two-Tier Innovation", "category": "ARCHITECTURE", "url": "guide/#why-bsp", "summary": "Why VectorUX uses decoupled Two-Tier BSP (VUXB + 0 B Z-buffer Render-BSP + Stiefel Padé(13) + 0.010 ms dynamic slabs).", "featured": True},
         {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
         {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},
@@ -2344,6 +2351,15 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         if not src_f.is_file():
             raise FileNotFoundError(f"Missing Gaussian Splat demo asset: {src_f}")
         shutil.copy2(src_f, splats_out / fname)
+
+    # 4D. VectorUX Lumina — Photorealistic 3D Gaussian Splatting Optical Lens (/lumina/)
+    lumina_out = out_dir / "lumina"
+    lumina_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("index.html", "kyoto_splats.js"):
+        src_f = PORTAL_DIR / "lumina" / fname
+        if not src_f.is_file():
+            raise FileNotFoundError(f"Missing Lumina 3DGS demo asset: {src_f}")
+        shutil.copy2(src_f, lumina_out / fname)
 
     # 5. Whitepaper PDF, scrubbed Markdown, and SVG figures
     wp_out = out_dir / "whitepaper"

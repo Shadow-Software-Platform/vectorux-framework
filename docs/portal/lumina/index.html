@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VECTORUX LUMINA — Photorealistic 3D Gaussian Splatting Optical Lens</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306080b'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%23fbbf24' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2334d399'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #06080b;
+      --panel: rgba(8, 11, 16, 0.82);
+      --border: rgba(255, 255, 255, 0.12);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --amber: #fbbf24;
+      --amber-soft: #fde68a;
+      --emerald: #34d399;
+      --emerald-soft: #d1fae5;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--ink); font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased; user-select: none;
+    }
+    #stage {
+      position: relative; width: 100vw; height: 100vh; overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #11151c 0%, #05070a 100%);
+    }
+    #gl-canvas {
+      display: block; width: 100%; height: 100%;
+      cursor: crosshair; touch-action: none;
+    }
+    #gl-canvas.dragging { cursor: grabbing; }
+
+    .glass {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(20px) saturate(140%);
+      -webkit-backdrop-filter: blur(20px) saturate(140%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 40px rgba(0, 0, 0, 0.55);
+      border-radius: 16px;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    .btn {
+      appearance: none; border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.045); color: #cbd5e1;
+      border-radius: 9px; padding: 5px 10px; font-size: 12px; font-weight: 500;
+      cursor: pointer; white-space: nowrap; transition: all 140ms ease;
+      display: inline-flex; align-items: center; gap: 6px;
+      text-decoration: none; font-family: inherit; flex-shrink: 0;
+    }
+    .btn:hover { border-color: rgba(251, 191, 36, 0.58); color: #fff; background: rgba(251, 191, 36, 0.13); }
+    .btn.active {
+      border-color: rgba(251, 191, 36, 0.88); color: #fef3c7;
+      background: rgba(245, 158, 11, 0.24);
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.24);
+    }
+    .btn.active-emerald {
+      border-color: rgba(52, 211, 153, 0.85); color: var(--emerald-soft);
+      background: rgba(16, 185, 129, 0.20);
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.22);
+    }
+
+    /* Top Bar */
+    .topbar {
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; pointer-events: none; max-width: calc(100vw - 24px);
+    }
+    .topbar > * { pointer-events: auto; max-width: 100%; }
+    .brand {
+      padding: 7px 12px; display: flex; align-items: center; gap: 10px; min-width: 0;
+    }
+    .pulse-dot { position: relative; width: 10px; height: 10px; flex-shrink: 0; }
+    .pulse-dot::before {
+      content: ""; position: absolute; inset: -3px; border-radius: 999px;
+      background: var(--amber); opacity: 0.55; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    .pulse-dot::after {
+      content: ""; position: absolute; inset: 0; border-radius: 999px;
+      background: var(--amber); box-shadow: 0 0 10px var(--amber);
+    }
+    @keyframes ping { 75%, 100% { transform: scale(2.1); opacity: 0; } }
+    .brand-eyebrow { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(251, 191, 36, 0.92); line-height: 1.1; }
+    .brand-title { font-size: 12px; font-weight: 600; color: var(--ink); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .controls-bar {
+      padding: 6px 8px; display: flex; align-items: center; gap: 6px;
+      overflow-x: auto; scrollbar-width: none; max-width: 100%;
+    }
+    .bar-lbl { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); padding: 0 4px; flex-shrink: 0; }
+    .bar-div { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.15); margin: 0 2px; flex-shrink: 0; }
+
+    /* Bottom Dock */
+    #bottom-dock {
+      position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; flex-direction: column; align-items: center; pointer-events: none;
+      transition: opacity 220ms ease, transform 220ms ease;
+    }
+    .dock-inner {
+      width: 100%; max-width: 1040px; padding: 10px 14px; pointer-events: auto;
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .dock-row-top {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .preset-strip {
+      display: flex; align-items: center; gap: 6px; overflow-x: auto;
+      scrollbar-width: none; max-width: 100%;
+    }
+    .telemetry {
+      display: flex; align-items: center; gap: 8px; font-size: 11px; color: #cbd5e1;
+      flex-wrap: wrap;
+    }
+    .sep { color: #475569; }
+    .c-amber { color: var(--amber-soft); }
+    .c-em { color: var(--emerald); }
+    .c-muted { color: var(--muted); }
+
+    .slider-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+      padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .slider-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .slider-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }
+    .slider-title { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    input[type="range"].vux-slider {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18); outline: none; cursor: pointer;
+    }
+    input[type="range"].vux-slider::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
+      background: var(--amber); border: 2px solid #090d14; box-shadow: 0 0 10px rgba(251, 191, 36, 0.7);
+      transition: transform 120ms ease;
+    }
+    input[type="range"].vux-slider::-webkit-slider-thumb:hover { transform: scale(1.18); }
+
+    /* Draggable X-Ray Split Curtain */
+    #split-line {
+      position: absolute; top: 0; bottom: 0; width: 2px;
+      background: linear-gradient(180deg, rgba(251,191,36,0.2), rgba(251,191,36,0.95) 50%, rgba(251,191,36,0.2));
+      box-shadow: 0 0 18px rgba(251, 191, 36, 0.55);
+      z-index: 15; pointer-events: none; display: none;
+    }
+    #split-handle {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 38px; height: 38px; border-radius: 999px;
+      background: rgba(9, 13, 20, 0.92); border: 1.5px solid rgba(251, 191, 36, 0.9);
+      box-shadow: 0 0 22px rgba(245, 158, 11, 0.45);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--amber-soft); font-size: 12px; font-weight: 700; letter-spacing: 1px;
+      cursor: ew-resize; pointer-events: auto; touch-action: none;
+    }
+    .split-badge {
+      position: absolute; top: 70px; z-index: 14; pointer-events: none; display: none;
+      padding: 4px 10px; border-radius: 8px; font-size: 11px; letter-spacing: 0.14em;
+      text-transform: uppercase; font-weight: 600;
+    }
+
+    /* Optical Autofocus Reticle */
+    #af-reticle {
+      position: absolute; width: 58px; height: 58px; pointer-events: none; z-index: 16;
+      transform: translate(-50%, -50%) scale(1.15); opacity: 0;
+      transition: opacity 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #af-reticle.visible { opacity: 1; transform: translate(-50%, -50%) scale(1.0); }
+    #af-reticle .corner {
+      position: absolute; width: 12px; height: 12px; border-color: var(--amber); border-style: solid;
+    }
+    #af-reticle .tl { top: 0; left: 0; border-width: 2px 0 0 2px; }
+    #af-reticle .tr { top: 0; right: 0; border-width: 2px 2px 0 0; }
+    #af-reticle .bl { bottom: 0; left: 0; border-width: 0 0 2px 2px; }
+    #af-reticle .br { bottom: 0; right: 0; border-width: 0 2px 2px 0; }
+    #af-label {
+      position: absolute; top: 62px; left: 50%; transform: translateX(-50%);
+      white-space: nowrap; font-size: 11px; padding: 2px 7px; border-radius: 6px;
+      background: rgba(8, 11, 16, 0.88); border: 1px solid rgba(251, 191, 36, 0.55);
+      color: var(--amber-soft);
+    }
+
+    #film-grain {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 12; opacity: 0.024; mix-blend-mode: overlay;
+    }
+    #loader {
+      position: absolute; inset: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(6, 8, 11, 0.96);
+    }
+    .loader-card { padding: 16px 24px; text-align: center; }
+
+    .hud-hidden #bottom-dock { opacity: 0; pointer-events: none; transform: translateY(16px); }
+
+    @media (max-width: 820px) {
+      .slider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+      .hide-md { display: none; }
+    }
+    @media (max-width: 639px) {
+      .topbar { top: 8px; left: 8px; right: 8px; gap: 6px; max-width: calc(100vw - 16px); }
+      .brand { padding: 5px 9px; gap: 7px; }
+      .brand-eyebrow { font-size: 9px; letter-spacing: 0.12em; }
+      .brand-title { font-size: 11px; }
+      .btn { padding: 4px 8px; font-size: 11px; }
+      .hide-sm { display: none; }
+      #bottom-dock { bottom: 8px; left: 8px; right: 8px; }
+      .dock-inner { padding: 8px 10px; gap: 7px; }
+      .split-badge { top: 104px; font-size: 10px; padding: 3px 7px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas" aria-label="Interactive Photorealistic 3D Gaussian Splatting Kyoto Moss Garden"></canvas>
+
+    <svg id="film-grain" aria-hidden="true">
+      <filter id="vuxGrain"><feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="2" stitchTiles="stitch"/></filter>
+      <rect width="100%" height="100%" filter="url(#vuxGrain)"/>
+    </svg>
+
+    <!-- Draggable X-Ray Split Curtain -->
+    <div id="split-line">
+      <div id="split-handle" title="Drag to peel back photorealistic 3DGS">&#9668;&#9658;</div>
+    </div>
+    <div id="split-left-badge" class="split-badge glass mono c-amber" style="left: 14px;">PHOTOREALISTIC 3DGS</div>
+    <div id="split-right-badge" class="split-badge glass mono c-em" style="right: 14px;">GAUSSIAN ELLIPSOIDS</div>
+
+    <!-- Click-Anywhere Autofocus Reticle -->
+    <div id="af-reticle">
+      <div class="corner tl"></div><div class="corner tr"></div>
+      <div class="corner bl"></div><div class="corner br"></div>
+      <div id="af-label" class="mono">AF LOCK &middot; z=0.36</div>
+    </div>
+
+    <!-- Top Navigation & X-Ray Command Bar -->
+    <header class="topbar">
+      <div class="glass brand">
+        <a href="../" class="btn mono" style="padding:4px 8px;font-size:11px;" aria-label="Back to VectorUX Documentation Portal">&larr; Docs</a>
+        <a href="../splats/" class="btn mono hide-sm" style="padding:4px 8px;font-size:11px;" aria-label="Open 4-Layer Planetary Splat Observatory">Observatory</a>
+        <span class="pulse-dot"></span>
+        <div style="min-width:0;">
+          <div class="brand-eyebrow mono">VECTORUX LUMINA &middot; ADR-13/14 3DGS</div>
+          <div class="brand-title">Kyoto Moss Garden &amp; Yukimi-D&#333;r&#333; &middot; Pure EWA Splats</div>
+        </div>
+      </div>
+
+      <div class="glass controls-bar" role="toolbar" aria-label="Gaussian Splat Inspection Controls">
+        <span class="bar-lbl mono hide-sm">X-Ray</span>
+        <button class="btn active" data-xray="off" type="button" title="Full photorealistic 3DGS">Photo</button>
+        <button class="btn" data-xray="ellipsoids" type="button" title="Split curtain: Photo vs Gaussian Covariance Ellipses">Ellipsoids</button>
+        <button class="btn" data-xray="depth" type="button" title="Split curtain: Photo vs 3D Depth Field + Focal Plane">Depth</button>
+        <button class="btn" data-xray="aniso" type="button" title="Split curtain: Photo vs Edge-Aligned Anisotropy">Anisotropy</button>
+        <div class="bar-div"></div>
+        <button id="btn-assemble" class="btn" type="button" title="Watch the photograph assemble live from 175 to 44k Gaussians">&#9654; Assemble</button>
+        <button id="btn-live" class="btn active-emerald" type="button" title="Toggle subtle candle flicker, water shimmer &amp; sunlit dust splats">Live</button>
+        <button id="btn-hud" class="btn" type="button" title="Hide or show bottom cinema lens controls">HUD</button>
+      </div>
+    </header>
+
+    <!-- Bottom Cinema Lens & 3DGS Control Dock -->
+    <div id="bottom-dock">
+      <div class="glass dock-inner">
+        <div class="dock-row-top">
+          <div class="preset-strip" role="group" aria-label="Cinema Focus Presets">
+            <span class="bar-lbl mono c-amber hide-sm">Focus</span>
+            <button class="btn active" data-preset="master" type="button">Master f/11</button>
+            <button class="btn" data-preset="lantern" type="button">Lantern f/1.8</button>
+            <button class="btn" data-preset="koi" type="button">Kohaku Koi f/1.8</button>
+            <button class="btn" data-preset="maple" type="button">Maple f/1.6</button>
+            <button class="btn" data-preset="pavilion" type="button">Pavilion f/2.0</button>
+            <button class="btn" data-preset="sculpt" type="button">3D Z-Explode</button>
+          </div>
+          <div id="telemetry-pill" class="telemetry mono">
+            <span id="stat-splats" class="c-amber">Loading splats&hellip;</span>
+            <span class="sep">|</span>
+            <span id="stat-psnr" class="c-em">-- dB</span>
+            <span class="sep hide-md">|</span>
+            <span id="stat-zbuf" class="c-muted hide-md">0 B Z-Buf &middot; 0 Textures</span>
+            <span class="sep hide-md">|</span>
+            <span id="stat-fps" class="c-muted hide-md">-- fps</span>
+          </div>
+        </div>
+
+        <div class="slider-grid">
+          <label class="slider-field">
+            <div class="slider-head">
+              <span class="slider-title">Aperture (Click to Focus)</span>
+              <span id="lbl-aperture" class="mono c-amber">f/11.0</span>
+            </div>
+            <input id="sl-aperture" class="vux-slider" type="range" min="0" max="100" value="0" />
+          </label>
+
+          <label class="slider-field">
+            <div class="slider-head">
+              <span class="slider-title">3D Z-Depth Explode</span>
+              <span id="lbl-explode" class="mono c-amber">0%</span>
+            </div>
+            <input id="sl-explode" class="vux-slider" type="range" min="0" max="100" value="0" />
+          </label>
+
+          <label class="slider-field">
+            <div class="slider-head">
+              <span class="slider-title">Splat Build Density</span>
+              <span id="lbl-build" class="mono c-em">100%</span>
+            </div>
+            <input id="sl-build" class="vux-slider" type="range" min="1" max="1000" value="1000" />
+          </label>
+
+          <label class="slider-field">
+            <div class="slider-head">
+              <span class="slider-title">Golden Hour Warmth</span>
+              <span id="lbl-warmth" class="mono c-amber">+0%</span>
+            </div>
+            <input id="sl-warmth" class="vux-slider" type="range" min="-30" max="60" value="0" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div id="loader">
+      <div class="glass loader-card">
+        <div class="mono c-amber" style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase;">DECODING VUXP 3D GAUSSIAN STREAM</div>
+        <div id="loader-sub" class="mono c-muted" style="font-size:11px;margin-top:6px;">Inflating 44,015 quantized anisotropic ellipsoids&hellip;</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="kyoto_splats.js"></script>
+  <script>
+  (() => {
+    "use strict";
+
+    const payload = window.__VUXP_LUMINA_DATA__;
+    const loader = document.getElementById("loader");
+    const loaderSub = document.getElementById("loader-sub");
+    if (!payload || !payload.b64) {
+      loaderSub.textContent = "Failed to load kyoto_splats.js VUXP payload.";
+      return;
+    }
+
+    const VUXP_META = payload.meta || {};
+    const VUXP_B64 = payload.b64;
+
+    const canvas = document.getElementById("gl-canvas");
+    const stage = document.getElementById("stage");
+    const splitLine = document.getElementById("split-line");
+    const splitHandle = document.getElementById("split-handle");
+    const splitLeftBadge = document.getElementById("split-left-badge");
+    const splitRightBadge = document.getElementById("split-right-badge");
+    const afReticle = document.getElementById("af-reticle");
+    const afLabel = document.getElementById("af-label");
+
+    const statSplats = document.getElementById("stat-splats");
+    const statPsnr = document.getElementById("stat-psnr");
+    const statZbuf = document.getElementById("stat-zbuf");
+    const statFps = document.getElementById("stat-fps");
+
+    const slAperture = document.getElementById("sl-aperture");
+    const slExplode = document.getElementById("sl-explode");
+    const slBuild = document.getElementById("sl-build");
+    const slWarmth = document.getElementById("sl-warmth");
+    const lblAperture = document.getElementById("lbl-aperture");
+    const lblExplode = document.getElementById("lbl-explode");
+    const lblBuild = document.getElementById("lbl-build");
+    const lblWarmth = document.getElementById("lbl-warmth");
+    const btnAssemble = document.getElementById("btn-assemble");
+    const btnLive = document.getElementById("btn-live");
+    const btnHud = document.getElementById("btn-hud");
+
+    // 1. WebGL2 Initialization (STRICT 0 B Hardware Z-Buffer — ADR-13 / DIR-05)
+    const gl = canvas.getContext("webgl2", {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance",
+    });
+    if (!gl) {
+      loaderSub.textContent = "WebGL2 is required for hardware EWA Gaussian Splatting.";
+      return;
+    }
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const depthBits = gl.getParameter(gl.DEPTH_BITS);
+
+    // 2. Exact EWA Anisotropic 3D Gaussian Splatting Shaders (GLSL 300 es)
+    const VS_SRC = `#version 300 es
+      precision highp float;
+
+      layout(location = 0) in vec2 a_corner;
+      layout(location = 1) in vec3 a_pos_z;
+      layout(location = 2) in vec3 a_cov;
+      layout(location = 3) in vec4 a_rgba;
+      layout(location = 4) in vec2 a_meta;
+
+      uniform vec2  u_imgSize;
+      uniform vec2  u_canvasSize;
+      uniform float u_viewScale;
+      uniform vec2  u_panOffset;
+      uniform float u_zoom;
+      uniform float u_yaw;
+      uniform float u_pitch;
+      uniform float u_pivotZ;
+      uniform float u_explode;
+      uniform float u_focusZ;
+      uniform float u_apertureBlur;
+      uniform float u_buildProg;
+      uniform float u_time;
+      uniform float u_liveMotion;
+
+      out vec2  v_local;
+      out vec3  v_prec;
+      out vec4  v_rgba;
+      out float v_z;
+      out float v_aniso;
+      out float v_kind;
+
+      void main() {
+        float kind = a_meta.y;
+
+        if (kind < 2.5 && a_meta.x > u_buildProg) {
+          gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+          return;
+        }
+        if (kind > 2.5 && (u_liveMotion < 0.01 || u_buildProg < 0.25)) {
+          gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+          return;
+        }
+
+        vec2 pos = a_pos_z.xy;
+        float z = a_pos_z.z;
+        float sx = a_cov.x;
+        float sy = a_cov.y;
+        float th = a_cov.z;
+        vec3 col = a_rgba.rgb;
+        float op = a_rgba.a;
+
+        if (u_liveMotion > 0.01) {
+          if (kind > 0.5 && kind < 1.5) {
+            float flick = 1.0 + 0.065 * sin(u_time * 7.3 + pos.x * 0.4) + 0.035 * sin(u_time * 13.7 + pos.y);
+            col = min(vec3(1.0), col * vec3(flick, 0.96 + 0.04 * flick, 0.92 + 0.08 * flick));
+          } else if (kind > 1.5 && kind < 2.5) {
+            float wave = sin(u_time * 1.85 + pos.y * 0.14 + pos.x * 0.025);
+            pos.x += wave * 0.42 * u_liveMotion;
+          } else if (kind > 2.5) {
+            float phase = a_meta.x * 62.8318;
+            pos.x += sin(u_time * 0.28 + phase) * 14.0 + u_time * (2.2 + 2.5 * fract(phase));
+            pos.y += cos(u_time * 0.23 + phase * 1.3) * 10.0 - u_time * 1.1;
+            pos = mod(pos, u_imgSize);
+            float twinkle = 0.55 + 0.45 * sin(u_time * 1.6 + phase * 2.1);
+            op *= twinkle * u_liveMotion;
+          }
+        }
+
+        vec2 halfImg = 0.5 * u_imgSize;
+        vec2 p = pos - halfImg;
+        float depthSpan = 260.0 * (1.0 + u_explode * 2.8);
+        float z3d = (z - u_pivotZ) * depthSpan;
+
+        float cy = cos(u_yaw);
+        float syaw = sin(u_yaw);
+        float cp = cos(u_pitch);
+        float sp = sin(u_pitch);
+
+        float rx1 = p.x * cy + z3d * syaw;
+        float rz1 = -p.x * syaw + z3d * cy;
+        float ry2 = p.y * cp - rz1 * sp;
+        float rz2 = p.y * sp + rz1 * cp;
+
+        float focal = 1120.0;
+        float persp = focal / max(220.0, focal - (rz2 - (z - u_pivotZ) * 260.0));
+        vec2 projCenter = vec2(rx1, ry2) * persp * u_zoom + u_panOffset;
+
+        float sScale = persp * u_zoom;
+        float cs = cos(th);
+        float sn = sin(th);
+        float sx2 = (sx * sScale) * (sx * sScale);
+        float sy2 = (sy * sScale) * (sy * sScale);
+
+        float s00 = cs * cs * sx2 + sn * sn * sy2;
+        float s01 = cs * sn * (sx2 - sy2);
+        float s11 = sn * sn * sx2 + cs * cs * sy2;
+
+        float zDist = abs(z - u_focusZ);
+        float coc = max(0.0, zDist - 0.022) * u_apertureBlur * sScale;
+        float coc2 = coc * coc;
+
+        float d00 = s00 + coc2;
+        float d01 = s01;
+        float d11 = s11 + coc2;
+
+        float detOrig = max(1e-6, sx2 * sy2);
+        float detDef  = max(1e-6, d00 * d11 - d01 * d01);
+        float invDet  = 1.0 / detDef;
+
+        v_prec = vec3(d11 * invDet, -d01 * invDet, d00 * invDet);
+        float energyRatio = sqrt(clamp(detOrig * invDet, 0.02, 1.0));
+        float effOp = (coc > 0.05) ? op * mix(1.0, energyRatio, 0.62) : op;
+
+        float explodeClamp = mix(1.0, 0.72, u_explode);
+        float rxBound = min(140.0, 3.05 * sqrt(max(0.25, d00)) * explodeClamp);
+        float ryBound = min(140.0, 3.05 * sqrt(max(0.25, d11)) * explodeClamp);
+
+        vec2 localOff = vec2(a_corner.x * rxBound, a_corner.y * ryBound);
+        v_local = localOff;
+        v_rgba = vec4(col, effOp);
+        v_z = z;
+        float aspect = max(sx, sy) / max(0.2, min(sx, sy));
+        v_aniso = clamp((aspect - 1.0) / 3.8, 0.0, 1.0);
+        v_kind = kind;
+
+        vec2 canvasPx = (projCenter + localOff) * u_viewScale;
+        vec2 ndc = vec2(
+          (canvasPx.x * 2.0) / u_canvasSize.x,
+          -(canvasPx.y * 2.0) / u_canvasSize.y
+        );
+        gl_Position = vec4(ndc, 0.0, 1.0);
+      }
+    `;
+
+    const FS_SRC = `#version 300 es
+      precision highp float;
+
+      in vec2  v_local;
+      in vec3  v_prec;
+      in vec4  v_rgba;
+      in float v_z;
+      in float v_aniso;
+      in float v_kind;
+
+      uniform float u_canvasW;
+      uniform float u_splitX;
+      uniform int   u_xrayMode;
+      uniform float u_focusZ;
+      uniform float u_warmth;
+
+      out vec4 fragColor;
+
+      vec3 turboColormap(float t) {
+        t = clamp(t, 0.0, 1.0);
+        vec3 c0 = vec3(0.11, 0.14, 0.42);
+        vec3 c1 = vec3(0.14, 0.56, 0.88);
+        vec3 c2 = vec3(0.18, 0.86, 0.56);
+        vec3 c3 = vec3(0.96, 0.78, 0.16);
+        vec3 c4 = vec3(0.88, 0.22, 0.14);
+        if (t < 0.25) return mix(c0, c1, t * 4.0);
+        if (t < 0.50) return mix(c1, c2, (t - 0.25) * 4.0);
+        if (t < 0.75) return mix(c2, c3, (t - 0.50) * 4.0);
+        return mix(c3, c4, (t - 0.75) * 4.0);
+      }
+
+      void main() {
+        float q = v_prec.x * v_local.x * v_local.x
+                + 2.0 * v_prec.y * v_local.x * v_local.y
+                + v_prec.z * v_local.y * v_local.y;
+        if (q > 9.0) discard;
+
+        float g = exp(-0.5 * q);
+        float a = min(0.99, v_rgba.a * g);
+        if (a < 0.0025) discard;
+
+        float screenU = gl_FragCoord.x / max(1.0, u_canvasW);
+        bool inXray = (u_xrayMode > 0) && (screenU >= u_splitX);
+        vec3 col = v_rgba.rgb;
+
+        if (!inXray) {
+          if (abs(u_warmth) > 0.005) {
+            vec3 grade = vec3(1.0 + u_warmth * 0.26, 1.0 + u_warmth * 0.07, 1.0 - u_warmth * 0.24);
+            col = clamp(col * grade, 0.0, 1.0);
+          }
+          fragColor = vec4(col * a, a);
+        } else if (u_xrayMode == 1) {
+          float sigma = sqrt(q);
+          float ring = smoothstep(1.12, 1.38, sigma) * (1.0 - smoothstep(1.42, 1.72, sigma));
+          float core = exp(-q * 3.8);
+          vec3 vivid = clamp(col * 1.28 + 0.06, 0.0, 1.0);
+          float outA = clamp(v_rgba.a * (0.14 * g + 0.72 * ring + 0.55 * core), 0.0, 0.96);
+          vec3 outC = mix(vivid * 0.55, vivid * 1.15 + vec3(0.18, 0.14, 0.06), clamp(ring + core, 0.0, 1.0));
+          fragColor = vec4(outC * outA, outA);
+        } else if (u_xrayMode == 2) {
+          vec3 dCol = turboColormap(v_z);
+          float focalBand = 1.0 - smoothstep(0.0, 0.032, abs(v_z - u_focusZ));
+          dCol = mix(dCol, vec3(0.98, 1.0, 0.92), focalBand * 0.85);
+          fragColor = vec4(dCol * a, a);
+        } else {
+          vec3 isoCol = vec3(0.12, 0.72, 0.88);
+          vec3 midCol = vec3(0.98, 0.72, 0.14);
+          vec3 hiCol  = vec3(0.96, 0.24, 0.52);
+          vec3 aCol = (v_aniso < 0.5)
+            ? mix(isoCol, midCol, v_aniso * 2.0)
+            : mix(midCol, hiCol, (v_aniso - 0.5) * 2.0);
+          float sigma = sqrt(q);
+          float edgeHi = smoothstep(1.1, 1.45, sigma) * (1.0 - smoothstep(1.48, 1.8, sigma));
+          aCol = mix(aCol * 0.85, vec3(1.0), edgeHi * 0.45);
+          fragColor = vec4(aCol * a, a);
+        }
+      }
+    `;
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) || "Shader compile error");
+      }
+      return sh;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || "Program link error");
+    }
+    gl.useProgram(prog);
+
+    const U = {
+      imgSize:      gl.getUniformLocation(prog, "u_imgSize"),
+      canvasSize:   gl.getUniformLocation(prog, "u_canvasSize"),
+      viewScale:    gl.getUniformLocation(prog, "u_viewScale"),
+      panOffset:    gl.getUniformLocation(prog, "u_panOffset"),
+      zoom:         gl.getUniformLocation(prog, "u_zoom"),
+      yaw:          gl.getUniformLocation(prog, "u_yaw"),
+      pitch:        gl.getUniformLocation(prog, "u_pitch"),
+      pivotZ:       gl.getUniformLocation(prog, "u_pivotZ"),
+      explode:      gl.getUniformLocation(prog, "u_explode"),
+      focusZ:       gl.getUniformLocation(prog, "u_focusZ"),
+      apertureBlur: gl.getUniformLocation(prog, "u_apertureBlur"),
+      buildProg:    gl.getUniformLocation(prog, "u_buildProg"),
+      time:         gl.getUniformLocation(prog, "u_time"),
+      liveMotion:   gl.getUniformLocation(prog, "u_liveMotion"),
+      canvasW:      gl.getUniformLocation(prog, "u_canvasW"),
+      splitX:       gl.getUniformLocation(prog, "u_splitX"),
+      xrayMode:     gl.getUniformLocation(prog, "u_xrayMode"),
+      warmth:       gl.getUniformLocation(prog, "u_warmth"),
+    };
+
+    // 3. Native Gzip Decompression & VUXP Unpacker
+    async function inflateGzipBase64(b64) {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const ds = new DecompressionStream("gzip");
+      const stream = new Blob([bytes]).stream().pipeThrough(ds);
+      const ab = await new Response(stream).arrayBuffer();
+      return new Uint8Array(ab);
+    }
+
+    function unpackVuxp(buf) {
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const magic = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
+      if (magic !== "VUXP") throw new Error("Invalid VUXP magic: " + magic);
+      const width = dv.getUint16(8, true);
+      const height = dv.getUint16(10, true);
+      const count = dv.getUint32(12, true);
+      const bg = [buf[16] / 255, buf[17] / 255, buf[18] / 255];
+      const sMin = dv.getUint16(20, true) / 100.0;
+      const sMax = dv.getUint16(22, true) / 100.0;
+      const logMin = Math.log(sMin);
+      const logSpan = Math.log(sMax) - logMin;
+
+      let off = 24;
+      const xLo = buf.subarray(off, off + count); off += count;
+      const xHi = buf.subarray(off, off + count); off += count;
+      const yLo = buf.subarray(off, off + count); off += count;
+      const yHi = buf.subarray(off, off + count); off += count;
+      const zLo = buf.subarray(off, off + count); off += count;
+      const zHi = buf.subarray(off, off + count); off += count;
+      const sxQ = buf.subarray(off, off + count); off += count;
+      const syQ = buf.subarray(off, off + count); off += count;
+      const thQ = buf.subarray(off, off + count); off += count;
+      const rQ  = buf.subarray(off, off + count); off += count;
+      const gQ  = buf.subarray(off, off + count); off += count;
+      const bQ  = buf.subarray(off, off + count); off += count;
+      const aQ  = buf.subarray(off, off + count); off += count;
+
+      const dustCount = 130;
+      const total = count + dustCount;
+
+      const posZ = new Float32Array(total * 3);
+      const cov  = new Float32Array(total * 3);
+      const rgba = new Float32Array(total * 4);
+      const meta = new Float32Array(total * 2);
+
+      const dgW = 120, dgH = 68;
+      const depthGrid = new Float32Array(dgW * dgH);
+      const depthWgt  = new Float32Array(dgW * dgH);
+
+      const areaScore = new Float32Array(count);
+      const orderIdx = new Uint32Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const x = ((xLo[i] | (xHi[i] << 8)) / 65535.0) * width;
+        const y = ((yLo[i] | (yHi[i] << 8)) / 65535.0) * height;
+        const z = (zLo[i] | (zHi[i] << 8)) / 65535.0;
+        const sx = Math.exp(logMin + (sxQ[i] / 255.0) * logSpan);
+        const sy = Math.exp(logMin + (syQ[i] / 255.0) * logSpan);
+        const th = (thQ[i] / 255.0) * Math.PI;
+        const r = rQ[i] / 255.0;
+        const g = gQ[i] / 255.0;
+        const b = bQ[i] / 255.0;
+        const a = aQ[i] / 255.0;
+
+        const i3 = i * 3, i4 = i * 4, i2 = i * 2;
+        posZ[i3] = x; posZ[i3 + 1] = y; posZ[i3 + 2] = z;
+        cov[i3] = sx; cov[i3 + 1] = sy; cov[i3 + 2] = th;
+        rgba[i4] = r; rgba[i4 + 1] = g; rgba[i4 + 2] = b; rgba[i4 + 3] = a;
+
+        let kind = 0.0;
+        const u = x / width, v = y / height;
+        if (u > 0.675 && u < 0.725 && v > 0.335 && v < 0.395 && r > 0.55 && r > b * 1.4) {
+          kind = 1.0;
+        } else if (v > 0.44 && u > 0.04 && u < 0.90 && z > 0.20 && z < 0.74 && !(u > 0.58 && v < 0.65) && !(u < 0.42 && v > 0.64)) {
+          kind = 2.0;
+        }
+        meta[i2 + 1] = kind;
+
+        areaScore[i] = sx * sy * (0.3 + a);
+        orderIdx[i] = i;
+
+        const gx = Math.min(dgW - 1, Math.max(0, (u * dgW) | 0));
+        const gy = Math.min(dgH - 1, Math.max(0, (v * dgH) | 0));
+        const gi = gy * dgW + gx;
+        const wgt = a * a * (0.2 + z);
+        if (z > depthGrid[gi] - 0.05) {
+          depthGrid[gi] = (depthGrid[gi] * depthWgt[gi] + z * wgt) / (depthWgt[gi] + wgt + 1e-6);
+          depthWgt[gi] += wgt;
+        }
+      }
+
+      orderIdx.sort((a, b) => areaScore[b] - areaScore[a]);
+      const invCount = 1.0 / Math.max(1, count - 1);
+      for (let r = 0; r < count; r++) {
+        meta[orderIdx[r] * 2] = r * invCount;
+      }
+
+      for (let pass = 0; pass < 3; pass++) {
+        for (let gy = 0; gy < dgH; gy++) {
+          for (let gx = 0; gx < dgW; gx++) {
+            const gi = gy * dgW + gx;
+            if (depthWgt[gi] > 0) continue;
+            let sum = 0, cnt = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const nx = gx + dx, ny = gy + dy;
+                if (nx >= 0 && nx < dgW && ny >= 0 && ny < dgH && depthWgt[ny * dgW + nx] > 0) {
+                  sum += depthGrid[ny * dgW + nx]; cnt++;
+                }
+              }
+            }
+            if (cnt > 0) { depthGrid[gi] = sum / cnt; depthWgt[gi] = 1; }
+          }
+        }
+      }
+
+      let rngState = 0x51a72026;
+      const rand = () => {
+        rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
+        return rngState / 4294967296;
+      };
+      for (let d = 0; d < dustCount; d++) {
+        const idx = count + d;
+        const i3 = idx * 3, i4 = idx * 4, i2 = idx * 2;
+        posZ[i3]     = rand() * width;
+        posZ[i3 + 1] = rand() * height * 0.85;
+        posZ[i3 + 2] = 0.14 + rand() * 0.78;
+        const rad = 1.1 + rand() * 2.2;
+        cov[i3] = rad; cov[i3 + 1] = rad * (0.85 + rand() * 0.3); cov[i3 + 2] = rand() * Math.PI;
+        rgba[i4]     = 1.0;
+        rgba[i4 + 1] = 0.84 + rand() * 0.12;
+        rgba[i4 + 2] = 0.52 + rand() * 0.18;
+        rgba[i4 + 3] = 0.08 + rand() * 0.14;
+        meta[i2]     = rand();
+        meta[i2 + 1] = 3.0;
+      }
+
+      return { width, height, count, total, bg, posZ, cov, rgba, meta, depthGrid, dgW, dgH };
+    }
+
+    // 4. Interactive Cinema Camera, Optical DoF & X-Ray State Machine
+    const anchors = VUXP_META.focal_anchors || {
+      moss_stone:    { u: 0.22, v: 0.84, z: 0.738 },
+      maple_leaf:    { u: 0.14, v: 0.25, z: 0.349 },
+      koi_fish:      { u: 0.52, v: 0.78, z: 0.534 },
+      stone_lantern: { u: 0.70, v: 0.42, z: 0.364 },
+      tea_pavilion:  { u: 0.55, v: 0.22, z: 0.079 },
+    };
+
+    const state = {
+      yaw: 0, targetYaw: 0,
+      pitch: 0, targetPitch: 0,
+      zoom: 1.0, targetZoom: 1.0,
+      panX: 0, targetPanX: 0,
+      panY: 0, targetPanY: 0,
+      focusZ: anchors.stone_lantern.z, targetFocusZ: anchors.stone_lantern.z,
+      aperture: 0.0, targetAperture: 0.0,
+      explode: 0.0, targetExplode: 0.0,
+      buildProg: 1.0,
+      warmth: 0.0,
+      xrayMode: 0,
+      splitX: 0.5,
+      liveMotion: true,
+      assembling: false,
+      assembleStart: 0,
+      hudVisible: true,
+      viewScale: 1.0,
+      imgW: VUXP_META.width || 960,
+      imgH: VUXP_META.height || 540,
+      bg: VUXP_META.bg_rgb || [0.0588, 0.0588, 0.0235],
+    };
+
+    let sceneData = null;
+    let vao = null;
+    let afTimer = null;
+
+    function apertureToFStop(a) {
+      return 11.0 * Math.pow(1.4 / 11.0, a);
+    }
+
+    function updateLabels() {
+      const fStop = apertureToFStop(state.targetAperture);
+      lblAperture.textContent = "f/" + fStop.toFixed(1);
+      lblExplode.textContent = Math.round(state.targetExplode * 100) + "%";
+      const visCount = sceneData ? Math.max(1, Math.round(sceneData.count * state.buildProg)) : 0;
+      const pct = Math.round(state.buildProg * 100);
+      lblBuild.textContent = window.innerWidth < 520 ? pct + "%" : pct + "% (" + visCount.toLocaleString() + ")";
+      lblWarmth.textContent = (state.warmth >= 0 ? "+" : "") + Math.round(state.warmth * 100) + "%";
+    }
+
+    function updateSplitUI() {
+      const active = state.xrayMode > 0;
+      splitLine.style.display = active ? "block" : "none";
+      splitLeftBadge.style.display = active ? "block" : "none";
+      splitRightBadge.style.display = active ? "block" : "none";
+      if (active) {
+        splitLine.style.left = (state.splitX * 100).toFixed(2) + "%";
+        const names = ["", "GAUSSIAN ELLIPSOIDS", "3D DEPTH + FOCAL PLANE", "EDGE ANISOTROPY"];
+        splitRightBadge.textContent = names[state.xrayMode];
+      }
+    }
+
+    function showAfReticle(clientX, clientY, zVal, labelPrefix) {
+      const rect = stage.getBoundingClientRect();
+      afReticle.style.left = (clientX - rect.left) + "px";
+      afReticle.style.top  = (clientY - rect.top) + "px";
+      afLabel.textContent  = `${labelPrefix || "AF LOCK"} · z=${zVal.toFixed(2)}`;
+      afReticle.classList.add("visible");
+      if (afTimer) clearTimeout(afTimer);
+      afTimer = setTimeout(() => afReticle.classList.remove("visible"), 1900);
+    }
+
+    function applyPreset(name) {
+      document.querySelectorAll("[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === name));
+      if (name === "master") {
+        state.targetYaw = 0; state.targetPitch = 0; state.targetZoom = 1.0;
+        state.targetPanX = 0; state.targetPanY = 0;
+        state.targetFocusZ = anchors.stone_lantern.z;
+        state.targetAperture = 0.0; state.targetExplode = 0.0;
+      } else if (name === "lantern") {
+        state.targetYaw = -0.14; state.targetPitch = 0.03; state.targetZoom = 1.24;
+        state.targetPanX = -110; state.targetPanY = 20;
+        state.targetFocusZ = anchors.stone_lantern.z;
+        state.targetAperture = 0.84; state.targetExplode = 0.0;
+      } else if (name === "koi") {
+        state.targetYaw = 0.11; state.targetPitch = -0.05; state.targetZoom = 1.28;
+        state.targetPanX = -10; state.targetPanY = -125;
+        state.targetFocusZ = anchors.koi_fish.z;
+        state.targetAperture = 0.86; state.targetExplode = 0.0;
+      } else if (name === "maple") {
+        state.targetYaw = 0.15; state.targetPitch = 0.06; state.targetZoom = 1.22;
+        state.targetPanX = 180; state.targetPanY = 100;
+        state.targetFocusZ = anchors.maple_leaf.z;
+        state.targetAperture = 0.92; state.targetExplode = 0.0;
+      } else if (name === "pavilion") {
+        state.targetYaw = -0.09; state.targetPitch = 0.05; state.targetZoom = 1.22;
+        state.targetPanX = -25; state.targetPanY = 115;
+        state.targetFocusZ = anchors.tea_pavilion.z;
+        state.targetAperture = 0.82; state.targetExplode = 0.0;
+      } else if (name === "sculpt") {
+        state.targetYaw = -0.40; state.targetPitch = 0.14; state.targetZoom = 0.90;
+        state.targetPanX = -55; state.targetPanY = 12;
+        state.targetFocusZ = anchors.stone_lantern.z;
+        state.targetAperture = 0.0; state.targetExplode = 0.72;
+      }
+      slAperture.value = Math.round(state.targetAperture * 100);
+      slExplode.value = Math.round(state.targetExplode * 100);
+      updateLabels();
+    }
+
+    // 5. Event Listeners
+    let isDragging = false, dragMoved = false, lastX = 0, lastY = 0;
+    canvas.addEventListener("pointerdown", (e) => {
+      isDragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.classList.add("dragging");
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      if (Math.hypot(dx, dy) > 3) dragMoved = true;
+      lastX = e.clientX; lastY = e.clientY;
+      const maxYaw = 0.24 + state.targetExplode * 0.78;
+      const maxPitch = 0.16 + state.targetExplode * 0.42;
+      state.targetYaw = Math.max(-maxYaw, Math.min(maxYaw, state.targetYaw + dx * 0.0024));
+      state.targetPitch = Math.max(-maxPitch, Math.min(maxPitch, state.targetPitch + dy * 0.0020));
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      canvas.classList.remove("dragging");
+      if (!dragMoved && sceneData) {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+        const cx = (e.clientX - rect.left) * dpr - canvas.width * 0.5;
+        const cy = (e.clientY - rect.top) * dpr - canvas.height * 0.5;
+        const imgX = (cx / state.viewScale - state.panX) / state.zoom + state.imgW * 0.5;
+        const imgY = (cy / state.viewScale - state.panY) / state.zoom + state.imgH * 0.5;
+        const u = Math.max(0, Math.min(0.999, imgX / state.imgW));
+        const v = Math.max(0, Math.min(0.999, imgY / state.imgH));
+        const gx = Math.min(sceneData.dgW - 1, (u * sceneData.dgW) | 0);
+        const gy = Math.min(sceneData.dgH - 1, (v * sceneData.dgH) | 0);
+        const sampledZ = sceneData.depthGrid[gy * sceneData.dgW + gx];
+        state.targetFocusZ = sampledZ;
+        if (state.targetAperture < 0.35) {
+          state.targetAperture = 0.84;
+          slAperture.value = 84;
+          updateLabels();
+        }
+        showAfReticle(e.clientX, e.clientY, sampledZ, "AF LOCK");
+      }
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      state.targetZoom = Math.max(0.68, Math.min(2.2, state.targetZoom * (e.deltaY > 0 ? 0.93 : 1.075)));
+    }, { passive: false });
+
+    let draggingSplit = false;
+    splitHandle.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      draggingSplit = true;
+      splitHandle.setPointerCapture(e.pointerId);
+    });
+    splitHandle.addEventListener("pointermove", (e) => {
+      if (!draggingSplit) return;
+      const rect = stage.getBoundingClientRect();
+      state.splitX = Math.max(0.03, Math.min(0.97, (e.clientX - rect.left) / rect.width));
+      updateSplitUI();
+    });
+    splitHandle.addEventListener("pointerup", () => { draggingSplit = false; });
+
+    document.querySelectorAll("[data-xray]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-xray]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const m = btn.dataset.xray;
+        state.xrayMode = m === "ellipsoids" ? 1 : m === "depth" ? 2 : m === "aniso" ? 3 : 0;
+        if (state.xrayMode > 0 && (state.splitX < 0.08 || state.splitX > 0.92)) state.splitX = 0.5;
+        updateSplitUI();
+      });
+    });
+
+    document.querySelectorAll("[data-preset]").forEach(btn => {
+      btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+    });
+
+    slAperture.addEventListener("input", () => { state.targetAperture = slAperture.value / 100; updateLabels(); });
+    slExplode.addEventListener("input", () => {
+      state.targetExplode = slExplode.value / 100;
+      if (state.targetExplode > 0.1 && Math.abs(state.targetYaw) < 0.08) state.targetYaw = -0.35;
+      updateLabels();
+    });
+    slBuild.addEventListener("input", () => {
+      state.assembling = false;
+      state.buildProg = slBuild.value / 1000;
+      updateLabels();
+    });
+    slWarmth.addEventListener("input", () => { state.warmth = slWarmth.value / 100; updateLabels(); });
+
+    btnAssemble.addEventListener("click", () => {
+      state.assembling = true;
+      state.assembleStart = performance.now();
+      state.buildProg = 0.004;
+      slBuild.value = 4;
+      updateLabels();
+    });
+    btnLive.addEventListener("click", () => {
+      state.liveMotion = !state.liveMotion;
+      btnLive.classList.toggle("active-emerald", state.liveMotion);
+      btnLive.textContent = state.liveMotion ? "Live" : "Static";
+    });
+    btnHud.addEventListener("click", () => {
+      state.hudVisible = !state.hudVisible;
+      stage.classList.toggle("hud-hidden", !state.hudVisible);
+      btnHud.textContent = state.hudVisible ? "HUD" : "Show HUD";
+    });
+
+    // 6. Resize & Main Render Loop
+    function resize() {
+      const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(stage.clientWidth * dpr));
+      const h = Math.max(1, Math.round(stage.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      const cover = Math.max(canvas.width / state.imgW, canvas.height / state.imgH);
+      const contain = Math.min(canvas.width / state.imgW, canvas.height / state.imgH);
+      const ar = canvas.width / canvas.height;
+      state.viewScale = ar < 1.15 ? contain : Math.min(cover, contain * 1.15);
+    }
+    window.addEventListener("resize", resize);
+
+    let frameCount = 0, fpsClock = performance.now();
+
+    function renderFrame(nowMs) {
+      if (!sceneData || !vao) return;
+      const tSec = nowMs * 0.001;
+
+      const damp = 0.11;
+      state.yaw      += (state.targetYaw - state.yaw) * damp;
+      state.pitch    += (state.targetPitch - state.pitch) * damp;
+      state.zoom     += (state.targetZoom - state.zoom) * damp;
+      state.panX     += (state.targetPanX - state.panX) * damp;
+      state.panY     += (state.targetPanY - state.panY) * damp;
+      state.focusZ   += (state.targetFocusZ - state.focusZ) * 0.14;
+      state.aperture += (state.targetAperture - state.aperture) * 0.14;
+      state.explode  += (state.targetExplode - state.explode) * 0.12;
+
+      if (state.assembling) {
+        const dt = Math.min(1.0, (nowMs - state.assembleStart) / 5200.0);
+        state.buildProg = 0.004 + 0.996 * (dt * dt * (1.7 - 0.7 * dt));
+        slBuild.value = Math.round(state.buildProg * 1000);
+        updateLabels();
+        if (dt >= 1.0) { state.buildProg = 1.0; state.assembling = false; slBuild.value = 1000; updateLabels(); }
+      }
+
+      gl.clearColor(state.bg[0], state.bg[1], state.bg[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+
+      gl.uniform2f(U.imgSize, state.imgW, state.imgH);
+      gl.uniform2f(U.canvasSize, canvas.width, canvas.height);
+      gl.uniform1f(U.viewScale, state.viewScale);
+      gl.uniform2f(U.panOffset, state.panX, state.panY);
+      gl.uniform1f(U.zoom, state.zoom);
+      gl.uniform1f(U.yaw, state.yaw);
+      gl.uniform1f(U.pitch, state.pitch);
+      gl.uniform1f(U.pivotZ, anchors.stone_lantern.z);
+      gl.uniform1f(U.explode, state.explode);
+      gl.uniform1f(U.focusZ, state.focusZ);
+      gl.uniform1f(U.apertureBlur, state.aperture * state.aperture * 24.0);
+      gl.uniform1f(U.buildProg, state.buildProg);
+      gl.uniform1f(U.time, tSec);
+      gl.uniform1f(U.liveMotion, state.liveMotion ? 1.0 : 0.0);
+      gl.uniform1f(U.canvasW, canvas.width);
+      gl.uniform1f(U.splitX, state.splitX);
+      gl.uniform1i(U.xrayMode, state.xrayMode);
+      gl.uniform1f(U.warmth, state.warmth);
+
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, sceneData.total);
+
+      frameCount++;
+      if (nowMs - fpsClock >= 500) {
+        const fps = Math.round((frameCount * 1000) / (nowMs - fpsClock));
+        statFps.textContent = fps + " fps";
+        frameCount = 0;
+        fpsClock = nowMs;
+      }
+      requestAnimationFrame(renderFrame);
+    }
+
+    // 7. Boot & Upload Static GPU Instance Buffers
+    async function boot() {
+      try {
+        resize();
+        const raw = await inflateGzipBase64(VUXP_B64);
+        sceneData = unpackVuxp(raw);
+        state.imgW = sceneData.width;
+        state.imgH = sceneData.height;
+        state.bg = sceneData.bg;
+        resize();
+
+        vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+
+        const quad = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+        const bQuad = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, bQuad);
+        gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+        const uploadInst = (loc, arr, comps) => {
+          const b = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, b);
+          gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, comps, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribDivisor(loc, 1);
+        };
+        uploadInst(1, sceneData.posZ, 3);
+        uploadInst(2, sceneData.cov, 3);
+        uploadInst(3, sceneData.rgba, 4);
+        uploadInst(4, sceneData.meta, 2);
+
+        statSplats.textContent = sceneData.count.toLocaleString() + " 3D splats";
+        statPsnr.textContent = (VUXP_META.quantized_psnr_db || "--") + " dB · SSIM " + (VUXP_META.quantized_ssim || "--");
+        statZbuf.textContent = `${depthBits} B Z-Buf · 0 Textures`;
+        updateLabels();
+
+        loader.style.display = "none";
+        loader.remove();
+
+        window.__VUX_LUMINA__ = {
+          ready: true,
+          getStats: () => ({
+            splatCount: sceneData.count,
+            totalInstances: sceneData.total,
+            depthBits,
+            glError: gl.getError(),
+            imgTags: document.querySelectorAll("img").length,
+            psnrDb: VUXP_META.quantized_psnr_db,
+            ssim: VUXP_META.quantized_ssim,
+            state: { ...state },
+          }),
+          setInstant: (opts) => {
+            if (opts.preset) applyPreset(opts.preset);
+            if (opts.xray !== undefined) {
+              state.xrayMode = opts.xray;
+              document.querySelectorAll("[data-xray]").forEach(b => {
+                const m = b.dataset.xray;
+                const id = m === "ellipsoids" ? 1 : m === "depth" ? 2 : m === "aniso" ? 3 : 0;
+                b.classList.toggle("active", id === opts.xray);
+              });
+              updateSplitUI();
+            }
+            if (opts.splitX !== undefined) { state.splitX = opts.splitX; updateSplitUI(); }
+            if (opts.yaw !== undefined) { state.yaw = state.targetYaw = opts.yaw; }
+            if (opts.pitch !== undefined) { state.pitch = state.targetPitch = opts.pitch; }
+            if (opts.zoom !== undefined) { state.zoom = state.targetZoom = opts.zoom; }
+            if (opts.panX !== undefined) { state.panX = state.targetPanX = opts.panX; }
+            if (opts.panY !== undefined) { state.panY = state.targetPanY = opts.panY; }
+            if (opts.focusZ !== undefined) { state.focusZ = state.targetFocusZ = opts.focusZ; }
+            if (opts.aperture !== undefined) { state.aperture = state.targetAperture = opts.aperture; slAperture.value = Math.round(opts.aperture * 100); }
+            if (opts.explode !== undefined) { state.explode = state.targetExplode = opts.explode; slExplode.value = Math.round(opts.explode * 100); }
+            if (opts.buildProg !== undefined) { state.assembling = false; state.buildProg = opts.buildProg; slBuild.value = Math.round(opts.buildProg * 1000); }
+            if (opts.liveMotion !== undefined) { state.liveMotion = opts.liveMotion; }
+            if (opts.snapTargets) {
+              state.yaw = state.targetYaw; state.pitch = state.targetPitch; state.zoom = state.targetZoom;
+              state.panX = state.targetPanX; state.panY = state.targetPanY; state.focusZ = state.targetFocusZ;
+              state.aperture = state.targetAperture; state.explode = state.targetExplode;
+            }
+            updateLabels();
+          },
+        };
+
+        requestAnimationFrame(renderFrame);
+      } catch (err) {
+        loaderSub.textContent = "Error: " + err.message;
+        console.error(err);
+      }
+    }
+
+    boot();
+  })();
+  </script>
+</body>
+</html>

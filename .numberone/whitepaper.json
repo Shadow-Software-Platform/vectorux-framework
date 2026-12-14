@@ -278,7 +278,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "Tier 0 EWA/2DGS/`Q16` (`{{rcpt.metrics.q16_alpha_max_err_lsb | fixed:3}}` LSB), Stiefel `VUXB` (`5.2e-16`), `.vuxs` `{{rcpt.metrics.vuxs_bytes | commas}}` B (`12/12` KNN), `{{rcpt.metrics.backends_verified_zero_zbuf}}/7` `0 B` Z-buf classes, ARMv6-M `{{rcpt.metrics.thumbv6m_flash_bytes | commas}}` B."
+            "note": "Tier 0 EWA/2DGS/`Q16` (`{{rcpt.metrics.q16_alpha_max_err_lsb | fixed:3}}` LSB), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `{{rcpt.metrics.vuxs_bytes | commas}}` B (`12/12` KNN), `{{rcpt.metrics.backends_verified_zero_zbuf}}/7` `0 B` Z-buf classes, ARMv6-M core `{{rcpt.metrics.thumbv6m_flash_bytes | commas}}` B / splat `{{rcpt.metrics.thumbv6m_splat_summary_flash_bytes | commas}}` B."
           }
         },
         {
@@ -287,7 +287,7 @@
           "staticFields": {
             "gov": "**`ACCEPTED`**",
             "sha_cell": "`{{rcpt.deterministic_payload_sha256 | sha:16}}`",
-            "note": "`.spz` `{{rcpt.metrics.spz_compression_ratio | fixed:2}}`× vs `.ply`, `2DGS` `{{rcpt.metrics.vux_gs2d_psnr_db | fixed:2}}` dB (`> 18.154` BFOS), `wgpu 30` (`{{rcpt.metrics.wgpu_adapter_backend}}`) `{{rcpt.metrics.wgpu_parity_psnr_db | fixed:2}}` dB parity, 4-pass `0 B` Z-buf, `{{rcpt.metrics.genui_splat_invariants_verified}}/4` `INV-SPLAT`."
+            "note": "`.spz` 1k SH-3 `{{rcpt.metrics.spz_compression_ratio | fixed:2}}`× vs `.ply`, same-img `2DGS` `{{rcpt.metrics.vux_gs2d_psnr_db | fixed:2}}` dB (`> 18.154` BFOS, `{{rcpt.metrics.vux_gs2d_bytes | commas}}` B), `wgpu 30` (`{{rcpt.metrics.wgpu_adapter_backend}}`) `{{rcpt.metrics.wgpu_parity_psnr_db | fixed:2}}` dB & `{{rcpt.metrics.wgpu_radix_sort_dispatches}}`-disp `O(N)` radix (`{{rcpt.metrics.wgpu_radix_scale_splats | commas}}`), 4-pass `0 B` Z-buf, `{{rcpt.metrics.genui_splat_invariants_verified}}/4` `INV-SPLAT`."
           }
         },
         {
@@ -525,10 +525,17 @@
     },
     {
       "id": "adr14-2dgs-beats-bfos-ceiling",
-      "description": "ADR-14: Analytical 2DGS image fit PSNR exceeds 32.0 dB (beating 18.154 dB BFOS ceiling)",
+      "description": "ADR-14: Same-image 128x128 2DGS fit PSNR at matched byte budget beats 18.154 dB BFOS ceiling",
       "source": "adr14.metrics.vux_gs2d_psnr_db",
       "op": "gte",
-      "expected": 32.0
+      "expected": 18.16
+    },
+    {
+      "id": "adr14-wgpu-radix-16-dispatches",
+      "description": "ADR-14: Headless wgpu 30 O(N) 4-pass LSD GPU radix sort executes exactly 16 fixed dispatches",
+      "source": "adr14.metrics.wgpu_radix_sort_dispatches",
+      "op": "eq",
+      "expected": 16
     },
     {
       "id": "adr14-wgpu-parity-gte-48db",

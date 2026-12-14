@@ -110,7 +110,7 @@ a:hover { color: var(--emerald); }
 .nav-rail {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -119,8 +119,8 @@ a:hover { color: var(--emerald); }
   text-decoration: none;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  font-size: 10.5px;
+  letter-spacing: 0.045em;
   text-transform: uppercase;
   padding: 16px 0 14px;
   border-bottom: 2px solid transparent;
@@ -135,7 +135,7 @@ a:hover { color: var(--emerald); }
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 9px;
   white-space: nowrap;
 }
 .hud-btn {
@@ -145,8 +145,8 @@ a:hover { color: var(--emerald); }
   padding: 4px 2px;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  font-size: 10.5px;
+  letter-spacing: 0.045em;
   text-transform: uppercase;
   cursor: pointer;
   transition: color 0.35s var(--ease-io), border-color 0.35s var(--ease-io);

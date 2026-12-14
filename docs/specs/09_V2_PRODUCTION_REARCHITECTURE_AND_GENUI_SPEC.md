@@ -1,6 +1,7 @@
 # VUX-SPEC-09 — VectorUX v2.0 Production Re-Architecture, Security Hardening, Native GPU/Taffy/Parley/AccessKit Runtime, Reactive DSL & Verified GenUI
 
 - **Spec ID:** `VUX-SPEC-09`
+- **Author:** Raul Astudillo Markoch
 - **Status:** `AUTHORITATIVE` (Arbitrated via Number One `01M9696A51WZ24KWCV4P5WEWP8` — `APPROVE_WITH_CONDITIONS`, `0` conflicts; Supersedes legacy blanket zero-dep restriction on Tier 1/2 host runtimes)
 - **Date:** `2026-12-06`
 - **Trigger:** Whole-Workspace BMAD Adversarial Readiness Audit (`party-01M968MYV1EHGTEAE2PZFAR8N9`, Ruling: `HOLD`, Weighted Usability Score `2.1 / 10`, `lesson-01M968RXYDDEQW2GHEZCNCS99V`)

@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-02`  
 **Document Status:** BMAD Phase 2 Finalized Deliverable (Post-Red-Team Remediated — All 12 Defects `DEF-P2-01`–`DEF-P2-12` Resolved)  
-**Authoring Party:** BMAD Core Architecture & Domain Analysis Party (PM, BA, Systems Architect, UX/UI Lead, Computational Geometry SME)  
+**Author:** Raul Astudillo Markoch  
 **Upstream Normative Specification:** `VUX-SPEC-01` (`docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md` — Phase 1 Finalized & Empirically Verified, `14/14` verification gates PASS)  
 **Normative HTML Inventory (Committed VCS Fixture):** `docs/specs/whatwg_html_elements.json` (Pinned `2026-11-27` WHATWG HTML Living Standard, SHA-256 `165b6ad2422223da32d6f302a4c9f1d1f96e572fa0ab14212c69c99119c0f7e5`: 115 concrete named elements + 1 `autonomous-custom-element` = 116 elements + 22 `<input>` type states = **138 element/control specifications**, plus 7 normative 2025/2026 non-tag interactive HTML APIs, 26 SVG 2.0 Core elements, and 28 MathML Core elements)  
 **Verified Host Execution & Verification Toolchain:**

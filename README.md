@@ -1,5 +1,7 @@
 # VectorUXFramework (`v0.2.0` — v2.0 Tiered Production Architecture)
 
+**Author:** Raul Astudillo Markoch
+
 **Deterministic `#![no_std]` Equation Kernel + Native Production UI Runtime (`winit`/`wgpu`/`vello_cpu`/`taffy`/`parley`/`accesskit`) + Verified 2026 GenUI Protocol (`A2UI v1.0`, `AG-UI`, `MCP Apps`) with Pre-Render Equation Verification Gate**
 
 > **The Vector Law:** *Every UI surface has a deterministic mathematical representation (exact layout geometry, perceptual OKLCH contrast, touch-target bounds, and accessibility semantics) that can be verified BEFORE a single pixel is committed to screen.*
@@ -58,8 +60,8 @@ node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 
 | Verification Gate | Measured Outcome | Proof Artifact |
 |---|---|---|
-| **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` `4,564 B` (`12/12` KNN), `7/7` display classes (`0 B` Z-buf), ARMv6-M `25,896 B` Flash (`0` float) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
-| **Clean-Room Codecs, 2DGS & `wgpu 30` (`ADR-14`)** | Clean-room `.spz` (`3.73×` / `45.27×` vs `.ply` @ 96 / 1,024 splats), `2DGS` `46.38 dB` (`34.152 dB` on `adr08` high-freq vs `18.154 dB` BFOS), `wgpu 30` RTX 4080 SUPER `66.19 dB` parity, 4-pass `0 B` Z-buf compositor, `4/4` `INV-SPLAT` | [adr14_gaussian_splat_runtime_codecs.json](proofs/adr/adr14_gaussian_splat_runtime_codecs.json) |
+| **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393 B` (`12/12` KNN, `6.66×` vs linear), `7/7` display classes (`0 B` Z-buf), ARMv6-M core `25,896 B` / linked `q16_splat_summary` `11,440 B` Flash (`0` float/alloc) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
+| **Clean-Room Codecs, 2DGS & `wgpu 30` (`ADR-14`)** | Clean-room `.spz` v2 (`20.83×` vs `.ply` @ `1,024` noisy SH-3 splats), same-image `128×128` `2DGS` `19.81 dB` / `64,780 B` (`> 18.154 dB` BFOS, `20.85 dB` Bayes floor), `wgpu 30` RTX 4080 SUPER `66.19 dB` parity + `O(N)` 4-pass GPU LSD radix sort (`100k` splats / `16` fixed dispatches), 4-pass `0 B` Z-buf compositor, `4/4` `INV-SPLAT` | [adr14_gaussian_splat_runtime_codecs.json](proofs/adr/adr14_gaussian_splat_runtime_codecs.json) |
 | **Tier 1 Multi-Script + GPU Runtime** | Real mixed-case Latin, RTL Arabic, Japanese, Color Emoji, Gaussian shadows, 0/N modal text bleed-through, Windows `wgpu` DX12/Vulkan hardware present | [runtime_multiscript_card.png](proofs/v2/runtime_multiscript_card.png), [example_counter_todo_gpu.png](proofs/v2/example_counter_todo_gpu.png) |
 | **1,000-Widget Live CSS Grid** | `3,005` live nodes (1,000 cards + 1,000 OpenType labels + 1,000 progress bars): **`28.61 ms`** layout, **`16.27 ms`** SIMD render | [example_dashboard_1000.png](proofs/v2/example_dashboard_1000.png) |
 | **Verified GenUI (A2UI + AG-UI + Gate)** | Streams partial SSE chunks + RFC 6902 JSON-Patch; rejects low-contrast / `14×14px` / overlapping / unsafe `SplatView` LLM UIs with machine-readable repair prompts and approves healed surfaces | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |

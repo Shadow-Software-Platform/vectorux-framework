@@ -6,7 +6,7 @@ App(
     stack_size=12 * 1024,
     fap_category="Graphics",
     fap_version="0.1",
-    fap_author="VectorUXFramework",
+    fap_author="Raul Astudillo Markoch",
     fap_description="Zero-Z-buffer Q16.16 3D Analytical Equation UI & vux-font Showcase",
     sources=["vux_showcase.c"],
     fap_libs=["vux_flipper"],

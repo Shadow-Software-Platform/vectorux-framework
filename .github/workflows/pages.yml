@@ -62,6 +62,9 @@ jobs:
           test -f _site/index.html
           test -f _site/.nojekyll
           test -f _site/guide/index.html
+          test -f _site/course/index.html
+          test -f _site/course/course.css
+          test -f _site/course/course.js
           test -f _site/atari/index.html
           test -f _site/atari/hatari.js
           test -f _site/atari/hatari.wasm

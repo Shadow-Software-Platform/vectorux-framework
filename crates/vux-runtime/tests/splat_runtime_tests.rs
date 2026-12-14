@@ -828,3 +828,194 @@ screen Analytics {
         other => panic!("expected SplatViewport, got {other:?}"),
     }
 }
+
+#[test]
+fn gpu_radix_sort_multi_chunk_stability_and_100k_scale() {
+    use std::time::Instant;
+    use vux_runtime::{GPU_RADIX_SORT_DISPATCHES, GPU_RADIX_SORT_PASSES, gpu_sort_dispatch_count};
+
+    assert_eq!(GPU_RADIX_SORT_PASSES, 4);
+    assert_eq!(GPU_RADIX_SORT_DISPATCHES, 16);
+    assert_eq!(gpu_sort_dispatch_count(0), 0);
+    assert_eq!(gpu_sort_dispatch_count(1), 0);
+    assert_eq!(gpu_sort_dispatch_count(513), 16);
+    assert_eq!(gpu_sort_dispatch_count(1_048_576), 16);
+
+    // 1. Multi-block non-power-of-two duplicate-depth stability check (N = 513 = 256 + 256 + 1)
+    let mut stab_splats = Vec::with_capacity(513);
+    for i in 0..513usize {
+        let off = if i == 0 || i == 512 {
+            Vec3::new(0.0, 0.0, 0.0) // exact duplicate depth to test ascending orig_idx stability!
+        } else {
+            let a = (i as f64) * 0.37;
+            Vec3::new(3.5 + a.cos(), 3.5 + a.sin(), -0.5 * ((i % 7) as f64))
+        };
+        let hue = if i == 0 { 0.45 } else if i == 512 { 3.9 } else { 2.1 };
+        let s = GaussianSplat3D::new_normalized(
+            off,
+            Vec3::new(0.32, 0.32, 0.20),
+            [1.0, 0.0, 0.0, 0.0],
+            0.82,
+            OklchColor::new(0.76, 0.16, hue, 1.0),
+            0,
+            0,
+            (i as u32) & 0xFFFF,
+        )
+        .unwrap();
+        stab_splats.push(s);
+    }
+
+    let cam_spec = SplatCamera {
+        eye: [0.0, 0.0, 3.6],
+        target: [0.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        fov_y_rad: PI / 3.0,
+        z_near: 0.1,
+        z_far: 100.0,
+        orthographic: false,
+    };
+    let bg = LinearRgba::new(0.02, 0.03, 0.05, 1.0);
+    let vp = Viewport::new(64, 64, 1.0, 24);
+    let rig = CameraRig::from_camera(cam_spec.to_camera3d(), vp).unwrap();
+    let (cpu_rgba, _) = render_splats_rgba8(&SplatRenderInput::new(
+        &stab_splats,
+        &[],
+        SplatRenderMode::Radiance3D,
+        rig,
+        vp,
+        bg,
+    ))
+    .unwrap();
+    let gpu_out = render_splats_wgpu_offscreen(&WgpuSplatRenderInput::new(
+        &stab_splats,
+        &[],
+        SplatRenderMode::Radiance3D,
+        cam_spec,
+        64,
+        64,
+        bg,
+    ))
+    .expect("wgpu offscreen stability render failed");
+    assert_eq!(gpu_out.z_buffer_bytes, 0);
+    assert_eq!(gpu_out.splats_submitted, 513);
+    let mut sq_err = 0.0_f64;
+    let pixels = cpu_rgba.len() / 4;
+    for i in 0..pixels {
+        for ch in 0..3 {
+            let d = (cpu_rgba[i * 4 + ch] as f64) - (gpu_out.rgba8[i * 4 + ch] as f64);
+            sq_err += d * d;
+        }
+    }
+    let mse = sq_err / ((pixels as f64) * 3.0);
+    let psnr = if mse <= 1e-12 {
+        120.0
+    } else {
+        10.0 * ((255.0 * 255.0) / mse).log10()
+    };
+    assert!(
+        psnr >= 58.0,
+        "non-pow2 duplicate-key radix stability parity regressed: {psnr:.2} dB"
+    );
+
+    // 2. Multi-chunk radix_scan_digits carry test (`N = 70,000` -> 274 blocks -> 2 scan chunks!)
+    //    Places a near-front red splat at index 69,999 (z = +1.0, closer to eye at +4.0)
+    //    and a far-back blue splat at index 0 (z = -1.5), surrounded by 69,998 off-center splats.
+    //    If multi-chunk carry arithmetic has any off-by-one bug, the red/blue order breaks.
+    let n_large: usize = if gpu_out.adapter.device_type == "Cpu" {
+        70_000
+    } else {
+        100_000
+    };
+    let mut large_splats = Vec::with_capacity(n_large);
+    // Index 0: far blue hero splat at center
+    large_splats.push(
+        GaussianSplat3D::new_normalized(
+            Vec3::new(0.0, 0.0, -1.5),
+            Vec3::new(0.65, 0.65, 0.25),
+            [1.0, 0.0, 0.0, 0.0],
+            0.96,
+            OklchColor::new(0.60, 0.20, 4.3, 1.0),
+            0,
+            0,
+            0,
+        )
+        .unwrap(),
+    );
+    // Middle splats scattered across wide depth range (outside center pixel)
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for i in 1..(n_large - 1) {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let u1 = ((state >> 33) as f64) / ((1u64 << 31) as f64);
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let u2 = ((state >> 33) as f64) / ((1u64 << 31) as f64);
+        // Placed safely away from center pixel (x >= 8.0) so frustum/depth keys span full u32 range
+        let x = 8.0 + u1 * 12.0;
+        let y = (u2 - 0.5) * 10.0;
+        let z = -8.0 + u1 * 10.0;
+        large_splats.push(
+            GaussianSplat3D::new_normalized(
+                Vec3::new(x, y, z),
+                Vec3::new(0.08, 0.08, 0.08),
+                [1.0, 0.0, 0.0, 0.0],
+                0.5,
+                OklchColor::new(0.65, 0.10, 2.0, 1.0),
+                0,
+                0,
+                (i as u32) & 0xFFFF,
+            )
+            .unwrap(),
+        );
+    }
+    // Last index: near bright amber-red hero splat at center (MUST sort AFTER far blue -> draw ON TOP!)
+    large_splats.push(
+        GaussianSplat3D::new_normalized(
+            Vec3::new(0.0, 0.0, 1.2),
+            Vec3::new(0.55, 0.55, 0.20),
+            [1.0, 0.0, 0.0, 0.0],
+            0.97,
+            OklchColor::new(0.75, 0.22, 0.55, 1.0),
+            0,
+            0,
+            1,
+        )
+        .unwrap(),
+    );
+
+    let t0 = Instant::now();
+    let large_out = render_splats_wgpu_offscreen(&WgpuSplatRenderInput::new(
+        &large_splats,
+        &[],
+        SplatRenderMode::Radiance3D,
+        SplatCamera {
+            eye: [0.0, 0.0, 4.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            fov_y_rad: PI / 3.0,
+            z_near: 0.1,
+            z_far: 100.0,
+            orthographic: false,
+        },
+        64,
+        64,
+        bg,
+    ))
+    .expect("wgpu offscreen multi-chunk radix render failed");
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(large_out.z_buffer_bytes, 0);
+    assert_eq!(large_out.splats_submitted, n_large as u32);
+    // Center pixel (32, 32) MUST be dominated by near red-amber splat (R >> B), proving exact multi-chunk carry!
+    let center_off = (32 * 64 + 32) * 4;
+    let r = large_out.rgba8[center_off];
+    let b = large_out.rgba8[center_off + 2];
+    eprintln!(
+        "RADIX SCALE [N={n_large}] adapter={} ({}) elapsed={elapsed_ms:.2}ms center_rgb=({r},{},{b})",
+        large_out.adapter.name,
+        large_out.adapter.backend,
+        large_out.rgba8[center_off + 1]
+    );
+    assert!(
+        r > 180 && r > b.saturating_add(100),
+        "Multi-chunk radix sort misordered front red splat behind far blue splat: center_rgb=({r},{},{b})",
+        large_out.rgba8[center_off + 1]
+    );
+}

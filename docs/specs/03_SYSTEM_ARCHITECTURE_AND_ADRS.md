@@ -2,7 +2,7 @@
 
 **Document ID:** `VUX-SPEC-03`  
 **Document Status:** BMAD Phase 3 Finalized Deliverable (Post-Red-Team Remediated: `DEF-P3-01` – `DEF-P3-08` Resolved)  
-**Authoring Party:** BMAD Core Architecture & Domain Analysis Party (PM, BA, Systems Architect, UX/UI Lead, Computational Geometry SME)  
+**Author:** Raul Astudillo Markoch  
 **Upstream Normative Specifications:**
 - `VUX-SPEC-01`: `docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md` (Phase 1 Finalized, `14/14` empirical gates PASS)
 - `VUX-SPEC-02`: `docs/specs/02_PRD.md` (Phase 2 Finalized, `DEF-P2-01`–`DEF-P2-12` Remediated)

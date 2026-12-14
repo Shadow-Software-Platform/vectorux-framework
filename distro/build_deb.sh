@@ -40,7 +40,7 @@ Version: 2.2.0
 Section: misc
 Priority: optional
 Architecture: amd64
-Maintainer: Shadow Software Platform <engineering@shadow-software-platform.org>
+Maintainer: Raul Astudillo Markoch <engineering@shadow-software-platform.org>
 Description: VectorUX OS 2.0 Aurora Pure-Vector Desktop Environment & CLI
  Provides the zero-dependency, zero-unsafe pure-vector Linux desktop compositor
  (vux-desktop 2.0) with 8 native interactive applications (Bash Terminal, File

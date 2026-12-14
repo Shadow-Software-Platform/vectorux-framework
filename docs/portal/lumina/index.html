@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="author" content="Raul Astudillo Markoch" />
   <title>VECTORUX LUMINA — Photorealistic 3D Gaussian Splatting Optical Lens</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306080b'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%23fbbf24' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2334d399'/%3E%3C/svg%3E" />
   <style>
@@ -242,9 +243,9 @@
         <a href="../" class="btn mono" style="padding:4px 8px;font-size:11px;" aria-label="Back to VectorUX Documentation Portal">&larr; Docs</a>
         <a href="../splats/" class="btn mono hide-sm" style="padding:4px 8px;font-size:11px;" aria-label="Open 4-Layer Planetary Splat Observatory">Observatory</a>
         <span class="pulse-dot"></span>
-        <div style="min-width:0;">
-          <div class="brand-eyebrow mono">VECTORUX LUMINA &middot; ADR-13/14 3DGS</div>
-          <div class="brand-title">Kyoto Moss Garden &amp; Yukimi-D&#333;r&#333; &middot; Pure EWA Splats</div>
+        <div style="min-width:0;" title="DIR-04 Scope Note: Single-view 2.5D depth-lifted educational 3DGS optical demo (monocular Depth-Anything-V2 lift; 488 KB VUXP vs ~90 KB WebP). Demonstrates closed-form EWA bokeh &amp; covariance anatomy, not 360° photogrammetry or raster image compression.">
+          <div class="brand-eyebrow mono">VECTORUX LUMINA &middot; 2.5D DEPTH-LIFTED 3DGS DEMO</div>
+          <div class="brand-title">Kyoto Moss Garden &amp; Yukimi-D&#333;r&#333; &middot; Closed-Form EWA Bokeh</div>
         </div>
       </div>
 
@@ -274,12 +275,12 @@
             <button class="btn" data-preset="pavilion" type="button">Pavilion f/2.0</button>
             <button class="btn" data-preset="sculpt" type="button">3D Z-Explode</button>
           </div>
-          <div id="telemetry-pill" class="telemetry mono">
+          <div id="telemetry-pill" class="telemetry mono" title="2.5D depth-lifted optical demo: 488 KB VUXP payload vs ~90 KB WebP (demonstrates analytical EWA bokeh &amp; covariance inspection, not photographic compression or 360° photogrammetry).">
             <span id="stat-splats" class="c-amber">Loading splats&hellip;</span>
             <span class="sep">|</span>
             <span id="stat-psnr" class="c-em">-- dB</span>
             <span class="sep hide-md">|</span>
-            <span id="stat-zbuf" class="c-muted hide-md">0 B Z-Buf &middot; 0 Textures</span>
+            <span id="stat-zbuf" class="c-muted hide-md">0 B Z-Buf &middot; 2.5D Lift (488 KB VUXP)</span>
             <span class="sep hide-md">|</span>
             <span id="stat-fps" class="c-muted hide-md">-- fps</span>
           </div>

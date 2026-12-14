@@ -1,4 +1,4 @@
-// Flagship 5-World Three.js 3D Spatial + Custom GLSL Shaders + Ease-In-Out Choreography
+// Flagship 6-World Three.js 3D Spatial + Custom GLSL Shaders + Ease-In-Out Choreography
 import * as THREE from './vendor/three.module.min.js';
 
 const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
@@ -474,12 +474,54 @@ const bspPlanes = [];
   bspPlanes.push(mesh);
 });
 
+// =========================================================================
+// SHADER 5: World 06 Atomics of VectorUX Training Course 3D Sculpture
+// =========================================================================
+const w6Group = new THREE.Group();
+w6Group.position.set(3.6, -108.2, -1.0);
+scene.add(w6Group);
+
+const courseKnot = new THREE.Mesh(
+  new THREE.TorusGeometry(2.15, 0.12, 24, 96),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.45 })
+);
+w6Group.add(courseKnot);
+
+const courseCube = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(1.75, 1.75, 1.75)),
+  new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.85 })
+);
+w6Group.add(courseCube);
+
+const courseSlice = new THREE.Mesh(
+  new THREE.PlaneGeometry(3.8, 3.8),
+  new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide, transparent: true, opacity: 0.14, depthWrite: false })
+);
+courseSlice.rotation.set(0.45, 0.55, 0.15);
+w6Group.add(courseSlice);
+
+const courseSplatGeo = new THREE.BufferGeometry();
+const courseSplatPos = new Float32Array(240 * 3);
+for (let i = 0; i < 240; i++) {
+  const th = (i / 240) * Math.PI * 2 * 5;
+  const r = 1.65 + (i % 13) * 0.16;
+  courseSplatPos[i * 3] = Math.cos(th) * r;
+  courseSplatPos[i * 3 + 1] = Math.sin(th * 0.7) * 1.45;
+  courseSplatPos[i * 3 + 2] = Math.sin(th) * r * 0.75;
+}
+courseSplatGeo.setAttribute('position', new THREE.BufferAttribute(courseSplatPos, 3));
+const courseSplats = new THREE.Points(
+  courseSplatGeo,
+  new THREE.PointsMaterial({ color: 0xf59e0b, size: 0.14, transparent: true, opacity: 0.82 })
+);
+w6Group.add(courseSplats);
+
 // Subtle Drafting Starfield
 const starGeo = new THREE.BufferGeometry();
-const starPos = new Float32Array(900 * 3);
-for (let i = 0; i < 900; i++) {
+const starPos = new Float32Array(1020 * 3);
+for (let i = 0; i < 1020; i++) {
   starPos[i * 3] = (Math.random() - 0.5) * 70;
-  starPos[i * 3 + 1] = 16 - Math.random() * 125;
+  starPos[i * 3 + 1] = 16 - Math.random() * 148;
   starPos[i * 3 + 2] = -28 + Math.random() * 34;
 }
 starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
@@ -793,11 +835,13 @@ function applyResponsiveFraming() {
     w2Group.position.set(0.0, -20.6, -4.0);
     w3Group.position.set(0.0, -42.5, -3.2);
     w5Group.position.set(0.0, -86.2, -3.0);
+    w6Group.position.set(0.0, -108.2, -3.0);
   } else {
     w1Group.position.set(3.2, 0.2, 0);
     w2Group.position.set(2.4, -20.6, -2.4);
     w3Group.position.set(3.4, -42.5, -1.2);
     w5Group.position.set(3.8, -86.2, -1.0);
+    w6Group.position.set(3.6, -108.2, -1.0);
   }
 }
 applyResponsiveFraming();
@@ -910,6 +954,14 @@ function animate() {
   w5Group.rotation.y = t * 0.15;
   bspUniformsList.forEach((u) => { u.uTime.value = t; });
   bspPlanes.forEach((pl, i) => { pl.rotation.z = Math.sin(t * 0.42 + i * 1.1) * 0.20; });
+
+  w6Group.rotation.y = t * 0.18 + orbitYaw * 0.3;
+  courseKnot.rotation.x = t * 0.32;
+  courseKnot.rotation.z = -t * 0.18;
+  courseCube.rotation.x = -t * 0.28;
+  courseCube.rotation.y = t * 0.36;
+  courseSlice.rotation.z = Math.sin(t * 0.5) * 0.28;
+  courseSplats.rotation.y = -t * 0.22;
 
   if (coordEl) {
     coordEl.textContent = `WORLD 0${currentWorld + 1} // SHADER: ${SHADER_PRESETS[shaderIdx].name.toUpperCase()} // ${wireMode ? 'DIR-05 WIRE' : 'SOLID VUX'} // Z-BUF 0 B`;

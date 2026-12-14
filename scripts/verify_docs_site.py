@@ -71,6 +71,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     routes = [
         ("home", f"{base}/"),
         ("guide", f"{base}/guide/"),
+        ("course", f"{base}/course/"),
         ("atari", f"{base}/atari/"),
         ("flipper", f"{base}/flipper/"),
         ("examples", f"{base}/examples/"),
@@ -135,6 +136,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         "index.html",
         "home-3d.js",
         "guide/index.html",
+        "course/index.html",
+        "course/course.js",
         "reference/index.html",
         "api/index.html",
         "api/vux/index.html",
@@ -246,13 +249,19 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     crate_rows = page.locator("#crateTable tbody tr").count()
                     if crate_rows != 11:
                         failures.append(f"home: expected 11 public crates in #crateTable, got {crate_rows}")
+                    has_w6 = page.locator("#world-06").count() == 1 and page.locator('.depth-rail a[href="#world-06"]').count() == 1
+                    if not has_w6:
+                        failures.append("home: missing World 06 Training Course section or depth-rail entry")
                     if shots_dir:
                         page.locator("#world-05").scroll_into_view_if_needed()
                         page.wait_for_timeout(450)
                         page.screenshot(path=str(shots_dir / "prod_home_world05_bsp.png"), full_page=False)
+                        page.locator("#world-06").scroll_into_view_if_needed()
+                        page.wait_for_timeout(450)
+                        page.screenshot(path=str(shots_dir / "prod_home_world06_course.png"), full_page=False)
                         page.evaluate("window.scrollTo(0, 0)")
                         page.wait_for_timeout(200)
-                    extra = {"search_hits_atari": search_hits, "public_crates": crate_rows}
+                    extra = {"search_hits_atari": search_hits, "public_crates": crate_rows, "has_world_06": has_w6}
 
                 elif name == "guide":
                     has_bsp = page.locator("#why-bsp").count() == 1 and page.locator("#bsp-comparison").count() == 1
@@ -265,6 +274,76 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         page.evaluate("window.scrollTo(0, 0)")
                         page.wait_for_timeout(150)
                     extra = {"has_why_bsp": has_bsp}
+
+                elif name == "course":
+                    page.wait_for_function("() => window.__VUX_COURSE__ && window.__VUX_COURSE__.getStats().ready === true", timeout=15000)
+                    cstats = page.evaluate("() => window.__VUX_COURSE__.getStats()")
+                    if cstats.get("canvasCount", 0) != 10:
+                        failures.append(f"course: expected 10 interactive lab canvases, got {cstats.get('canvasCount')}")
+                    # Lab 1B SDF toggle
+                    page.locator("#lab-recipe").scroll_into_view_if_needed()
+                    page.click('[data-rec-mode="sdf"]')
+                    page.wait_for_timeout(140)
+                    if "px" not in (page.text_content("#sdfReadout") or ""):
+                        failures.append("course: Lab 1B SDF readout did not populate")
+                    page.click('[data-rec-mode="bezier"]')
+                    # Lab 2 Display History eras
+                    page.locator("#lab-displays").scroll_into_view_if_needed()
+                    for era in ("xycrt", "plotter", "braille", "atari", "flipper", "oled"):
+                        page.click(f'#dispTabs button[data-era="{era}"]')
+                    # Lab 3B Axiom stress-tester reject & pass
+                    page.locator("#lab-axioms").scroll_into_view_if_needed()
+                    page.click('#axPresets button[data-dev="led1"]')
+                    if "REJECTED" not in (page.text_content("#axVerdict") or ""):
+                        failures.append("course: Lab 3B led1 did not reject Axiom A1")
+                    page.click('#axPresets button[data-dev="flipper"]')
+                    if "ADMISSIBLE" not in (page.text_content("#axVerdict") or ""):
+                        failures.append("course: Lab 3B flipper did not pass A1-A4")
+                    # Lab 4A BSP Pinwheel Split & Lab 4B Carmack Early-Exit
+                    page.locator("#lab-bsp-core").scroll_into_view_if_needed()
+                    page.click('[data-bsp-map="pinwheel"]')
+                    page.wait_for_timeout(160)
+                    bsp_ord = page.text_content("#bspOrderReadout") or ""
+                    if "→" not in bsp_ord:
+                        failures.append(f"course: Lab 4A BSP order invalid: {bsp_ord}")
+                    if shots_dir:
+                        page.screenshot(path=str(shots_dir / "prod_course_bsp.png"), full_page=False)
+                    page.locator("#lab-doom").scroll_into_view_if_needed()
+                    page.wait_for_timeout(160)
+                    doom_culled = int((page.text_content("#doomCulled") or "0").strip() or 0)
+                    if doom_culled < 1:
+                        failures.append(f"course: Lab 4B Carmack expected >= 1 culled wall, got {doom_culled}")
+                    # Lab 4C Two-Tier Slab & Lab 5A/5B Splats
+                    page.locator("#lab-vux-bsp").scroll_into_view_if_needed()
+                    page.click('[data-vuxbsp="slab"]')
+                    page.click("#slabModeBtn")
+                    page.click("#slabModeBtn")
+                    page.locator("#lab-splat-3d").scroll_into_view_if_needed()
+                    page.wait_for_timeout(180)
+                    if shots_dir:
+                        page.screenshot(path=str(shots_dir / "prod_course_splats.png"), full_page=False)
+                    # Math & Engine depth toggle + 5/5 Mastery Check
+                    page.locator("#intro").scroll_into_view_if_needed()
+                    page.click("#courseMathBtn")
+                    math_vis = page.locator(".math-drawer:visible").count()
+                    if math_vis < 5:
+                        failures.append(f"course: expected >= 5 visible math drawers, got {math_vis}")
+                    page.click("#courseMathBtn")
+                    page.locator("#ch-quiz").scroll_into_view_if_needed()
+                    for qi, ans in [(0, 1), (1, 0), (2, 1), (3, 0), (4, 1)]:
+                        page.click(f'.quiz-card[data-q="{qi}"] .quiz-opt[data-opt="{ans}"]')
+                    q_score = page.text_content("#quizScore") or ""
+                    if "5 / 5" not in q_score:
+                        failures.append(f"course: Mastery quiz failed to reach 5 / 5 (got '{q_score}')")
+                    page.evaluate("window.scrollTo(0, 0)")
+                    page.wait_for_timeout(160)
+                    extra = {
+                        "canvases": cstats.get("canvasCount"),
+                        "bsp_order": bsp_ord,
+                        "doom_culled": doom_culled,
+                        "math_drawers": math_vis,
+                        "quiz_score": q_score,
+                    }
 
                 elif name == "reference":
                     ref_crates = page.locator(".crate-block").count()
@@ -404,7 +483,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     if metrics["svgs"] < 1:
                         failures.append(f"{name}: expected rendered Archify <svg>, got 0")
 
-                if shots_dir and name in ("home", "guide", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper", "splats", "lumina"):
+                if shots_dir and name in ("home", "guide", "course", "atari", "flipper", "examples", "architecture", "reference", "api_vux_math", "whitepaper", "splats", "lumina"):
                     page.screenshot(path=str(shots_dir / f"prod_{name}.png"), full_page=False)
 
                 if bad_http:
@@ -434,6 +513,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
 
             # Verify binary & JSON direct downloads return HTTP 200
             for asset_rel in (
+                "course/course.css",
+                "course/course.js",
                 "whitepaper/vectorux_whitepaper.pdf",
                 "proofs/ledger_manifest.json",
                 "assets/search-index.json",
@@ -452,6 +533,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             mobile_pages = [
                 ("home", f"{base}/"),
                 ("guide", f"{base}/guide/"),
+                ("course", f"{base}/course/"),
                 ("atari", f"{base}/atari/"),
                 ("flipper", f"{base}/flipper/"),
                 ("examples", f"{base}/examples/"),
@@ -512,15 +594,15 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(320)
                             drawer_links = m_page.locator("#mobileDrawer .mobile-nav-grid a").count()
-                            if drawer_links != 12:
-                                failures.append(f"home_390: expected 12 nav routes in mobile drawer, got {drawer_links}")
+                            if drawer_links != 13:
+                                failures.append(f"home_390: expected 13 nav routes in mobile drawer, got {drawer_links}")
                             if shots_dir:
                                 m_page.screenshot(path=str(shots_dir / "mobile_after_home_drawer_390.png"), full_page=False)
                             m_page.click("#menuBtn")
                             m_page.wait_for_timeout(200)
                             m_extra["drawer_links"] = drawer_links
 
-                        elif m_name in ("guide", "reference", "whitepaper"):
+                        elif m_name in ("guide", "course", "reference", "whitepaper"):
                             # Verify H1 is immediately visible above the fold (TOC collapsed by default on mobile)
                             h1_top = m_page.evaluate("() => { const h = document.querySelector('h1'); return h ? Math.round(h.getBoundingClientRect().top) : 9999; }")
                             if h1_top > 360:

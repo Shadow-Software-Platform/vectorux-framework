@@ -309,6 +309,19 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     cstats = page.evaluate("() => window.__VUX_COURSE__.getStats()")
                     if cstats.get("canvasCount", 0) != 10:
                         failures.append(f"course: expected 10 interactive lab canvases, got {cstats.get('canvasCount')}")
+                    v3_geom = page.evaluate("""() => {
+                        const oldCards = document.querySelectorAll('.dashboard-card, .meta-pill, .course-mini-panel, .era-card, .callout-try, .takeaways-box, .worked-step, .myth-box').length;
+                        const cv = document.querySelector('#cvMagnifier');
+                        const side = document.querySelector('#lab-magnifier .lab-side');
+                        const ch1 = document.querySelector('#ch-vectors h2');
+                        return {
+                            oldCards,
+                            labSideBySide: Boolean(cv && side && cv.getBoundingClientRect().right < side.getBoundingClientRect().left),
+                            ch1TopPx: ch1 ? Math.round(ch1.getBoundingClientRect().top) : 9999,
+                        };
+                    }""")
+                    if v3_geom["oldCards"] != 0 or not v3_geom["labSideBySide"] or v3_geom["ch1TopPx"] > 780:
+                        failures.append(f"course: v3 zero-card spatial layout check failed: {v3_geom}")
                     # Lab 1B SDF toggle
                     page.locator("#lab-recipe").scroll_into_view_if_needed()
                     page.click('[data-rec-mode="sdf"]')

@@ -143,13 +143,13 @@ pub use studio_app::{
 pub use svg_path::SvgPathBackend;
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use tessellator::{
-    LAYER_BSP_ACCENT, LAYER_GLYPH, LAYER_SCENE_SOLID, LAYER_UI_PANEL, LAYER_UI_WIDGET,
-    LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator, ShaderPreset,
-    TESS_FRAGMENT_SHADER_300_ES, TESS_VERTEX_SHADER_300_ES, TessRenderMode, TriBuffer,
-    VERTEX_STRIDE_F32, ear_clip_polygon_2d, emit_circle_2d, emit_line_2d, emit_rounded_rect_2d,
-    emit_rounded_rect_bordered_2d, emit_vux_font_text_2d, emit_web_shadow_2d,
+    LAYER_BSP_ACCENT, LAYER_GLYPH, LAYER_SCENE_ACCENT, LAYER_SCENE_ANODIZED, LAYER_SCENE_SOLID,
+    LAYER_UI_PANEL, LAYER_UI_WIDGET, LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator,
+    ShaderPreset, TESS_FRAGMENT_SHADER_300_ES, TESS_VERTEX_SHADER_300_ES, TessRenderMode,
+    TriBuffer, VERTEX_STRIDE_F32, ear_clip_polygon_2d, emit_circle_2d, emit_line_2d,
+    emit_rounded_rect_2d, emit_rounded_rect_bordered_2d, emit_vux_font_text_2d, emit_web_shadow_2d,
     mat4_ortho_world_col_major, measure_vux_font_text_2d, oklch_deg_to_lin_f32,
-    tessellate_bezier_ribbon, tessellate_bsp_plane, tessellate_capsule,
+    tessellate_bezier_ribbon, tessellate_bsp_plane, tessellate_capsule, tessellate_cylinder,
     tessellate_extruded_rounded_rect, tessellate_live_html_scene, tessellate_sphere,
     tessellate_superquadric, tessellate_torus, tessellate_vux_font_mode2_glyph_3d,
     triangulate_closed_contours_2d,

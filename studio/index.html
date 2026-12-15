@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VectorUX 3D — WASM32 + WebGL2 Pure Analytical Studio</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
+  <title>VectorUX CAD + 3DGS Studio — WASM32 + WebGL2 Pure Analytical Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23181a1f'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%23c9a25e' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2360b890'/%3E%3C/svg%3E" />
   <style>
     html, body {
       margin: 0;
@@ -12,7 +12,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #f1f5f9;
+      background: #181a1f;
     }
     canvas {
       display: block;
@@ -25,7 +25,7 @@
   </style>
 </head>
 <body>
-<canvas id="vux" aria-label="VectorUX 3D WASM32 Pure Analytical Vector Studio (Zero HTML/CSS UI, 0-Byte Z-Buffer)"></canvas>
+<canvas id="vux" aria-label="VectorUX CAD and 3DGS WASM32 Pure Analytical Vector Studio (Zero HTML/CSS UI, 0-Byte Z-Buffer)"></canvas>
 <script type="module">
 const canvas = document.getElementById("vux");
 const BENCH_ZBUF = new URLSearchParams(window.location.search).get("bench_zbuf") === "1";
@@ -43,11 +43,11 @@ if (!gl) {
 
 const DEPTH_BITS = gl.getParameter(gl.DEPTH_BITS);
 const STENCIL_BITS = gl.getParameter(gl.STENCIL_BITS);
-const DARK_BG_LIN = new Float32Array([0.0042, 0.0085, 0.0215]);
-const WEB_BG_LIN = new Float32Array([0.871, 0.905, 0.947]);
+const DARK_BG_LIN = new Float32Array([0.0098, 0.0110, 0.0168]);
+const WEB_BG_LIN = new Float32Array([0.855, 0.871, 0.905]);
 const LIGHT_DIR = (() => {
-  const l = Math.hypot(0.48, 0.72, 0.56);
-  return new Float32Array([0.48 / l, 0.72 / l, 0.56 / l]);
+  const l = Math.hypot(0.54, 0.72, 0.44);
+  return new Float32Array([0.54 / l, 0.72 / l, 0.44 / l]);
 })();
 
 async function loadWasmBytes() {
@@ -86,9 +86,6 @@ function readWasmStr(ptr, len) {
   return decoder.decode(new Uint8Array(ex.memory.buffer, ptr, len));
 }
 
-const vsSrc = readWasmStr(ex.wasm_studio_vs_ptr(), ex.wasm_studio_vs_len());
-const fsSrc = readWasmStr(ex.wasm_studio_fs_ptr(), ex.wasm_studio_fs_len());
-
 function compileShader(type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
@@ -99,19 +96,259 @@ function compileShader(type, src) {
   return sh;
 }
 
-const prog = gl.createProgram();
-gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
-gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
-gl.linkProgram(prog);
-if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-  throw new Error("GLSL link error: " + gl.getProgramInfoLog(prog));
+function linkProgram(vSrc, fSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error("GLSL link error: " + gl.getProgramInfoLog(p));
+  }
+  return p;
 }
-gl.useProgram(prog);
-gl.disable(gl.DEPTH_TEST);
-gl.disable(gl.CULL_FACE);
-gl.enable(gl.BLEND);
-gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+// 1. Primary Analytical Triangle & Pure-Vector UI Program (authoritative Rust GLSL 300 ES)
+const vsSrc = readWasmStr(ex.wasm_studio_vs_ptr(), ex.wasm_studio_vs_len());
+const fsSrc = readWasmStr(ex.wasm_studio_fs_ptr(), ex.wasm_studio_fs_len());
+const prog = linkProgram(vsSrc, fsSrc);
+
+// 2. Fullscreen Pass Vertex Shader (0-VBO procedural triangle)
+const FSQ_VS = `#version 300 es
+precision highp float;
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  v_uv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}
+`;
+
+// 3. Pass 0: Procedural CAD Viewport Backdrop + Dual-Scale Metric Ground Plane (Y = -1.55)
+const BACKDROP_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform vec3 u_bg_color;
+uniform vec3 u_eye;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_fwd;
+uniform vec2 u_tan_half;
+uniform float u_show_grid;
+uniform float u_is_daylight;
+uniform int u_render_mode;
+uniform float u_linear_out;
+out vec4 fragColor;
+
+vec3 toSrgb(vec3 c) {
+  return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+void main() {
+  // Hidden-Line & X-Ray wireframe modes require strictly uniform background for clean ink inspection
+  if (u_render_mode != 0) {
+    vec3 outc = (u_linear_out > 0.5) ? u_bg_color : toSrgb(u_bg_color);
+    fragColor = vec4(outc, 1.0);
+    return;
+  }
+
+  vec2 ndc = v_uv * 2.0 - 1.0;
+  float rad = length(ndc * vec2(0.82, 1.0));
+  vec3 bgTop = (u_is_daylight > 0.5) ? vec3(0.895, 0.908, 0.935) : vec3(0.0155, 0.0175, 0.0245);
+  vec3 bgBot = (u_is_daylight > 0.5) ? vec3(0.810, 0.828, 0.862) : vec3(0.0085, 0.0098, 0.0145);
+  vec3 col = mix(bgBot, bgTop, clamp(v_uv.y * 1.05, 0.0, 1.0));
+  col *= (u_is_daylight > 0.5) ? (1.0 - 0.04 * rad * rad) : (1.0 - 0.16 * rad * rad);
+
+  if (u_show_grid > 0.5) {
+    vec3 rd = normalize(u_fwd + ndc.x * u_tan_half.x * u_right + ndc.y * u_tan_half.y * u_up);
+    float planeY = -1.55;
+    if (abs(rd.y) > 0.0005) {
+      float t = (planeY - u_eye.y) / rd.y;
+      if (t > 0.0 && t < 64.0) {
+        vec3 p = u_eye + rd * t;
+        float dist2 = dot(p.xz, p.xz);
+        float fade = exp(-dist2 * 0.0115) * smoothstep(64.0, 12.0, t);
+
+        // Dual-scale metric grid (minor 0.25m, major 1.0m) with analytical fwidth anti-aliasing
+        vec2 gMin = abs(fract(p.xz * 4.0 - 0.5) - 0.5) / max(fwidth(p.xz * 4.0), vec2(1e-4));
+        float minorL = 1.0 - clamp(min(gMin.x, gMin.y), 0.0, 1.0);
+        vec2 gMaj = abs(fract(p.xz - 0.5) - 0.5) / max(fwidth(p.xz), vec2(1e-4));
+        float majorL = 1.0 - clamp(min(gMaj.x, gMaj.y), 0.0, 1.0);
+
+        // World origin X (crimson) and Z (steel-blue) drafting axes
+        float axX = 1.0 - clamp(abs(p.z) / max(fwidth(p.z) * 1.45, 1e-4), 0.0, 1.0);
+        float axZ = 1.0 - clamp(abs(p.x) / max(fwidth(p.x) * 1.45, 1e-4), 0.0, 1.0);
+
+        // Subtle contact AO pad directly under assembly pedestal
+        float ao = exp(-dist2 * 0.52);
+        vec3 floorCol = (u_is_daylight > 0.5)
+          ? mix(col, vec3(0.76, 0.78, 0.82), 0.35 * fade)
+          : mix(col, vec3(0.018, 0.020, 0.027), 0.55 * fade);
+        floorCol *= (1.0 - ((u_is_daylight > 0.5) ? 0.14 : 0.42) * ao * fade);
+
+        vec3 minorC = (u_is_daylight > 0.5) ? vec3(0.60, 0.63, 0.69) : vec3(0.042, 0.047, 0.062);
+        vec3 majorC = (u_is_daylight > 0.5) ? vec3(0.42, 0.46, 0.54) : vec3(0.088, 0.098, 0.125);
+        vec3 xAxisC = (u_is_daylight > 0.5) ? vec3(0.68, 0.16, 0.16) : vec3(0.48, 0.10, 0.10);
+        vec3 zAxisC = (u_is_daylight > 0.5) ? vec3(0.14, 0.34, 0.68) : vec3(0.10, 0.24, 0.48);
+
+        floorCol = mix(floorCol, minorC, minorL * 0.48 * fade);
+        floorCol = mix(floorCol, majorC, majorL * 0.72 * fade);
+        floorCol = mix(floorCol, xAxisC, axX * 0.85 * fade);
+        floorCol = mix(floorCol, zAxisC, axZ * 0.85 * fade);
+        col = floorCol;
+      }
+    }
+  }
+
+  vec3 outc = (u_linear_out > 0.5) ? col : toSrgb(col);
+  fragColor = vec4(outc, 1.0);
+}
+`;
+const progBackdrop = linkProgram(FSQ_VS, BACKDROP_FS);
+
+// 4. Pass 1B: 0-Byte Z-Buffer Oriented EWA 3D Gaussian Splat Instanced Program
+const SPLAT_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_quad;
+layout(location = 1) in vec2 a_ndc;
+layout(location = 2) in vec4 a_axes;
+layout(location = 3) in vec4 a_col;
+layout(location = 4) in vec4 a_meta;
+
+uniform vec2 u_css_res;
+
+out vec2 v_local;
+out vec4 v_col;
+out vec4 v_meta;
+
+void main() {
+  v_local = a_quad * 3.0;
+  v_col = a_col;
+  v_meta = a_meta;
+  vec2 offPx = a_quad.x * a_axes.xy * 3.0 + a_quad.y * a_axes.zw * 3.0;
+  vec2 ndc = a_ndc + (offPx / max(u_css_res, vec2(1.0))) * 2.0;
+  gl_Position = vec4(ndc, 0.0, 1.0);
+}
+`;
+
+const SPLAT_FS = `#version 300 es
+precision highp float;
+in vec2 v_local;
+in vec4 v_col;
+in vec4 v_meta;
+
+uniform int u_render_mode;
+uniform float u_is_daylight;
+uniform float u_linear_out;
+
+out vec4 fragColor;
+
+vec3 toSrgb(vec3 c) {
+  return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+void main() {
+  float r2 = dot(v_local, v_local);
+  if (r2 > 9.0) discard;
+
+  // In 02 HIDDEN / 03 X-RAY wireframe modes, draw calibrated 2-sigma drafting ellipses + center tick!
+  if (u_render_mode != 0) {
+    float r = sqrt(r2);
+    float ring = 1.0 - smoothstep(0.08, 0.20, abs(r - 2.0));
+    float crossX = (1.0 - smoothstep(0.06, 0.14, abs(v_local.x))) * step(abs(v_local.y), 0.55);
+    float crossY = (1.0 - smoothstep(0.06, 0.14, abs(v_local.y))) * step(abs(v_local.x), 0.55);
+    float ink = clamp(ring * 0.72 + max(crossX, crossY) * 0.55, 0.0, 1.0);
+    if (ink < 0.02) discard;
+    vec3 wc = (u_is_daylight > 0.5)
+      ? vec3(0.16, 0.34, 0.62)
+      : ((u_render_mode == 2) ? vec3(0.84, 0.68, 0.40) : vec3(0.68, 0.72, 0.78));
+    float a = ink * clamp(v_col.a * 0.85, 0.14, 0.75);
+    vec3 outc = (u_linear_out > 0.5) ? wc : toSrgb(wc);
+    fragColor = vec4(outc * a, a);
+    return;
+  }
+
+  float g = exp(-0.5 * r2);
+  float bokehMix = clamp(v_meta.w, 0.0, 1.0);
+  if (bokehMix > 0.08) {
+    float r = sqrt(r2);
+    float disc = smoothstep(2.45, 1.55, r) * (0.78 + 0.18 * smoothstep(1.2, 2.0, r));
+    g = mix(g, disc, bokehMix * 0.65);
+  }
+  float alpha = clamp(v_col.a * g, 0.0, 0.94);
+  if (alpha < 0.004) discard;
+  vec3 c = v_col.rgb;
+  if (u_is_daylight > 0.5) {
+    c = clamp(c * 0.72, vec3(0.0), vec3(0.95));
+  }
+  vec3 outc = (u_linear_out > 0.5) ? c : toSrgb(c);
+  fragColor = vec4(outc * alpha, alpha);
+}
+`;
+const progSplat = linkProgram(SPLAT_VS, SPLAT_FS);
+
+// 5. Pass 2 & 3: Separable 35mm Highlight Halation Blur
+const BLUR_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform vec2 u_dir;
+uniform float u_threshold;
+out vec4 fragColor;
+
+vec3 sampleSrc(vec2 uv) {
+  vec3 c = texture(u_tex, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+  if (u_threshold > 0.0) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float w = smoothstep(u_threshold, u_threshold + 1.15, lum);
+    return c * w * vec3(1.06, 0.96, 0.86);
+  }
+  return c;
+}
+
+void main() {
+  const float W[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+  vec3 acc = sampleSrc(v_uv) * W[0];
+  for (int i = 1; i < 5; i++) {
+    vec2 off = u_dir * (float(i) * 1.45);
+    acc += sampleSrc(v_uv + off) * W[i];
+    acc += sampleSrc(v_uv - off) * W[i];
+  }
+  fragColor = vec4(acc, 1.0);
+}
+`;
+const progBlur = linkProgram(FSQ_VS, BLUR_FS);
+
+// 6. Pass 4: ACES Filmic Composite + Subtle Optical Halation -> Display sRGB
+const COMPOSITE_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform sampler2D u_halation;
+uniform float u_halation_strength;
+out vec4 fragColor;
+
+vec3 acesFilmic(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+  vec3 hdr = texture(u_scene, v_uv).rgb;
+  if (u_halation_strength > 0.001) {
+    hdr += texture(u_halation, v_uv).rgb * u_halation_strength;
+  }
+  vec3 mapped = acesFilmic(hdr * 1.08);
+  vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+  fragColor = vec4(srgb, 1.0);
+}
+`;
+const progComposite = linkProgram(FSQ_VS, COMPOSITE_FS);
+
+// Uniform locations
 const uMvp = gl.getUniformLocation(prog, "u_mvp");
 const uRenderMode = gl.getUniformLocation(prog, "u_render_mode");
 const uShaderPreset = gl.getUniformLocation(prog, "u_shader_preset");
@@ -122,15 +359,114 @@ const uTime = gl.getUniformLocation(prog, "u_time");
 const uBgColor = gl.getUniformLocation(prog, "u_bg_color");
 const uLightDir = gl.getUniformLocation(prog, "u_light_dir");
 const uEyePos = gl.getUniformLocation(prog, "u_eye_pos");
+const uLinearOut = gl.getUniformLocation(prog, "u_linear_out");
 
+const uBdBg = gl.getUniformLocation(progBackdrop, "u_bg_color");
+const uBdEye = gl.getUniformLocation(progBackdrop, "u_eye");
+const uBdRight = gl.getUniformLocation(progBackdrop, "u_right");
+const uBdUp = gl.getUniformLocation(progBackdrop, "u_up");
+const uBdFwd = gl.getUniformLocation(progBackdrop, "u_fwd");
+const uBdTan = gl.getUniformLocation(progBackdrop, "u_tan_half");
+const uBdShowGrid = gl.getUniformLocation(progBackdrop, "u_show_grid");
+const uBdDaylight = gl.getUniformLocation(progBackdrop, "u_is_daylight");
+const uBdMode = gl.getUniformLocation(progBackdrop, "u_render_mode");
+const uBdLinear = gl.getUniformLocation(progBackdrop, "u_linear_out");
+
+const uSpRes = gl.getUniformLocation(progSplat, "u_css_res");
+const uSpMode = gl.getUniformLocation(progSplat, "u_render_mode");
+const uSpDay = gl.getUniformLocation(progSplat, "u_is_daylight");
+const uSpLin = gl.getUniformLocation(progSplat, "u_linear_out");
+
+const uBlTex = gl.getUniformLocation(progBlur, "u_tex");
+const uBlDir = gl.getUniformLocation(progBlur, "u_dir");
+const uBlThresh = gl.getUniformLocation(progBlur, "u_threshold");
+
+const uCpScene = gl.getUniformLocation(progComposite, "u_scene");
+const uCpHal = gl.getUniformLocation(progComposite, "u_halation");
+const uCpStr = gl.getUniformLocation(progComposite, "u_halation_strength");
+
+// Color-only HDR16F FBOs (0-Byte depth/stencil attachments!)
+const extFloatColor = gl.getExtension("EXT_color_buffer_float");
+const extHalfColor = gl.getExtension("EXT_color_buffer_half_float");
+gl.getExtension("OES_texture_float_linear");
+let useHdr16f = !!(extFloatColor || extHalfColor);
+let fboReady = false;
+let fboW = 0;
+let fboH = 0;
+let halW = 0;
+let halH = 0;
+
+function makeColorTarget() {
+  return { fbo: gl.createFramebuffer(), tex: gl.createTexture() };
+}
+const sceneTarget = makeColorTarget();
+const halTargetA = makeColorTarget();
+const halTargetB = makeColorTarget();
+
+function configureColorTarget(target, w, h, hdr) {
+  gl.bindTexture(gl.TEXTURE_2D, target.tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (hdr) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.tex, 0);
+  return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+}
+
+function ensureFbos(bw, bh) {
+  if (fboReady && fboW === bw && fboH === bh) return true;
+  fboW = bw;
+  fboH = bh;
+  halW = Math.max(1, bw >> 1);
+  halH = Math.max(1, bh >> 1);
+  let ok = false;
+  if (useHdr16f) {
+    ok = configureColorTarget(sceneTarget, bw, bh, true)
+      && configureColorTarget(halTargetA, halW, halH, true)
+      && configureColorTarget(halTargetB, halW, halH, true);
+    if (!ok) {
+      useHdr16f = false;
+      while (gl.getError() !== 0) {}
+    }
+  }
+  if (!ok) {
+    ok = configureColorTarget(sceneTarget, bw, bh, false)
+      && configureColorTarget(halTargetA, halW, halH, false)
+      && configureColorTarget(halTargetB, halW, halH, false);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  fboReady = ok;
+  return ok;
+}
+
+gl.disable(gl.DEPTH_TEST);
+gl.disable(gl.CULL_FACE);
+gl.enable(gl.BLEND);
+gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+// VAOs / VBOs
+const vaoEmpty = gl.createVertexArray();
 const vaoScene = gl.createVertexArray();
 const vaoUi = gl.createVertexArray();
+const vaoSplats = gl.createVertexArray();
 const vboScene = gl.createBuffer();
 const vboUi = gl.createBuffer();
+const vboSplatQuad = gl.createBuffer();
+const vboSplats = gl.createBuffer();
 let vboSceneCapBytes = 0;
 let vboUiCapBytes = 0;
+let vboSplatsCapBytes = 0;
 let lastUploadedUiGen = 0;
 const STRIDE_BYTES = 18 * 4;
+const SPLAT_STRIDE_F32 = 14;
+const SPLAT_STRIDE_BYTES = SPLAT_STRIDE_F32 * 4;
 
 function bindVboAttrs(vbo) {
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -141,14 +477,29 @@ function bindVboAttrs(vbo) {
   gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, STRIDE_BYTES, 52);
   gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 2, gl.FLOAT, false, STRIDE_BYTES, 64);
 }
+
 gl.bindVertexArray(vaoScene);
 bindVboAttrs(vboScene);
 gl.bindVertexArray(vaoUi);
 bindVboAttrs(vboUi);
+
+gl.bindVertexArray(vaoSplats);
+gl.bindBuffer(gl.ARRAY_BUFFER, vboSplatQuad);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+gl.vertexAttribDivisor(0, 0);
+
+gl.bindBuffer(gl.ARRAY_BUFFER, vboSplats);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, SPLAT_STRIDE_BYTES, 0); gl.vertexAttribDivisor(1, 1);
+gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SPLAT_STRIDE_BYTES, 8); gl.vertexAttribDivisor(2, 1);
+gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, SPLAT_STRIDE_BYTES, 24); gl.vertexAttribDivisor(3, 1);
+gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, SPLAT_STRIDE_BYTES, 40); gl.vertexAttribDivisor(4, 1);
 gl.bindVertexArray(vaoScene);
 
 const SCENE_PTR = ex.wasm_studio_scene_ptr();
 const UI_PTR = ex.wasm_studio_ui_ptr();
+const SPLAT_PTR = ex.wasm_studio_splat_ptr();
 const META_PTR = ex.wasm_studio_meta_ptr();
 const HZ_PTR = ex.wasm_studio_hitzones_ptr();
 const HZ_LABELS_PTR = ex.wasm_studio_hitzone_labels_ptr();
@@ -179,7 +530,7 @@ function stageHtmlIntoWasm(htmlText, rev) {
   return ex.wasm_studio_load_html(len, rev >>> 0) >>> 0;
 }
 
-// Live `vux serve` hot-reload client (strictly opt-in via server cookie or ?live=1 so static servers emit 0 404s)
+// Live `vux serve` hot-reload client (opt-in via cookie or ?live=1 so static servers emit 0 404s)
 let liveServerConnected = false;
 let liveLastSha = "";
 let liveLastFilename = "";
@@ -198,7 +549,7 @@ async function pollLiveServer(initialSwitch = false) {
       stageHtmlIntoWasm(data.html, data.rev || 1);
       if (initialSwitch) {
         ex.wasm_studio_set_param(1, 4);   // Scene 05: LIVE HTML -> 3D
-        ex.wasm_studio_set_param(12, 4);  // Shader 05: WEB UI
+        ex.wasm_studio_set_param(12, 4);  // Shader 05: DAYLIGHT CAD
         ex.wasm_studio_set_param(14, 1);  // 2D FLATTEN: ON
         ex.wasm_studio_set_param(3, 0);   // Pause orbit for crisp Web UI
       }
@@ -305,20 +656,57 @@ function drawFrame(dtSec) {
   const shaderPreset = mu[62];
   const flatten2d = mu[64] !== 0;
   const animTime = mf[69];
+  const builderActive = mu[93] !== 0;
+  const splatCount = mu[99];
+  const showGrid = mu[101] !== 0;
+  const halationOn = mu[102] !== 0;
+  const camRight = mf.subarray(103, 106);
+  const camUp = mf.subarray(106, 109);
+  const camFwd = mf.subarray(109, 112);
+  const tanHalf = mf.subarray(112, 114);
   const isWeb = shaderPreset === 4;
 
-  gl.viewport(0, 0, bw, bh);
-  if (isWeb) {
-    gl.clearColor(0.945, 0.961, 0.976, 1.0);
+  const useCinemaPost = !isWeb && renderMode === 0 && !BENCH_ZBUF && !flatten2d && ensureFbos(bw, bh);
+  const drawGridNow = showGrid && !flatten2d && !builderActive && renderMode === 0;
+  const linearFlag = useCinemaPost ? 1.0 : 0.0;
+
+  if (useCinemaPost) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneTarget.fbo);
   } else {
-    gl.clearColor(0.0157, 0.0314, 0.0706, 1.0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
+  gl.viewport(0, 0, bw, bh);
+  gl.disable(gl.DEPTH_TEST);
   if (BENCH_ZBUF) {
+    gl.clearColor(isWeb ? 0.933 : 0.098, isWeb ? 0.941 : 0.106, isWeb ? 0.957 : 0.133, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  } else {
-    gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
+  // PASS 0: Procedural CAD Viewport Backdrop + Dual-Scale Metric Ground Grid
+  gl.disable(gl.BLEND);
+  gl.useProgram(progBackdrop);
+  gl.bindVertexArray(vaoEmpty);
+  gl.uniform3fv(uBdBg, isWeb ? WEB_BG_LIN : DARK_BG_LIN);
+  gl.uniform3fv(uBdEye, eye3d);
+  gl.uniform3fv(uBdRight, camRight);
+  gl.uniform3fv(uBdUp, camUp);
+  gl.uniform3fv(uBdFwd, camFwd);
+  gl.uniform2fv(uBdTan, tanHalf);
+  gl.uniform1f(uBdShowGrid, drawGridNow ? 1.0 : 0.0);
+  gl.uniform1f(uBdDaylight, isWeb ? 1.0 : 0.0);
+  gl.uniform1i(uBdMode, renderMode);
+  gl.uniform1f(uBdLinear, linearFlag);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // PASS 1A: Analytical 3D/2D Scene (zero-copy view directly from Rust WASM32 linear memory!)
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  if (BENCH_ZBUF) {
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+  } else {
+    gl.disable(gl.DEPTH_TEST);
+  }
   gl.useProgram(prog);
   gl.uniform1i(uRenderMode, renderMode);
   gl.uniform1i(uShaderPreset, shaderPreset);
@@ -328,14 +716,8 @@ function drawFrame(dtSec) {
   gl.uniform1f(uTime, animTime);
   gl.uniform3fv(uBgColor, isWeb ? WEB_BG_LIN : DARK_BG_LIN);
   gl.uniform3fv(uLightDir, LIGHT_DIR);
+  gl.uniform1f(uLinearOut, linearFlag);
 
-  // PASS 1: 3D/2D Analytical Scene (zero-copy view directly from Rust WASM32 linear memory!)
-  if (BENCH_ZBUF) {
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
-  } else {
-    gl.disable(gl.DEPTH_TEST);
-  }
   gl.bindVertexArray(vaoScene);
   gl.uniformMatrix4fv(uMvp, false, mvp3d);
   gl.uniform3fv(uEyePos, eye3d);
@@ -345,14 +727,82 @@ function drawFrame(dtSec) {
     vboSceneCapBytes = Math.max(sceneBytes + 65536, vboSceneCapBytes * 2);
     gl.bufferData(gl.ARRAY_BUFFER, vboSceneCapBytes, gl.DYNAMIC_DRAW);
   }
-  const sceneView = new Float32Array(buf, SCENE_PTR, sceneLen);
   if (sceneBytes > 0) {
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sceneView);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(buf, SCENE_PTR, sceneLen));
+    gl.drawArrays(gl.TRIANGLES, 0, sceneTris * 3);
   }
-  gl.drawArrays(gl.TRIANGLES, 0, sceneTris * 3);
 
-  // PASS 2: 100% Pure-Vector UI & Closed-Outline Vector Typography (static prefix cached + dynamic tail bufferSubData!)
+  // PASS 1B: 0-Byte Z-Buffer Oriented EWA 3D Gaussian Splats (Porter-Duff premultiplied alpha)
+  if (splatCount > 0 && !flatten2d) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(progSplat);
+    gl.uniform2f(uSpRes, W, H);
+    gl.uniform1i(uSpMode, renderMode);
+    gl.uniform1f(uSpDay, isWeb ? 1.0 : 0.0);
+    gl.uniform1f(uSpLin, linearFlag);
+    gl.bindVertexArray(vaoSplats);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vboSplats);
+    const splatFloats = splatCount * SPLAT_STRIDE_F32;
+    const splatBytes = splatFloats * 4;
+    if (splatBytes > vboSplatsCapBytes) {
+      vboSplatsCapBytes = Math.max(splatBytes + 32768, vboSplatsCapBytes * 2);
+      gl.bufferData(gl.ARRAY_BUFFER, vboSplatsCapBytes, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(buf, SPLAT_PTR, splatFloats));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, splatCount);
+  }
+
+  // PASS 2, 3 & 4: Subtle 35mm Optical Halation + ACES Filmic Tone-Map Composite
+  if (useCinemaPost) {
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(vaoEmpty);
+    if (halationOn) {
+      gl.useProgram(progBlur);
+      gl.viewport(0, 0, halW, halH);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTarget.tex);
+      gl.uniform1i(uBlTex, 0);
+      gl.uniform2f(uBlDir, 1.0 / halW, 0.0);
+      gl.uniform1f(uBlThresh, 1.08);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, halTargetA.fbo);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindTexture(gl.TEXTURE_2D, halTargetA.tex);
+      gl.uniform2f(uBlDir, 0.0, 1.0 / halH);
+      gl.uniform1f(uBlThresh, 0.0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, halTargetB.fbo);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, bw, bh);
+    gl.useProgram(progComposite);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sceneTarget.tex);
+    gl.uniform1i(uCpScene, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, halTargetB.tex);
+    gl.uniform1i(uCpHal, 1);
+    gl.uniform1f(uCpStr, halationOn ? 0.20 : 0.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // PASS 5: 100% Pure-Vector CAD HUD & Closed-Outline Vector Typography (direct sRGB, post-ACES!)
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(prog);
+  gl.uniform1i(uRenderMode, renderMode);
+  gl.uniform1i(uShaderPreset, shaderPreset);
+  gl.uniform1f(uFlat2d, flatten2d ? 1.0 : 0.0);
+  gl.uniform1f(uWireAll, wireAll ? 1.0 : 0.0);
+  gl.uniform1f(uWireWidth, wireWidth * dpr);
+  gl.uniform1f(uTime, animTime);
+  gl.uniform3fv(uBgColor, isWeb ? WEB_BG_LIN : DARK_BG_LIN);
+  gl.uniform3fv(uLightDir, LIGHT_DIR);
+  gl.uniform1f(uLinearOut, 0.0);
+
   gl.bindVertexArray(vaoUi);
   gl.uniformMatrix4fv(uMvp, false, mvpUi);
   gl.uniform3f(uEyePos, W * 0.5, H * 0.5, 500.0);
@@ -380,6 +830,7 @@ function drawFrame(dtSec) {
     lastUploadedUiGen = uiStaticGen;
   }
   gl.drawArrays(gl.TRIANGLES, 0, uiTris * 3);
+
   const glErr = gl.getError();
   if (glErr !== 0) lastGlError = glErr;
 }
@@ -561,6 +1012,11 @@ window.__VUX_STUDIO__ = {
       uiStaticGen: mu[96],
       uiCacheHit: mu[97] !== 0,
       uiCacheHitsTotal: mu[98],
+      splatCount: mu[99],
+      showSplats: mu[100] !== 0,
+      showGrid: mu[101] !== 0,
+      halationOn: mu[102] !== 0,
+      hdr16f: useHdr16f,
       hitZones
     };
   }

@@ -240,18 +240,18 @@ To unify volumetric 3D radiance fields, $N$-D data-density enrichment, and high-
 - **Frame Execution (`proofs/adr/adr03_q16_vs_softfloat.json`):** Rendering 64 primitives onto a `128×64` 1-bit OLED (`1,024 B` VRAM, `0 B` Z-buffer) executes **`48,877` raw integer ops** and **`227,507` weighted ARMv6-M cycles** with **`0` 64-bit inner-loop ops**, achieving a **`16.18×` cycle reduction** relative to the `3,681,482`-cycle soft-float model (equivalent to $>210\text{ FPS}$ theoretical ceiling on a 48 MHz Cortex-M0+ before SPI bus transfer).
 
 <!-- VUX_LIVING_BLOCK:WASM32_STUDIO_PROOF -->
-### Example 4: Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio (`DIR-05` & `studio_wasm32_webgl2_e2e.json` `578fc252bc859d08`)
+### Example 4: Production Zero-HTML/CSS WASM32 + WebGL2 Pure-Vector Studio (`DIR-05` & `studio_wasm32_webgl2_e2e.json` `eba7a6c8a8ec00b7`)
 
-To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—five 3D/HTML scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), live `vux serve` HTML hot-reload, interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`4,853,210 B`**, **`0` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`16 / 16` Playwright Chromium E2E checks ACCEPTED**).
+To prove the **Vector Law** under the strictest zero-HTML/CSS browser invariant (`DIR-05`: *nothing visible on screen may be non-vectorized; the entire UI must render in full wireframe; non-transparent geometry must obscure behind it purely via BSP/painter tessellation*), `vux-render::tessellator`, `vux-render::studio_app`, and `vux-wasm-shim` compile the entire interactive 3D Studio—five 3D/HTML scenes, live 16D Sylvester-Hadamard `StiefelFrame` Padé(13) geodesics, real `vux-font` Mode 1 UI typography + hole-bridging ear-clipped Mode 2 3D extruded glyphs (`O, V, H, 8`), live `vux serve` HTML hot-reload, interactive panels, buttons, sliders, toggles, and analytical pointer hit-testing—into a single zero-import `wasm32-unknown-unknown` module (`studio/vux_wasm_shim.wasm`, **`4,988,357 B`**, **`0` host imports**) driving a single full-viewport WebGL2 `<canvas>` (`studio/index.html`, **`17 / 17` Playwright Chromium E2E checks ACCEPTED**).
 
 | Verified `DIR-05` Studio Gate | Live Measured Result (`1280×720` Chromium WebGL2) | Governance Proof |
 |---|---|---|
 | **Zero HTML/CSS UI Chrome** | **`0`** DOM UI elements, **`0`** `innerText` chars, `body = [CANVAS, SCRIPT]` | `0` banned JS/CSS tokens (`fillText`/`drawImage`/`tailwindcss`) |
 | **Zero Hardware Z-Buffer** | `DEPTH_BITS = 0`, `STENCIL_BITS = 0`, `gl.disable(gl.DEPTH_TEST)` | `0 B` depth buffer; back-to-front painter + Tier 2 BSP (`depth = 6` on Stiefel 16D) |
-| **Full UI + 3D Vector Tessellation** | `1,051` scene tris + `16,580` UI tris (**`14,124`** `vux-font` glyph tris); Mode 2 3D glyphs = `1,551` tris | Unified `18`-float (`72 B`) barycentric vertex stream (`frame_sha256: 4a38ebc0f5204e3f...`) |
-| **Tessellation Occlusion (`Scene 04`)** | `OCCLUDED WIRE` = `3,676` lit px vs `X-RAY WIRE` = `16,692` lit px (**`+13,016`** hidden wireframe px revealed) | Opaque tessellation obscures back geometry; transparent BSP plane does not |
-| **Zero-Leak WASM32 Frame Arena** | **`0 B`** heap delta across `120` consecutive frames (`16.17 MiB` peak, `10.30 ms` median / `11.60 ms` p99) | Safe `AtomicUsize` frame-checkpoint reset (`0` `unsafe {}` blocks) |
-| **Static UI Cache & Opt-In Z-Buf Bench** | **`120`** cached UI hits / 120 frames; `0`-bit Certified `11.60 ms` p99 vs opt-in `?bench_zbuf=1` (`24`-bit `DEPTH_TEST`) `7.80 ms` med / `8.80 ms` p99 | Generation-keyed static UI vertex reuse; default WebGL2 remains `0`-bit depth buffer |
+| **Full UI + 3D Vector Tessellation** | `1,449` scene tris + `18,680` UI tris (**`16,242`** `vux-font` glyph tris); Mode 2 3D glyphs = `1,527` tris | Unified `18`-float (`72 B`) barycentric vertex stream (`frame_sha256: 320d809d793fbff9...`) |
+| **Tessellation Occlusion (`Scene 04`)** | `OCCLUDED WIRE` = `564` lit px vs `X-RAY WIRE` = `2,950` lit px (**`+2,386`** hidden wireframe px revealed) | Opaque tessellation obscures back geometry; transparent BSP plane does not |
+| **Zero-Leak WASM32 Frame Arena** | **`0 B`** heap delta across `120` consecutive frames (`16.17 MiB` peak, `3.30 ms` median / `3.70 ms` p99) | Safe `AtomicUsize` frame-checkpoint reset (`0` `unsafe {}` blocks) |
+| **Static UI Cache & Opt-In Z-Buf Bench** | **`120`** cached UI hits / 120 frames; `0`-bit Certified `3.70 ms` p99 vs opt-in `?bench_zbuf=1` (`24`-bit `DEPTH_TEST`) `3.30 ms` med / `3.80 ms` p99 | Generation-keyed static UI vertex reuse; default WebGL2 remains `0`-bit depth buffer |
 | **Live HTML (`vux serve`), Shaders & `2D FLATTEN`** | `Scene 05` hot-reload `rev 1 -> 2` (`126` DOM / `41` ARIA); `2D FLATTEN` = `4,731` vs `3D BSP` = `4,943` tris (`0` sort ops) | `5` GLSL 300 es shaders (incl. `05 WEB UI`) × `4` closed-outline vector fonts (`gl.getError() == 0`) |
 <!-- /VUX_LIVING_BLOCK:WASM32_STUDIO_PROOF -->
 
@@ -352,7 +352,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | **4-Pass Compositor, Real ARMv6-M ELFs & GenUI Gates** | `SplatBackPass -> UiLayerPass -> SplatFrontPass -> ModalScrimPass` (`0.0%` modal bleed), `7/7` classes `0 B` Z-buf, core ELF **`25,896 B`** + linked `q16_splat_summary` ELF **`11,440 B` Flash / `1,040 B` SRAM**, **`4/4` `INV-SPLAT`** | `<= 32,768 B` core / `<= 16,384 B` splat Flash (`0` float/alloc), `4/4` `INV-SPLAT-01..04` | `adr13` & `adr14` |
 
 <!-- VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
-### Table 6.4: Live Synchronized Empirical Proof Ledger (`190 / 191` Total Empirical Gates PASS — Auto-Bound via `vux whitepaper sync`)
+### Table 6.4: Live Synchronized Empirical Proof Ledger (`191 / 192` Total Empirical Gates PASS — Auto-Bound via `vux whitepaper sync`)
 
 | Gate / ADR | Receipt Path | Checks Passed | Raw Receipt Verdict | Governance Status | Deterministic `SHA-256` Prefix | Key Empirical Qualification / Finding |
 |---|---|---:|:---:|:---:|---|---|
@@ -372,21 +372,21 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | **ADR-14** | `proofs/adr/adr14_gaussian_splat_runtime_codecs.json` | `6 / 6` | `PASS` | **`ACCEPTED`** | `7f31a515c5c07b4f` | `.spz` 1k SH-3 `20.83`× vs `.ply`, same-img `2DGS` `19.81` dB (`> 18.154` BFOS, `64,780` B), `wgpu 30` (`Vulkan`) `66.19` dB & `16`-disp `O(N)` radix (`100,000`), 4-pass `0 B` Z-buf, `4/4` `INV-SPLAT`. |
 | **7 Backends** | `proofs/renders/manifest.json` | `7 / 7` | `PASS` | **`ACCEPTED`** | *(per-artifact SHA)* | All 7 classes (`0`, `1A`, `1B`, `2×3`, `3`) rendered with `0 B` Z-buffer and `js_banlist_clean: true`. |
 | **ARMv6-M** | `proofs/cross_isa/thumbv6m_elf_audit.json` | `15 / 15` | `ACCEPTED` | **`ACCEPTED`** | `b17d13f632cfb3fc` | All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles). |
-| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `3a031ec051ae5853` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`4,853,210 B`) on all 4 workloads. |
-| **Studio E2E** | `proofs/renders/studio_wasm32_webgl2_e2e.json` | `16 / 16` | `ACCEPTED` | **`ACCEPTED`** | `578fc252bc859d08` | `0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+13,016` X-Ray hidden px, `14,124` `vux-font` tris. |
-| **Studio App F** | `proofs/renders/studio_appendix_f_audit.json` | `8 / 8` | `PASS` | **`ACCEPTED (QUALIFIED)`** | `7a1b30f667d50208` | `0` native widgets (`DIR-07`), `33/33` unobstructed, `chg=0.5345`, `L1=13.15`, `trackSpread=0.9957`, `24x24` audit `33/33` (`DIR-04` honest). |
+| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `817e8aa199f2434b` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`4,988,357 B`) on all 4 workloads. |
+| **Studio E2E** | `proofs/renders/studio_wasm32_webgl2_e2e.json` | `17 / 17` | `ACCEPTED` | **`ACCEPTED`** | `eba7a6c8a8ec00b7` | `0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+2,386` X-Ray hidden px, `16,242` `vux-font` tris. |
+| **Studio App F** | `proofs/renders/studio_appendix_f_audit.json` | `8 / 8` | `PASS` | **`ACCEPTED (QUALIFIED)`** | `df9970ddaf04fdf1` | `0` native widgets (`DIR-07`), `33/33` unobstructed, `chg=0.5945`, `L1=16.90`, `trackSpread=0.9958`, `24x24` audit `41/41` (`DIR-04` honest). |
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#1785`, `fd22e1149572`)
+### Number One System of Record (SoR) Governance Ledger (seq `#1876`, `fdd6530a09e1`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #1785` (`fd22e1149572`) |
+| **Governance Stream Watermark** | `seq #1876` (`fdd6530a09e1`) |
 | **Active Authoritative Directives (L2)** | `16` |
-| **Active Architectural Decisions (ADRs)** | `31` |
+| **Active Architectural Decisions (ADRs)** | `32` |
 | **Institutional Lessons Learned** | `37` (`27` verified) |
-| **Unresolved Execution Crashes** | `32` |
+| **Unresolved Execution Crashes** | `33` |
 | **Bridge Crew KPI Scores** | Eng `22.7/100` · Sec `85/100` · Bridge `40.9/100` |
 
 | Seq | Severity | Active Directive |
@@ -406,7 +406,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|
-| `#315` | **ADR-16: VectorUX OS 2.1 Zero-Jitter Diff-Blit Compositor, Kernel vtcon Unbind & Full HTML5/SVG/Form Pure-Vector Browser** | 4/4 vux-desktop tests PASS (including script/style non-leak, entity decoding, relative URLs, tables, forms, inline SVG ops), 0 clippy warnings, 247 MB vectorux-os-2.1.0-amd64.iso built with 0 Xorg/Wayland/GTK/Qt/FreeType/Fontconfig packages, and live-verified inside VirtualBox V… |
 | `#403` | **[Tenant: shadow-software-platform \| Host KAGE] Applied Software Mitigation Baseline (CARGO_BUILD_JOBS=8 + Balanced Power Plan)** | Mitigates transient CPU+GPU power/thermal cutoff risk on KAGE (Ryzen 9 7900X3D + RTX 4080 SUPER) following the 2026-12-02 11:43:23-27 EST Kernel-Power 41 incident. Hardware-level items still pending operator execution: disable NVIDIA App Auto-OC (+102/+200 MHz), enable HWiNFO64… |
 | `#866` | **ADR-17: UE 5.8 Comprehensive VectorUX Editor, ArtCraft Foundry & 13-Hardware Simulator** | Zero external Rust crates, 0 B hardware Z-buffer, exact 25,891 B ARMv6-M Flash floor preserved, 302 Rust + 3 UE5 C++ automation tests passing, 8 live UE5 GPU screenshots visually verified. |
 | `#900` | **ADR-18: VUX-DSL Compiler, jQuery/Unity Entity Runtime, Non-Blocking Correlation-ID Events, Global Navigation FSM, Headless Equation Testing VM & Pure-Vector VSCode-Grade Live IDE** | Implemented zero-dependency no_std vux-dsl crate, vux dsl CLI + JSON-RPC 2.0 LSP server, zero-import wasm32-unknown-unknown shim (100% bit-exact x86_64 == wasm32 SHA-256 parity), and zero-DOM WebGL2 Live DSL IDE verified 11/11 in Playwright Chromium with 0-byte arena leak and 0-… |
@@ -418,6 +417,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#1372` | **Deployed phone-friendly responsive VectorUX documentation portal (PR #55, merge aeb9aca6, Pages run 47930528804) with zero lost content across 360x800, 390x844, and 1440x900 viewports.** | Deployed phone-friendly responsive VectorUX documentation portal (PR #55, merge aeb9aca6, Pages run 47930528804) with zero lost content across 360x800, 390x844, and 1440x900 viewports. |
 | `#1404` | **Adversarial Whitepaper Review Remediation & Hardening Sprint (WS1-WS4)** | WS1: 199-spec 3-tier compliance matrix (163 Tier A / 32 Tier B / 4 Tier C), multiscript BiDi/CJK and ear-clipping tests; WS2: Q16 camera-relative rebasing, 30-case eps_grad/eps_reg conditioning, WebGL2 Studio 9.9 ms med / 11.8 ms p99 (0-bit Z-buf, 120 static UI cache hits, 0 B l… |
 | `#1558` | **VectorUX v0.2.0 Stress-Test Baseline, 12-Dimension Maturity Matrix & 4-Wave Remediation Roadmap** | Grounded in 44 verified M1-M3 empirical findings (16/16 claims CLM-01..CLM-15 incl. CLM-08B, Gate 1 & Gate 2 PASS, 0 workspace mutations). Prioritizes surgical safety/trust fixes (Wave 1: GenUI Gate closure, CONTRA-04 blur, Flipper deadlock, WASM OOM, DSL bridge parity) ahead of… |
+| `#1805` | **ADR-13/14 Scientific Hardening: O(N) 4-Pass GPU LSD Radix Sort & Non-Theatrical Peer-Review Benchmarks (PR #59, d37ee71)** | Replaced O(N log^2 N) bitonic sort with 16-dispatch O(N) GPU LSD radix sort (100k splats, 0 pow2 padding, 68.50-70.18 dB parity); scaled .vuxs to 10k (6.66x KNN speedup); linked and audited real ARMv6-M q16_splat_summary ELF32 (11,440 B Flash, 1,040 B SRAM, 0 float/alloc) in CI;… |
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|

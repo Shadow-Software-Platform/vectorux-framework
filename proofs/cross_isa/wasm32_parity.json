@@ -17,8 +17,8 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 4853210,
-    "sha256": "abc116f5b34c39422f56c1a5469fbf9bcc3b567b1ca058667b41528ed2efb0da",
+    "size_bytes": 4988357,
+    "sha256": "4c5e2a20835e7263a626c256e483eb31e821c3187129af0a2759d47d87c62099",
     "import_count": 0,
     "exports": [
       "memory:memory",
@@ -67,6 +67,7 @@
       "wasm_studio_set_preview_target:function",
       "wasm_studio_sor_json_len:function",
       "wasm_studio_sor_json_ptr:function",
+      "wasm_studio_splat_ptr:function",
       "wasm_studio_ui_ptr:function",
       "wasm_studio_vs_len:function",
       "wasm_studio_vs_ptr:function",
@@ -193,10 +194,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "3a031ec051ae58532fa7b5bf2bbf576fced9304005bcc62676b4f34fe3f3c3d4",
+  "deterministic_payload_sha256": "817e8aa199f2434b4df3903a6f2e6a03e9a9f939a09e0264b4ca3f297050458a",
   "run_metadata": {
-    "timestamp_utc": "2026-12-09T15:02:31Z",
-    "wasm_run1_ms": 7357.7,
-    "wall_clock_ms": 18315.17
+    "timestamp_utc": "2026-12-15T00:51:24Z",
+    "wasm_run1_ms": 5360.28,
+    "wall_clock_ms": 85039.04
   }
 }

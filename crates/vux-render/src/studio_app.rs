@@ -20,8 +20,8 @@ use alloc::vec::Vec;
 use vux_bsp::{RenderBsp3D, StiefelFrame};
 use vux_math::{
     Aabb3D, MaterialStyle, OklchColor, PI, PaintStyle, PrimitiveGeom, RationalConicArc3,
-    RenderPrimitive, Sha256Hasher, Transform3D, Vec2, Vec3, cos_f64, sin_cos_f64,
-    sin_f64, wcag_contrast_ratio,
+    RenderPrimitive, Sha256Hasher, Transform3D, Vec2, Vec3, abs_f64, cos_f64,
+    sin_cos_f64, sin_f64, sqrt_f64, tan_f64, wcag_contrast_ratio,
 };
 
 use crate::backend::NoStdBackend;
@@ -35,14 +35,16 @@ use crate::screen_sor::{
     preset_physical_gauge, project_screen,
 };
 use crate::tessellator::{
-    LAYER_BSP_ACCENT, LAYER_GLYPH, LAYER_SCENE_SOLID, LAYER_UI_PANEL, LAYER_UI_WIDGET,
-    LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator, ShaderPreset, TessRenderMode,
-    TriBuffer, emit_circle_2d, emit_line_2d, emit_rounded_rect_2d, emit_rounded_rect_bordered_2d,
-    emit_stage_box_pub, emit_stage_quad_pub, emit_web_shadow_2d, mat4_look_at_col_major,
-    mat4_mul_col_major, mat4_ortho_2d_col_major, mat4_ortho_world_col_major,
-    mat4_perspective_col_major, oklch_deg_to_lin_f32, tessellate_bezier_ribbon,
-    tessellate_braille_tty_preview, tessellate_bsp_plane, tessellate_capsule,
-    tessellate_color_slice_2d, tessellate_extruded_rounded_rect, tessellate_live_html_scene,
+    LAYER_BSP_ACCENT, LAYER_GLYPH, LAYER_SCENE_ACCENT, LAYER_SCENE_ANODIZED, LAYER_SCENE_SOLID,
+    LAYER_UI_PANEL, LAYER_UI_WIDGET, LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator,
+    ShaderPreset, TessRenderMode, TriBuffer, emit_circle_2d, emit_line_2d, emit_rounded_rect_2d,
+    emit_rounded_rect_bordered_2d, emit_stage_box_pub, emit_stage_quad_pub,
+    emit_vux_font_text_2d, mat4_look_at_col_major, mat4_mul_col_major, mat4_ortho_2d_col_major,
+    mat4_ortho_world_col_major, mat4_perspective_col_major, measure_vux_font_text_2d,
+    oklch_deg_to_lin_f32,
+    tessellate_braille_tty_preview, tessellate_bsp_plane,
+    tessellate_capsule, tessellate_color_slice_2d, tessellate_cylinder,
+    tessellate_extruded_rounded_rect, tessellate_live_html_scene,
     tessellate_mono_1bit_oled_preview, tessellate_plotter_hpgl_preview,
     tessellate_quad_panel_slab_3d, tessellate_rational_arc_3d, tessellate_sphere,
     tessellate_superquadric, tessellate_torus, tessellate_vux_font_mode2_glyph_3d,
@@ -50,8 +52,15 @@ use crate::tessellator::{
 };
 use crate::vector_foundry::{GlyphMeshCache, VECTOR_FONT_COUNT, VectorFontMaster, build_closed_band_outline};
 
-/// Total number of studio scenes (`0..6`, including Scene 05 `LIVE HTML -> 3D` and Scene 06 `SCREEN BUILDER`).
-pub const STUDIO_SCENE_COUNT: u32 = 6;
+/// Total number of studio scenes (`0..7`, including Scene 05 `LIVE HTML -> 3D`, Scene 06 `SCREEN BUILDER`, and Scene 07 `LUMINA 3DGS`).
+pub const STUDIO_SCENE_COUNT: u32 = 7;
+
+/// Packed `f32` stride per projected 3D Gaussian Splat emitted into `StudioFrameOutput.splats`.
+/// Layout: `[ndcX, ndcY, e1x, e1y, e2x, e2y, r, g, b, a, kind, phase, depthNorm, bokehRatio]`.
+pub const STUDIO_SPLAT_STRIDE_F32: usize = 14;
+
+/// Maximum projected 3D Gaussian Splats per Studio frame (`2048 * 14 * 4 = 114 KiB`).
+pub const MAX_STUDIO_SPLATS: usize = 2048;
 
 /// Canonical UI widget IDs exposed deterministically in hit-zone tables.
 pub const WIDGET_NONE: u32 = 0;
@@ -133,6 +142,14 @@ pub const WIDGET_CANVAS_HANDLE_RESIZE: u32 = 81;
 pub const WIDGET_MOBILE_SCENES: u32 = 82;
 pub const WIDGET_MOBILE_INSPECT: u32 = 83;
 pub const WIDGET_MOBILE_CLOSE: u32 = 84;
+pub const WIDGET_SCENE_6: u32 = 85;
+pub const WIDGET_CAM_ISO: u32 = 86;
+pub const WIDGET_CAM_TOP: u32 = 87;
+pub const WIDGET_CAM_FRONT: u32 = 88;
+pub const WIDGET_CAM_RIGHT: u32 = 89;
+pub const WIDGET_TOG_SPLATS: u32 = 90;
+pub const WIDGET_TOG_GRID: u32 = 91;
+pub const WIDGET_BTN_HALATION: u32 = 92;
 pub const WIDGET_PANEL_LEFT: u32 = 100;
 pub const WIDGET_PANEL_RIGHT: u32 = 101;
 
@@ -224,6 +241,14 @@ pub fn widget_label(id: u32) -> &'static str {
         WIDGET_MOBILE_SCENES => "mobile_drawer_scenes",
         WIDGET_MOBILE_INSPECT => "mobile_drawer_inspect",
         WIDGET_MOBILE_CLOSE => "mobile_drawer_close",
+        WIDGET_SCENE_6 => "scene_07_lumina_3dgs",
+        WIDGET_CAM_ISO => "cam_iso",
+        WIDGET_CAM_TOP => "cam_top",
+        WIDGET_CAM_FRONT => "cam_front",
+        WIDGET_CAM_RIGHT => "cam_right",
+        WIDGET_TOG_SPLATS => "toggle_splats",
+        WIDGET_TOG_GRID => "toggle_cad_grid",
+        WIDGET_BTN_HALATION => "toggle_halation",
         WIDGET_PANEL_LEFT => "panel_left_dock",
         WIDGET_PANEL_RIGHT => "panel_right_dock",
         _ => "widget",
@@ -349,6 +374,9 @@ pub struct StudioState {
     pub active_layout: u8,
     pub builder_active: bool,
     pub mobile_drawer: u8,
+    pub show_splats: bool,
+    pub show_grid: bool,
+    pub halation_on: bool,
 }
 
 impl Default for StudioState {
@@ -356,20 +384,20 @@ impl Default for StudioState {
         Self {
             render_mode: 0,
             scene_index: 0,
-            shader_preset: ShaderPreset::WebUi as u32,
+            shader_preset: ShaderPreset::PbrAniso as u32,
             font_style: 0,
             flatten_2d: false,
-            wire_all_tris: true,
-            show_bsp_planes: true,
+            wire_all_tris: false,
+            show_bsp_planes: false,
             show_aria: false,
             auto_orbit: true,
             tess_level: 2,
             zoom: 1.0,
             stiefel_t: 0.45,
-            z_explode: 1.35,
-            wire_width: 1.35,
-            yaw: 0.36,
-            pitch: 0.22,
+            z_explode: 1.0,
+            wire_width: 1.25,
+            yaw: 0.56,
+            pitch: 0.30,
             anim_time: 0.0,
             fps: 60.0,
             frame_count: 0,
@@ -403,6 +431,9 @@ impl Default for StudioState {
             active_layout: 0,
             builder_active: false,
             mobile_drawer: 0,
+            show_splats: false,
+            show_grid: true,
+            halation_on: true,
         }
     }
 }
@@ -420,6 +451,10 @@ impl StudioState {
             | (((self.active_layout as u32) & 0x3) << 22)
             | (u32::from(self.builder_active) << 24)
             | (((self.mobile_drawer as u32).min(2) & 0x3) << 25)
+            | (u32::from(self.show_splats) << 27)
+            | (u32::from(self.show_grid) << 28)
+            | (u32::from(self.halation_on) << 29)
+            | (1u32 << 30)
             | (1u32 << 31);
         [
             self.render_mode,
@@ -523,6 +558,9 @@ impl StudioState {
             active_layout: if has_pb { ((pb >> 22) & 0x3).min(2) as u8 } else { 0 },
             builder_active: if has_pb { ((pb >> 24) & 1) != 0 } else { scene_index == 5 },
             mobile_drawer: if has_pb { ((pb >> 25) & 0x3).min(2) as u8 } else { 0 },
+            show_splats: if (pb & (1u32 << 30)) != 0 { ((pb >> 27) & 1) != 0 } else { true },
+            show_grid: if (pb & (1u32 << 30)) != 0 { ((pb >> 28) & 1) != 0 } else { true },
+            halation_on: if (pb & (1u32 << 30)) != 0 { ((pb >> 29) & 1) != 0 } else { true },
         }
     }
 }
@@ -1072,25 +1110,29 @@ pub struct StudioUiStaticCacheMeta {
 #[derive(Clone, Copy, Debug)]
 struct DynRightDockCoords {
     stiefel_ry: f64,
-    non_builder_rows_ry: [f64; 3],
+    non_builder_rows_ry: [f64; 4],
+    cam_xyz_ry: f64,
     eng_tris_ry: f64,
 }
 
 #[inline]
 const fn dyn_right_dock_coords_for(dock_y: f64) -> DynRightDockCoords {
-    let ry0 = dock_y + 10.0;
-    let stiefel_ry = ry0 + 16.0 + 32.0 * 3.0;
-    let audit_row0 = ry0 + 16.0 + 32.0 * 5.0 + 34.0 + 10.0 + 16.0;
+    let ry0 = dock_y + 26.0;
+    let stiefel_ry = ry0 + 32.0 * 3.0;
+    let audit_row0 = ry0 + 32.0 * 5.0 + 34.0 + 26.0;
     let non_builder_rows_ry = [
-        audit_row0 + 4.0 * 20.0,
-        audit_row0 + 5.0 * 20.0,
-        audit_row0 + 6.0 * 20.0,
+        audit_row0 + 4.0 * 19.0,
+        audit_row0 + 5.0 * 19.0,
+        audit_row0 + 6.0 * 19.0,
+        audit_row0 + 7.0 * 19.0,
     ];
-    let eng_audit_row0 = ry0 + 16.0 + 32.0 * 4.0 + 34.0 + 28.0 + 28.0 + 10.0;
+    let cam_xyz_ry = audit_row0 + 12.0 * 19.0 + 10.0;
+    let eng_audit_row0 = ry0 + 32.0 * 3.0 + 34.0 + 28.0 + 28.0 + 10.0;
     let eng_tris_ry = eng_audit_row0 + 10.0 * 18.0;
     DynRightDockCoords {
         stiefel_ry,
         non_builder_rows_ry,
+        cam_xyz_ry,
         eng_tris_ry,
     }
 }
@@ -1157,6 +1199,9 @@ fn compute_ui_static_key_sha256(
         u8::from(state.show_bsp_planes),
         u8::from(state.auto_orbit),
         u8::from(state.show_aria),
+        u8::from(state.show_splats),
+        u8::from(state.show_grid),
+        u8::from(state.halation_on),
         u8::from(sort_bypassed),
         u8::from(in_builder),
     ]);
@@ -1194,9 +1239,15 @@ fn compute_ui_static_key_sha256(
 pub struct StudioFrameOutput {
     pub scene: TriBuffer,
     pub ui: TriBuffer,
+    pub splats: Vec<f32>,
+    pub splat_count: u32,
     pub mvp_3d: [f32; 16],
     pub mvp_ui: [f32; 16],
     pub eye_3d: [f32; 3],
+    pub cam_right: [f32; 3],
+    pub cam_up: [f32; 3],
+    pub cam_fwd: [f32; 3],
+    pub tan_half: [f32; 2],
     pub hit_zones: Vec<UiHitZone>,
     pub bsp_max_depth: u32,
     pub sort_bypassed: bool,
@@ -1266,80 +1317,81 @@ impl StudioPalette {
         if web_mode {
             Self {
                 web_mode: true,
-                nav_bg: hex_lin(255, 255, 255, 1.0),
-                panel_bg: hex_lin(255, 255, 255, 1.0),
-                panel_border: hex_lin(226, 232, 240, 1.0), // #e2e8f0
-                panel_header: hex_lin(226, 232, 240, 1.0),
-                panel_sub: hex_lin(248, 250, 252, 1.0),    // #f8fafc
+                nav_bg: hex_lin(244, 245, 247, 1.0),         // #f4f5f7 CAD daylight chrome
+                panel_bg: hex_lin(248, 249, 250, 1.0),       // #f8f9fa
+                panel_border: hex_lin(213, 218, 226, 1.0),   // #d5dae2
+                panel_header: hex_lin(238, 240, 244, 1.0),   // #eef0f4
+                panel_sub: hex_lin(255, 255, 255, 1.0),
                 btn_idle: hex_lin(255, 255, 255, 1.0),
-                btn_idle_border: hex_lin(226, 232, 240, 1.0),
-                btn_hover: hex_lin(241, 245, 249, 1.0),    // #f1f5f9
-                btn_active: hex_lin(37, 99, 235, 1.0),     // #2563eb
-                btn_active_font: hex_lin(79, 70, 229, 1.0), // #4f46e5
-                btn_active_flat: hex_lin(5, 150, 105, 1.0), // #059669
-                btn_active_wire: hex_lin(37, 99, 235, 1.0),
-                btn_active_xray: hex_lin(217, 119, 6, 1.0),
-                track_bg: hex_lin(226, 232, 240, 1.0),
-                track_fill: hex_lin(37, 99, 235, 1.0),
+                btn_idle_border: hex_lin(213, 218, 226, 1.0),
+                btn_hover: hex_lin(237, 240, 244, 1.0),
+                btn_active: hex_lin(35, 88, 184, 1.0),       // #2358b8 technical cobalt
+                btn_active_font: hex_lin(55, 76, 128, 1.0),
+                btn_active_flat: hex_lin(22, 118, 86, 1.0),
+                btn_active_wire: hex_lin(35, 88, 184, 1.0),
+                btn_active_xray: hex_lin(182, 114, 34, 1.0),
+                track_bg: hex_lin(213, 218, 226, 1.0),
+                track_fill: hex_lin(35, 88, 184, 1.0),
                 thumb: hex_lin(255, 255, 255, 1.0),
-                thumb_border: hex_lin(37, 99, 235, 1.0),
-                toggle_on: hex_lin(37, 99, 235, 1.0),
-                toggle_off: hex_lin(203, 213, 225, 1.0),   // #cbd5e1
-                text_bright: hex_lin(15, 23, 42, 1.0),     // #0f172a
+                thumb_border: hex_lin(35, 88, 184, 1.0),
+                toggle_on: hex_lin(35, 88, 184, 1.0),
+                toggle_off: hex_lin(196, 204, 216, 1.0),
+                text_bright: hex_lin(23, 26, 32, 1.0),       // #171a20
                 text_on_active: hex_lin(255, 255, 255, 1.0),
-                text_muted: hex_lin(100, 116, 139, 1.0),   // #64748b
-                text_accent: hex_lin(37, 99, 235, 1.0),    // #2563eb
-                text_emerald: hex_lin(5, 150, 105, 1.0),   // #059669
-                badge_bg: hex_lin(236, 253, 245, 1.0),     // #ecfdf5
-                badge_border: hex_lin(167, 243, 208, 1.0), // #a7f3d0
-                badge_text: hex_lin(4, 120, 87, 1.0),      // #047857
-                solid_cyan: hex_lin(37, 99, 235, 1.0),
-                solid_indigo: hex_lin(79, 70, 229, 1.0),
-                solid_emerald: hex_lin(16, 185, 129, 1.0),
-                solid_amber: hex_lin(245, 158, 11, 1.0),
-                solid_coral: hex_lin(239, 68, 68, 1.0),
-                solid_slate: hex_lin(226, 232, 240, 1.0),
-                bsp_plane_a: oklch_deg_to_lin_f32(0.60, 0.135, 240.0, 0.22),
-                bsp_plane_b: oklch_deg_to_lin_f32(0.72, 0.145, 78.0, 0.24),
+                text_muted: hex_lin(95, 102, 115, 1.0),      // #5f6673
+                text_accent: hex_lin(35, 88, 184, 1.0),
+                text_emerald: hex_lin(18, 116, 82, 1.0),
+                badge_bg: hex_lin(236, 247, 242, 1.0),
+                badge_border: hex_lin(162, 214, 192, 1.0),
+                badge_text: hex_lin(18, 102, 74, 1.0),
+                solid_cyan: hex_lin(150, 162, 178, 1.0),     // Machined Steel
+                solid_indigo: hex_lin(62, 70, 84, 1.0),      // Gunmetal
+                solid_emerald: hex_lin(58, 114, 92, 1.0),    // Moss Slate
+                solid_amber: hex_lin(198, 148, 70, 1.0),     // Brushed Brass
+                solid_coral: hex_lin(176, 84, 56, 1.0),      // Copper Terracotta
+                solid_slate: hex_lin(44, 48, 56, 1.0),       // Anodized Aluminum
+                bsp_plane_a: hex_lin(186, 138, 62, 0.22),
+                bsp_plane_b: hex_lin(76, 116, 178, 0.22),
             }
         } else {
+            // Precision Dark CAD Workbench (Matte Graphite + Brushed Champagne Brass — Zero Neon!)
             Self {
                 web_mode: false,
-                nav_bg: oklch_deg_to_lin_f32(0.15, 0.028, 255.0, 0.96),
-                panel_bg: oklch_deg_to_lin_f32(0.16, 0.028, 255.0, 0.94),
-                panel_border: oklch_deg_to_lin_f32(0.28, 0.055, 245.0, 1.0),
-                panel_header: oklch_deg_to_lin_f32(0.22, 0.038, 252.0, 1.0),
-                panel_sub: oklch_deg_to_lin_f32(0.19, 0.030, 255.0, 1.0),
-                btn_idle: oklch_deg_to_lin_f32(0.22, 0.035, 252.0, 1.0),
-                btn_idle_border: oklch_deg_to_lin_f32(0.30, 0.050, 248.0, 1.0),
-                btn_hover: oklch_deg_to_lin_f32(0.30, 0.068, 240.0, 1.0),
-                btn_active: oklch_deg_to_lin_f32(0.56, 0.135, 228.0, 1.0),
-                btn_active_font: oklch_deg_to_lin_f32(0.52, 0.150, 285.0, 1.0),
-                btn_active_flat: oklch_deg_to_lin_f32(0.62, 0.145, 160.0, 1.0),
-                btn_active_wire: oklch_deg_to_lin_f32(0.68, 0.140, 165.0, 1.0),
-                btn_active_xray: oklch_deg_to_lin_f32(0.72, 0.145, 78.0, 1.0),
-                track_bg: oklch_deg_to_lin_f32(0.24, 0.032, 255.0, 1.0),
-                track_fill: oklch_deg_to_lin_f32(0.64, 0.145, 224.0, 1.0),
-                thumb: oklch_deg_to_lin_f32(0.92, 0.040, 220.0, 1.0),
-                thumb_border: oklch_deg_to_lin_f32(0.64, 0.145, 224.0, 1.0),
-                toggle_on: oklch_deg_to_lin_f32(0.66, 0.150, 160.0, 1.0),
-                toggle_off: oklch_deg_to_lin_f32(0.28, 0.032, 255.0, 1.0),
-                text_bright: oklch_deg_to_lin_f32(0.95, 0.015, 230.0, 1.0),
-                text_on_active: oklch_deg_to_lin_f32(0.12, 0.025, 255.0, 1.0),
-                text_muted: oklch_deg_to_lin_f32(0.72, 0.035, 240.0, 1.0),
-                text_accent: oklch_deg_to_lin_f32(0.82, 0.120, 220.0, 1.0),
-                text_emerald: oklch_deg_to_lin_f32(0.82, 0.140, 158.0, 1.0),
-                badge_bg: oklch_deg_to_lin_f32(0.22, 0.065, 165.0, 0.95),
-                badge_border: oklch_deg_to_lin_f32(0.45, 0.110, 160.0, 1.0),
-                badge_text: oklch_deg_to_lin_f32(0.82, 0.140, 158.0, 1.0),
-                solid_cyan: oklch_deg_to_lin_f32(0.66, 0.145, 225.0, 1.0),
-                solid_indigo: oklch_deg_to_lin_f32(0.54, 0.155, 275.0, 1.0),
-                solid_emerald: oklch_deg_to_lin_f32(0.68, 0.150, 158.0, 1.0),
-                solid_amber: oklch_deg_to_lin_f32(0.75, 0.150, 75.0, 1.0),
-                solid_coral: oklch_deg_to_lin_f32(0.64, 0.165, 28.0, 1.0),
-                solid_slate: oklch_deg_to_lin_f32(0.32, 0.042, 250.0, 1.0),
-                bsp_plane_a: oklch_deg_to_lin_f32(0.68, 0.135, 215.0, 0.24),
-                bsp_plane_b: oklch_deg_to_lin_f32(0.76, 0.145, 80.0, 0.24),
+                nav_bg: hex_lin(24, 26, 31, 1.0),            // #181a1f
+                panel_bg: hex_lin(27, 29, 35, 1.0),          // #1b1d23
+                panel_border: hex_lin(46, 50, 60, 1.0),      // #2e323c
+                panel_header: hex_lin(21, 23, 28, 1.0),      // #15171c
+                panel_sub: hex_lin(34, 37, 45, 1.0),         // #22252d
+                btn_idle: hex_lin(35, 38, 46, 1.0),          // #23262e
+                btn_idle_border: hex_lin(52, 56, 68, 1.0),   // #343844
+                btn_hover: hex_lin(45, 49, 60, 1.0),         // #2d313c
+                btn_active: hex_lin(56, 47, 33, 1.0),        // #382f21 warm brass-tinted selection
+                btn_active_font: hex_lin(44, 49, 60, 1.0),   // #2c313c steel selection
+                btn_active_flat: hex_lin(32, 54, 45, 1.0),   // #20362d muted precision green
+                btn_active_wire: hex_lin(36, 48, 64, 1.0),   // #243040 drafting slate-blue
+                btn_active_xray: hex_lin(62, 50, 32, 1.0),   // #3e3220 warm brass xray
+                track_bg: hex_lin(46, 50, 60, 1.0),
+                track_fill: hex_lin(201, 162, 94, 1.0),      // #c9a25e machined brass
+                thumb: hex_lin(238, 229, 212, 1.0),          // #eee5d4 warm ivory
+                thumb_border: hex_lin(201, 162, 94, 1.0),
+                toggle_on: hex_lin(201, 162, 94, 1.0),       // #c9a25e
+                toggle_off: hex_lin(52, 56, 68, 1.0),
+                text_bright: hex_lin(232, 233, 236, 1.0),    // #e8e9ec
+                text_on_active: hex_lin(248, 241, 226, 1.0), // #f8f1e2 high-contrast ivory
+                text_muted: hex_lin(142, 147, 159, 1.0),     // #8e939f
+                text_accent: hex_lin(212, 174, 106, 1.0),    // #d4ae6a champagne brass
+                text_emerald: hex_lin(96, 184, 144, 1.0),    // #60b890 muted precision green
+                badge_bg: hex_lin(28, 36, 34, 1.0),
+                badge_border: hex_lin(58, 92, 78, 1.0),
+                badge_text: hex_lin(106, 194, 154, 1.0),
+                solid_cyan: hex_lin(174, 181, 192, 1.0),     // Machined Titanium / Steel
+                solid_indigo: hex_lin(56, 61, 72, 1.0),      // Gunmetal
+                solid_emerald: hex_lin(68, 108, 92, 1.0),    // Moss-Slate Titanium
+                solid_amber: hex_lin(206, 158, 82, 1.0),     // Brushed Champagne Brass
+                solid_coral: hex_lin(174, 82, 52, 1.0),      // Machined Copper / Terracotta
+                solid_slate: hex_lin(24, 27, 33, 1.0),       // Bead-Blasted Anodized Aluminum
+                bsp_plane_a: hex_lin(198, 160, 96, 0.22),
+                bsp_plane_b: hex_lin(134, 158, 190, 0.22),
             }
         }
     }
@@ -1535,6 +1587,401 @@ fn proxy_sphere_prim(id: u32, center: Vec3, r: f64) -> RenderPrimitive {
         },
         portal_id: 0,
     }
+}
+
+#[inline]
+fn vec3_norm_safe(v: Vec3) -> Vec3 {
+    let l = sqrt_f64(v.dot(v));
+    if l > 1.0e-9 { v * (1.0 / l) } else { Vec3::Y }
+}
+
+#[derive(Clone, Copy)]
+struct StudioCameraBasis {
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    fwd: Vec3,
+    tan_x: f64,
+    tan_y: f64,
+    half_h_ortho: f64,
+}
+
+fn compute_camera_basis(state: &StudioState, w: f64, h: f64, eye: Vec3) -> StudioCameraBasis {
+    let aspect = (w / h.max(1.0)).max(0.25);
+    let zoom_c = clamp_finite_f64(state.zoom as f64, 0.5, 6.0, 1.0);
+    let fov_y = if aspect < 0.85 {
+        ((PI / 4.2) * (0.85 / aspect)).clamp(PI / 4.2, 1.48)
+    } else {
+        PI / 4.2
+    };
+    let tan_y = tan_f64(fov_y * 0.5);
+    let tan_x = tan_y * aspect;
+    let half_h_ortho = if aspect < 1.0 {
+        (2.45 / zoom_c) / aspect
+    } else {
+        2.28 / zoom_c
+    };
+    let fwd = vec3_norm_safe(Vec3::ZERO - eye);
+    let up_ref = if abs_f64(fwd.y) > 0.985 { Vec3::new(0.0, 0.0, -1.0) } else { Vec3::Y };
+    let right = vec3_norm_safe(fwd.cross(up_ref));
+    let up = right.cross(fwd);
+    StudioCameraBasis {
+        eye,
+        right,
+        up,
+        fwd,
+        tan_x,
+        tan_y,
+        half_h_ortho,
+    }
+}
+
+/// Deterministic integer PRNG (Mulberry32) for bit-exact cross-ISA procedural 3DGS clouds.
+struct DetRng {
+    state: u32,
+}
+
+impl DetRng {
+    #[inline]
+    const fn new(seed: u32) -> Self {
+        Self { state: seed }
+    }
+
+    #[inline]
+    fn next_f64(&mut self) -> f64 {
+        self.state = self.state.wrapping_add(0x6D2B_79F5);
+        let mut t = self.state;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        let u = t ^ (t >> 14);
+        (u as f64) * (1.0 / 4_294_967_296.0)
+    }
+}
+
+struct ProjectedStudioSplat {
+    cz: f64,
+    ndc_x: f32,
+    ndc_y: f32,
+    e1x: f32,
+    e1y: f32,
+    e2x: f32,
+    e2y: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    kind: f32,
+    phase: f32,
+    depth_norm: f32,
+    bokeh_ratio: f32,
+}
+
+/// Generates and projects deterministic 3D-oriented anisotropic EWA Gaussian Splats directly in
+/// `#![no_std]` Rust with exact 2x2 symmetric eigendecomposition, closed-form optical aperture
+/// bokeh (`Sigma_2D + sigma_coc^2 I`), and back-to-front depth sort (`0 B` hardware Z-buffer!).
+#[allow(clippy::too_many_arguments)]
+fn build_and_project_studio_splats(
+    state: &StudioState,
+    cam: &StudioCameraBasis,
+    w: f64,
+    h: f64,
+    t: f64,
+    in_builder: bool,
+) -> (Vec<f32>, u32) {
+    if !state.show_splats || in_builder {
+        return (Vec::new(), 0);
+    }
+    let scene_idx = state.scene_index % STUDIO_SCENE_COUNT;
+    if !matches!(scene_idx, 0 | 1 | 2 | 6) {
+        return (Vec::new(), 0);
+    }
+
+    let ex = clamp_finite_f64(state.z_explode as f64, 0.15, 3.0, 1.0);
+    let dist = sqrt_f64(cam.eye.dot(cam.eye)).max(0.5);
+    let focal_px = (h * 0.5) / cam.tan_y.max(1.0e-4);
+    let ortho_scale = (h * 0.5) / cam.half_h_ortho.max(1.0e-4);
+    let aspect = (w / h.max(1.0)).max(0.25);
+
+    // Map `stiefel_t` on Scene 07 to optical aperture bokeh (`0..1` -> f/11.0..f/1.4); pinpoint sharp on 01-03
+    let coc_scale = if state.flatten_2d || scene_idx != 6 {
+        0.0
+    } else {
+        let ap_norm = clamp_finite_f64((state.stiefel_t as f64) / (2.0 * PI), 0.0, 1.0, 0.25);
+        (ap_norm * ap_norm * 10.0).min(7.5)
+    };
+    let (swirl_s, swirl_c) = sin_cos_f64(t * 0.12);
+
+    let mut proj_list: Vec<ProjectedStudioSplat> = Vec::with_capacity(if scene_idx == 6 { 1700 } else { 300 });
+
+    let mut project_one = |p: Vec3, u1: Vec3, u2: Vec3, s1: f64, s2: f64, c: [f32; 3], a: f64, kind: f32, ph: f32| {
+        if proj_list.len() >= MAX_STUDIO_SPLATS {
+            return;
+        }
+        let mut wx = p.x * swirl_c - p.z * swirl_s;
+        let mut wz = p.x * swirl_s + p.z * swirl_c;
+        let mut wy = p.y;
+        if scene_idx == 6 {
+            let radial = 0.80 + 0.20 * ex;
+            wx *= radial;
+            wz *= radial;
+            wy *= ex;
+        }
+        let rel = Vec3::new(wx - cam.eye.x, wy - cam.eye.y, wz - cam.eye.z);
+        let cz = rel.dot(cam.fwd);
+        if cz < 0.35 {
+            return;
+        }
+        let cx = rel.dot(cam.right);
+        let cy = rel.dot(cam.up);
+        let (ndc_x, ndc_y) = if state.flatten_2d {
+            (cx / (cam.half_h_ortho * aspect), cy / cam.half_h_ortho)
+        } else {
+            (cx / (cz * cam.tan_x), cy / (cz * cam.tan_y))
+        };
+        if abs_f64(ndc_x) > 1.35 || abs_f64(ndc_y) > 1.35 {
+            return;
+        }
+
+        let ru1 = Vec3::new(u1.x * swirl_c - u1.z * swirl_s, u1.y, u1.x * swirl_s + u1.z * swirl_c);
+        let ru2 = Vec3::new(u2.x * swirl_c - u2.z * swirl_s, u2.y, u2.x * swirl_s + u2.z * swirl_c);
+        let inv_z = if state.flatten_2d { ortho_scale } else { focal_px / cz };
+        let j_z = if state.flatten_2d { 0.0 } else { 1.0 / cz };
+        let a1x = (ru1.dot(cam.right) - (cx * j_z) * ru1.dot(cam.fwd)) * s1 * inv_z;
+        let a1y = (ru1.dot(cam.up) - (cy * j_z) * ru1.dot(cam.fwd)) * s1 * inv_z;
+        let a2x = (ru2.dot(cam.right) - (cx * j_z) * ru2.dot(cam.fwd)) * s2 * inv_z;
+        let a2y = (ru2.dot(cam.up) - (cy * j_z) * ru2.dot(cam.fwd)) * s2 * inv_z;
+
+        let coc = coc_scale * abs_f64(cz - dist) / cz.max(0.5);
+        let lp = 0.32 + coc * coc;
+        let sxx = a1x * a1x + a2x * a2x + lp;
+        let syy = a1y * a1y + a2y * a2y + lp;
+        let sxy = a1x * a1y + a2x * a2y;
+
+        let tr = sxx + syy;
+        let diff = sxx - syy;
+        let disc = sqrt_f64((diff * diff + 4.0 * sxy * sxy).max(0.0));
+        let lam1 = (0.5 * (tr + disc)).max(0.25);
+        let lam2 = (0.5 * (tr - disc)).max(0.25);
+        let r1 = sqrt_f64(lam1).min(96.0);
+        let r2 = sqrt_f64(lam2).min(96.0);
+        let (vx, vy) = if abs_f64(sxy) > 1.0e-6 {
+            let dx = lam1 - syy;
+            let len = sqrt_f64(dx * dx + sxy * sxy).max(1.0e-9);
+            (dx / len, sxy / len)
+        } else if syy > sxx {
+            (0.0, 1.0)
+        } else {
+            (1.0, 0.0)
+        };
+
+        let orig_det = sqrt_f64(((a1x * a1x + a2x * a2x + 0.32) * (a1y * a1y + a2y * a2y + 0.32)).max(0.25));
+        let new_det = (r1 * r2).max(0.25);
+        let eff_a = a * (0.28 + 0.72 * sqrt_f64(orig_det / new_det).min(1.0));
+        let bokeh_ratio = (coc / (sqrt_f64(orig_det) + 3.0).max(3.0)).min(1.0);
+
+        proj_list.push(ProjectedStudioSplat {
+            cz,
+            ndc_x: ndc_x as f32,
+            ndc_y: ndc_y as f32,
+            e1x: (vx * r1) as f32,
+            e1y: (vy * r1) as f32,
+            e2x: (-vy * r2) as f32,
+            e2y: (vx * r2) as f32,
+            r: c[0],
+            g: c[1],
+            b: c[2],
+            a: eff_a as f32,
+            kind,
+            phase: ph,
+            depth_norm: (cz * 0.1) as f32,
+            bokeh_ratio: bokeh_ratio as f32,
+        });
+    };
+
+    if scene_idx == 6 {
+        // Scene 07: LUMINA 3DGS Photometric Light-Field (1,640 natural-pigment oriented Gaussians!)
+        let mut rng = DetRng::new(2026_1214);
+        // 1. Warm tungsten heart core (120)
+        for _ in 0..120 {
+            let th = rng.next_f64() * 2.0 * PI;
+            let cp = (2.0 * rng.next_f64() - 1.0).clamp(-1.0, 1.0);
+            let sp = sqrt_f64((1.0 - cp * cp).max(0.0));
+            let ru = rng.next_f64();
+            let r = ru * sqrt_f64(ru) * 0.34;
+            let (st, ct) = sin_cos_f64(th);
+            let p = Vec3::new(r * sp * ct, r * cp * 0.78 + 0.08, r * sp * st);
+            let tang = vec3_norm_safe(Vec3::new(-st, 0.12, ct));
+            let sec = vec3_norm_safe(tang.cross(Vec3::new(0.0, 1.0, 0.05)));
+            let hot = (1.0 - r / 0.36).clamp(0.0, 1.0);
+            let ph = rng.next_f64() as f32;
+            project_one(
+                p,
+                tang,
+                sec,
+                0.045 + hot * 0.030,
+                0.028 + hot * 0.020,
+                [(1.30 + hot * 0.40) as f32, (0.90 + hot * 0.38) as f32, (0.44 + hot * 0.32) as f32],
+                0.46 + hot * 0.32,
+                1.0,
+                ph,
+            );
+        }
+        // 2. Three logarithmic golden-hour optical silk ribbons (1,220 oriented anisotropic EWA splats)
+        for i in 0..1220 {
+            let arm = (i % 3) as f64;
+            let u0 = rng.next_f64();
+            let u = 0.72 * u0 + 0.28 * sqrt_f64(u0);
+            let r = 0.42 + u * 1.82;
+            let theta = arm * 2.094_395_1 + u * 3.85 + (rng.next_f64() - 0.5) * (0.32 + 0.34 * u);
+            let (st, ct) = sin_cos_f64(theta);
+            let s2t = 2.0 * st * ct;
+            let c2t = ct * ct - st * st;
+            let y = 0.08 + (rng.next_f64() - 0.5) * (0.16 + 0.24 * (1.0 - u)) + s2t * 0.10 * u;
+            let p = Vec3::new(ct * r, y, st * r);
+            let tang = vec3_norm_safe(Vec3::new(-st + 0.24 * ct, 0.06 * c2t, ct + 0.24 * st));
+            let sec = vec3_norm_safe(tang.cross(Vec3::Y));
+
+            let c = if u < 0.35 {
+                let k = u / 0.35;
+                [(1.05 * (1.0 - k) + 0.86 * k) as f32, (0.76 * (1.0 - k) + 0.48 * k) as f32, (0.36 * (1.0 - k) + 0.22 * k) as f32]
+            } else if u < 0.72 {
+                let k = (u - 0.35) / 0.37;
+                [(0.84 * (1.0 - k) + 0.60 * k) as f32, (0.46 * (1.0 - k) + 0.24 * k) as f32, (0.22 * (1.0 - k) + 0.16 * k) as f32]
+            } else {
+                let k = (u - 0.72) / 0.28;
+                [(0.42 * (1.0 - k) + 0.28 * k) as f32, (0.38 * (1.0 - k) + 0.38 * k) as f32, (0.32 * (1.0 - k) + 0.36 * k) as f32]
+            };
+            let is_mote = rng.next_f64() > 0.86;
+            let s1 = if is_mote { 0.020 + rng.next_f64() * 0.016 } else { 0.082 + rng.next_f64() * 0.075 };
+            let s2 = if is_mote { 0.018 + rng.next_f64() * 0.014 } else { 0.016 + rng.next_f64() * 0.016 };
+            let alpha = if is_mote { 0.62 + rng.next_f64() * 0.22 } else { 0.28 + (1.0 - u * 0.5) * 0.32 };
+            let col_use = if is_mote { [1.24, 1.02, 0.70] } else { c };
+            project_one(p, tang, sec, s1, s2, col_use, alpha, if is_mote { 1.0 } else { 0.0 }, (u + arm * 0.33) as f32);
+        }
+        // 3. Refined sunlit optical dust sparkles (300)
+        for _ in 0..300 {
+            let th = rng.next_f64() * 2.0 * PI;
+            let u0 = rng.next_f64();
+            let rad = 0.62 + (0.55 * u0 + 0.45 * sqrt_f64(u0)) * 1.85;
+            let y = 0.06 + (rng.next_f64() - 0.5) * 1.55;
+            let (st, ct) = sin_cos_f64(th);
+            let u1 = vec3_norm_safe(Vec3::new(-st, 0.08, ct));
+            let u2 = vec3_norm_safe(u1.cross(Vec3::Y));
+            let warm = rng.next_f64() > 0.26;
+            let s1 = 0.009 + rng.next_f64() * 0.010;
+            let s2 = 0.008 + rng.next_f64() * 0.009;
+            let alpha = 0.28 + rng.next_f64() * 0.28;
+            let ph = rng.next_f64() as f32;
+            let col_use = if warm { [1.08, 0.86, 0.52] } else { [0.54, 0.68, 0.62] };
+            project_one(Vec3::new(ct * rad, y, st * rad), u1, u2, s1, s2, col_use, alpha, 1.0, ph);
+        }
+    } else {
+        // Calibrated CAD Light-Field Scan Overlay on Scenes 01..03 (crisp pinpoint orbital photogrammetry samples)
+        let (count, seed) = match scene_idx {
+            0 => (180usize, 1337u32),
+            1 => (220usize, 4242u32),
+            _ => (140usize, 9001u32),
+        };
+        let mut rng = DetRng::new(seed);
+        for i in 0..count {
+            let th = rng.next_f64() * 2.0 * PI;
+            let u0 = rng.next_f64();
+            let rad = 1.28 + (0.62 * u0 + 0.38 * sqrt_f64(u0)) * 0.62;
+            let y = 0.04 + (rng.next_f64() - 0.5) * 0.82;
+            let (st, ct) = sin_cos_f64(th);
+            let tang = vec3_norm_safe(Vec3::new(-st, (rng.next_f64() - 0.5) * 0.15, ct));
+            let sec = vec3_norm_safe(tang.cross(Vec3::Y));
+            let c = match i % 3 {
+                0 => [0.88, 0.72, 0.44],
+                1 => [0.68, 0.72, 0.78],
+                _ => [0.48, 0.60, 0.72],
+            };
+            let s1 = 0.009 + rng.next_f64() * 0.006;
+            let s2 = 0.008 + rng.next_f64() * 0.005;
+            let alpha = 0.28 + rng.next_f64() * 0.24;
+            let ph = rng.next_f64() as f32;
+            project_one(Vec3::new(ct * rad, y, st * rad), tang, sec, s1, s2, c, alpha, 1.0, ph);
+        }
+    }
+
+    proj_list.sort_by(|a, b| b.cz.total_cmp(&a.cz));
+    let count = proj_list.len() as u32;
+    let mut packed = Vec::with_capacity(proj_list.len() * STUDIO_SPLAT_STRIDE_F32);
+    for s in &proj_list {
+        packed.extend_from_slice(&[
+            s.ndc_x, s.ndc_y, s.e1x, s.e1y, s.e2x, s.e2y, s.r, s.g, s.b, s.a, s.kind, s.phase,
+            s.depth_norm, s.bokeh_ratio,
+        ]);
+    }
+    (packed, count)
+}
+
+/// Emits a 100% pure-vector rotating 3D CAD X/Y/Z Orientation Axis Triad directly into the UI buffer.
+fn emit_cad_axis_triad_2d(
+    ui: &mut TriBuffer,
+    cx: f64,
+    cy: f64,
+    cam: &StudioCameraBasis,
+    pal: &StudioPalette,
+    render_mode: u32,
+) {
+    let box_sz = 72.0;
+    let bx = cx - box_sz * 0.5;
+    let by = cy - box_sz * 0.5;
+    let bg = if pal.web_mode {
+        hex_lin(248, 249, 250, 0.88)
+    } else {
+        hex_lin(22, 24, 30, 0.82)
+    };
+    let bd = if render_mode == 0 { Some(pal.panel_border) } else { None };
+    emit_rounded_rect_bordered_2d(ui, bx, by, box_sz, box_sz, 6.0, bg, bd, true, LAYER_UI_PANEL, 2);
+
+    let mut axes: [(Vec3, u8, [f32; 4], f64); 6] = [
+        (Vec3::X, b'X', hex_lin(209, 91, 91, 1.0), 0.0),
+        (Vec3::Y, b'Y', hex_lin(94, 168, 120, 1.0), 0.0),
+        (Vec3::Z, b'Z', hex_lin(90, 140, 199, 1.0), 0.0),
+        (Vec3::new(-1.0, 0.0, 0.0), 0, hex_lin(132, 66, 66, 0.55), 0.0),
+        (Vec3::new(0.0, -1.0, 0.0), 0, hex_lin(64, 108, 80, 0.55), 0.0),
+        (Vec3::new(0.0, 0.0, -1.0), 0, hex_lin(62, 92, 128, 0.55), 0.0),
+    ];
+    for a in &mut axes {
+        a.3 = a.0.dot(cam.fwd);
+    }
+    axes.sort_by(|a, b| b.3.total_cmp(&a.3));
+
+    let arm = 23.0;
+    let lbl_dark = hex_lin(16, 18, 22, 1.0);
+    for (dir, tag, col, _) in axes {
+        let sx = dir.dot(cam.right);
+        let sy = -dir.dot(cam.up);
+        let ex = cx + sx * arm;
+        let ey = cy + sy * arm;
+        let lw = if tag != 0 { 2.0 } else { 1.1 };
+        emit_line_2d(ui, cx, cy, ex, ey, lw, col, LAYER_UI_WIDGET);
+        if tag != 0 {
+            emit_circle_2d(ui, ex, ey, 6.8, 10, col, true, LAYER_UI_WIDGET);
+            // Analytical crisp 1.3px vector strokes for X / Y / Z (zero Earcut cost in ui_dyn)
+            match tag {
+                b'X' => {
+                    emit_line_2d(ui, ex - 2.6, ey - 3.0, ex + 2.6, ey + 3.0, 1.35, lbl_dark, LAYER_UI_WIDGET);
+                    emit_line_2d(ui, ex + 2.6, ey - 3.0, ex - 2.6, ey + 3.0, 1.35, lbl_dark, LAYER_UI_WIDGET);
+                }
+                b'Y' => {
+                    emit_line_2d(ui, ex - 2.7, ey - 3.1, ex, ey + 0.1, 1.35, lbl_dark, LAYER_UI_WIDGET);
+                    emit_line_2d(ui, ex + 2.7, ey - 3.1, ex, ey + 0.1, 1.35, lbl_dark, LAYER_UI_WIDGET);
+                    emit_line_2d(ui, ex, ey, ex, ey + 3.2, 1.35, lbl_dark, LAYER_UI_WIDGET);
+                }
+                _ => {
+                    emit_line_2d(ui, ex - 2.6, ey - 2.9, ex + 2.6, ey - 2.9, 1.3, lbl_dark, LAYER_UI_WIDGET);
+                    emit_line_2d(ui, ex + 2.5, ey - 2.8, ex - 2.5, ey + 2.8, 1.3, lbl_dark, LAYER_UI_WIDGET);
+                    emit_line_2d(ui, ex - 2.6, ey + 2.9, ex + 2.6, ey + 2.9, 1.3, lbl_dark, LAYER_UI_WIDGET);
+                }
+            }
+        } else {
+            emit_circle_2d(ui, ex, ey, 2.8, 8, col, true, LAYER_UI_WIDGET);
+        }
+    }
+    emit_circle_2d(ui, cx, cy, 3.0, 8, pal.track_fill, true, LAYER_UI_WIDGET);
 }
 
 #[inline]
@@ -1876,7 +2323,8 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                         let ry = cy + ((i / 2) as f64) * 26.0;
                         push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                     }
-                    cy += 78.0 + 20.0;
+                    push_btn_zone(&mut zones, WIDGET_SCENE_6, HIT_KIND_BUTTON, lx, cy + 78.0, lw, 24.0);
+                    cy += 104.0 + 20.0;
                     for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3]
                         .into_iter()
                         .enumerate()
@@ -1891,7 +2339,6 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                         WIDGET_SHADER_1,
                         WIDGET_SHADER_2,
                         WIDGET_SHADER_3,
-                        WIDGET_SHADER_4,
                     ]
                     .into_iter()
                     .enumerate()
@@ -1900,17 +2347,24 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                         let ry = cy + ((i / 2) as f64) * 26.0;
                         push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                     }
+                    push_btn_zone(&mut zones, WIDGET_SHADER_4, HIT_KIND_BUTTON, lx, cy + 52.0, lw, 24.0);
                     cy += 78.0 + 20.0;
-                    for id in [
-                        WIDGET_TOG_FLATTEN,
-                        WIDGET_TOG_ALLTRIS,
+                    for (i, id) in [
+                        WIDGET_TOG_SPLATS,
+                        WIDGET_TOG_GRID,
                         WIDGET_TOG_BSP,
                         WIDGET_TOG_ORBIT,
+                        WIDGET_TOG_ALLTRIS,
                         WIDGET_TOG_ARIA,
-                    ] {
-                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                        cy += 26.0;
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                        let ry = cy + ((i / 2) as f64) * 26.0;
+                        push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
                     }
+                    push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, lx, cy + 78.0, lw, 24.0);
                 } else {
                     push_builder_left_dock_zones(&mut zones, state.builder_mode, g.drawer_y, lx, lw);
                 }
@@ -1932,44 +2386,62 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
             _ => {}
         }
     } else {
-        let pad = 14.0;
-        let dock_y = 58.0;
-        let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+        // FLUSH DOCKED INDUSTRIAL CAD WORKBENCH LAYOUT (Desktop >= 768px)
+        let dock_y = 46.0;
+        let dock_h = (h - 72.0).max(160.0);
 
-        // Top bar builder mode pills (`Play` / `Craft` / `Engineer`) — always reachable
-        let b_widths = [52.0, 58.0, 74.0];
+        // Top bar builder mode pills (`PLAY` / `CRAFT` / `ENGINEER`) — always reachable
+        let b_widths = [50.0, 56.0, 72.0];
         let b_ids = [
             (WIDGET_BUILDER_PLAY, HIT_KIND_BUILDER_PLAY),
             (WIDGET_BUILDER_CRAFT, HIT_KIND_BUILDER_CRAFT),
             (WIDGET_BUILDER_ENG, HIT_KIND_BUILDER_ENGINEER),
         ];
-        let mut bx_mode = 124.0;
+        let mut bx_mode = 148.0;
         for (i, (id, kind)) in b_ids.into_iter().enumerate() {
-            push_btn_zone(&mut zones, id, kind, bx_mode, 11.0, b_widths[i], 28.0);
+            push_btn_zone(&mut zones, id, kind, bx_mode, 10.0, b_widths[i], 26.0);
             bx_mode += b_widths[i] + 5.0;
         }
 
-        // Top bar centered render mode pills + 2D FLATTEN pill
-        let mode_w = [78.0, 102.0, 82.0];
-        let flat_w = 134.0;
-        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
-        let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+        // Top bar centered shading mode pills + 2D FLATTEN + HALATION
+        let mode_w = [76.0, 82.0, 74.0];
+        let flat_w = 108.0;
+        let hal_w = 76.0;
+        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + hal_w + 20.0;
+        let mut mx = ((w - total_center_w) * 0.5 + 24.0).max(344.0);
         for (i, id) in [WIDGET_MODE_0, WIDGET_MODE_1, WIDGET_MODE_2].iter().enumerate() {
-            push_btn_zone(&mut zones, *id, HIT_KIND_BUTTON, mx, 11.0, mode_w[i], 28.0);
-            mx += mode_w[i] + 6.0;
+            push_btn_zone(&mut zones, *id, HIT_KIND_BUTTON, mx, 10.0, mode_w[i], 26.0);
+            mx += mode_w[i] + 5.0;
         }
-        mx += 6.0;
-        push_btn_zone(&mut zones, WIDGET_BTN_FLATTEN, HIT_KIND_BUTTON, mx, 11.0, flat_w, 28.0);
+        push_btn_zone(&mut zones, WIDGET_BTN_FLATTEN, HIT_KIND_BUTTON, mx, 10.0, flat_w, 26.0);
+        mx += flat_w + 5.0;
+        push_btn_zone(&mut zones, WIDGET_BTN_HALATION, HIT_KIND_BUTTON, mx, 10.0, hal_w, 26.0);
 
-        // Left dock (strictly x < W/2)
+        // Left docked CAD Outliner & Tool panel (strictly x < W/2)
         let left_w = 236.0;
-        push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, pad, dock_y, left_w, dock_h);
+        push_btn_zone(&mut zones, WIDGET_PANEL_LEFT, HIT_KIND_PANEL, 0.0, dock_y, left_w, dock_h);
 
-        let lx = pad + 10.0;
-        let lw = left_w - 20.0;
+        let lx = 8.0;
+        let lw = left_w - 16.0;
+        let col_w = (lw - 6.0) * 0.5;
 
         if !in_builder {
-            let mut cy = dock_y + 21.0;
+            // In-viewport CAD Orthographic Camera Snap Pills (ISO | TOP | FRONT | RIGHT)
+            let snap_x0 = left_w + 14.0;
+            for (i, id) in [
+                WIDGET_CAM_ISO,
+                WIDGET_CAM_TOP,
+                WIDGET_CAM_FRONT,
+                WIDGET_CAM_RIGHT,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, snap_x0 + (i as f64) * 52.0, dock_y + 11.0, 48.0, 24.0);
+            }
+
+            // Section 1: SCENE OUTLINER (7 assemblies)
+            let mut cy = dock_y + 24.0;
             for id in [
                 WIDGET_SCENE_0,
                 WIDGET_SCENE_1,
@@ -1977,44 +2449,66 @@ pub fn compute_ui_layout_for_state(state: &StudioState, w: f64, h: f64) -> Vec<U
                 WIDGET_SCENE_3,
                 WIDGET_SCENE_4,
                 WIDGET_SCENE_5,
+                WIDGET_SCENE_6,
             ] {
                 push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
                 cy += 26.0;
             }
-            cy += 17.0;
-            for id in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3] {
-                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                cy += 26.0;
-            }
-            cy += 17.0;
-            for id in [
+            // Section 2: VIEWPORT SHADING (5 GLSL 300 ES shaders in compact 2-col)
+            cy += 26.0;
+            for (i, id) in [
                 WIDGET_SHADER_0,
                 WIDGET_SHADER_1,
                 WIDGET_SHADER_2,
                 WIDGET_SHADER_3,
-                WIDGET_SHADER_4,
-            ] {
-                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                cy += 26.0;
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
             }
-            cy += 17.0;
-            for id in [
-                WIDGET_TOG_FLATTEN,
-                WIDGET_TOG_ALLTRIS,
+            push_btn_zone(&mut zones, WIDGET_SHADER_4, HIT_KIND_BUTTON, lx, cy + 52.0, lw, 24.0);
+            cy += 78.0;
+
+            // Section 3: VECTOR FOUNDRY (4 fonts in compact 2-col)
+            cy += 26.0;
+            for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3]
+                .into_iter()
+                .enumerate()
+            {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
+            }
+            cy += 52.0;
+
+            // Section 4: VIEWPORT OVERLAYS (2-col switches + 2D FLATTEN full-width)
+            cy += 26.0;
+            for (i, id) in [
+                WIDGET_TOG_SPLATS,
+                WIDGET_TOG_GRID,
                 WIDGET_TOG_BSP,
                 WIDGET_TOG_ORBIT,
+                WIDGET_TOG_ALLTRIS,
                 WIDGET_TOG_ARIA,
-            ] {
-                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, lx, cy, lw, 24.0);
-                cy += 26.0;
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                push_btn_zone(&mut zones, id, HIT_KIND_BUTTON, cx, ry, col_w, 24.0);
             }
+            push_btn_zone(&mut zones, WIDGET_TOG_FLATTEN, HIT_KIND_BUTTON, lx, cy + 78.0, lw, 24.0);
         } else {
             push_builder_left_dock_zones(&mut zones, state.builder_mode, dock_y, lx, lw);
         }
 
-        // Right dock (strictly x > W/2)
-        let right_w = 242.0;
-        let rx0 = w - pad - right_w;
+        // Right docked CAD Transform & Audit panel (strictly x > W/2)
+        let right_w = 248.0;
+        let rx0 = w - right_w;
         push_btn_zone(&mut zones, WIDGET_PANEL_RIGHT, HIT_KIND_PANEL, rx0, dock_y, right_w, dock_h);
         push_right_dock_zones(&mut zones, state.builder_mode, in_builder, dock_y, rx0 + 10.0, right_w - 20.0);
     }
@@ -2104,6 +2598,39 @@ fn activate_widget_id(
             state.scene_index = 5;
             state.builder_active = true;
         }
+        WIDGET_SCENE_6 => {
+            state.scene_index = 6;
+            state.builder_active = false;
+            state.show_splats = true;
+            state.yaw = 0.52;
+            state.pitch = 0.32;
+        }
+        WIDGET_CAM_ISO => {
+            state.flatten_2d = false;
+            state.yaw = 0.56;
+            state.pitch = 0.30;
+        }
+        WIDGET_CAM_TOP => {
+            state.flatten_2d = false;
+            state.auto_orbit = false;
+            state.yaw = 0.0;
+            state.pitch = 1.24;
+        }
+        WIDGET_CAM_FRONT => {
+            state.flatten_2d = false;
+            state.auto_orbit = false;
+            state.yaw = 0.0;
+            state.pitch = 0.0;
+        }
+        WIDGET_CAM_RIGHT => {
+            state.flatten_2d = false;
+            state.auto_orbit = false;
+            state.yaw = core::f32::consts::FRAC_PI_2;
+            state.pitch = 0.0;
+        }
+        WIDGET_TOG_SPLATS => state.show_splats = !state.show_splats,
+        WIDGET_TOG_GRID => state.show_grid = !state.show_grid,
+        WIDGET_BTN_HALATION => state.halation_on = !state.halation_on,
         WIDGET_BUILDER_PLAY => {
             state.builder_mode = 0;
             state.builder_active = true;
@@ -2200,11 +2727,11 @@ fn activate_widget_id(
         WIDGET_TOG_ORBIT => state.auto_orbit = !state.auto_orbit,
         WIDGET_TOG_ARIA => state.show_aria = !state.show_aria,
         WIDGET_BTN_RESET => {
-            state.yaw = 0.36;
-            state.pitch = 0.22;
+            state.yaw = 0.56;
+            state.pitch = 0.30;
             state.zoom = 1.0;
             state.stiefel_t = 0.45;
-            state.z_explode = 1.35;
+            state.z_explode = 1.0;
             if state.builder_active && state.flatten_2d {
                 state.yaw = 0.0;
                 state.pitch = 0.0;
@@ -2545,16 +3072,17 @@ pub fn studio_key_down_with_builder(
         }
         b' ' => state.auto_orbit = !state.auto_orbit,
         b'r' | b'R' => {
-            state.yaw = 0.36;
-            state.pitch = 0.22;
+            state.yaw = 0.56;
+            state.pitch = 0.30;
             state.zoom = 1.0;
             state.stiefel_t = 0.45;
-            state.z_explode = 1.35;
+            state.z_explode = 1.0;
             if state.builder_active && state.flatten_2d {
                 state.yaw = 0.0;
                 state.pitch = 0.0;
             }
         }
+        b'g' | b'G' => state.show_grid = !state.show_grid,
         b'1' => {
             if state.builder_active || state.scene_index == 5 {
                 state.builder_mode = 0;
@@ -2587,6 +3115,11 @@ pub fn studio_key_down_with_builder(
         b'6' => {
             state.scene_index = 5;
             state.builder_active = true;
+        }
+        b'7' => {
+            state.scene_index = 6;
+            state.builder_active = false;
+            state.show_splats = true;
         }
         _ => {}
     }
@@ -3617,6 +4150,7 @@ pub fn studio_render_frame_with_ui_cache(
     } else {
         Vec3::new(cp * sy * dist, sp * dist, cp * cy * dist)
     };
+    let cam_basis = compute_camera_basis(state, w, h, eye);
 
     // 1. Tessellate active scene (3D BSP OR O(N) Zero-Sort 2D Flatten!)
     let in_builder = state.builder_active || state.scene_index == 5;
@@ -3699,46 +4233,128 @@ pub fn studio_render_frame_with_ui_cache(
     } else {
         match state.scene_index % STUDIO_SCENE_COUNT {
             0 => {
-                tessellate_extruded_rounded_rect(
-                    &mut col3d, Vec3::new(-0.4, 0.1, -1.15), 1.65, 1.05, 0.08, 0.18,
-                    [0.05, 0.18, 0.0], corner_segs, pal.solid_slate, true, mode, eye,
-                );
-                tessellate_extruded_rounded_rect(
-                    &mut col3d, Vec3::new(-0.85, 0.22, -0.35), 0.72, 0.46, 0.09, 0.12,
-                    [0.08, 0.24, 0.0], corner_segs, pal.solid_cyan, true, mode, eye,
-                );
+                // Scene 01: Precision Machined CAD Optical Gimbal Assembly (grounded flat on Y = -1.55)
+                let anodized = pal.solid_slate;
+                let gunmetal = pal.solid_indigo;
+                let steel = pal.solid_cyan;
+                let brass = pal.solid_amber;
+                let ring_u = (12 + tl * 4).min(26);
+                let ring_v = (6 + tl * 2).min(12);
+                let cyl_u = (8 + tl * 2).min(16);
+                let sq_u = (10 + tl * 3).min(20);
+                let sq_v = (7 + tl * 2).min(13);
+                let c_s = (tl + 1).min(4);
+
+                // 1. Horizontal stepped pedestal base (`tessellate_torus` lies flat in XZ plane at rot=[0,0,0])
+                let s0 = col3d.tri_len();
                 tessellate_torus(
-                    &mut col3d, Vec3::new(0.95, 0.20, 0.35), 0.68, 0.21,
-                    [0.55 + t * 0.45, 0.35 + t * 0.6, 0.15], seg_u + 6, seg_v.max(8),
-                    pal.solid_amber, true, mode, eye,
+                    &mut col3d, Vec3::new(0.0, -1.45, 0.0), 0.84, 0.10,
+                    [0.0, 0.0, 0.0], ring_u + 2, ring_v,
+                    gunmetal, true, mode, eye,
                 );
-                tessellate_sphere(
-                    &mut col3d, Vec3::new(0.55, -0.35, -0.10), 0.48, seg_u, seg_v,
-                    pal.solid_emerald, true, mode, eye,
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(0.0, -1.50, 0.0), Vec3::new(0.0, -1.28, 0.0), 0.62,
+                    cyl_u + 4, anodized, LAYER_SCENE_ANODIZED, true, mode, eye,
+                );
+                col3d.set_range_layer(s0, LAYER_SCENE_ANODIZED);
+
+                let s1 = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, -1.24, 0.0), 0.34, 0.045,
+                    [0.0, 0.0, 0.0], ring_u, ring_v.saturating_sub(1).max(6),
+                    brass, true, mode, eye,
+                );
+                // 4 machined brass pedestal alignment pins at 45-degree corners
+                for &(bx, bz) in &[(-0.56, -0.56), (0.56, -0.56), (-0.56, 0.56), (0.56, 0.56)] {
+                    tessellate_cylinder(
+                        &mut col3d, Vec3::new(bx, -1.42, bz), Vec3::new(bx, -1.33, bz), 0.036,
+                        8, brass, LAYER_SCENE_ACCENT, true, mode, eye,
+                    );
+                }
+                col3d.set_range_layer(s1, LAYER_SCENE_ACCENT);
+
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(0.0, -1.22, 0.0), Vec3::new(0.0, -1.04, 0.0), 0.145,
+                    cyl_u, steel, LAYER_SCENE_SOLID, true, mode, eye,
+                );
+
+                // 2. Machined U-shaped yoke fork (`hx=1.28` -> spans [-1.28, +1.28] flush with pillars at +/-1.18)
+                let s2 = col3d.tri_len();
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(0.0, -1.04, 0.0), 1.28, 0.068, 0.095, 0.030,
+                    [0.0, 0.0, 0.0], c_s, gunmetal, true, mode, eye,
+                );
+                col3d.set_range_layer(s2, LAYER_SCENE_ANODIZED);
+
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(-1.18, -1.02, 0.0), Vec3::new(-1.18, 0.16, 0.0), 0.072,
+                    cyl_u, steel, LAYER_SCENE_SOLID, true, mode, eye,
+                );
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(1.18, -1.02, 0.0), Vec3::new(1.18, 0.16, 0.0), 0.072,
+                    cyl_u, steel, LAYER_SCENE_SOLID, true, mode, eye,
+                );
+
+                let s3 = col3d.tri_len();
+                // Trunnion axles connecting upright yoke pillars (+/-1.18) directly into outer brass ring (R=0.96)
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(-1.32, 0.10, 0.0), Vec3::new(-0.98, 0.10, 0.0), 0.056,
+                    cyl_u, brass, LAYER_SCENE_ACCENT, true, mode, eye,
+                );
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(0.98, 0.10, 0.0), Vec3::new(1.32, 0.10, 0.0), 0.056,
+                    cyl_u, brass, LAYER_SCENE_ACCENT, true, mode, eye,
+                );
+                // 3. Upright outer brushed-brass gimbal ring (bottom at -0.922, clearing yoke top -0.972 cleanly!)
+                let pitch_osc = sin_f64(t * 0.45) * 0.14;
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.10, 0.0), 0.96, 0.062,
+                    [PI * 0.5 + 0.14 + pitch_osc, 0.0, 0.0], ring_u + 4, ring_v,
+                    brass, true, mode, eye,
+                );
+                col3d.set_range_layer(s3, LAYER_SCENE_ACCENT);
+
+                // 4. Upright inner machined-steel gimbal ring + vertical precision cross axle
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.10, 0.0), 0.68, 0.050,
+                    [PI * 0.5 + 0.22 + pitch_osc * 0.6, 0.52 + t * 0.36, 0.0], ring_u + 2, ring_v,
+                    steel, true, mode, eye,
                 );
                 tessellate_capsule(
-                    &mut col3d, Vec3::new(-1.35, -0.78, 0.32), Vec3::new(0.10, -0.62, 0.58), 0.16,
-                    seg_u.saturating_sub(4).max(8), (tl + 2).max(4), pal.solid_coral, true, mode, eye,
+                    &mut col3d, Vec3::new(0.0, -0.56, 0.0), Vec3::new(0.0, 0.76, 0.0), 0.028,
+                    cyl_u.min(10), 3, steel, true, mode, eye,
                 );
-                tessellate_bezier_ribbon(
-                    &mut col3d,
-                    Vec3::new(-1.85, -0.45, 0.75), Vec3::new(-0.55, 1.35, 0.95),
-                    Vec3::new(0.85, -1.15, 1.05), Vec3::new(1.95, 0.55, 0.45),
-                    12 + tl * 6, 0.055, pal.solid_indigo, true, mode, eye,
+
+                // 5. Bead-blasted anodized precision optical core + offset equatorial brass bezel (zero grazing!)
+                let s4 = col3d.tri_len();
+                tessellate_superquadric(
+                    &mut col3d, Vec3::new(0.0, 0.10, 0.0), Vec3::new(0.36, 0.36, 0.36), 0.60, 0.60,
+                    [0.18 + pitch_osc, 0.35 + t * 0.24, 0.0], sq_u, sq_v,
+                    anodized, true, mode, eye,
                 );
+                col3d.set_range_layer(s4, LAYER_SCENE_ANODIZED);
+
+                let s5 = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.10, 0.0), 0.435, 0.025,
+                    [0.18 + pitch_osc, 0.35 + t * 0.24, 0.0], ring_u.saturating_sub(2).max(12), ring_v.saturating_sub(2).max(6),
+                    brass, true, mode, eye,
+                );
+                col3d.set_range_layer(s5, LAYER_SCENE_ACCENT);
+
                 if state.show_bsp_planes {
                     tessellate_bsp_plane(
-                        &mut col3d, Vec3::new(0.05, 0.0, 0.02), Vec3::Z, Vec3::Y,
-                        1.65, 1.25, 4 + tl, pal.bsp_plane_a, mode, eye,
+                        &mut col3d, Vec3::new(0.0, 0.10, 0.0), Vec3::Z, Vec3::Y,
+                        1.55, 1.15, 4 + tl, pal.bsp_plane_a, mode, eye,
                     );
                 }
                 col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
                 let proxies = [
-                    proxy_sphere_prim(1, Vec3::new(-0.4, 0.1, -1.15), 1.2),
-                    proxy_sphere_prim(2, Vec3::new(-0.85, 0.22, -0.35), 0.6),
-                    proxy_sphere_prim(3, Vec3::new(0.95, 0.20, 0.35), 0.8),
-                    proxy_sphere_prim(4, Vec3::new(0.55, -0.35, -0.10), 0.48),
-                    proxy_sphere_prim(5, Vec3::new(-0.6, -0.7, 0.45), 0.5),
+                    proxy_sphere_prim(1, Vec3::new(0.0, -1.38, 0.0), 0.88),
+                    proxy_sphere_prim(2, Vec3::new(0.0, 0.08, 0.0), 1.05),
+                    proxy_sphere_prim(3, Vec3::new(-1.18, -0.35, 0.0), 0.55),
+                    proxy_sphere_prim(4, Vec3::new(1.18, -0.35, 0.0), 0.55),
+                    proxy_sphere_prim(5, Vec3::new(0.0, -0.84, 0.0), 1.22),
                 ];
                 RenderBsp3D::build_static(&proxies, 2.5).map(|b| b.max_depth as u32).unwrap_or(2)
             }
@@ -3747,32 +4363,56 @@ pub fn studio_render_frame_with_ui_cache(
                     &mut col3d, state.stiefel_t as f64, t, seg_u, seg_v, tl,
                     state.show_bsp_planes, &pal, mode, eye,
                 );
+                let sb = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.0, 0.0), 1.66, 0.028,
+                    [0.36 + sin_f64(t * 0.25) * 0.14, 0.24, 0.0], seg_u + 4, seg_v.max(7),
+                    pal.solid_amber, true, mode, eye,
+                );
+                col3d.set_range_layer(sb, LAYER_SCENE_ACCENT);
+                let sp0 = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, -1.46, 0.0), 0.78, 0.068,
+                    [0.0, 0.0, 0.0], seg_u + 2, seg_v.max(7),
+                    pal.solid_indigo, true, mode, eye,
+                );
+                col3d.set_range_layer(sp0, LAYER_SCENE_ANODIZED);
                 col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
                 d
             }
             2 => {
                 let csteps = 1 + tl * 2;
                 let ry_osc = sin_f64(t * 0.45) * 0.22;
+                let sg0 = col3d.tri_len();
                 tessellate_vux_font_mode2_glyph_3d(
                     &mut col3d, 'O', 650, Vec3::new(-1.28, 0.14, 0.24), 1.55, 0.14,
-                    [0.08, ry_osc, 0.0], csteps, pal.solid_cyan, true, mode, eye,
+                    [0.08, ry_osc, 0.0], csteps, pal.solid_amber, true, mode, eye,
                 );
+                col3d.set_range_layer(sg0, LAYER_SCENE_ACCENT);
                 tessellate_vux_font_mode2_glyph_3d(
                     &mut col3d, 'V', 650, Vec3::new(-0.42, 0.14, 0.46), 1.35, 0.11,
-                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_emerald, true, mode, eye,
+                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_cyan, true, mode, eye,
                 );
                 tessellate_vux_font_mode2_glyph_3d(
                     &mut col3d, 'H', 650, Vec3::new(0.36, 0.14, 0.46), 1.35, 0.11,
-                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_emerald, true, mode, eye,
+                    [0.05, ry_osc * 0.8, 0.0], csteps, pal.solid_cyan, true, mode, eye,
                 );
+                let sg1 = col3d.tri_len();
                 tessellate_vux_font_mode2_glyph_3d(
                     &mut col3d, '8', 650, Vec3::new(1.22, 0.14, 0.24), 1.55, 0.14,
-                    [0.08, -ry_osc, 0.0], csteps, pal.solid_amber, true, mode, eye,
+                    [0.08, -ry_osc, 0.0], csteps, pal.solid_coral, true, mode, eye,
                 );
+                col3d.set_range_layer(sg1, LAYER_SCENE_ACCENT);
+                let sg2 = col3d.tri_len();
                 tessellate_extruded_rounded_rect(
-                    &mut col3d, Vec3::new(0.0, 0.08, -0.58), 2.18, 1.18, 0.07, 0.16,
+                    &mut col3d, Vec3::new(0.0, 0.08, -0.58), 2.18, 1.18, 0.07, 0.12,
                     [0.04, 0.0, 0.0], corner_segs, pal.solid_slate, true, mode, eye,
                 );
+                tessellate_extruded_rounded_rect(
+                    &mut col3d, Vec3::new(0.0, -1.46, 0.0), 1.85, 0.06, 0.30, 0.03,
+                    [0.0, 0.0, 0.0], corner_segs, pal.solid_indigo, true, mode, eye,
+                );
+                col3d.set_range_layer(sg2, LAYER_SCENE_ANODIZED);
                 if state.show_bsp_planes {
                     tessellate_bsp_plane(
                         &mut col3d, Vec3::new(0.0, -1.02, 0.0), Vec3::X, Vec3::Z,
@@ -3783,15 +4423,20 @@ pub fn studio_render_frame_with_ui_cache(
                 3
             }
             3 => {
+                // Scene 04: OCCLUSION LAB (exact geometry preserved for E2E ROI occlusion verification)
+                let so0 = col3d.tri_len();
                 tessellate_extruded_rounded_rect(
                     &mut col3d, Vec3::new(-0.62, 0.08, 1.15), 0.82, 0.66, 0.06, 0.14,
-                    [0.03, 0.10, 0.0], corner_segs, pal.solid_cyan, true, mode, eye,
+                    [0.03, 0.10, 0.0], corner_segs, pal.solid_slate, true, mode, eye,
                 );
+                col3d.set_range_layer(so0, LAYER_SCENE_ANODIZED);
+                let so1 = col3d.tri_len();
                 tessellate_torus(
                     &mut col3d, Vec3::new(0.12, 0.05, 0.05), 0.78, 0.22,
                     [0.45 + t * 0.35, 0.55 + t * 0.45, 0.0], seg_u + 6, seg_v.max(8),
                     pal.solid_amber, true, mode, eye,
                 );
+                col3d.set_range_layer(so1, LAYER_SCENE_ACCENT);
                 tessellate_sphere(
                     &mut col3d, Vec3::new(0.62, -0.15, -0.68), 0.62, seg_u, seg_v,
                     pal.solid_coral, true, mode, eye,
@@ -3815,7 +4460,7 @@ pub fn studio_render_frame_with_ui_cache(
                 ];
                 RenderBsp3D::build_static(&proxies, 2.5).map(|b| b.max_depth as u32).unwrap_or(2)
             }
-            _ => {
+            4 => {
                 if let Some(html) = live_html {
                     state.live_html_rev = html.rev;
                     state.live_dom_nodes = html.dom_node_count;
@@ -3851,15 +4496,65 @@ pub fn studio_render_frame_with_ui_cache(
                     d
                 }
             }
+            _ => {
+                // Scene 07: LUMINA 3DGS Photometric Turntable Scan (flat dual-ring CAD plinth + caliper rings + 1,640 EWA splats)
+                let sl0 = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, -1.46, 0.0), 1.44, 0.072,
+                    [0.0, 0.0, 0.0], seg_u + 8, seg_v.max(8),
+                    pal.solid_indigo, true, mode, eye,
+                );
+                tessellate_cylinder(
+                    &mut col3d, Vec3::new(0.0, -1.52, 0.0), Vec3::new(0.0, -1.32, 0.0), 0.44,
+                    seg_u, pal.solid_slate, LAYER_SCENE_ANODIZED, true, mode, eye,
+                );
+                col3d.set_range_layer(sl0, LAYER_SCENE_ANODIZED);
+
+                let sl1 = col3d.tri_len();
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, -1.41, 0.0), 1.00, 0.038,
+                    [0.0, 0.0, 0.0], seg_u + 6, seg_v.max(7),
+                    pal.solid_amber, true, mode, eye,
+                );
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.06, 0.0), 1.66, 0.022,
+                    [PI * 0.5, t * 0.14, 0.0], seg_u + 8, seg_v.max(6),
+                    pal.solid_amber, true, mode, eye,
+                );
+                col3d.set_range_layer(sl1, LAYER_SCENE_ACCENT);
+
+                tessellate_torus(
+                    &mut col3d, Vec3::new(0.0, 0.06, 0.0), 1.60, 0.018,
+                    [0.16, -t * 0.10, 0.12], seg_u + 8, seg_v.max(6),
+                    pal.solid_cyan, true, mode, eye,
+                );
+
+                if state.show_bsp_planes {
+                    tessellate_bsp_plane(
+                        &mut col3d, Vec3::new(0.0, 0.06, 0.0), Vec3::X, Vec3::Z,
+                        1.70, 1.70, 4 + tl, pal.bsp_plane_a, mode, eye,
+                    );
+                }
+                col3d.flush_back_to_front_with_eye_z(eye.z, &mut scene);
+                let proxies = [
+                    proxy_sphere_prim(1, Vec3::new(0.0, -1.42, 0.0), 1.42),
+                    proxy_sphere_prim(2, Vec3::new(0.0, 0.06, 0.0), 1.68),
+                ];
+                RenderBsp3D::build_static(&proxies, 2.5).map(|b| b.max_depth as u32).unwrap_or(2)
+            }
         }
     };
 
-    // 2. Tessellate 100% Pure-Vector Studio UI (Static Prefix Cached + Dynamic Tail)
+    // 1B. Project deterministic 0-Byte Z-Buffer EWA 3D Gaussian Splats
+    let (splats, splat_count) = build_and_project_studio_splats(state, &cam_basis, w, h, t, in_builder);
+
+    // 2. Tessellate 100% Pure-Vector Industrial CAD UI (Static Prefix Cached + Dynamic Tail)
     let mobile = w < 768.0;
     let mob_geom = mobile_panel_geom(w, h);
-    let pad = 14.0;
-    let dock_y = 58.0;
-    let dock_h = (h - 96.0).clamp(160.0, (h - 68.0).max(160.0));
+    let dock_y = 46.0;
+    let dock_h = (h - 72.0).max(160.0);
+    let left_w_desk = 236.0;
+    let right_w_desk = 248.0;
     let right_dock_y = if mobile { mob_geom.drawer_y } else { dock_y };
     let dyn_coords = dyn_right_dock_coords_for(right_dock_y);
     let sess_for_key = if in_builder {
@@ -3872,9 +4567,22 @@ pub fn studio_render_frame_with_ui_cache(
         .as_deref()
         .is_some_and(|c| c.valid && c.key_sha256 == static_key_sha);
 
-    let mut ui = TriBuffer::with_capacity_tris(if cache_hit { 512 } else { 8192 });
+    let mut ui = TriBuffer::with_capacity_tris(if cache_hit { 640 } else { 8192 });
     let mut hit_zones = compute_ui_layout_for_state(state, w, h);
-    let c_segs = if state.flatten_2d { 2 } else { 4 };
+    let c_segs = if state.flatten_2d { 2 } else { 3 };
+
+    let draw_section_hdr = |ui_buf: &mut TriBuffer,
+                            gcache: &mut GlyphMeshCache,
+                            x0: f64,
+                            y0: f64,
+                            pw: f64,
+                            title: &str,
+                            col: [f32; 4]| {
+        emit_rounded_rect_2d(ui_buf, x0, y0, pw, 20.0, 0.0, pal.panel_header, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(ui_buf, x0, y0, x0 + pw, y0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        emit_line_2d(ui_buf, x0, y0 + 20.0, x0 + pw, y0 + 20.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        gcache.emit_text_2d(ui_buf, title, x0 + 10.0, y0 + 6.4, 7.0, col);
+    };
 
     let draw_btn = |ui_buf: &mut TriBuffer,
                     gcache: &mut GlyphMeshCache,
@@ -3902,7 +4610,7 @@ pub fn studio_render_frame_with_ui_cache(
             pal.btn_idle
         };
         let bd = if state.render_mode == 0 {
-            Some(if active { active_col } else { pal.btn_idle_border })
+            Some(if active { pal.track_fill } else { pal.btn_idle_border })
         } else {
             None
         };
@@ -3910,54 +4618,106 @@ pub fn studio_render_frame_with_ui_cache(
             if state.render_mode == 0 {
                 pal.text_on_active
             } else {
-                active_col
+                pal.text_accent
             }
         } else {
             pal.text_bright
         };
-        if web_mode && state.render_mode == 0 && !active {
-            emit_rounded_rect_2d(ui_buf, x, y + 1.0, bw, bh, 6.0, [0.004, 0.008, 0.022, 0.03], false, LAYER_UI_WIDGET, 2);
+        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 3.0, bg, bd, true, LAYER_UI_WIDGET, c_segs);
+        if active && !centered && state.render_mode == 0 {
+            emit_rounded_rect_2d(ui_buf, x + 1.0, y + 3.0, 3.0, (bh - 6.0).max(4.0), 1.0, pal.track_fill, true, LAYER_UI_WIDGET, 2);
         }
-        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 6.0, bg, bd, true, LAYER_UI_WIDGET, c_segs);
-        let fsz = if bh >= 26.0 { 8.0 } else { 7.4 };
+        let fsz = if bh >= 26.0 { 7.6 } else { 7.1 };
         let tx = if centered {
             x + (bw - gcache.measure_text(label, fsz)) * 0.5
         } else {
-            x + 8.0
+            x + 10.0
         };
         gcache.emit_text_2d(ui_buf, label, tx, y + (bh - fsz) * 0.5, fsz, txt_col);
+    };
+
+    let draw_cad_check = |ui_buf: &mut TriBuffer,
+                          gcache: &mut GlyphMeshCache,
+                          id: u32,
+                          x: f64,
+                          y: f64,
+                          bw: f64,
+                          bh: f64,
+                          label: &str,
+                          is_on: bool,
+                          on_col: [f32; 4]| {
+        let hov = state.hover_id == id;
+        let bg = if hov { pal.btn_hover } else { pal.panel_sub };
+        let bd = if state.render_mode == 0 {
+            Some(if is_on { on_col } else { pal.btn_idle_border })
+        } else {
+            None
+        };
+        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 3.0, bg, bd, true, LAYER_UI_WIDGET, 2);
+        let sq = 10.0;
+        let sx = x + 6.0;
+        let sy = y + (bh - sq) * 0.5;
+        let sq_fill = if is_on { on_col } else { pal.toggle_off };
+        emit_rounded_rect_2d(ui_buf, sx, sy, sq, sq, 2.0, sq_fill, true, LAYER_UI_WIDGET, 2);
+        if is_on {
+            emit_rounded_rect_2d(ui_buf, sx + 3.0, sy + 3.0, 4.0, 4.0, 1.0, pal.panel_header, true, LAYER_UI_WIDGET, 2);
+        }
+        gcache.emit_text_2d(
+            ui_buf,
+            label,
+            sx + sq + 6.0,
+            y + (bh - 6.9) * 0.5,
+            6.9,
+            if is_on { pal.text_bright } else { pal.text_muted },
+        );
     };
 
     let draw_toggle = |ui_buf: &mut TriBuffer, gcache: &mut GlyphMeshCache, id: u32, x: f64, y: f64, bw: f64, bh: f64, label: &str, is_on: bool, on_col: [f32; 4]| {
         let hov = state.hover_id == id;
         let bg = if hov { pal.btn_hover } else { pal.panel_sub };
-        let bd = if state.render_mode == 0 { Some(pal.panel_border) } else { None };
-        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 6.0, bg, bd, true, LAYER_UI_WIDGET, 2);
-        gcache.emit_text_2d(ui_buf, label, x + 8.0, y + (bh - 7.4) * 0.5, 7.4, pal.text_bright);
-        let sw = 28.0;
-        let sh = 14.0;
+        let bd = if state.render_mode == 0 {
+            Some(if is_on { on_col } else { pal.btn_idle_border })
+        } else {
+            None
+        };
+        emit_rounded_rect_bordered_2d(ui_buf, x, y, bw, bh, 3.0, bg, bd, true, LAYER_UI_WIDGET, 2);
+        gcache.emit_text_2d(ui_buf, label, x + 8.0, y + (bh - 7.1) * 0.5, 7.1, pal.text_bright);
+        let sw = 26.0;
+        let sh = 12.0;
         let sx = x + bw - sw - 6.0;
         let sy = y + (bh - sh) * 0.5;
-        emit_rounded_rect_2d(ui_buf, sx, sy, sw, sh, 7.0, if is_on { on_col } else { pal.toggle_off }, true, LAYER_UI_WIDGET, 3);
-        let kx = if is_on { sx + sw - 7.0 } else { sx + 7.0 };
-        emit_circle_2d(ui_buf, kx, sy + sh * 0.5, 5.2, 8, pal.thumb, true, LAYER_UI_WIDGET);
+        emit_rounded_rect_2d(ui_buf, sx, sy, sw, sh, 2.5, if is_on { on_col } else { pal.toggle_off }, true, LAYER_UI_WIDGET, 2);
+        let kx = if is_on { sx + sw - 9.0 } else { sx + 2.0 };
+        emit_rounded_rect_2d(ui_buf, kx, sy + 2.0, 7.0, 8.0, 1.5, pal.thumb, true, LAYER_UI_WIDGET, 2);
     };
 
     let draw_slider = |ui_buf: &mut TriBuffer, gcache: &mut GlyphMeshCache, id: u32, x: f64, y: f64, sw: f64, label: &str, val_str: &str, norm: f64| {
         let n_clamped = clamp_finite_f64(norm, 0.0, 1.0, 0.0);
-        gcache.emit_text_2d(ui_buf, label, x, y, 7.5, pal.text_muted);
-        let vw = gcache.measure_text(val_str, 7.5);
-        gcache.emit_text_2d(ui_buf, val_str, x + sw - vw, y, 7.5, pal.text_accent);
+        gcache.emit_text_2d(ui_buf, label, x, y, 7.2, pal.text_muted);
+        let vw = gcache.measure_text(val_str, 7.2);
+        gcache.emit_text_2d(ui_buf, val_str, x + sw - vw, y, 7.2, pal.text_accent);
         let ty = y + 14.0;
-        let th = 5.0;
-        emit_rounded_rect_2d(ui_buf, x, ty, sw, th, 2.5, pal.track_bg, true, LAYER_UI_WIDGET, 2);
-        let fw = (sw * n_clamped).max(5.0);
-        emit_rounded_rect_2d(ui_buf, x, ty, fw, th, 2.5, pal.track_fill, true, LAYER_UI_WIDGET, 2);
+        let th = 4.0;
+        emit_rounded_rect_2d(ui_buf, x, ty, sw, th, 2.0, pal.track_bg, true, LAYER_UI_WIDGET, 2);
+        let fw = (sw * n_clamped).max(4.0);
+        emit_rounded_rect_2d(ui_buf, x, ty, fw, th, 2.0, pal.track_fill, true, LAYER_UI_WIDGET, 2);
         let kx = x + n_clamped * sw;
         let hov = state.hover_id == id || state.active_slider == id;
-        let rad = if hov { 6.6 } else { 5.4 };
-        emit_circle_2d(ui_buf, kx, ty + th * 0.5, rad + 1.2, 8, pal.thumb_border, true, LAYER_UI_WIDGET);
-        emit_circle_2d(ui_buf, kx, ty + th * 0.5, rad, 8, pal.thumb, true, LAYER_UI_WIDGET);
+        let hw_k = if hov { 5.5 } else { 4.5 };
+        let hh_k = if hov { 7.0 } else { 6.0 };
+        emit_rounded_rect_bordered_2d(
+            ui_buf,
+            kx - hw_k,
+            ty + th * 0.5 - hh_k,
+            hw_k * 2.0,
+            hh_k * 2.0,
+            2.0,
+            pal.thumb,
+            Some(pal.thumb_border),
+            true,
+            LAYER_UI_WIDGET,
+            2,
+        );
     };
 
     // Static UI chrome pass (skipped completely on warm cache hit)
@@ -3966,9 +4726,6 @@ pub fn studio_render_frame_with_ui_cache(
     if mobile {
         // A-MOBILE. Compact Top Navbar + Bottom Touch Dock + Optional Single Drawer
         let nav_h = 46.0;
-        if web_mode && state.render_mode == 0 {
-            emit_rounded_rect_2d(&mut ui, 0.0, nav_h, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
-        }
         emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, nav_h, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
         emit_line_2d(&mut ui, 0.0, nav_h, w, nav_h, 1.0, pal.panel_border, LAYER_UI_WIDGET);
         let brand_col = if web_mode { pal.text_bright } else { pal.text_accent };
@@ -4015,99 +4772,93 @@ pub fn studio_render_frame_with_ui_cache(
             draw_btn(&mut ui, &mut glyphs, id, 8.0 + (idx as f64) * (b_bw + 6.0), by, b_bw, 32.0, lbl, active, acol, true);
         }
     } else {
-        // A. DESKTOP TOP NAVBAR
-        if web_mode {
-            if state.render_mode == 0 {
-                emit_rounded_rect_2d(&mut ui, 0.0, 50.0, w, 3.0, 0.0, [0.004, 0.008, 0.022, 0.04], false, LAYER_UI_PANEL, 2);
-            }
-            emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
-            emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
-            glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_bright);
-        } else {
-            emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, w, 50.0, 0.0, pal.nav_bg, None, true, LAYER_UI_PANEL, 2);
-            emit_line_2d(&mut ui, 0.0, 50.0, w, 50.0, 1.4, pal.panel_border, LAYER_UI_WIDGET);
-            glyphs.emit_text_2d(&mut ui, "VECTORUX", 16.0, 15.0, 12.0, pal.text_accent);
-        }
+        // A. DESKTOP FLUSH INDUSTRIAL CAD TOP BAR (46 px)
+        emit_rounded_rect_2d(&mut ui, 0.0, 0.0, w, dock_y, 0.0, pal.nav_bg, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, dock_y, w, dock_y, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+
+        // Precision CAD emblem mark + Wordmark
+        emit_rounded_rect_bordered_2d(&mut ui, 10.0, 14.0, 16.0, 18.0, 2.0, pal.panel_header, Some(pal.track_fill), true, LAYER_UI_WIDGET, 2);
+        emit_rounded_rect_2d(&mut ui, 15.0, 19.0, 6.0, 8.0, 1.0, pal.track_fill, true, LAYER_UI_WIDGET, 2);
+        let brand_col = if web_mode { pal.text_bright } else { pal.text_accent };
+        glyphs.emit_text_2d(&mut ui, "VECTORUX", 32.0, 11.5, 10.5, brand_col);
+        glyphs.emit_text_2d(&mut ui, "CAD + 3DGS WORKBENCH", 32.0, 27.0, 6.0, pal.text_muted);
+        emit_line_2d(&mut ui, 140.0, 10.0, 140.0, 36.0, 1.0, pal.panel_border, LAYER_UI_WIDGET);
 
         // Builder progressive disclosure tabs (PLAY / CRAFT / ENGINEER)
         let b_tabs = [
-            (WIDGET_BUILDER_PLAY, 0u32, 52.0, "PLAY", pal.btn_active_flat),
-            (WIDGET_BUILDER_CRAFT, 1u32, 58.0, "CRAFT", pal.btn_active),
-            (WIDGET_BUILDER_ENG, 2u32, 74.0, "ENGINEER", pal.btn_active_font),
+            (WIDGET_BUILDER_PLAY, 0u32, 50.0, "PLAY", pal.btn_active_flat),
+            (WIDGET_BUILDER_CRAFT, 1u32, 56.0, "CRAFT", pal.btn_active),
+            (WIDGET_BUILDER_ENG, 2u32, 72.0, "ENGINEER", pal.btn_active_font),
         ];
-        let mut bx_m = 124.0;
-        for (id, bm, bw, lbl, acol) in b_tabs {
+        let mut bx_m = 148.0;
+        for (id, bm, bw_b, lbl, acol) in b_tabs {
             let is_act = in_builder && (state.builder_mode % 3) == bm;
-            draw_btn(&mut ui, &mut glyphs, id, bx_m, 11.0, bw, 28.0, lbl, is_act, acol, true);
-            bx_m += bw + 5.0;
+            draw_btn(&mut ui, &mut glyphs, id, bx_m, 10.0, bw_b, 26.0, lbl, is_act, acol, true);
+            bx_m += bw_b + 5.0;
         }
 
-        // Center render mode pills + 2D FLATTEN MAX-PERF pill
-        let mode_w = [78.0, 102.0, 82.0];
-        let flat_w = 134.0;
-        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + 24.0;
-        let mut mx = ((w - total_center_w) * 0.5 + 16.0).max(326.0);
+        // Center shading mode pills + 2D FLATTEN + HALATION
+        let mode_w = [76.0, 82.0, 74.0];
+        let flat_w = 108.0;
+        let hal_w = 76.0;
+        let total_center_w = mode_w[0] + mode_w[1] + mode_w[2] + flat_w + hal_w + 20.0;
+        let mut mx = ((w - total_center_w) * 0.5 + 24.0).max(344.0);
         let mode_defs = [
             (WIDGET_MODE_0, 0u32, "01 SOLID", pal.btn_active),
-            (WIDGET_MODE_1, 1u32, "02 OCCLUDED", pal.btn_active_wire),
+            (WIDGET_MODE_1, 1u32, "02 HIDDEN", pal.btn_active_wire),
             (WIDGET_MODE_2, 2u32, "03 X-RAY", pal.btn_active_xray),
         ];
         for (i, (id, m_idx, lbl, acol)) in mode_defs.into_iter().enumerate() {
-            draw_btn(&mut ui, &mut glyphs, id, mx, 11.0, mode_w[i], 28.0, lbl, state.render_mode == m_idx, acol, true);
-            mx += mode_w[i] + 6.0;
+            draw_btn(&mut ui, &mut glyphs, id, mx, 10.0, mode_w[i], 26.0, lbl, state.render_mode == m_idx, acol, true);
+            mx += mode_w[i] + 5.0;
         }
-        mx += 6.0;
-        let flat_lbl = if state.flatten_2d { "2D FLATTEN: ON" } else { "2D FLATTEN: OFF" };
-        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_FLATTEN, mx, 11.0, flat_w, 28.0, flat_lbl, state.flatten_2d, pal.btn_active_flat, true);
+        let flat_lbl = if state.flatten_2d { "2D FLAT: ON" } else { "2D FLAT: OFF" };
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_FLATTEN, mx, 10.0, flat_w, 26.0, flat_lbl, state.flatten_2d, pal.btn_active_flat, true);
+        mx += flat_w + 5.0;
+        let hal_lbl = if state.halation_on { "HALAT: ON" } else { "HALAT: OFF" };
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_HALATION, mx, 10.0, hal_w, 26.0, hal_lbl, state.halation_on, pal.btn_active, true);
+        let mx_end = mx + hal_w;
 
         // Top-right live status badge
         let badge_str = format!(
-            "REV #{} | 0 DOM UI | {}B Z-BUF | {} IMP",
+            "REV #{} | {}B Z-BUF | 0 DOM | {} IMP",
             state.live_html_rev, state.depth_bits, state.wasm_imports
         );
-        let badge_w = glyphs.measure_text(&badge_str, 7.8) + 20.0;
-        let bx = w - badge_w - pad;
-        if bx > mx + flat_w + 12.0 {
+        let badge_w = glyphs.measure_text(&badge_str, 7.2) + 18.0;
+        let bx = w - badge_w - 10.0;
+        if bx > mx_end + 12.0 {
             let b_bd = if state.render_mode == 0 { Some(pal.badge_border) } else { None };
-            emit_rounded_rect_bordered_2d(&mut ui, bx, 12.0, badge_w, 26.0, 13.0, pal.badge_bg, b_bd, true, LAYER_UI_WIDGET, c_segs);
-            glyphs.emit_text_2d(&mut ui, &badge_str, bx + 10.0, 21.0, 7.8, pal.badge_text);
+            emit_rounded_rect_bordered_2d(&mut ui, bx, 11.0, badge_w, 24.0, 3.0, pal.badge_bg, b_bd, true, LAYER_UI_WIDGET, 2);
+            glyphs.emit_text_2d(&mut ui, &badge_str, bx + 9.0, 19.2, 7.2, pal.badge_text);
         }
     }
 
-    // B. LEFT DOCK (Desktop always; Mobile only when drawer == 1)
+    // B. LEFT DOCK (Desktop flush CAD Outliner; Mobile drawer == 1)
     if !mobile || (state.mobile_drawer % 3) == 1 {
     let (left_x, left_dy, left_w, left_h) = if mobile {
         (mob_geom.drawer_x, mob_geom.drawer_y, mob_geom.drawer_w, mob_geom.drawer_h)
     } else {
-        (pad, dock_y, 236.0, dock_h)
+        (0.0, dock_y, left_w_desk, dock_h)
     };
-    if web_mode && state.render_mode == 0 {
-        emit_web_shadow_2d(&mut ui, left_x, left_dy, left_w, left_h, 10.0);
-    }
-    emit_rounded_rect_bordered_2d(
-        &mut ui,
-        left_x,
-        left_dy,
-        left_w,
-        left_h,
-        10.0,
-        pal.panel_bg,
-        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
-        true,
-        LAYER_UI_PANEL,
-        c_segs,
-    );
     if mobile {
+        emit_rounded_rect_bordered_2d(
+            &mut ui, left_x, left_dy, left_w, left_h, 6.0, pal.panel_bg,
+            if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+            true, LAYER_UI_PANEL, c_segs,
+        );
         let (cx_b, cy_b, cw_b, ch_b) = mobile_close_rect(mob_geom);
         draw_btn(&mut ui, &mut glyphs, WIDGET_MOBILE_CLOSE, cx_b, cy_b, cw_b, ch_b, "X", false, pal.btn_active, true);
+    } else {
+        emit_rounded_rect_2d(&mut ui, left_x, left_dy, left_w, left_h, 0.0, pal.panel_bg, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, left_w, left_dy, left_w, left_dy + left_h, 1.0, pal.panel_border, LAYER_UI_WIDGET);
     }
 
-    let lx = left_x + 10.0;
-    let lw = left_w - 20.0;
+    let lx = if mobile { left_x + 10.0 } else { 8.0 };
+    let lw = if mobile { left_w - 20.0 } else { left_w - 16.0 };
 
     if !in_builder {
-        let scene_defs = [
-            (WIDGET_SCENE_0, 0u32, "01 3D UI + SDF"),
+        let scene_defs_6 = [
+            (WIDGET_SCENE_0, 0u32, "01 OPTICAL ORRERY"),
             (WIDGET_SCENE_1, 1u32, "02 STIEFEL 16D"),
             (WIDGET_SCENE_2, 2u32, "03 VUX-FONT 3D"),
             (WIDGET_SCENE_3, 3u32, "04 OCCLUSION LAB"),
@@ -4116,114 +4867,128 @@ pub fn studio_render_frame_with_ui_cache(
         ];
         if mobile {
             let col_w = (lw - 6.0) * 0.5;
-            glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, left_dy + 10.0, 7.6, pal.text_muted);
+            glyphs.emit_text_2d(&mut ui, "ASSEMBLIES & 3DGS", lx + 2.0, left_dy + 10.0, 7.2, pal.text_muted);
             let mut cy = left_dy + 27.0;
-            for (i, (id, idx, lbl)) in scene_defs.into_iter().enumerate() {
+            for (i, (id, idx, lbl)) in scene_defs_6.into_iter().enumerate() {
                 let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
                 let ry = cy + ((i / 2) as f64) * 26.0;
                 draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
             }
-            cy += 78.0 + 3.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_6, lx, cy + 78.0, lw, 24.0, "07 LUMINA 3DGS", state.scene_index == 6, pal.btn_active, true);
+            cy += 104.0 + 3.0;
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
             cy += 5.0;
-            glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
+            glyphs.emit_text_2d(&mut ui, "VECTOR FOUNDRY", lx + 2.0, cy, 7.2, pal.text_muted);
             cy += 12.0;
             for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
                 let m = VectorFontMaster::from_id(i as u32);
                 let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
                 let ry = cy + ((i / 2) as f64) * 26.0;
-                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, m.short_name, state.font_style == i as u32, pal.btn_active_font, true);
             }
             cy += 52.0 + 3.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
             cy += 5.0;
-            glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
+            glyphs.emit_text_2d(&mut ui, "VIEWPORT SHADING", lx + 2.0, cy, 7.2, pal.text_muted);
             cy += 12.0;
-            for (i, id) in [
-                WIDGET_SHADER_0,
-                WIDGET_SHADER_1,
-                WIDGET_SHADER_2,
-                WIDGET_SHADER_3,
-                WIDGET_SHADER_4,
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (i, id) in [WIDGET_SHADER_0, WIDGET_SHADER_1, WIDGET_SHADER_2, WIDGET_SHADER_3].into_iter().enumerate() {
                 let sh = ShaderPreset::from_u32(i as u32);
                 let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
                 let ry = cy + ((i / 2) as f64) * 26.0;
-                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, sh.short_label(), state.shader_preset == i as u32, pal.btn_active, true);
             }
+            let sh4 = ShaderPreset::from_u32(4);
+            draw_btn(&mut ui, &mut glyphs, WIDGET_SHADER_4, lx, cy + 52.0, lw, 24.0, sh4.label(), state.shader_preset == 4, pal.btn_active, true);
             cy += 78.0 + 3.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
             cy += 5.0;
-            glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
+            glyphs.emit_text_2d(&mut ui, "VIEWPORT OVERLAYS", lx + 2.0, cy, 7.2, pal.text_muted);
             cy += 12.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
+            let ov_defs = [
+                (WIDGET_TOG_SPLATS, "3DGS SCAN", state.show_splats),
+                (WIDGET_TOG_GRID, "CAD GRID", state.show_grid),
+                (WIDGET_TOG_BSP, "BSP DATUM", state.show_bsp_planes),
+                (WIDGET_TOG_ORBIT, "TURNTABLE", state.auto_orbit),
+                (WIDGET_TOG_ALLTRIS, "ALL-TRI", state.wire_all_tris),
+                (WIDGET_TOG_ARIA, "ARIA BOX", state.show_aria),
+            ];
+            for (i, (id, lbl, on)) in ov_defs.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_cad_check(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, on, pal.toggle_on);
+            }
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy + 78.0, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
         } else {
-            let mut cy = left_dy + 8.0;
-            glyphs.emit_text_2d(&mut ui, "SCENES (3D & BUILDER)", lx + 2.0, cy, 7.6, pal.text_muted);
-            cy += 13.0;
+            // In-viewport CAD Orthographic Camera Snap Strip (ISO | TOP | FRONT | RIGHT)
+            let snap_x0 = left_w_desk + 14.0;
+            let snap_defs = [
+                (WIDGET_CAM_ISO, "ISO"),
+                (WIDGET_CAM_TOP, "TOP"),
+                (WIDGET_CAM_FRONT, "FRONT"),
+                (WIDGET_CAM_RIGHT, "RIGHT"),
+            ];
+            for (i, (id, lbl)) in snap_defs.into_iter().enumerate() {
+                draw_btn(&mut ui, &mut glyphs, id, snap_x0 + (i as f64) * 52.0, dock_y + 11.0, 48.0, 24.0, lbl, false, pal.btn_active, true);
+            }
 
-            for (id, idx, lbl) in scene_defs {
-                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, lbl, state.scene_index == idx, pal.btn_active, true);
+            let col_w = (lw - 6.0) * 0.5;
+            // Section 1: 01 ASSEMBLY OUTLINER
+            draw_section_hdr(&mut ui, &mut glyphs, 0.0, left_dy, left_w, "01 ASSEMBLY OUTLINER", pal.text_accent);
+            let mut cy = left_dy + 24.0;
+            for (id, idx, lbl) in [
+                (WIDGET_SCENE_0, 0u32, "01 OPTICAL ORRERY"),
+                (WIDGET_SCENE_1, 1u32, "02 STIEFEL 16D"),
+                (WIDGET_SCENE_2, 2u32, "03 VUX-FONT 3D"),
+                (WIDGET_SCENE_3, 3u32, "04 OCCLUSION LAB"),
+                (WIDGET_SCENE_4, 4u32, "05 LIVE HTML -> 3D"),
+                (WIDGET_SCENE_5, 5u32, "06 SCREEN BUILDER"),
+                (WIDGET_SCENE_6, 6u32, "07 LUMINA 3DGS"),
+            ] {
+                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, lbl, state.scene_index == idx, pal.btn_active, false);
                 cy += 26.0;
             }
 
-            cy += 2.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-            cy += 4.0;
-            glyphs.emit_text_2d(&mut ui, "ANALYTICAL VECTOR FONTS", lx + 2.0, cy, 7.6, pal.text_muted);
-            cy += 11.0;
+            // Section 2: 02 VIEWPORT SHADING
+            draw_section_hdr(&mut ui, &mut glyphs, 0.0, cy + 2.0, left_w, "02 VIEWPORT SHADING", pal.text_muted);
+            cy += 26.0;
+            for (i, id) in [WIDGET_SHADER_0, WIDGET_SHADER_1, WIDGET_SHADER_2, WIDGET_SHADER_3].into_iter().enumerate() {
+                let sh = ShaderPreset::from_u32(i as u32);
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, sh.short_label(), state.shader_preset == i as u32, pal.btn_active, true);
+            }
+            let sh4 = ShaderPreset::from_u32(4);
+            draw_btn(&mut ui, &mut glyphs, WIDGET_SHADER_4, lx, cy + 52.0, lw, 24.0, sh4.label(), state.shader_preset == 4, pal.btn_active, true);
+            cy += 78.0;
+
+            // Section 3: 03 VECTOR FOUNDRY
+            draw_section_hdr(&mut ui, &mut glyphs, 0.0, cy + 2.0, left_w, "03 VECTOR FOUNDRY", pal.text_muted);
+            cy += 26.0;
             for (i, id) in [WIDGET_FONT_0, WIDGET_FONT_1, WIDGET_FONT_2, WIDGET_FONT_3].into_iter().enumerate() {
                 let m = VectorFontMaster::from_id(i as u32);
-                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, m.name, state.font_style == i as u32, pal.btn_active_font, true);
-                cy += 26.0;
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, m.short_name, state.font_style == i as u32, pal.btn_active_font, true);
             }
+            cy += 52.0;
 
-            cy += 2.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-            cy += 4.0;
-            glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.6, pal.text_muted);
-            cy += 11.0;
-            for (i, id) in [
-                WIDGET_SHADER_0,
-                WIDGET_SHADER_1,
-                WIDGET_SHADER_2,
-                WIDGET_SHADER_3,
-                WIDGET_SHADER_4,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let sh = ShaderPreset::from_u32(i as u32);
-                draw_btn(&mut ui, &mut glyphs, id, lx, cy, lw, 24.0, sh.label(), state.shader_preset == i as u32, pal.btn_active, true);
-                cy += 26.0;
+            // Section 4: 04 VIEWPORT OVERLAYS
+            draw_section_hdr(&mut ui, &mut glyphs, 0.0, cy + 2.0, left_w, "04 VIEWPORT OVERLAYS", pal.text_muted);
+            cy += 26.0;
+            let ov_defs = [
+                (WIDGET_TOG_SPLATS, "3DGS SCAN", state.show_splats),
+                (WIDGET_TOG_GRID, "CAD GRID", state.show_grid),
+                (WIDGET_TOG_BSP, "BSP DATUM", state.show_bsp_planes),
+                (WIDGET_TOG_ORBIT, "TURNTABLE", state.auto_orbit),
+                (WIDGET_TOG_ALLTRIS, "ALL-TRI", state.wire_all_tris),
+                (WIDGET_TOG_ARIA, "ARIA BOX", state.show_aria),
+            ];
+            for (i, (id, lbl, on)) in ov_defs.into_iter().enumerate() {
+                let cx = lx + ((i % 2) as f64) * (col_w + 6.0);
+                let ry = cy + ((i / 2) as f64) * 26.0;
+                draw_cad_check(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, on, pal.toggle_on);
             }
-
-            cy += 2.0;
-            emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
-            cy += 4.0;
-            glyphs.emit_text_2d(&mut ui, "PIPELINE TOGGLES", lx + 2.0, cy, 7.6, pal.text_muted);
-            cy += 11.0;
-
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ALLTRIS, lx, cy, lw, 24.0, "ALL-TRI WIRE", state.wire_all_tris, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_BSP, lx, cy, lw, 24.0, "BSP SPLIT PLANES", state.show_bsp_planes, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ORBIT, lx, cy, lw, 24.0, "AUTO ORBIT", state.auto_orbit, pal.toggle_on);
-            cy += 26.0;
-            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_ARIA, lx, cy, lw, 24.0, "ARIA BOUNDS", state.show_aria, pal.toggle_on);
+            draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy + 78.0, lw, 24.0, "2D FLATTEN MAX PERF", state.flatten_2d, pal.btn_active_flat);
         }
     } else {
         let sess_ref = builder
@@ -4231,7 +4996,7 @@ pub fn studio_render_frame_with_ui_cache(
             .or(fallback_session.as_ref())
             .expect("builder session present");
         let mut cy = left_dy + 10.0;
-        glyphs.emit_text_2d(&mut ui, "EMBLEMATIC PRESETS", lx + 2.0, cy, 7.6, pal.text_muted);
+        glyphs.emit_text_2d(&mut ui, "EMBLEMATIC PRESETS", lx + 2.0, cy, 7.4, pal.text_muted);
         cy += 15.0;
         let col_w = (lw - 8.0) * 0.5;
         let presets = [
@@ -4248,7 +5013,7 @@ pub fn studio_render_frame_with_ui_cache(
         cy += 52.0;
 
         cy += 4.0;
-        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+        emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
         cy += 6.0;
         let swatch_cols = [
             oklch_deg_to_lin_f32(0.58, 0.14, 250.0, 1.0),
@@ -4261,7 +5026,7 @@ pub fn studio_render_frame_with_ui_cache(
 
         match state.builder_mode % 3 {
             0 => {
-                glyphs.emit_text_2d(&mut ui, "PLAY: SHAPE STAMPS", lx + 2.0, cy, 7.5, pal.text_emerald);
+                glyphs.emit_text_2d(&mut ui, "PLAY: SHAPE STAMPS", lx + 2.0, cy, 7.3, pal.text_emerald);
                 cy += 10.0;
                 let stamp_defs = [
                     (WIDGET_STAMP_0, "BOX"),
@@ -4277,9 +5042,9 @@ pub fn studio_render_frame_with_ui_cache(
                     draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.active_stamp == i as u8, pal.btn_active_flat, true);
                 }
                 cy += 78.0 + 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "SNAP BLOCKS (TYPED)", lx + 2.0, cy, 7.5, pal.text_accent);
+                glyphs.emit_text_2d(&mut ui, "SNAP BLOCKS (TYPED)", lx + 2.0, cy, 7.3, pal.text_accent);
                 cy += 10.0;
                 let snap_defs = [
                     (WIDGET_SNAP_0, "MELT GLUE"),
@@ -4295,9 +5060,9 @@ pub fn studio_render_frame_with_ui_cache(
                     draw_btn(&mut ui, &mut glyphs, id, cx, ry, col_w, 24.0, lbl, state.active_snap == i as u8, pal.btn_active_font, true);
                 }
                 cy += 78.0 + 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "OKLCH SAFE COLORS", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "OKLCH SAFE COLORS", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 10.0;
                 let sw_names = ["COBALT", "MINT", "AMBER", "CORAL", "VIOLET", "CYAN"];
                 for i in 0..6usize {
@@ -4309,7 +5074,7 @@ pub fn studio_render_frame_with_ui_cache(
                 draw_btn(&mut ui, &mut glyphs, WIDGET_NEXT_TARGET, lx, cy, lw, 24.0, "NEXT PREVIEW [T]", false, pal.btn_active, true);
             }
             1 => {
-                glyphs.emit_text_2d(&mut ui, "CRAFT: RUNTIME PREVIEW", lx + 2.0, cy, 7.5, pal.text_accent);
+                glyphs.emit_text_2d(&mut ui, "CRAFT: RUNTIME PREVIEW", lx + 2.0, cy, 7.3, pal.text_accent);
                 cy += 10.0;
                 let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
                 for (i, lbl) in t_names.into_iter().enumerate() {
@@ -4318,18 +5083,18 @@ pub fn studio_render_frame_with_ui_cache(
                     draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 24.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
                 }
                 cy += 78.0 + 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "LAYOUT EQUATION", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "LAYOUT EQUATION", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 10.0;
                 let lw3 = (lw - 8.0) / 3.0;
                 for (i, lbl) in ["FIXED", "HUG", "FILL"].into_iter().enumerate() {
                     draw_btn(&mut ui, &mut glyphs, WIDGET_LAYOUT_0 + i as u32, lx + (i as f64) * (lw3 + 4.0), cy, lw3, 24.0, lbl, state.active_layout == i as u8, pal.btn_active_flat, true);
                 }
                 cy += 26.0 + 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "OKLCH SWATCH + WCAG", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "OKLCH SWATCH + WCAG", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 10.0;
                 let sw_names = ["COBALT", "MINT", "AMBER", "CORAL", "VIOLET", "CYAN"];
                 for i in 0..6usize {
@@ -4341,7 +5106,7 @@ pub fn studio_render_frame_with_ui_cache(
                 let st_lbl = format!("STATE FLIP (S{})", state.active_state_id);
                 draw_btn(&mut ui, &mut glyphs, WIDGET_STATE_FLIP, lx, cy, lw, 24.0, &st_lbl, state.active_state_id > 0, pal.btn_active_font, true);
                 cy += 26.0 + 4.0;
-                glyphs.emit_text_2d(&mut ui, "SCREEN NODES (SOR)", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "SCREEN NODES (SOR)", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 14.0;
                 for i in 0..6usize {
                     if let Some(node) = sess_ref.graph.nodes.get(i) {
@@ -4354,7 +5119,7 @@ pub fn studio_render_frame_with_ui_cache(
                 }
             }
             _ => {
-                glyphs.emit_text_2d(&mut ui, "ENG: TARGET RUNTIME", lx + 2.0, cy, 7.5, pal.text_accent);
+                glyphs.emit_text_2d(&mut ui, "ENG: TARGET RUNTIME", lx + 2.0, cy, 7.3, pal.text_accent);
                 cy += 10.0;
                 let t_names = ["APP UI", "GAME HUD", "CINEMA", "OLED 1B", "BRAILLE", "PLOTTER"];
                 for (i, lbl) in t_names.into_iter().enumerate() {
@@ -4363,9 +5128,9 @@ pub fn studio_render_frame_with_ui_cache(
                     draw_btn(&mut ui, &mut glyphs, WIDGET_TARGET_0 + i as u32, cx, ry, col_w, 24.0, lbl, state.preview_target == i as u32, pal.btn_active, true);
                 }
                 cy += 78.0 + 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "SHADERS (GLSL 300 ES)", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 10.0;
                 for (i, id) in [
                     WIDGET_SHADER_0,
@@ -4382,9 +5147,9 @@ pub fn studio_render_frame_with_ui_cache(
                     cy += 26.0;
                 }
                 cy += 4.0;
-                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, lx, cy, lx + lw, cy, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 cy += 6.0;
-                glyphs.emit_text_2d(&mut ui, "BSP & WIRE CONTROLS", lx + 2.0, cy, 7.5, pal.text_muted);
+                glyphs.emit_text_2d(&mut ui, "BSP & WIRE CONTROLS", lx + 2.0, cy, 7.3, pal.text_muted);
                 cy += 8.0;
                 draw_toggle(&mut ui, &mut glyphs, WIDGET_TOG_FLATTEN, lx, cy, lw, 24.0, "2D FLATTEN", state.flatten_2d, pal.btn_active_flat);
                 cy += 26.0;
@@ -4398,41 +5163,35 @@ pub fn studio_render_frame_with_ui_cache(
     }
     } // end if show_left
 
-    // C. RIGHT DOCK (Desktop always; Mobile only when drawer == 2)
+    // C. RIGHT DOCK (Desktop flush CAD Transform & Audit Inspector; Mobile drawer == 2)
     if !mobile || (state.mobile_drawer % 3) == 2 {
     let (rx0, right_w, right_h) = if mobile {
         (mob_geom.drawer_x, mob_geom.drawer_w, mob_geom.drawer_h)
     } else {
-        let rw_desk = 242.0;
-        (w - pad - rw_desk, rw_desk, dock_h)
+        (w - right_w_desk, right_w_desk, dock_h)
     };
-    if web_mode && state.render_mode == 0 {
-        emit_web_shadow_2d(&mut ui, rx0, right_dock_y, right_w, right_h, 10.0);
-    }
-    emit_rounded_rect_bordered_2d(
-        &mut ui,
-        rx0,
-        right_dock_y,
-        right_w,
-        right_h,
-        10.0,
-        pal.panel_bg,
-        if state.render_mode == 0 { Some(pal.panel_border) } else { None },
-        true,
-        LAYER_UI_PANEL,
-        c_segs,
-    );
     if mobile {
+        emit_rounded_rect_bordered_2d(
+            &mut ui, rx0, right_dock_y, right_w, right_h, 6.0, pal.panel_bg,
+            if state.render_mode == 0 { Some(pal.panel_border) } else { None },
+            true, LAYER_UI_PANEL, c_segs,
+        );
         let (cx_b, cy_b, cw_b, ch_b) = mobile_close_rect(mob_geom);
         draw_btn(&mut ui, &mut glyphs, WIDGET_MOBILE_CLOSE, cx_b, cy_b, cw_b, ch_b, "X", false, pal.btn_active, true);
+    } else {
+        emit_rounded_rect_2d(&mut ui, rx0, right_dock_y, right_w, right_h, 0.0, pal.panel_bg, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, rx0, right_dock_y, rx0, right_dock_y + right_h, 1.0, pal.panel_border, LAYER_UI_WIDGET);
     }
     let rx = rx0 + 10.0;
     let rw = right_w - 20.0;
-    let mut ry = right_dock_y + 10.0;
 
     if !in_builder {
-        glyphs.emit_text_2d(&mut ui, "VIEWPORT & COMPILER", rx + 2.0, ry, 7.8, pal.text_muted);
-        ry += 16.0;
+        if !mobile {
+            draw_section_hdr(&mut ui, &mut glyphs, rx0, right_dock_y, right_w, "05 TRANSFORM & COMPILER", pal.text_accent);
+        } else {
+            glyphs.emit_text_2d(&mut ui, "TRANSFORM & COMPILER", rx + 2.0, right_dock_y + 10.0, 7.2, pal.text_accent);
+        }
+        let mut ry = right_dock_y + 26.0;
         let s_tess = format!("L{}", state.tess_level);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_TESS, rx, ry, rw, "TESSELLATION", &s_tess, (state.tess_level as f64 - 1.0) / 3.0);
         ry += 32.0;
@@ -4442,56 +5201,77 @@ pub fn studio_render_frame_with_ui_cache(
         let s_zoom = format!("{:.2}X", state.zoom);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CAMERA ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
         ry += 32.0;
-        // WIDGET_SL_STIEFEL is emitted in the dynamic UI tail (`ui_dyn`) so Scene 01 orbit keeps the static prefix valid.
+        // WIDGET_SL_STIEFEL static label + track background live in static UI so ui_dyn only emits the numeric value + fill + thumb!
         debug_assert!((ry - dyn_coords.stiefel_ry).abs() < 1.0e-9);
+        glyphs.emit_text_2d(&mut ui, "STIEFEL GEODESIC", rx, ry, 7.2, pal.text_muted);
+        emit_rounded_rect_2d(&mut ui, rx, ry + 14.0, rw, 4.0, 2.0, pal.track_bg, true, LAYER_UI_WIDGET, 2);
         ry += 32.0;
         let s_wire = format!("{:.2}PX", state.wire_width);
         draw_slider(&mut ui, &mut glyphs, WIDGET_SL_WIRE_W, rx, ry, rw, "WIRE WIDTH", &s_wire, (state.wire_width as f64 - 0.8) / 1.8);
-        ry += 34.0;
-        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET CAMERA", false, pal.btn_active, true);
         ry += 32.0;
-        emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
-        ry += 10.0;
-        glyphs.emit_text_2d(&mut ui, "LIVE DIR-05 + PERF AUDIT", rx + 2.0, ry, 7.8, pal.text_emerald);
-        ry += 16.0;
+        ry += 2.0;
+        draw_btn(&mut ui, &mut glyphs, WIDGET_BTN_RESET, rx, ry, rw, 24.0, "[R] RESET ISO CAMERA", false, pal.btn_active, true);
+        ry += 32.0;
+        if !mobile {
+            draw_section_hdr(&mut ui, &mut glyphs, rx0, ry, right_w, "06 TELEMETRY & DIR-05 AUDIT", pal.text_emerald);
+        } else {
+            emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_border, LAYER_UI_PANEL);
+            glyphs.emit_text_2d(&mut ui, "TELEMETRY & DIR-05 AUDIT", rx + 2.0, ry + 8.0, 7.2, pal.text_emerald);
+        }
+        ry += 26.0;
 
-        let pipe_str = if state.flatten_2d { "2D FLAT O(N)" } else { "3D BSP SORT" };
+        let pipe_str = if state.flatten_2d { "2D FLAT O(N)" } else { "3D BSP + 3DGS" };
         let sort_str = if sort_bypassed { "0 (BYPASSED)" } else { "N LOG N" };
         let r_zbuf = format!("{} (0 B Z-BUF)", state.depth_bits);
         let r_wasm = format!("{} IMPORTS", state.wasm_imports);
-        let r_dom_n = format!("{}", state.live_dom_nodes);
-        let r_aria_n = format!("{}", state.live_aria_nodes);
+        let r_dom_aria = if state.live_dom_nodes > 0 || state.live_aria_nodes > 0 {
+            format!("{} / {}", state.live_dom_nodes, state.live_aria_nodes)
+        } else {
+            String::from("READY")
+        };
 
-        // Rows with `Some(v)` emit both key and value into static UI; rows with `None`
-        // (`3D TRIS`, `OPQ / TRN`, `TIER-2 BSP`) emit their dynamic value in `ui_dyn`.
+        // Rows 4..7 emit their dynamic numeric counters in `ui_dyn` so static prefix cache stays hot!
         let audit_static_rows: [(&str, Option<&str>, [f32; 4]); 12] = [
             ("PIPELINE", Some(pipe_str), if state.flatten_2d { pal.text_emerald } else { pal.text_bright }),
             ("SHADER", Some(shader.short_label()), pal.text_accent),
             ("FONT", Some(font_master.short_name), pal.text_bright),
             ("SORT OPS", Some(sort_str), if sort_bypassed { pal.text_emerald } else { pal.text_bright }),
             ("3D TRIS", None, pal.text_bright),
+            ("3D SPLATS", None, pal.text_accent),
             ("OPQ / TRN", None, pal.text_bright),
             ("TIER-2 BSP", None, pal.text_accent),
-            ("DOM / ARIA", Some(if state.live_dom_nodes > 0 { r_dom_n.as_str() } else { "READY" }), pal.text_bright),
-            ("ARIA NODES", Some(if state.live_aria_nodes > 0 { r_aria_n.as_str() } else { "0" }), pal.text_bright),
+            ("DOM / ARIA", Some(r_dom_aria.as_str()), pal.text_bright),
             ("DEPTH BITS", Some(r_zbuf.as_str()), pal.text_emerald),
             ("WASM32 ABI", Some(r_wasm.as_str()), pal.text_emerald),
             ("DOM UI ELS", Some("0 (PURE VECTOR)"), pal.text_emerald),
         ];
         for (row_idx, (k, maybe_v, vc)) in audit_static_rows.into_iter().enumerate() {
-            if row_idx == 4 {
-                debug_assert!((ry - dyn_coords.non_builder_rows_ry[0]).abs() < 1.0e-9);
-            } else if row_idx == 5 {
-                debug_assert!((ry - dyn_coords.non_builder_rows_ry[1]).abs() < 1.0e-9);
-            } else if row_idx == 6 {
-                debug_assert!((ry - dyn_coords.non_builder_rows_ry[2]).abs() < 1.0e-9);
+            if (4..=7).contains(&row_idx) {
+                debug_assert!((ry - dyn_coords.non_builder_rows_ry[row_idx - 4]).abs() < 1.0e-9);
             }
-            glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.6, pal.text_muted);
+            glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.2, pal.text_muted);
             if let Some(v) = maybe_v {
-                let vw = glyphs.measure_text(v, 7.6);
-                glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.6, vc);
+                let vw = glyphs.measure_text(v, 7.2);
+                glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.2, vc);
             }
-            ry += 20.0;
+            ry += 19.0;
+        }
+        emit_line_2d(&mut ui, rx, ry + 2.0, rx + rw, ry + 2.0, 1.0, pal.panel_border, LAYER_UI_PANEL);
+        ry += 10.0;
+        debug_assert!((ry - dyn_coords.cam_xyz_ry).abs() < 1.0e-9);
+        glyphs.emit_text_2d(&mut ui, "CAMERA EYE", rx + 2.0, ry, 7.2, pal.text_muted);
+        let opt_str = if web_mode {
+            "DAYLIGHT SRGB"
+        } else if state.halation_on {
+            "RGBA16F ACES+HAL"
+        } else {
+            "RGBA16F ACES"
+        };
+        let ry_opt = ry + 19.0;
+        if ry_opt + 12.0 < right_dock_y + right_h {
+            glyphs.emit_text_2d(&mut ui, "OPTICS", rx + 2.0, ry_opt, 7.2, pal.text_muted);
+            let ow = glyphs.measure_text(opt_str, 7.2);
+            glyphs.emit_text_2d(&mut ui, opt_str, rx + rw - ow - 2.0, ry_opt, 7.2, pal.text_accent);
         }
     } else {
         let sess_ref = builder
@@ -4499,9 +5279,10 @@ pub fn studio_render_frame_with_ui_cache(
             .or(fallback_session.as_ref())
             .expect("builder session present");
         let target = runtime_target_from_u32(state.preview_target);
+        let mut ry = right_dock_y + 10.0;
         match state.builder_mode % 3 {
             0 => {
-                glyphs.emit_text_2d(&mut ui, "PLAY MODE (CHILD-SAFE)", rx + 2.0, ry, 7.6, pal.text_emerald);
+                glyphs.emit_text_2d(&mut ui, "PLAY MODE (CHILD-SAFE)", rx + 2.0, ry, 7.4, pal.text_emerald);
                 ry += 16.0;
                 let s_zoom = format!("{:.2}X", state.zoom);
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_ZOOM, rx, ry, rw, "CANVAS ZOOM", &s_zoom, (state.zoom as f64 - 0.5) / 5.5);
@@ -4510,7 +5291,7 @@ pub fn studio_render_frame_with_ui_cache(
                 ry += 28.0;
                 draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 32.0;
-                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 ry += 12.0;
                 let r_sel = format!("SELECTED #{}", state.selected_node_id);
                 let r_nodes = format!("{} SHAPES", sess_ref.graph.nodes.len());
@@ -4522,14 +5303,14 @@ pub fn studio_render_frame_with_ui_cache(
                     ("CANVAS", r_nodes.as_str(), pal.text_bright),
                     ("GLUE", r_snaps.as_str(), pal.text_accent),
                 ] {
-                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.5, pal.text_muted);
-                    let vw = glyphs.measure_text(v, 7.5);
-                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.5, vc);
+                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.3, pal.text_muted);
+                    let vw = glyphs.measure_text(v, 7.3);
+                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.3, vc);
                     ry += 22.0;
                 }
             }
             1 => {
-                glyphs.emit_text_2d(&mut ui, "CRAFT MODE (LAYOUT/WCAG)", rx + 2.0, ry, 7.6, pal.text_accent);
+                glyphs.emit_text_2d(&mut ui, "CRAFT MODE (LAYOUT/WCAG)", rx + 2.0, ry, 7.4, pal.text_accent);
                 ry += 16.0;
                 let s_exp = if state.flatten_2d { String::from("0.00X (FLAT)") } else { format!("{:.2}X", state.z_explode) };
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_EXPLODE, rx, ry, rw, "Z-LAYER EXPLODE", &s_exp, if state.flatten_2d { 0.0 } else { (state.z_explode as f64 - 0.15) / 2.85 });
@@ -4543,7 +5324,7 @@ pub fn studio_render_frame_with_ui_cache(
                 ry += 28.0;
                 draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 30.0;
-                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 ry += 12.0;
                 let diag = &sess_ref.last_diagnostics;
                 let r_wcag = format!("{:.2}:1", diag.min_wcag_contrast);
@@ -4558,14 +5339,14 @@ pub fn studio_render_frame_with_ui_cache(
                     ("ACTIVE ST", r_st.as_str(), pal.text_accent),
                     ("TARGET", target.as_str(), pal.text_bright),
                 ] {
-                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.5, pal.text_muted);
-                    let vw = glyphs.measure_text(v, 7.5);
-                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.5, vc);
+                    glyphs.emit_text_2d(&mut ui, k, rx + 2.0, ry, 7.3, pal.text_muted);
+                    let vw = glyphs.measure_text(v, 7.3);
+                    glyphs.emit_text_2d(&mut ui, v, rx + rw - vw - 2.0, ry, 7.3, vc);
                     ry += 21.0;
                 }
             }
             _ => {
-                glyphs.emit_text_2d(&mut ui, "ENGINEER: EQUATION SOR", rx + 2.0, ry, 7.6, pal.text_accent);
+                glyphs.emit_text_2d(&mut ui, "ENGINEER: EQUATION SOR", rx + 2.0, ry, 7.4, pal.text_accent);
                 ry += 16.0;
                 let s_tess = format!("L{}", state.tess_level);
                 draw_slider(&mut ui, &mut glyphs, WIDGET_SL_TESS, rx, ry, rw, "TESSELLATION", &s_tess, (state.tess_level as f64 - 1.0) / 3.0);
@@ -4583,7 +5364,7 @@ pub fn studio_render_frame_with_ui_cache(
                 ry += 28.0;
                 draw_btn(&mut ui, &mut glyphs, WIDGET_SCENE_0, rx, ry, rw, 24.0, "<- 3D SCENES", false, pal.btn_idle, true);
                 ry += 28.0;
-                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_header, LAYER_UI_PANEL);
+                emit_line_2d(&mut ui, rx, ry, rx + rw, ry, 1.0, pal.panel_border, LAYER_UI_PANEL);
                 ry += 10.0;
 
                 let diag = &sess_ref.last_diagnostics;
@@ -4651,33 +5432,32 @@ pub fn studio_render_frame_with_ui_cache(
     }
     } // end if show_right
 
-    // D. DESKTOP BOTTOM SHORTCUT PILL (desktop only; mobile uses bottom touch bar)
+    // D. DESKTOP BOTTOM-LEFT METRIC CAD SCALE BRACKET + FLUSH CAD STATUS BAR (26 px)
     if !mobile {
-        let hint = if in_builder {
-            "N: NEW SHAPE | DRAG: MOVE/RESIZE | B: SNAP BLOCK | T: TARGET | 1-3: PLAY/CRAFT/ENG | W: WIRE"
-        } else {
-            "KEY F: 2D FLATTEN | 1-6: SCENES | W: WIRE | S: SHADER | Y: FONT | T: PREVIEW | ZERO DOM UI"
-        };
-        let hw = glyphs.measure_text(hint, 7.6) + 24.0;
-        let hx = ((w - hw) * 0.5).max(pad);
-        let hy = h - 30.0;
-        if web_mode && state.render_mode == 0 {
-            emit_web_shadow_2d(&mut ui, hx, hy, hw, 22.0, 11.0);
+        if !in_builder && !state.flatten_2d {
+            let sx = left_w_desk + 16.0;
+            let sy = h - 40.0;
+            emit_line_2d(&mut ui, sx, sy, sx + 74.0, sy, 1.2, pal.text_muted, LAYER_UI_WIDGET);
+            emit_line_2d(&mut ui, sx, sy - 4.0, sx, sy + 1.0, 1.2, pal.text_muted, LAYER_UI_WIDGET);
+            emit_line_2d(&mut ui, sx + 37.0, sy - 3.0, sx + 37.0, sy + 1.0, 1.0, pal.text_muted, LAYER_UI_WIDGET);
+            emit_line_2d(&mut ui, sx + 74.0, sy - 4.0, sx + 74.0, sy + 1.0, 1.2, pal.text_muted, LAYER_UI_WIDGET);
+            glyphs.emit_text_2d(&mut ui, "100 MM  |  GRID 10 MM", sx, sy - 13.0, 6.6, pal.text_muted);
         }
-        emit_rounded_rect_bordered_2d(
-            &mut ui,
-            hx,
-            hy,
-            hw,
-            22.0,
-            11.0,
-            pal.panel_bg,
-            if state.render_mode == 0 { Some(pal.panel_border) } else { None },
-            true,
-            LAYER_UI_PANEL,
-            3,
-        );
-        glyphs.emit_text_2d(&mut ui, hint, hx + 12.0, hy + 7.2, 7.6, pal.text_muted);
+
+        let bar_y = h - 26.0;
+        emit_rounded_rect_2d(&mut ui, 0.0, bar_y, w, 26.0, 0.0, pal.nav_bg, true, LAYER_UI_PANEL, 2);
+        emit_line_2d(&mut ui, 0.0, bar_y, w, bar_y, 1.0, pal.panel_border, LAYER_UI_WIDGET);
+        let hint = if in_builder {
+            "N: NEW SHAPE  |  DRAG: MOVE/RESIZE  |  B: SNAP BLOCK  |  T: TARGET  |  1-3: PLAY/CRAFT/ENG  |  W: WIRE"
+        } else {
+            "1-7: ASSEMBLIES  |  W: WIRE  |  S: SHADER  |  G: GRID  |  F: 2D FLAT  |  R: ISO  |  DRAG: ORBIT"
+        };
+        glyphs.emit_text_2d(&mut ui, hint, 12.0, bar_y + 9.2, 7.0, pal.text_muted);
+        let r_tag = "VECTORUX CAD + 3DGS  |  0B Z-BUF  |  ZERO DOM UI";
+        let rw_tag = glyphs.measure_text(r_tag, 7.0);
+        if w - rw_tag - 12.0 > 12.0 + glyphs.measure_text(hint, 7.0) + 16.0 {
+            glyphs.emit_text_2d(&mut ui, r_tag, w - rw_tag - 12.0, bar_y + 9.2, 7.0, pal.text_accent);
+        }
     }
     } // end if !cache_hit
 
@@ -4702,57 +5482,77 @@ pub fn studio_render_frame_with_ui_cache(
     active_meta.valid = true;
     let dyn_start_floats = ui.data.len();
 
-    // Dynamic UI tail (`ui_dyn`): right-dock live counters + STIEFEL slider + builder gizmo + Tab focus ring
+    // Dynamic UI tail (`ui_dyn`): right-dock live counters + STIEFEL slider + CAD Axis Triad + builder gizmo + Tab focus ring
     if !mobile || (state.mobile_drawer % 3) == 2 {
         let (rx0, right_w) = if mobile {
             (mob_geom.drawer_x, mob_geom.drawer_w)
         } else {
-            let rw_desk = 242.0;
-            (w - pad - rw_desk, rw_desk)
+            (w - right_w_desk, right_w_desk)
         };
         let rx = rx0 + 10.0;
         let rw = right_w - 20.0;
         if !in_builder {
+            // Use zero-Earcut `vux-font` Mode-1 analytical strokes for dynamic numeric readouts in `ui_dyn`!
             let s_stief = format!("{:.2}R", state.stiefel_t);
-            draw_slider(
-                &mut ui,
-                &mut glyphs,
-                WIDGET_SL_STIEFEL,
-                rx,
-                dyn_coords.stiefel_ry,
-                rw,
-                "STIEFEL GEODESIC",
-                &s_stief,
-                state.stiefel_t as f64 / (2.0 * PI),
+            let n_st = clamp_finite_f64(state.stiefel_t as f64 / (2.0 * PI), 0.0, 1.0, 0.0);
+            let vw_st = measure_vux_font_text_2d(&s_stief, 7.2);
+            emit_vux_font_text_2d(&mut ui, &s_stief, rx + rw - vw_st, dyn_coords.stiefel_ry, 7.2, 1.05, pal.text_accent);
+            let ty_st = dyn_coords.stiefel_ry + 14.0;
+            emit_rounded_rect_2d(&mut ui, rx, ty_st, (rw * n_st).max(4.0), 4.0, 2.0, pal.track_fill, true, LAYER_UI_WIDGET, 2);
+            let kx_st = rx + n_st * rw;
+            let hov_st = state.hover_id == WIDGET_SL_STIEFEL || state.active_slider == WIDGET_SL_STIEFEL;
+            let hw_st = if hov_st { 5.5 } else { 4.5 };
+            let hh_st = if hov_st { 7.0 } else { 6.0 };
+            emit_rounded_rect_bordered_2d(
+                &mut ui, kx_st - hw_st, ty_st + 2.0 - hh_st, hw_st * 2.0, hh_st * 2.0,
+                2.0, pal.thumb, Some(pal.thumb_border), true, LAYER_UI_WIDGET, 2,
             );
             let r_scene_tris = format!("{}", scene.tri_count);
+            let r_splats = format!("{}", splat_count);
             let r_opq_trn = format!("{} / {}", scene.opaque_tris, scene.trans_tris);
             let r_bsp = if sort_bypassed {
-                String::from("FLAT (LAYER)")
+                String::from("FLAT")
             } else {
-                format!("DEPTH {}", bsp_max_depth)
+                format!("D{}", bsp_max_depth)
             };
             let dyn_rows = [
                 (dyn_coords.non_builder_rows_ry[0], r_scene_tris.as_str(), pal.text_bright),
-                (dyn_coords.non_builder_rows_ry[1], r_opq_trn.as_str(), pal.text_bright),
-                (dyn_coords.non_builder_rows_ry[2], r_bsp.as_str(), pal.text_accent),
+                (dyn_coords.non_builder_rows_ry[1], r_splats.as_str(), pal.text_accent),
+                (dyn_coords.non_builder_rows_ry[2], r_opq_trn.as_str(), pal.text_bright),
+                (dyn_coords.non_builder_rows_ry[3], r_bsp.as_str(), pal.text_accent),
             ];
             for (row_y, val, col) in dyn_rows {
-                let vw = glyphs.measure_text(val, 7.6);
-                glyphs.emit_text_2d(&mut ui, val, rx + rw - vw - 2.0, row_y, 7.6, col);
+                let vw = measure_vux_font_text_2d(val, 7.2);
+                emit_vux_font_text_2d(&mut ui, val, rx + rw - vw - 2.0, row_y, 7.2, 1.05, col);
             }
+            let cam_xyz = format!("{:.1}, {:.1}, {:.1}", eye.x, eye.y, eye.z);
+            let cw = measure_vux_font_text_2d(&cam_xyz, 7.2);
+            emit_vux_font_text_2d(&mut ui, &cam_xyz, rx + rw - cw - 2.0, dyn_coords.cam_xyz_ry, 7.2, 1.05, pal.text_bright);
         } else if (state.builder_mode % 3) == 2 {
             let scene_t = format!("{}", scene.tri_count);
-            let vw = glyphs.measure_text(&scene_t, 7.2);
-            glyphs.emit_text_2d(
+            let vw = measure_vux_font_text_2d(&scene_t, 7.2);
+            emit_vux_font_text_2d(
                 &mut ui,
                 &scene_t,
                 rx + rw - vw - 2.0,
                 dyn_coords.eng_tris_ry,
                 7.2,
+                1.05,
                 pal.text_bright,
             );
         }
+    }
+
+    // Live Rotating 3D CAD Orientation Axis Triad (bottom-right of viewport, in `ui_dyn` so static cache stays hot!)
+    if !mobile && !in_builder && !state.flatten_2d && w > left_w_desk + right_w_desk + 120.0 {
+        emit_cad_axis_triad_2d(
+            &mut ui,
+            w - right_w_desk - 48.0,
+            h - 72.0,
+            &cam_basis,
+            &pal,
+            state.render_mode,
+        );
     }
 
     // Selection gizmo & corner resize handle in Scene 06 Visual Builder
@@ -4765,7 +5565,7 @@ pub fn studio_render_frame_with_ui_cache(
             let (min_cx, max_cx, min_cy, max_cy) = if mobile {
                 (10.0_f32, (w as f32) - 10.0, 50.0_f32, (h as f32) - 50.0)
             } else {
-                (256.0_f32, (w as f32) - 262.0, 56.0_f32, (h as f32) - 36.0)
+                (240.0_f32, (w as f32) - 252.0, 50.0_f32, (h as f32) - 30.0)
             };
             if max_cx > min_cx + 4.0 && max_cy > min_cy + 4.0 {
                 let cx0 = clamp_finite_f32(x0, min_cx, max_cx, min_cx) as f64;
@@ -4794,8 +5594,6 @@ pub fn studio_render_frame_with_ui_cache(
         let fy0 = (fz.y as f64 - 2.0).max(1.0);
         let fx1 = (fz.x as f64 + fz.w as f64 + 2.0).min(w - 1.0);
         let fy1 = (fz.y as f64 + fz.h as f64 + 2.0).min(h - 1.0);
-        // WCAG 2.2 SC 1.4.11/2.4.13 >= 3.0:1 focus contrast: deep cobalt #1d4ed8 (6.70:1 on white)
-        // in light `05 WEB UI` mode, bright gold (14.4:1 on dark panels) in dark themes!
         let fcol = if web_mode {
             hex_lin(29, 78, 216, 1.0)
         } else {
@@ -4848,30 +5646,47 @@ pub fn studio_render_frame_with_ui_cache(
     let mvp_3d = compute_mvp_3d(state, w, h, eye);
     let mvp_ui = mat4_ortho_2d_col_major(w, h);
 
-    // Compute deterministic SHA-256 over emitted vertices + matrices for cross-ISA parity!
-    // Uses `active_meta.static_sha256` on both warm hit and cold miss so warm cached frames
-    // produce the exact same 256-bit digest while skipping ~3.8 MB static UI re-hashing.
+    // Compute deterministic SHA-256 over emitted vertices + splats + matrices for cross-ISA parity!
+    // Batches 64-byte blocks (16 f32s) into `Sha256Hasher::update` to eliminate per-float slice overhead.
+    let hash_f32_slice = |h: &mut Sha256Hasher, vals: &[f32]| {
+        let mut blk = [0u8; 64];
+        let (chunks, rem) = vals.as_chunks::<16>();
+        for c in chunks {
+            for (i, &f) in c.iter().enumerate() {
+                blk[i * 4..i * 4 + 4].copy_from_slice(&f.to_bits().to_le_bytes());
+            }
+            h.update(&blk);
+        }
+        if !rem.is_empty() {
+            for (i, &f) in rem.iter().enumerate() {
+                blk[i * 4..i * 4 + 4].copy_from_slice(&f.to_bits().to_le_bytes());
+            }
+            h.update(&blk[..rem.len() * 4]);
+        }
+    };
     let mut hsh = Sha256Hasher::new();
     hsh.update(&scene.tri_count.to_le_bytes());
+    hsh.update(&splat_count.to_le_bytes());
     hsh.update(&total_ui_tris.to_le_bytes());
-    for &f in &mvp_3d {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
-    for &f in &scene.data {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
+    hash_f32_slice(&mut hsh, &mvp_3d);
+    hash_f32_slice(&mut hsh, &scene.data);
+    hash_f32_slice(&mut hsh, &splats);
     hsh.update(&active_meta.static_sha256);
-    for &f in &ui.data[dyn_start_floats..] {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
+    hash_f32_slice(&mut hsh, &ui.data[dyn_start_floats..]);
     let frame_sha256 = hsh.finalize();
 
     StudioFrameOutput {
         scene,
         ui,
+        splats,
+        splat_count,
         mvp_3d,
         mvp_ui,
         eye_3d: [eye.x as f32, eye.y as f32, eye.z as f32],
+        cam_right: [cam_basis.right.x as f32, cam_basis.right.y as f32, cam_basis.right.z as f32],
+        cam_up: [cam_basis.up.x as f32, cam_basis.up.y as f32, cam_basis.up.z as f32],
+        cam_fwd: [cam_basis.fwd.x as f32, cam_basis.fwd.y as f32, cam_basis.fwd.z as f32],
+        tan_half: [cam_basis.tan_x as f32, cam_basis.tan_y as f32],
         hit_zones,
         bsp_max_depth,
         sort_bypassed,
@@ -5071,5 +5886,51 @@ mod tests {
         st.zoom = 1.75;
         let f_zoom = studio_render_frame_with_ui_cache(&mut st, 1280.0, 720.0, 0.0, None, None, Some(&mut cache));
         assert!(!f_zoom.ui_cache_hit, "zoom change must invalidate static UI cache");
+    }
+
+    #[test]
+    fn studio_cad_workbench_splats_camera_snaps_and_24px_targets() {
+        let mut st = StudioState::default();
+        let zones = compute_ui_layout_for_state(&st, 1280.0, 720.0);
+        // Every interactive desktop hitzone MUST satisfy Appendix F >= 24x24 px!
+        for z in &zones {
+            if z.id != WIDGET_NONE && z.id < 100 {
+                assert!(
+                    z.w >= 24.0 && z.h >= 24.0,
+                    "widget {} ({}) too small: {}x{}",
+                    z.id,
+                    widget_label(z.id),
+                    z.w,
+                    z.h
+                );
+            }
+        }
+
+        // Camera snap pills (`ISO`, `TOP`, `FRONT`, `RIGHT`) + Scene 07 LUMINA 3DGS
+        let z_top = zones.iter().find(|z| z.id == WIDGET_CAM_TOP).expect("cam_top");
+        assert_eq!(studio_pointer_down(&mut st, z_top.x + 8.0, z_top.y + 8.0), 1);
+        assert!(st.pitch > 1.0 && !st.auto_orbit);
+
+        let z_s7 = zones.iter().find(|z| z.id == WIDGET_SCENE_6).expect("scene_6");
+        assert_eq!(studio_pointer_down(&mut st, z_s7.x + 8.0, z_s7.y + 8.0), 1);
+        assert_eq!(st.scene_index, 6);
+
+        let f_s7 = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+        assert!(f_s7.splat_count >= 1500, "Scene 07 must emit >= 1500 EWA splats, got {}", f_s7.splat_count);
+        assert_eq!(f_s7.splats.len(), (f_s7.splat_count as usize) * STUDIO_SPLAT_STRIDE_F32);
+        assert!(f_s7.splats.iter().all(|v| v.is_finite()));
+
+        // Toggle splats OFF via WIDGET_TOG_SPLATS -> 0 splats
+        let z_sp = zones.iter().find(|z| z.id == WIDGET_TOG_SPLATS).expect("tog_splats");
+        assert_eq!(studio_pointer_down(&mut st, z_sp.x + 8.0, z_sp.y + 8.0), 1);
+        assert!(!st.show_splats);
+        let f_off = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+        assert_eq!(f_off.splat_count, 0);
+
+        // Occlusion Lab (Scene 04) emits 0 splats even when show_splats is enabled
+        st.show_splats = true;
+        st.scene_index = 3;
+        let f_occ = studio_render_frame(&mut st, 1280.0, 720.0, 0.0);
+        assert_eq!(f_occ.splat_count, 0);
     }
 }

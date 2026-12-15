@@ -1,21 +1,28 @@
 //! Real Cross-Platform Native Desktop Window (`winit` 0.30 + `wgpu` 30 GPU Presentation +
-//! `accesskit_winit` 0.34 Windows UIA / macOS NSAccessibility / Linux AT-SPI2).
+//! `accesskit_winit` 0.34 Windows UIA / macOS NSAccessibility / Linux AT-SPI2 +
+//! `VUX-SPEC-10` IME, Clipboard, Dynamic Cursors, Drag Capture, KeyMap, File Drops & Async Commands).
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use accesskit::{Action, ActionData, ActionRequest};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Theme as WinitTheme, Window, WindowId};
 
 use crate::a11y::build_accesskit_tree_update_scaled;
-use crate::layout::{ComputedLayout, TaffyLayoutEngine};
-use crate::renderer::{CompositorLayersFrame, MAX_RENDER_DIM, VelloVectorRenderer};
-use crate::scene::{UiEvent, UiNodeKind, UiTree};
+use crate::app::{Command, CommandQueue, MountedApp, VuxApp};
+use crate::http_sse::{HttpPort, StdHttpClient};
+use crate::io::{ClipboardPort, CloseDecision, NativeClipboard, TaskExecutor, WindowCommand};
+use crate::keymap::{CursorHint, KeyChord, KeyCode, Modifiers};
+use crate::layout::{ComputedLayout, OverlayHitAction, StructuredHit, TaffyLayoutEngine};
+use crate::renderer::{CompositorLayersFrame, MAX_RENDER_DIM, RenderMode, VelloVectorRenderer};
+use crate::scene::{UiEvent, UiNodeId, UiTree};
 use crate::splat_gpu::{SplatAssetCache, SplatGpuCompositor};
+use crate::theme::ThemeKind;
 
 /// Configuration for a native OS desktop window.
 #[derive(Debug, Clone)]
@@ -38,7 +45,7 @@ impl Default for WindowConfig {
     }
 }
 
-/// Application callback interface for interactive native windows.
+/// Application callback interface for low-level interactive native windows.
 pub trait NativeAppHandler {
     fn tree(&self) -> &UiTree;
     fn tree_mut(&mut self) -> &mut UiTree;
@@ -147,7 +154,6 @@ impl GpuSurfaceState {
             .max_texture_dimension_2d
             .min(MAX_RENDER_DIM as u32)
             .max(1);
-        // Match upload texture transfer curve to the surface format (prevents double-gamma on non-sRGB swapchains)
         let upload_format = if format.is_srgb() {
             wgpu::TextureFormat::Rgba8UnormSrgb
         } else {
@@ -394,8 +400,6 @@ impl GpuSurfaceState {
         Ok(true)
     }
 
-    /// Presents a [`CompositorLayersFrame`] using the unified 4-pass `wgpu 30` compositor
-    /// (`SplatBackPass -> UiLayerPass -> SplatFrontPass -> ModalScrimPass`, `depth_stencil: None`).
     fn present_compositor(
         &mut self,
         tree: &UiTree,
@@ -496,6 +500,279 @@ impl GpuSurfaceState {
     }
 }
 
+#[inline]
+fn sanitize_scale_factor(sf: f64) -> f64 {
+    if sf.is_finite() && sf > 0.0 {
+        sf.clamp(0.25, 8.0)
+    } else {
+        1.0
+    }
+}
+
+fn winit_mods_to_vux(m: ModifiersState) -> Modifiers {
+    Modifiers {
+        ctrl: m.control_key(),
+        shift: m.shift_key(),
+        alt: m.alt_key(),
+        super_key: m.super_key(),
+    }
+}
+
+fn winit_key_to_vux(k: &Key) -> Option<KeyCode> {
+    match k {
+        Key::Named(NamedKey::Tab) => Some(KeyCode::Tab),
+        Key::Named(NamedKey::Enter) => Some(KeyCode::Enter),
+        Key::Named(NamedKey::Space) => Some(KeyCode::Space),
+        Key::Named(NamedKey::Escape) => Some(KeyCode::Escape),
+        Key::Named(NamedKey::Backspace) => Some(KeyCode::Backspace),
+        Key::Named(NamedKey::Delete) => Some(KeyCode::Delete),
+        Key::Named(NamedKey::Home) => Some(KeyCode::Home),
+        Key::Named(NamedKey::End) => Some(KeyCode::End),
+        Key::Named(NamedKey::PageUp) => Some(KeyCode::PageUp),
+        Key::Named(NamedKey::PageDown) => Some(KeyCode::PageDown),
+        Key::Named(NamedKey::ArrowLeft) => Some(KeyCode::ArrowLeft),
+        Key::Named(NamedKey::ArrowRight) => Some(KeyCode::ArrowRight),
+        Key::Named(NamedKey::ArrowUp) => Some(KeyCode::ArrowUp),
+        Key::Named(NamedKey::ArrowDown) => Some(KeyCode::ArrowDown),
+        Key::Named(NamedKey::F1) => Some(KeyCode::F(1)),
+        Key::Named(NamedKey::F2) => Some(KeyCode::F(2)),
+        Key::Named(NamedKey::F3) => Some(KeyCode::F(3)),
+        Key::Named(NamedKey::F4) => Some(KeyCode::F(4)),
+        Key::Named(NamedKey::F5) => Some(KeyCode::F(5)),
+        Key::Named(NamedKey::F6) => Some(KeyCode::F(6)),
+        Key::Named(NamedKey::F7) => Some(KeyCode::F(7)),
+        Key::Named(NamedKey::F8) => Some(KeyCode::F(8)),
+        Key::Named(NamedKey::F9) => Some(KeyCode::F(9)),
+        Key::Named(NamedKey::F10) => Some(KeyCode::F(10)),
+        Key::Named(NamedKey::F11) => Some(KeyCode::F(11)),
+        Key::Named(NamedKey::F12) => Some(KeyCode::F(12)),
+        Key::Character(s) => s.chars().next().map(|c| KeyCode::Char(c.to_ascii_lowercase())),
+        _ => None,
+    }
+}
+
+fn cursor_hint_to_winit(hint: CursorHint) -> CursorIcon {
+    match hint {
+        CursorHint::Default => CursorIcon::Default,
+        CursorHint::Pointer => CursorIcon::Pointer,
+        CursorHint::Text => CursorIcon::Text,
+        CursorHint::ColResize => CursorIcon::ColResize,
+        CursorHint::RowResize => CursorIcon::RowResize,
+        CursorHint::Grab => CursorIcon::Grab,
+        CursorHint::Grabbing => CursorIcon::Grabbing,
+        CursorHint::NotAllowed => CursorIcon::NotAllowed,
+    }
+}
+
+fn sync_window_ime(window: &Window, tree: &UiTree, layout: Option<&ComputedLayout>) {
+    let allow = tree.has_text_focus();
+    window.set_ime_allowed(allow);
+    if allow
+        && let Some(fid) = tree.focused_node
+        && let Some(lay) = layout
+        && let Some(r) = lay.rects.get(&fid)
+    {
+        window.set_ime_cursor_area(
+            LogicalPosition::new(r.x as f64, r.y as f64),
+            LogicalSize::new(r.w.max(16.0) as f64, r.h.max(24.0) as f64),
+        );
+    }
+}
+
+fn handle_pointer_down_common(
+    tree: &mut UiTree,
+    layout: &ComputedLayout,
+    cx: f32,
+    cy: f32,
+    streak: u8,
+) -> Option<UiEvent> {
+    if let Some(overlay_hit) = layout.hit_test_overlay_action(tree, cx, cy) {
+        return match overlay_hit {
+            OverlayHitAction::SelectOption { node_id, index } => tree.select_option(node_id, index),
+            OverlayHitAction::MenuItem { node_id, action_id } => {
+                tree.close_floating_overlays();
+                Some(UiEvent::MenuAction { node_id, action_id })
+            }
+            OverlayHitAction::ToastDismiss { node_id, toast_id } => {
+                tree.dismiss_toast(node_id, &toast_id)
+            }
+            OverlayHitAction::CloseOverlays => {
+                tree.close_floating_overlays();
+                None
+            }
+        };
+    }
+
+    let (nid, rel_x, rel_y, caret_byte) = layout.hit_test_interactive_2d(tree, cx, cy)?;
+
+    if streak >= 3 {
+        tree.handle_triple_click_at(nid, caret_byte);
+        return None;
+    }
+    if streak == 2 {
+        if let Some(StructuredHit::FileEntry { index }) =
+            layout.hit_test_structured_widget(tree, nid, cx, cy)
+        {
+            return tree.click_file_entry(nid, index, true);
+        }
+        return tree.handle_double_click_at(nid, caret_byte);
+    }
+
+    if let Some(sh) = layout.hit_test_structured_widget(tree, nid, cx, cy) {
+        tree.set_focus(nid);
+        return match sh {
+            StructuredHit::TableHeader { col } => tree.sort_table_by_column(nid, col),
+            StructuredHit::TableRow { row } => tree.select_table_row(nid, row),
+            StructuredHit::TreeItem { index, on_chevron } => {
+                tree.click_tree_item(nid, index, on_chevron)
+            }
+            StructuredHit::FileEntry { index } => tree.click_file_entry(nid, index, false),
+        };
+    }
+
+    tree.handle_click_on_2d(nid, rel_x, rel_y, caret_byte)
+}
+
+fn handle_pointer_move_common(
+    tree: &mut UiTree,
+    layout: &ComputedLayout,
+    cx: f32,
+    cy: f32,
+    dragging: bool,
+) -> (Option<UiEvent>, CursorHint) {
+    if dragging && let Some(active) = tree.active_node {
+        let ev = if let Some(rect) = layout.rects.get(&active) {
+            let rel_x = if rect.w > 1.0 {
+                ((cx - rect.x) / rect.w) as f64
+            } else {
+                0.5
+            };
+            let rel_y = if rect.h > 1.0 {
+                ((cy - rect.y) / rect.h) as f64
+            } else {
+                0.5
+            };
+            let caret = layout.resolve_caret_byte_at(tree, active, cx, cy);
+            tree.handle_drag_on(active, rel_x, rel_y, caret)
+        } else {
+            None
+        };
+        let hint = tree.cursor_hint_for(Some(active));
+        return (ev, hint);
+    }
+    let hovered = layout.hit_test_node_any(tree, cx, cy);
+    let ev = tree.set_hovered(hovered);
+    let hint = tree.cursor_hint_for(hovered);
+    (ev, hint)
+}
+
+fn handle_keyboard_common(
+    tree: &mut UiTree,
+    clipboard: &NativeClipboard,
+    logical_key: &Key,
+    text: Option<&str>,
+    mods: Modifiers,
+) -> Option<UiEvent> {
+    let vux_key = winit_key_to_vux(logical_key);
+    if tree.has_text_focus() && mods.any_command()
+        && let Some(k) = vux_key
+    {
+        match k {
+            KeyCode::Char('c') => {
+                if let Some(sel) = tree.copy_focused_selection() {
+                    let _ = clipboard.set_text(&sel);
+                }
+                return None;
+            }
+            KeyCode::Char('x') => {
+                if let Some((sel, ev)) = tree.cut_focused_selection() {
+                    let _ = clipboard.set_text(&sel);
+                    return Some(ev);
+                }
+                return None;
+            }
+            KeyCode::Char('v') => {
+                if let Ok(clip) = clipboard.get_text() {
+                    return tree.handle_edit_key(k, mods, Some(clip.as_str()));
+                }
+                return None;
+            }
+            _ => {}
+        }
+    }
+
+    match vux_key {
+        Some(KeyCode::Tab) => {
+            tree.focus_next(mods.shift);
+            None
+        }
+        Some(KeyCode::Enter) => tree.activate_focused(),
+        Some(KeyCode::Space) if !tree.has_text_focus() => tree.activate_focused(),
+        Some(KeyCode::Space) => tree.handle_text_input(" "),
+        Some(KeyCode::Escape) => tree.close_topmost_modal(),
+        Some(KeyCode::ArrowLeft) if !tree.has_text_focus() => tree.nudge_focused(-1),
+        Some(KeyCode::ArrowRight) if !tree.has_text_focus() => tree.nudge_focused(1),
+        Some(k)
+            if matches!(
+                k,
+                KeyCode::Backspace
+                    | KeyCode::Delete
+                    | KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::ArrowLeft
+                    | KeyCode::ArrowRight
+                    | KeyCode::ArrowUp
+                    | KeyCode::ArrowDown
+            ) || (mods.any_command()
+                && matches!(k, KeyCode::Char('a' | 'z' | 'y'))) =>
+        {
+            tree.handle_edit_key(k, mods, None)
+        }
+        _ => {
+            if mods.any_command() {
+                None
+            } else {
+                text.and_then(|t| tree.handle_text_input(t))
+            }
+        }
+    }
+}
+
+fn handle_accesskit_action_common(tree: &mut UiTree, req: ActionRequest) -> Option<UiEvent> {
+    let nid: UiNodeId = req.target_node.0;
+    match req.action {
+        Action::Click => tree.handle_click_on(nid, 0.5),
+        Action::Focus => {
+            tree.set_focus(nid);
+            None
+        }
+        Action::SetValue => match req.data {
+            Some(ActionData::Value(text)) => tree.set_text_value(nid, &text),
+            Some(ActionData::NumericValue(v)) => tree.set_numeric_value(nid, v),
+            _ => None,
+        },
+        Action::Increment => {
+            if tree.set_focus(nid) {
+                tree.nudge_focused(1)
+            } else {
+                None
+            }
+        }
+        Action::Decrement => {
+            if tree.set_focus(nid) {
+                tree.nudge_focused(-1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+// =========================================================================
+// 1. LOW-LEVEL `NativeAppHandler` RUNNER (100% BACKWARDS COMPATIBLE)
+// =========================================================================
+
 struct NativeRunner<H: NativeAppHandler> {
     config: WindowConfig,
     handler: H,
@@ -504,22 +781,18 @@ struct NativeRunner<H: NativeAppHandler> {
     a11y_adapter: Option<accesskit_winit::Adapter>,
     layout_engine: TaffyLayoutEngine,
     renderer: VelloVectorRenderer,
+    clipboard: NativeClipboard,
     last_layout: Option<ComputedLayout>,
     scale_factor: f64,
     cursor_logical: (f32, f32),
+    left_pressed: bool,
+    last_click_time: Instant,
+    last_click_pos: (f32, f32),
+    click_streak: u8,
     modifiers: ModifiersState,
     snapshot_retries: u8,
     fatal_error: Option<String>,
-    proxy: winit::event_loop::EventLoopProxy<accesskit_winit::Event>,
-}
-
-#[inline]
-fn sanitize_scale_factor(sf: f64) -> f64 {
-    if sf.is_finite() && sf > 0.0 {
-        sf.clamp(0.25, 8.0)
-    } else {
-        1.0
-    }
+    proxy: EventLoopProxy<accesskit_winit::Event>,
 }
 
 impl<H: NativeAppHandler> NativeRunner<H> {
@@ -532,6 +805,22 @@ impl<H: NativeAppHandler> NativeRunner<H> {
             }
         }
         (self.config.width.max(1) as f32, self.config.height.max(1) as f32)
+    }
+
+    fn update_click_streak(&mut self, pos: (f32, f32)) -> u8 {
+        let now = Instant::now();
+        let dx = pos.0 - self.last_click_pos.0;
+        let dy = pos.1 - self.last_click_pos.1;
+        if now.duration_since(self.last_click_time) <= Duration::from_millis(450)
+            && (dx * dx + dy * dy) <= 36.0
+        {
+            self.click_streak = (self.click_streak % 3) + 1;
+        } else {
+            self.click_streak = 1;
+        }
+        self.last_click_time = now;
+        self.last_click_pos = pos;
+        self.click_streak
     }
 }
 
@@ -574,7 +863,6 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: accesskit_winit::Event) {
         match event.window_event {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
-                // Compute layout immediately if not yet rendered so screen readers receive a complete tree!
                 if self.last_layout.is_none() {
                     let (lw, lh) = self.logical_viewport();
                     self.last_layout =
@@ -589,48 +877,12 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                     adapter.update_if_active(|| update);
                 }
             }
-            accesskit_winit::WindowEvent::ActionRequested(ActionRequest {
-                action,
-                target_node,
-                data,
-                ..
-            }) => {
-                let nid = target_node.0;
-                let ev = match action {
-                    Action::Click => self.handler.tree_mut().handle_click_on(nid, 0.5),
-                    Action::Focus => {
-                        self.handler.tree_mut().set_focus(nid);
-                        None
-                    }
-                    Action::SetValue => match data {
-                        Some(ActionData::Value(text)) => {
-                            self.handler.tree_mut().set_text_value(nid, &text)
-                        }
-                        Some(ActionData::NumericValue(v)) => {
-                            self.handler.tree_mut().set_numeric_value(nid, v)
-                        }
-                        _ => None,
-                    },
-                    Action::Increment => {
-                        if self.handler.tree_mut().set_focus(nid) {
-                            self.handler.tree_mut().nudge_focused(1)
-                        } else {
-                            None
-                        }
-                    }
-                    Action::Decrement => {
-                        if self.handler.tree_mut().set_focus(nid) {
-                            self.handler.tree_mut().nudge_focused(-1)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some(e) = ev {
-                    self.handler.on_event(e);
+            accesskit_winit::WindowEvent::ActionRequested(req) => {
+                if let Some(ev) = handle_accesskit_action_common(self.handler.tree_mut(), req) {
+                    self.handler.on_event(ev);
                 }
                 if let Some(w) = &self.window {
+                    sync_window_ime(w, self.handler.tree(), self.last_layout.as_ref());
                     w.request_redraw();
                 }
             }
@@ -658,6 +910,24 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
             }
+            WindowEvent::ThemeChanged(t) => {
+                let kind = match t {
+                    WinitTheme::Dark => ThemeKind::Obsidian,
+                    WinitTheme::Light => ThemeKind::Porcelain,
+                };
+                self.handler.on_event(UiEvent::ThemeChanged { kind });
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                self.handler.on_event(UiEvent::FilesDropped {
+                    paths: vec![path.to_string_lossy().into_owned()],
+                });
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Resized(new_size) => {
                 if new_size.width == 0 || new_size.height == 0 {
                     return;
@@ -665,112 +935,135 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(new_size.width, new_size.height);
                 }
+                self.handler.on_event(UiEvent::WindowResized {
+                    width: new_size.width,
+                    height: new_size.height,
+                });
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let sf = sanitize_scale_factor(self.scale_factor);
-                self.cursor_logical = ((position.x / sf) as f32, (position.y / sf) as f32);
+                let pos = ((position.x / sf) as f32, (position.y / sf) as f32);
+                self.cursor_logical = pos;
+                if let Some(layout) = &self.last_layout {
+                    let (ev, hint) = handle_pointer_move_common(
+                        self.handler.tree_mut(),
+                        layout,
+                        pos.0,
+                        pos.1,
+                        self.left_pressed,
+                    );
+                    if let Some(w) = &self.window {
+                        w.set_cursor(cursor_hint_to_winit(hint));
+                    }
+                    if let Some(e) = ev {
+                        self.handler.on_event(e);
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                    }
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } => {
+                self.left_pressed = true;
                 let (cx, cy) = self.cursor_logical;
+                let streak = self.update_click_streak((cx, cy));
                 if let Some(layout) = &self.last_layout
-                    && let Some((nid, rel_x)) =
-                        layout.hit_test_interactive(self.handler.tree(), cx, cy)
-                    && let Some(ev) = self.handler.tree_mut().handle_click_on(nid, rel_x)
+                    && let Some(ev) =
+                        handle_pointer_down_common(self.handler.tree_mut(), layout, cx, cy, streak)
                 {
                     self.handler.on_event(ev);
                 }
+                if let Some(w) = &self.window {
+                    sync_window_ime(w, self.handler.tree(), self.last_layout.as_ref());
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.left_pressed = false;
+                self.handler.tree_mut().active_node = None;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let (cx, cy) = self.cursor_logical;
+                let nid = self
+                    .last_layout
+                    .as_ref()
+                    .and_then(|l| l.hit_test_node_any(self.handler.tree(), cx, cy))
+                    .unwrap_or(self.handler.tree().root);
+                self.handler
+                    .on_event(UiEvent::SecondaryClick { node_id: nid, x: cx, y: cy });
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let sf = sanitize_scale_factor(self.scale_factor) as f32;
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y * 36.0,
-                    MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / sf,
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 36.0, -y * 36.0),
+                    MouseScrollDelta::PixelDelta(p) => (-(p.x as f32) / sf, -(p.y as f32) / sf),
                 };
-                if dy.is_finite() {
+                if dx.is_finite() && dy.is_finite() {
                     let (cx, cy) = self.cursor_logical;
                     let scroll_target = self.last_layout.as_ref().and_then(|lay| {
                         let sid = lay.hit_test_scroll_container(self.handler.tree(), cx, cy)?;
+                        let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
                         let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
-                        Some((sid, max_y))
+                        Some((sid, max_x, max_y))
                     });
-                    if let Some((sid, max_y)) = scroll_target
-                        && self.handler.tree().is_in_active_scope(sid)
+                    if let Some((sid, max_x, max_y)) = scroll_target
+                        && let Some(ev) = self
+                            .handler
+                            .tree_mut()
+                            .apply_scroll_2d(sid, dx, dy, max_x, max_y)
                     {
-                        let new_sy = if let Some(node) = self.handler.tree_mut().get_mut(sid)
-                            && let UiNodeKind::ScrollView { scroll_y } = &mut node.kind
-                        {
-                            let cur = if scroll_y.is_finite() { *scroll_y } else { 0.0 };
-                            *scroll_y = (cur + dy).clamp(0.0, max_y.max(0.0));
-                            Some(*scroll_y)
-                        } else {
-                            None
-                        };
-                        if let Some(sy) = new_sy {
-                            self.handler.on_event(UiEvent::Scroll {
-                                node_id: sid,
-                                scroll_y: sy,
-                            });
-                        }
+                        self.handler.on_event(ev);
                     }
                 }
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                let ev = match event.logical_key {
-                    Key::Named(NamedKey::Tab) => {
-                        self.handler
-                            .tree_mut()
-                            .focus_next(self.modifiers.shift_key());
-                        None
-                    }
-                    Key::Named(NamedKey::Enter) => self.handler.tree_mut().activate_focused(),
-                    Key::Named(NamedKey::Space) => {
-                        // Space types into a focused Input, or activates focused Button/Checkbox/Switch!
-                        let in_input = self
-                            .handler
-                            .tree()
-                            .focused_node
-                            .and_then(|id| self.handler.tree().get(id))
-                            .is_some_and(|n| matches!(n.kind, UiNodeKind::Input { .. }));
-                        if in_input {
-                            self.handler.tree_mut().handle_text_input(" ")
-                        } else {
-                            self.handler.tree_mut().activate_focused()
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowLeft) => self.handler.tree_mut().nudge_focused(-1),
-                    Key::Named(NamedKey::ArrowRight) => self.handler.tree_mut().nudge_focused(1),
-                    Key::Named(NamedKey::Backspace) => self.handler.tree_mut().handle_backspace(),
-                    Key::Named(NamedKey::Escape) => self.handler.tree_mut().close_topmost_modal(),
-                    _ => {
-                        let is_shortcut = self.modifiers.super_key()
-                            || (self.modifiers.control_key() && !self.modifiers.alt_key());
-                        if is_shortcut {
-                            None
-                        } else {
-                            event
-                                .text
-                                .as_deref()
-                                .and_then(|t| self.handler.tree_mut().handle_text_input(t))
-                        }
-                    }
+            WindowEvent::Ime(ime) => {
+                let ev = match ime {
+                    Ime::Preedit(text, range) => self.handler.tree_mut().handle_ime_preedit(text, range),
+                    Ime::Commit(text) => self.handler.tree_mut().handle_ime_commit(&text),
+                    Ime::Disabled => self.handler.tree_mut().handle_ime_preedit(String::new(), None),
+                    Ime::Enabled => None,
                 };
                 if let Some(e) = ev {
                     self.handler.on_event(e);
                 }
                 if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let mods = winit_mods_to_vux(self.modifiers);
+                if let Some(ev) = handle_keyboard_common(
+                    self.handler.tree_mut(),
+                    &self.clipboard,
+                    &event.logical_key,
+                    event.text.as_deref(),
+                    mods,
+                ) {
+                    self.handler.on_event(ev);
+                }
+                if let Some(w) = &self.window {
+                    sync_window_ime(w, self.handler.tree(), self.last_layout.as_ref());
                     w.request_redraw();
                 }
             }
@@ -814,7 +1107,9 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
 
                 let mut presented = false;
                 if let Some(gpu) = &mut self.gpu {
-                    let res = if layers.splat_viewports.is_empty() && self.config.snapshot_and_exit_path.is_some() {
+                    let res = if layers.splat_viewports.is_empty()
+                        && self.config.snapshot_and_exit_path.is_some()
+                    {
                         let frame = self.renderer.render_scaled(
                             self.handler.tree(),
                             &computed,
@@ -872,7 +1167,9 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                     } else if let Some(gpu) = &mut self.gpu {
                         gpu.snapshot_compositor_png(self.handler.tree(), &computed, &layers)
                     } else {
-                        Err(String::from("GPU compositor unavailable for SplatViewport snapshot"))
+                        Err(String::from(
+                            "GPU compositor unavailable for SplatViewport snapshot",
+                        ))
                     };
                     match png_res {
                         Ok(png_bytes) => {
@@ -898,8 +1195,8 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
     }
 }
 
-/// Runs a real native cross-platform desktop window (Windows/macOS/Linux) powered by
-/// `winit` + `wgpu` + `vello_cpu` + `taffy` + `parley` + `accesskit_winit`.
+/// Runs a real native cross-platform desktop window powered by `winit` + `wgpu` + `vello_cpu`
+/// + `taffy` + `parley` + `accesskit_winit`.
 pub fn run_native_window<H: NativeAppHandler + 'static>(
     config: WindowConfig,
     handler: H,
@@ -916,9 +1213,654 @@ pub fn run_native_window<H: NativeAppHandler + 'static>(
         a11y_adapter: None,
         layout_engine: TaffyLayoutEngine::new(),
         renderer: VelloVectorRenderer::new(),
+        clipboard: NativeClipboard::new(),
         last_layout: None,
         scale_factor: 1.0,
         cursor_logical: (0.0, 0.0),
+        left_pressed: false,
+        last_click_time: Instant::now() - Duration::from_secs(10),
+        last_click_pos: (0.0, 0.0),
+        click_streak: 0,
+        modifiers: ModifiersState::empty(),
+        snapshot_retries: 0,
+        fatal_error: None,
+        proxy,
+    };
+    event_loop
+        .run_app(&mut runner)
+        .map_err(|e| format!("winit run_app failed: {e}"))?;
+    if let Some(err) = runner.fatal_error {
+        return Err(err);
+    }
+    Ok(())
+}
+
+// =========================================================================
+// 2. ERGONOMIC DECLARATIVE `VuxApp` NATIVE RUNNER (`VUX-SPEC-10`, `ADR-23`)
+// =========================================================================
+
+enum VuxRuntimeEvent<M: Send + 'static> {
+    AccessKit(accesskit_winit::Event),
+    AppMessage(M),
+}
+
+impl<M: Send + 'static> From<accesskit_winit::Event> for VuxRuntimeEvent<M> {
+    fn from(e: accesskit_winit::Event) -> Self {
+        Self::AccessKit(e)
+    }
+}
+
+struct VuxAppRunner<A: VuxApp> {
+    config: WindowConfig,
+    mounted: MountedApp<A>,
+    window: Option<Arc<Window>>,
+    gpu: Option<GpuSurfaceState>,
+    a11y_adapter: Option<accesskit_winit::Adapter>,
+    layout_engine: TaffyLayoutEngine,
+    renderer: VelloVectorRenderer,
+    clipboard: Arc<NativeClipboard>,
+    executor: TaskExecutor,
+    last_layout: Option<ComputedLayout>,
+    scale_factor: f64,
+    cursor_logical: (f32, f32),
+    left_pressed: bool,
+    last_click_time: Instant,
+    last_click_pos: (f32, f32),
+    click_streak: u8,
+    modifiers: ModifiersState,
+    snapshot_retries: u8,
+    fatal_error: Option<String>,
+    proxy: EventLoopProxy<VuxRuntimeEvent<A::Message>>,
+}
+
+impl<A: VuxApp> VuxAppRunner<A> {
+    fn update_click_streak(&mut self, pos: (f32, f32)) -> u8 {
+        let now = Instant::now();
+        let dx = pos.0 - self.last_click_pos.0;
+        let dy = pos.1 - self.last_click_pos.1;
+        if now.duration_since(self.last_click_time) <= Duration::from_millis(450)
+            && (dx * dx + dy * dy) <= 36.0
+        {
+            self.click_streak = (self.click_streak % 3) + 1;
+        } else {
+            self.click_streak = 1;
+        }
+        self.last_click_time = now;
+        self.last_click_pos = pos;
+        self.click_streak
+    }
+
+    fn apply_window_cmd(&mut self, cmd: WindowCommand, event_loop: &ActiveEventLoop) {
+        match cmd {
+            WindowCommand::SetTitle(t) => {
+                if let Some(w) = &self.window {
+                    w.set_title(&t);
+                }
+            }
+            WindowCommand::SetInnerSize { width, height } => {
+                if let Some(w) = &self.window {
+                    let _ = w.request_inner_size(LogicalSize::new(width.max(1), height.max(1)));
+                }
+            }
+            WindowCommand::SetFullscreen(fs) => {
+                if let Some(w) = &self.window {
+                    w.set_fullscreen(if fs {
+                        Some(Fullscreen::Borderless(None))
+                    } else {
+                        None
+                    });
+                }
+            }
+            WindowCommand::SetCursor(hint) => {
+                if let Some(w) = &self.window {
+                    w.set_cursor(cursor_hint_to_winit(hint));
+                }
+            }
+            WindowCommand::SetWireframe(wf) => {
+                self.mounted.wireframe = wf;
+                self.renderer.set_render_mode(if wf {
+                    RenderMode::Wireframe
+                } else {
+                    RenderMode::Solid
+                });
+                self.mounted.refresh_view();
+            }
+            WindowCommand::RequestClose => event_loop.exit(),
+        }
+    }
+
+    fn execute_commands(
+        &mut self,
+        mut cmds: CommandQueue<A::Message>,
+        event_loop: &ActiveEventLoop,
+    ) {
+        for cmd in cmds.drain() {
+            match cmd {
+                Command::None => {}
+                Command::Message(m) => {
+                    let _ = self.proxy.send_event(VuxRuntimeEvent::AppMessage(m));
+                }
+                Command::Window(wc) => self.apply_window_cmd(wc, event_loop),
+                Command::ClipboardSet(txt) => {
+                    let _ = self.clipboard.set_text(&txt);
+                }
+                Command::ClipboardGet(cb) => {
+                    let res = self.clipboard.get_text();
+                    let _ = self.proxy.send_event(VuxRuntimeEvent::AppMessage(cb(res)));
+                }
+                Command::TimerOnce { delay, on_fire, .. } => {
+                    let proxy = self.proxy.clone();
+                    let _ = self.executor.spawn(
+                        move || {
+                            std::thread::sleep(delay);
+                            on_fire()
+                        },
+                        move |msg| {
+                            let _ = proxy.send_event(VuxRuntimeEvent::AppMessage(msg));
+                        },
+                    );
+                }
+                Command::SpawnBlocking { work } => {
+                    let proxy = self.proxy.clone();
+                    let _ = self.executor.spawn(work, move |msg| {
+                        let _ = proxy.send_event(VuxRuntimeEvent::AppMessage(msg));
+                    });
+                }
+                Command::Http {
+                    request,
+                    on_response,
+                } => {
+                    let proxy = self.proxy.clone();
+                    let _ = self.executor.spawn(
+                        move || {
+                            let client = StdHttpClient;
+                            on_response(client.send(&request))
+                        },
+                        move |msg| {
+                            let _ = proxy.send_event(VuxRuntimeEvent::AppMessage(msg));
+                        },
+                    );
+                }
+                Command::SseStream { request, on_event } => {
+                    let proxy = self.proxy.clone();
+                    let _ = self.executor.spawn(
+                        move || {
+                            let client = StdHttpClient;
+                            let _ = client.stream_sse(&request, |ev| {
+                                if let Some(m) = on_event(ev) {
+                                    return proxy
+                                        .send_event(VuxRuntimeEvent::AppMessage(m))
+                                        .is_ok();
+                                }
+                                true
+                            });
+                        },
+                        |_| {},
+                    );
+                }
+            }
+        }
+    }
+
+    fn dispatch_ui_event(&mut self, ev: UiEvent, event_loop: &ActiveEventLoop) {
+        let mut q = CommandQueue::new();
+        self.mounted.dispatch_ui_event(ev, &mut q);
+        self.execute_commands(q, event_loop);
+    }
+}
+
+impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner<A> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title(self.config.title.clone())
+            .with_inner_size(LogicalSize::new(self.config.width, self.config.height))
+            .with_visible(false);
+        let Ok(win) = event_loop.create_window(attrs) else {
+            self.fatal_error = Some(String::from("winit create_window failed"));
+            event_loop.exit();
+            return;
+        };
+        let win = Arc::new(win);
+        self.scale_factor = sanitize_scale_factor(win.scale_factor());
+        let adapter = accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &win,
+            self.proxy.clone(),
+        );
+        self.a11y_adapter = Some(adapter);
+
+        match GpuSurfaceState::new(Arc::clone(&win)) {
+            Ok(gpu) => self.gpu = Some(gpu),
+            Err(e) => {
+                self.fatal_error = Some(format!("wgpu surface initialization failed: {e}"));
+                event_loop.exit();
+                return;
+            }
+        }
+        win.set_visible(true);
+        win.request_redraw();
+        self.window = Some(win);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: VuxRuntimeEvent<A::Message>) {
+        match event {
+            VuxRuntimeEvent::AccessKit(ak_ev) => match ak_ev.window_event {
+                accesskit_winit::WindowEvent::InitialTreeRequested => {
+                    if self.last_layout.is_none() {
+                        self.last_layout = Some(self.layout_engine.compute(
+                            &self.mounted.tree,
+                            self.mounted.viewport_w,
+                            self.mounted.viewport_h,
+                        ));
+                    }
+                    if let (Some(adapter), Some(layout)) =
+                        (&mut self.a11y_adapter, &self.last_layout)
+                    {
+                        let update = build_accesskit_tree_update_scaled(
+                            &self.mounted.tree,
+                            layout,
+                            self.scale_factor,
+                        );
+                        adapter.update_if_active(|| update);
+                    }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(req) => {
+                    if let Some(ev) = handle_accesskit_action_common(&mut self.mounted.tree, req) {
+                        self.dispatch_ui_event(ev, event_loop);
+                    }
+                    if let Some(w) = &self.window {
+                        sync_window_ime(w, &self.mounted.tree, self.last_layout.as_ref());
+                        w.request_redraw();
+                    }
+                }
+                _ => {}
+            },
+            VuxRuntimeEvent::AppMessage(msg) => {
+                let mut q = CommandQueue::new();
+                self.mounted.dispatch_message(msg, &mut q);
+                self.execute_commands(q, event_loop);
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let (Some(adapter), Some(win)) = (&mut self.a11y_adapter, &self.window) {
+            adapter.process_event(win, &event);
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                if self.mounted.app.on_close_requested() == CloseDecision::Allow {
+                    event_loop.exit();
+                } else {
+                    self.mounted.refresh_view();
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.scale_factor = sanitize_scale_factor(scale_factor);
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.modifiers = mods.state();
+            }
+            WindowEvent::ThemeChanged(t) => {
+                let kind = match t {
+                    WinitTheme::Dark => ThemeKind::Obsidian,
+                    WinitTheme::Light => ThemeKind::Porcelain,
+                };
+                self.dispatch_ui_event(UiEvent::ThemeChanged { kind }, event_loop);
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                self.dispatch_ui_event(
+                    UiEvent::FilesDropped {
+                        paths: vec![path.to_string_lossy().into_owned()],
+                    },
+                    event_loop,
+                );
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::Resized(new_size) => {
+                if new_size.width == 0 || new_size.height == 0 {
+                    return;
+                }
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.resize(new_size.width, new_size.height);
+                }
+                let sf = sanitize_scale_factor(self.scale_factor);
+                self.mounted.viewport_w = (new_size.width as f64 / sf).max(1.0) as f32;
+                self.mounted.viewport_h = (new_size.height as f64 / sf).max(1.0) as f32;
+                self.dispatch_ui_event(
+                    UiEvent::WindowResized {
+                        width: new_size.width,
+                        height: new_size.height,
+                    },
+                    event_loop,
+                );
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let sf = sanitize_scale_factor(self.scale_factor);
+                let pos = ((position.x / sf) as f32, (position.y / sf) as f32);
+                self.cursor_logical = pos;
+                if let Some(layout) = &self.last_layout {
+                    let (ev, hint) = handle_pointer_move_common(
+                        &mut self.mounted.tree,
+                        layout,
+                        pos.0,
+                        pos.1,
+                        self.left_pressed,
+                    );
+                    if let Some(w) = &self.window {
+                        w.set_cursor(cursor_hint_to_winit(hint));
+                    }
+                    if let Some(e) = ev {
+                        self.dispatch_ui_event(e, event_loop);
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.left_pressed = true;
+                let (cx, cy) = self.cursor_logical;
+                let streak = self.update_click_streak((cx, cy));
+                if let Some(layout) = &self.last_layout
+                    && let Some(ev) =
+                        handle_pointer_down_common(&mut self.mounted.tree, layout, cx, cy, streak)
+                {
+                    self.dispatch_ui_event(ev, event_loop);
+                }
+                if let Some(w) = &self.window {
+                    sync_window_ime(w, &self.mounted.tree, self.last_layout.as_ref());
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.left_pressed = false;
+                self.mounted.tree.active_node = None;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let (cx, cy) = self.cursor_logical;
+                let nid = self
+                    .last_layout
+                    .as_ref()
+                    .and_then(|l| l.hit_test_node_any(&self.mounted.tree, cx, cy))
+                    .unwrap_or(self.mounted.tree.root);
+                self.dispatch_ui_event(
+                    UiEvent::SecondaryClick { node_id: nid, x: cx, y: cy },
+                    event_loop,
+                );
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let sf = sanitize_scale_factor(self.scale_factor) as f32;
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 36.0, -y * 36.0),
+                    MouseScrollDelta::PixelDelta(p) => (-(p.x as f32) / sf, -(p.y as f32) / sf),
+                };
+                if dx.is_finite() && dy.is_finite() {
+                    let (cx, cy) = self.cursor_logical;
+                    let scroll_target = self.last_layout.as_ref().and_then(|lay| {
+                        let sid = lay.hit_test_scroll_container(&self.mounted.tree, cx, cy)?;
+                        let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
+                        let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
+                        Some((sid, max_x, max_y))
+                    });
+                    if let Some((sid, max_x, max_y)) = scroll_target
+                        && let Some(ev) = self
+                            .mounted
+                            .tree
+                            .apply_scroll_2d(sid, dx, dy, max_x, max_y)
+                    {
+                        self.dispatch_ui_event(ev, event_loop);
+                    }
+                }
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::Ime(ime) => {
+                let ev = match ime {
+                    Ime::Preedit(text, range) => self.mounted.tree.handle_ime_preedit(text, range),
+                    Ime::Commit(text) => self.mounted.tree.handle_ime_commit(&text),
+                    Ime::Disabled => self.mounted.tree.handle_ime_preedit(String::new(), None),
+                    Ime::Enabled => None,
+                };
+                if let Some(e) = ev {
+                    self.dispatch_ui_event(e, event_loop);
+                }
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let mods = winit_mods_to_vux(self.modifiers);
+                if let Some(vux_k) = winit_key_to_vux(&event.logical_key) {
+                    let chord = KeyChord::new(mods, vux_k);
+                    let scope = self.mounted.app.active_shortcut_scope();
+                    if (!self.mounted.tree.has_text_focus()
+                        || mods.any_command()
+                        || matches!(vux_k, KeyCode::Escape | KeyCode::F(_)))
+                        && let Some(cmd_id) = self.mounted.app.keymap().resolve(chord, scope)
+                    {
+                        let cid = cmd_id.to_string();
+                        self.dispatch_ui_event(
+                            UiEvent::KeyShortcut { command_id: cid },
+                            event_loop,
+                        );
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                        return;
+                    }
+                }
+                if let Some(ev) = handle_keyboard_common(
+                    &mut self.mounted.tree,
+                    &self.clipboard,
+                    &event.logical_key,
+                    event.text.as_deref(),
+                    mods,
+                ) {
+                    self.dispatch_ui_event(ev, event_loop);
+                }
+                if let Some(w) = &self.window {
+                    sync_window_ime(w, &self.mounted.tree, self.last_layout.as_ref());
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let (phys_w, phys_h) = match &self.window {
+                    Some(win) => {
+                        let sz = win.inner_size();
+                        if sz.width == 0 || sz.height == 0 {
+                            return;
+                        }
+                        self.scale_factor = sanitize_scale_factor(win.scale_factor());
+                        let cap = self
+                            .gpu
+                            .as_ref()
+                            .map_or(MAX_RENDER_DIM as u32, |g| g.max_tex_dim);
+                        (
+                            sz.width.clamp(1, cap) as u16,
+                            sz.height.clamp(1, cap) as u16,
+                        )
+                    }
+                    None => (
+                        self.config.width.clamp(1, MAX_RENDER_DIM as u32) as u16,
+                        self.config.height.clamp(1, MAX_RENDER_DIM as u32) as u16,
+                    ),
+                };
+
+                let sf = sanitize_scale_factor(self.scale_factor);
+                let logical_w = (phys_w as f64 / sf).max(1.0) as f32;
+                let logical_h = (phys_h as f64 / sf).max(1.0) as f32;
+                self.mounted.viewport_w = logical_w;
+                self.mounted.viewport_h = logical_h;
+
+                let computed = self
+                    .layout_engine
+                    .compute(&self.mounted.tree, logical_w, logical_h);
+                let layers = self.renderer.render_compositor_layers_scaled(
+                    &self.mounted.tree,
+                    &computed,
+                    phys_w,
+                    phys_h,
+                    sf as f32,
+                );
+
+                let mut presented = false;
+                if let Some(gpu) = &mut self.gpu {
+                    let res = if layers.splat_viewports.is_empty()
+                        && self.config.snapshot_and_exit_path.is_some()
+                    {
+                        let frame = self.renderer.render_scaled(
+                            &self.mounted.tree,
+                            &computed,
+                            phys_w,
+                            phys_h,
+                            sf as f32,
+                        );
+                        gpu.present_rgba8(&frame.rgba8, phys_w as u32, phys_h as u32)
+                    } else {
+                        gpu.present_compositor(&self.mounted.tree, &computed, &layers)
+                    };
+                    match res {
+                        Ok(did_present) => presented = did_present,
+                        Err(e) => {
+                            if self.config.snapshot_and_exit_path.is_some() {
+                                self.fatal_error = Some(e);
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
+                }
+                if let Some(adapter) = &mut self.a11y_adapter {
+                    let update =
+                        build_accesskit_tree_update_scaled(&self.mounted.tree, &computed, sf);
+                    adapter.update_if_active(|| update);
+                }
+
+                if let Some(snap_path) = &self.config.snapshot_and_exit_path {
+                    if !presented && self.snapshot_retries < 5 {
+                        self.snapshot_retries += 1;
+                        self.last_layout = Some(computed);
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                        return;
+                    }
+                    if !presented {
+                        self.last_layout = Some(computed);
+                        self.fatal_error = Some(String::from(
+                            "GPU snapshot aborted: swapchain remained Occluded/Timeout after retries",
+                        ));
+                        event_loop.exit();
+                        return;
+                    }
+                    let png_res = if layers.splat_viewports.is_empty() {
+                        let frame = self.renderer.render_scaled(
+                            &self.mounted.tree,
+                            &computed,
+                            phys_w,
+                            phys_h,
+                            sf as f32,
+                        );
+                        frame.to_png_bytes()
+                    } else if let Some(gpu) = &mut self.gpu {
+                        gpu.snapshot_compositor_png(&self.mounted.tree, &computed, &layers)
+                    } else {
+                        Err(String::from(
+                            "GPU compositor unavailable for SplatViewport snapshot",
+                        ))
+                    };
+                    match png_res {
+                        Ok(png_bytes) => {
+                            if let Some(parent) = snap_path.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            if let Err(e) = std::fs::write(snap_path, png_bytes) {
+                                self.fatal_error = Some(format!("snapshot write failed: {e}"));
+                            }
+                        }
+                        Err(e) => {
+                            self.fatal_error = Some(e);
+                        }
+                    }
+                    self.last_layout = Some(computed);
+                    event_loop.exit();
+                    return;
+                }
+                self.last_layout = Some(computed);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Runs any declarative [`VuxApp`] inside a native cross-platform desktop window with full
+/// pure-vector rendering, IME, OS clipboard, dynamic cursors, drag capture, KeyMap shortcuts,
+/// file drops, close-interception, AccessKit, and async commands (`VUX-SPEC-10`).
+pub fn run_vux_app<A: VuxApp>(config: WindowConfig, app: A) -> Result<(), String> {
+    let event_loop = EventLoop::<VuxRuntimeEvent<A::Message>>::with_user_event()
+        .build()
+        .map_err(|e| format!("winit event_loop failed: {e}"))?;
+    let proxy = event_loop.create_proxy();
+    let mounted = MountedApp::new(app, config.width.max(1) as f32, config.height.max(1) as f32);
+    let mut runner = VuxAppRunner {
+        config,
+        mounted,
+        window: None,
+        gpu: None,
+        a11y_adapter: None,
+        layout_engine: TaffyLayoutEngine::new(),
+        renderer: VelloVectorRenderer::new(),
+        clipboard: Arc::new(NativeClipboard::new()),
+        executor: TaskExecutor::new(4),
+        last_layout: None,
+        scale_factor: 1.0,
+        cursor_logical: (0.0, 0.0),
+        left_pressed: false,
+        last_click_time: Instant::now() - Duration::from_secs(10),
+        last_click_pos: (0.0, 0.0),
+        click_streak: 0,
         modifiers: ModifiersState::empty(),
         snapshot_retries: 0,
         fatal_error: None,

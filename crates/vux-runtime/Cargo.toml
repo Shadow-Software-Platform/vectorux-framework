@@ -13,7 +13,7 @@ description = "VectorUX v2.0 Tier-1 Production Native UI Runtime: winit + wgpu +
 
 [features]
 default = ["native-window"]
-native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster"]
+native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster", "dep:arboard"]
 
 [dependencies]
 vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
@@ -30,6 +30,7 @@ winit = { version = "0.30.5", optional = true }
 wgpu = { version = "30.0.0", optional = true }
 accesskit_winit = { version = "0.34.3", optional = true }
 pollster = { version = "0.4.0", optional = true }
+arboard = { version = "3.4.1", default-features = false, optional = true }
 
 [dev-dependencies]
 vux-render = { version = "0.2.0", path = "../vux-render", features = ["std"] }

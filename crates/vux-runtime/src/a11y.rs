@@ -61,7 +61,7 @@ pub fn build_accesskit_tree_update_scaled(
         if !ui_node.visible && nid != active_root {
             continue;
         }
-        let mut ak = build_node(ui_node, layout, nid == active_root, scale);
+        let mut ak = build_node(tree, ui_node, layout, nid == active_root, scale);
         let mut child_ak_ids = Vec::new();
         if ui_node.visible {
             for &cid in &ui_node.children {
@@ -117,7 +117,13 @@ pub fn build_accesskit_tree_update_scaled(
     }
 }
 
-fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f64) -> Node {
+fn build_node(
+    tree: &UiTree,
+    ui_node: &UiNode,
+    layout: &ComputedLayout,
+    is_root: bool,
+    scale: f64,
+) -> Node {
     let role = if is_root && !matches!(ui_node.kind, UiNodeKind::Modal { .. }) {
         Role::Window
     } else {
@@ -133,11 +139,28 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
             UiNodeKind::Text { .. } | UiNodeKind::Badge { .. } => Role::Label,
             UiNodeKind::Button { .. } => Role::Button,
             UiNodeKind::Input { .. } => Role::TextInput,
+            UiNodeKind::Textarea { .. } => Role::MultilineTextInput,
+            UiNodeKind::NumberInput { .. } => Role::SpinButton,
             UiNodeKind::Checkbox { .. } => Role::CheckBox,
             UiNodeKind::Switch { .. } => Role::Switch,
+            UiNodeKind::RadioGroup { .. } => Role::RadioGroup,
             UiNodeKind::Slider { .. } => Role::Slider,
-            UiNodeKind::Progress { .. } => Role::ProgressIndicator,
+            UiNodeKind::Select { .. } | UiNodeKind::Combobox { .. } => Role::ComboBox,
+            UiNodeKind::ColorPicker { .. } => Role::ColorWell,
+            UiNodeKind::Tabs { .. } => Role::TabList,
+            UiNodeKind::Table { .. } => Role::Table,
+            UiNodeKind::TreeView { .. } | UiNodeKind::FileBrowser { .. } => Role::Tree,
+            UiNodeKind::Accordion { .. } => Role::Button,
+            UiNodeKind::SplitPane { .. } => Role::Splitter,
+            UiNodeKind::MenuBar { .. } => Role::MenuBar,
+            UiNodeKind::ContextMenu { .. } => Role::Menu,
+            UiNodeKind::Popover { .. } => Role::Dialog,
+            UiNodeKind::Tooltip { .. } => Role::Tooltip,
+            UiNodeKind::ToastStack { .. } => Role::Alert,
+            UiNodeKind::Progress { .. } | UiNodeKind::Spinner { .. } => Role::ProgressIndicator,
             UiNodeKind::Divider => Role::Splitter,
+            UiNodeKind::VectorIcon { .. } => Role::Image,
+            UiNodeKind::VectorChart { .. } | UiNodeKind::VectorCanvas { .. } => Role::Canvas,
             UiNodeKind::Modal { .. } => Role::Dialog,
             UiNodeKind::SplatViewport { .. } => Role::GraphicsDocument,
         }
@@ -167,12 +190,26 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
     }
 
     let label = ui_node.a11y.label.as_deref().or_else(|| {
-        if matches!(ui_node.kind, UiNodeKind::Input { .. }) {
+        if matches!(ui_node.kind, UiNodeKind::Input { .. } | UiNodeKind::Textarea { .. }) {
             None
-        } else if matches!(ui_node.kind, UiNodeKind::SplatViewport { .. }) {
+        } else if matches!(
+            ui_node.kind,
+            UiNodeKind::SplatViewport { .. }
+                | UiNodeKind::Table { .. }
+                | UiNodeKind::TreeView { .. }
+                | UiNodeKind::FileBrowser { .. }
+                | UiNodeKind::VectorCanvas { .. }
+                | UiNodeKind::VectorIcon { .. }
+        ) {
             Some(ui_node.key.as_str())
         } else {
-            ui_node.display_text()
+            match &ui_node.kind {
+                UiNodeKind::NumberInput { label, .. }
+                | UiNodeKind::RadioGroup { label, .. }
+                | UiNodeKind::ColorPicker { label, .. } => Some(label.as_str()),
+                UiNodeKind::VectorChart { title, .. } => Some(title.as_str()),
+                _ => ui_node.display_text(),
+            }
         }
     });
     if let Some(lbl) = label
@@ -200,19 +237,148 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
         UiNodeKind::Input {
             value, placeholder, ..
         } => {
-            ak.set_value(value.as_str());
+            let masked = tree
+                .text_buffer(ui_node.id)
+                .is_some_and(|b| b.masked);
+            if masked {
+                let dots: String = core::iter::repeat_n('\u{2022}', value.chars().count()).collect();
+                ak.set_value(dots);
+            } else {
+                ak.set_value(value.as_str());
+            }
             if !placeholder.is_empty() {
                 ak.set_placeholder(placeholder.as_str());
             }
             ak.add_action(Action::Focus);
             ak.add_action(Action::SetValue);
         }
-        UiNodeKind::Checkbox { checked, .. } | UiNodeKind::Switch { checked, .. } => {
+        UiNodeKind::Textarea {
+            buffer,
+            placeholder,
+            ..
+        } => {
+            ak.set_value(buffer.value.as_str());
+            if !placeholder.is_empty() {
+                ak.set_placeholder(placeholder.as_str());
+            }
+            ak.add_action(Action::Focus);
+            ak.add_action(Action::SetValue);
+        }
+        UiNodeKind::NumberInput { value, min, max, .. } => {
+            if value.is_finite() && min.is_finite() && max.is_finite() {
+                ak.set_numeric_value(*value);
+                ak.set_min_numeric_value(*min);
+                ak.set_max_numeric_value(*max);
+            }
+            ak.add_action(Action::SetValue);
+            ak.add_action(Action::Increment);
+            ak.add_action(Action::Decrement);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Checkbox { checked, .. } => {
+            if tree.indeterminate_checkboxes.contains(&ui_node.id) {
+                ak.set_toggled(Toggled::Mixed);
+            } else {
+                ak.set_toggled(if *checked {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            }
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Switch { checked, .. } => {
             ak.set_toggled(if *checked {
                 Toggled::True
             } else {
                 Toggled::False
             });
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::RadioGroup {
+            options, selected, ..
+        } => {
+            if let Some(opt) = options.get(*selected) {
+                ak.set_value(opt.as_str());
+            }
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Select {
+            options,
+            selected,
+            open,
+            ..
+        } => {
+            if let Some(opt) = selected.and_then(|i| options.get(i)) {
+                ak.set_value(opt.as_str());
+            }
+            ak.set_expanded(*open);
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Combobox {
+            options,
+            selected,
+            query,
+            open,
+            ..
+        } => {
+            if !query.is_empty() {
+                ak.set_value(query.as_str());
+            } else if let Some(opt) = selected.and_then(|i| options.get(i)) {
+                ak.set_value(opt.as_str());
+            }
+            ak.set_expanded(*open);
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+            ak.add_action(Action::SetValue);
+        }
+        UiNodeKind::ColorPicker { l, c, h_deg, .. } => {
+            ak.set_value(format!("oklch({l:.2} {c:.3} {h_deg:.0}deg)"));
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Tabs { tabs, active } => {
+            if let Some(lbl) = tabs.get(*active) {
+                ak.set_value(lbl.as_str());
+            }
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Accordion { expanded, .. } => {
+            ak.set_expanded(*expanded);
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::Table { rows, columns, .. } => {
+            ak.set_row_count(rows.len());
+            ak.set_column_count(columns.len());
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::TreeView { selected, .. } => {
+            if let Some(sel) = selected {
+                ak.set_value(sel.as_str());
+            }
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::FileBrowser { current_dir, .. } => {
+            ak.set_value(current_dir.as_str());
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::SplitPane { ratio, .. } => {
+            if ratio.is_finite() {
+                ak.set_numeric_value(*ratio as f64);
+                ak.set_min_numeric_value(0.1);
+                ak.set_max_numeric_value(0.9);
+            }
+            ak.add_action(Action::Focus);
+        }
+        UiNodeKind::MenuBar { .. } | UiNodeKind::ContextMenu { .. } => {
             ak.add_action(Action::Click);
             ak.add_action(Action::Focus);
         }
@@ -249,6 +415,16 @@ fn build_node(ui_node: &UiNode, layout: &ComputedLayout, is_root: bool, scale: f
             ak.set_scroll_y(sy as f64);
             ak.set_scroll_y_min(0.0);
             ak.set_scroll_y_max(max_y as f64);
+            let max_x = layout
+                .scroll_max_x
+                .get(&ui_node.id)
+                .copied()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0);
+            let sx = tree.scroll_x(ui_node.id).clamp(0.0, max_x);
+            ak.set_scroll_x(sx as f64);
+            ak.set_scroll_x_min(0.0);
+            ak.set_scroll_x_max(max_x as f64);
         }
         UiNodeKind::Modal { .. } => {
             ak.set_modal();

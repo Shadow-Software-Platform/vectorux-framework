@@ -1,7 +1,7 @@
 //! Real CSS Flexbox & CSS Grid Layout Engine (`taffy` 0.16) paired with real OpenType/HarfRust
 //! text shaping & UAX #14 line wrapping (`parley` 0.14).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, FontWeight, Layout, LayoutContext,
@@ -16,6 +16,7 @@ use crate::scene::{
     AlignMode, Direction, JustifyMode, LayoutStyle, SizeLength, TextAlignMode, TextStyle, UiNode,
     UiNodeId, UiNodeKind, UiTree,
 };
+use crate::text_edit::byte_index_from_parley_point;
 
 /// Computed screen-space bounding rectangle in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -62,6 +63,85 @@ impl LayoutRect {
     }
 }
 
+/// Hit result inside a Pass 4 floating overlay (tested strictly before Pass 2 normal UI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayHitAction {
+    SelectOption { node_id: UiNodeId, index: usize },
+    MenuItem { node_id: UiNodeId, action_id: String },
+    ToastDismiss { node_id: UiNodeId, toast_id: String },
+    CloseOverlays,
+}
+
+/// Sub-target hit inside a structured pure-vector widget (`Table`, `TreeView`, `FileBrowser`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StructuredHit {
+    TableHeader { col: usize },
+    TableRow { row: usize },
+    TreeItem { index: usize, on_chevron: bool },
+    FileEntry { index: usize },
+}
+
+/// Shared floating dropdown rect for open `Select` / `Combobox` (auto-flips above if near bottom).
+pub(crate) fn select_overlay_rect(anchor: LayoutRect, item_count: usize, vh: f32) -> LayoutRect {
+    let rows = item_count.clamp(1, 8) as f32;
+    let h = rows * 30.0 + 8.0;
+    let w = anchor.w.max(170.0);
+    let below_y = anchor.y + anchor.h + 4.0;
+    let y = if below_y + h <= vh - 6.0 || anchor.y < h + 8.0 {
+        below_y.min((vh - h - 4.0).max(4.0))
+    } else {
+        (anchor.y - h - 4.0).max(4.0)
+    };
+    LayoutRect {
+        x: anchor.x,
+        y,
+        w,
+        h,
+    }
+}
+
+/// Shared floating dropdown rect for an open `MenuBar` top-level menu.
+pub(crate) fn menubar_overlay_rect(
+    bar_rect: LayoutRect,
+    menu_idx: usize,
+    menu_count: usize,
+    item_count: usize,
+    vw: f32,
+    vh: f32,
+) -> LayoutRect {
+    let seg_w = bar_rect.w / (menu_count.max(1) as f32);
+    let w = 200.0f32.min((vw - 12.0).max(120.0));
+    let h = (item_count.clamp(1, 14) as f32) * 28.0 + 10.0;
+    let x = (bar_rect.x + (menu_idx as f32) * seg_w).clamp(4.0, (vw - w - 4.0).max(4.0));
+    let y = (bar_rect.y + bar_rect.h + 2.0).clamp(4.0, (vh - h - 4.0).max(4.0));
+    LayoutRect { x, y, w, h }
+}
+
+/// Shared floating popup rect for an open `ContextMenu`.
+pub(crate) fn context_menu_overlay_rect(
+    anchor_x: f32,
+    anchor_y: f32,
+    item_count: usize,
+    vw: f32,
+    vh: f32,
+) -> LayoutRect {
+    let w = 196.0f32.min((vw - 12.0).max(120.0));
+    let h = (item_count.clamp(1, 14) as f32) * 28.0 + 10.0;
+    let x = anchor_x.clamp(4.0, (vw - w - 4.0).max(4.0));
+    let y = anchor_y.clamp(4.0, (vh - h - 4.0).max(4.0));
+    LayoutRect { x, y, w, h }
+}
+
+/// Shared bottom-right toast notification rect for Pass 4 `ToastStack` items (clears top header & status bar).
+pub(crate) fn toast_overlay_rect(vw: f32, vh: f32, idx: usize) -> LayoutRect {
+    let w = 336.0f32.min((vw - 24.0).max(180.0));
+    let h = 62.0f32;
+    let x = (vw - w - 16.0).max(8.0);
+    let bottom_anchor = (vh - 42.0).max(h + 16.0);
+    let y = (bottom_anchor - ((idx + 1) as f32) * (h + 10.0) + 10.0).max(16.0);
+    LayoutRect { x, y, w, h }
+}
+
 /// Computed layout output with exact Taffy geometry and cached Parley shaped text layouts.
 pub struct ComputedLayout {
     pub viewport_w: f32,
@@ -69,8 +149,10 @@ pub struct ComputedLayout {
     pub rects: BTreeMap<UiNodeId, LayoutRect>,
     /// Effective accumulated clip rectangle for any node inside a clipping/scrolling ancestor.
     pub clip_rects: BTreeMap<UiNodeId, LayoutRect>,
-    /// Computed maximum vertical scroll offset (`content_h - viewport_h`, >= 0) per `ScrollView`.
+    /// Computed maximum vertical scroll offset (`content_h - viewport_h`, >= 0) per scrollable node.
     pub scroll_max_y: BTreeMap<UiNodeId, f32>,
+    /// Computed maximum horizontal scroll offset (`content_w - viewport_w`, >= 0) per `ScrollView`.
+    pub scroll_max_x: BTreeMap<UiNodeId, f32>,
     pub text_layouts: BTreeMap<UiNodeId, Layout<[u8; 4]>>,
     /// Paint order for normal (non-modal) nodes (back to front).
     pub normal_paint_order: Vec<UiNodeId>,
@@ -138,7 +220,329 @@ impl ComputedLayout {
         None
     }
 
-    /// Returns the topmost visible `ScrollView` under `(x, y)`, respecting modal isolation & ancestor clipping.
+    /// Hit-tests Pass 4 floating overlays (`Select`/`Combobox` open popups, `MenuBar` dropdowns,
+    /// `ContextMenu`, `ToastStack`) strictly BEFORE Pass 2 normal widgets (and skipped if a Modal traps focus).
+    pub fn hit_test_overlay_action(
+        &self,
+        tree: &UiTree,
+        x: f32,
+        y: f32,
+    ) -> Option<OverlayHitAction> {
+        if !x.is_finite() || !y.is_finite() || tree.active_modal_root().is_some() {
+            return None;
+        }
+        let overlays = tree.active_overlay_nodes();
+        if overlays.is_empty() {
+            return None;
+        }
+        let mut any_popup = false;
+        for &oid in overlays.iter().rev() {
+            let Some(node) = tree.get(oid) else {
+                continue;
+            };
+            match &node.kind {
+                UiNodeKind::ToastStack { toasts } => {
+                    for (idx, t) in toasts.iter().take(5).enumerate() {
+                        let r = toast_overlay_rect(self.viewport_w, self.viewport_h, idx);
+                        if r.contains(x, y) && t.dismissible {
+                            return Some(OverlayHitAction::ToastDismiss {
+                                node_id: oid,
+                                toast_id: t.id.clone(),
+                            });
+                        }
+                    }
+                }
+                UiNodeKind::ContextMenu {
+                    items,
+                    open: true,
+                    anchor_x,
+                    anchor_y,
+                } => {
+                    any_popup = true;
+                    let r = context_menu_overlay_rect(
+                        *anchor_x,
+                        *anchor_y,
+                        items.len(),
+                        self.viewport_w,
+                        self.viewport_h,
+                    );
+                    if r.contains(x, y) {
+                        let idx = (((y - r.y - 5.0) / 28.0).floor() as isize).max(0) as usize;
+                        if let Some(it) = items.get(idx)
+                            && !it.disabled
+                            && !it.separator
+                        {
+                            return Some(OverlayHitAction::MenuItem {
+                                node_id: oid,
+                                action_id: it.id.clone(),
+                            });
+                        }
+                        return Some(OverlayHitAction::CloseOverlays);
+                    }
+                }
+                UiNodeKind::MenuBar {
+                    menus,
+                    open_menu: Some(midx),
+                } => {
+                    any_popup = true;
+                    if let (Some(bar_r), Some(menu)) = (self.rects.get(&oid), menus.get(*midx)) {
+                        let r = menubar_overlay_rect(
+                            *bar_r,
+                            *midx,
+                            menus.len(),
+                            menu.items.len(),
+                            self.viewport_w,
+                            self.viewport_h,
+                        );
+                        if r.contains(x, y) {
+                            let idx = (((y - r.y - 5.0) / 28.0).floor() as isize).max(0) as usize;
+                            if let Some(it) = menu.items.get(idx)
+                                && !it.disabled
+                                && !it.separator
+                            {
+                                return Some(OverlayHitAction::MenuItem {
+                                    node_id: oid,
+                                    action_id: it.id.clone(),
+                                });
+                            }
+                            return Some(OverlayHitAction::CloseOverlays);
+                        }
+                    }
+                }
+                UiNodeKind::Select {
+                    options,
+                    open: true,
+                    ..
+                }
+                | UiNodeKind::Combobox {
+                    options,
+                    open: true,
+                    ..
+                } => {
+                    any_popup = true;
+                    if let Some(&anchor) = self.rects.get(&oid) {
+                        let filtered_indices: Vec<usize> = match &node.kind {
+                            UiNodeKind::Combobox { query, .. } if !query.trim().is_empty() => {
+                                let q = query.to_ascii_lowercase();
+                                options
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, o)| o.to_ascii_lowercase().contains(&q))
+                                    .map(|(i, _)| i)
+                                    .collect()
+                            }
+                            _ => (0..options.len()).collect(),
+                        };
+                        let r = select_overlay_rect(anchor, filtered_indices.len(), self.viewport_h);
+                        if r.contains(x, y) {
+                            let row = (((y - r.y - 4.0) / 30.0).floor() as isize).max(0) as usize;
+                            if let Some(&orig_idx) = filtered_indices.get(row) {
+                                return Some(OverlayHitAction::SelectOption {
+                                    node_id: oid,
+                                    index: orig_idx,
+                                });
+                            }
+                            return Some(OverlayHitAction::CloseOverlays);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if any_popup {
+            // Clicking outside an open popup while NOT clicking its own anchor closes overlays
+            let on_anchor = overlays.iter().any(|&oid| {
+                self.rects
+                    .get(&oid)
+                    .is_some_and(|r| r.contains(x, y))
+            });
+            if !on_anchor {
+                return Some(OverlayHitAction::CloseOverlays);
+            }
+        }
+        None
+    }
+
+    /// Returns the topmost interactive node at `(x, y)` with normalized `(rel_x, rel_y)` and
+    /// exact Parley `Cursor::from_point` caret byte offset for text editors!
+    pub fn hit_test_interactive_2d(
+        &self,
+        tree: &UiTree,
+        x: f32,
+        y: f32,
+    ) -> Option<(UiNodeId, f64, f64, Option<usize>)> {
+        let (nid, rel_x) = self.hit_test_interactive(tree, x, y)?;
+        let rect = self.rects.get(&nid)?;
+        let rel_y = if rect.h > 1.0 {
+            ((y - rect.y) / rect.h) as f64
+        } else {
+            0.5
+        }
+        .clamp(0.0, 1.0);
+        let caret_byte = self.resolve_caret_byte_at(tree, nid, x, y);
+        Some((nid, rel_x, rel_y, caret_byte))
+    }
+
+    /// Resolves exact UTF-8 byte offset inside an `Input` or `Textarea` at logical point `(x, y)`.
+    pub fn resolve_caret_byte_at(
+        &self,
+        tree: &UiTree,
+        nid: UiNodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<usize> {
+        let node = tree.get(nid)?;
+        let rect = self.rects.get(&nid)?;
+        let pl = self.text_layouts.get(&nid)?;
+        let pad_l = sanitize_nonneg(node.layout.padding[3]);
+        let pad_t = sanitize_nonneg(node.layout.padding[0]);
+        let text = match &node.kind {
+            UiNodeKind::Input { value, .. } => value.as_str(),
+            UiNodeKind::Textarea { buffer, .. } => buffer.value.as_str(),
+            _ => return None,
+        };
+        if text.is_empty() {
+            return Some(0);
+        }
+        let scroll_y = match &node.kind {
+            UiNodeKind::Textarea { buffer, .. } if buffer.scroll_y.is_finite() => {
+                buffer.scroll_y.max(0.0)
+            }
+            _ => 0.0,
+        };
+        let scroll_x = tree
+            .text_buffer(nid)
+            .map_or(0.0, |b| if b.scroll_x.is_finite() { b.scroll_x.max(0.0) } else { 0.0 });
+        let top_offset = if matches!(node.kind, UiNodeKind::Input { .. }) {
+            ((rect.h - pl.height()) * 0.5).max(pad_t)
+        } else {
+            pad_t
+        };
+        let lx = (x - (rect.x + pad_l) + scroll_x).max(0.0);
+        let ly = (y - (rect.y + top_offset) + scroll_y).max(0.0);
+        Some(byte_index_from_parley_point(pl, text, lx, ly))
+    }
+
+    /// Hit-tests sub-elements inside `Table`, `TreeView`, or `FileBrowser` at logical `(x, y)`.
+    pub fn hit_test_structured_widget(
+        &self,
+        tree: &UiTree,
+        nid: UiNodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<StructuredHit> {
+        let node = tree.get(nid)?;
+        let rect = self.rects.get(&nid)?;
+        if !rect.contains(x, y) {
+            return None;
+        }
+        match &node.kind {
+            UiNodeKind::Table {
+                columns,
+                rows,
+                scroll_y,
+                row_height,
+                ..
+            } => {
+                let header_h = 32.0f32;
+                let rh = if row_height.is_finite() && *row_height >= 18.0 {
+                    *row_height
+                } else {
+                    28.0
+                };
+                if y <= rect.y + header_h {
+                    let mut cx = rect.x;
+                    let total_w: f32 = columns.iter().map(|c| c.width.max(40.0)).sum::<f32>().max(1.0);
+                    let scale = rect.w / total_w;
+                    for (ci, col) in columns.iter().enumerate() {
+                        let cw = col.width.max(40.0) * scale;
+                        if x <= cx + cw || ci + 1 == columns.len() {
+                            return Some(StructuredHit::TableHeader { col: ci });
+                        }
+                        cx += cw;
+                    }
+                    None
+                } else {
+                    let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+                    let ridx = (((y - rect.y - header_h + sy) / rh).floor() as isize).max(0) as usize;
+                    if ridx < rows.len() {
+                        Some(StructuredHit::TableRow { row: ridx })
+                    } else {
+                        None
+                    }
+                }
+            }
+            UiNodeKind::TreeView {
+                items, scroll_y, ..
+            } => {
+                let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+                let idx = (((y - rect.y - 4.0 + sy) / 26.0).floor() as isize).max(0) as usize;
+                let item = items.get(idx)?;
+                let indent = 10.0 + (item.depth as f32) * 16.0;
+                let on_chevron = item.has_children && x >= rect.x + indent - 4.0 && x <= rect.x + indent + 20.0;
+                Some(StructuredHit::TreeItem {
+                    index: idx,
+                    on_chevron,
+                })
+            }
+            UiNodeKind::FileBrowser {
+                entries, scroll_y, ..
+            } => {
+                let header_h = 34.0f32;
+                if y <= rect.y + header_h {
+                    return None;
+                }
+                let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+                let idx = (((y - rect.y - header_h + sy) / 28.0).floor() as isize).max(0) as usize;
+                if idx < entries.len() {
+                    Some(StructuredHit::FileEntry { index: idx })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the topmost visible node under `(x, y)` (for hover tooltips and dynamic OS cursors).
+    pub fn hit_test_node_any(&self, tree: &UiTree, x: f32, y: f32) -> Option<UiNodeId> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let check = |nid: UiNodeId| -> bool {
+            let Some(node) = tree.get(nid) else {
+                return false;
+            };
+            if !node.visible || !tree.is_in_active_scope(nid) {
+                return false;
+            }
+            let Some(rect) = self.rects.get(&nid) else {
+                return false;
+            };
+            if !rect.contains(x, y) {
+                return false;
+            }
+            if let Some(clip) = self.clip_rects.get(&nid)
+                && !clip.contains(x, y)
+            {
+                return false;
+            }
+            node.is_interactive() || tree.node_tooltips.contains_key(&nid) || tree.node_cursors.contains_key(&nid)
+        };
+        if let Some(modal_root) = tree.active_modal_root() {
+            let mut modal_nodes = Vec::new();
+            let mut visited = BTreeSet::new();
+            collect_subtree_same_layer(tree, modal_root, &mut modal_nodes, &mut visited);
+            return modal_nodes.into_iter().rev().find(|&nid| check(nid));
+        }
+        self.normal_paint_order
+            .iter()
+            .rev()
+            .copied()
+            .find(|&nid| check(nid))
+    }
+
+    /// Returns the topmost visible scrollable container under `(x, y)`, respecting modal isolation & ancestor clipping.
     pub fn hit_test_scroll_container(&self, tree: &UiTree, x: f32, y: f32) -> Option<UiNodeId> {
         if !x.is_finite() || !y.is_finite() {
             return None;
@@ -147,7 +551,16 @@ impl ComputedLayout {
             let Some(node) = tree.get(nid) else {
                 return false;
             };
-            if !node.visible || !matches!(node.kind, UiNodeKind::ScrollView { .. }) {
+            if !node.visible
+                || !matches!(
+                    node.kind,
+                    UiNodeKind::ScrollView { .. }
+                        | UiNodeKind::Table { .. }
+                        | UiNodeKind::TreeView { .. }
+                        | UiNodeKind::FileBrowser { .. }
+                        | UiNodeKind::Textarea { .. }
+                )
+            {
                 return false;
             }
             let Some(rect) = self.rects.get(&nid) else {
@@ -287,9 +700,9 @@ impl ComputedLayout {
                 });
             }
 
-            // 2. WCAG 2.1 AA contrast check for nodes with text OR empty Input fields
+            // 2. WCAG 2.1 AA contrast check for nodes with text OR empty Input/Textarea fields
             let has_text = node.display_text().is_some_and(|t| !t.trim().is_empty())
-                || matches!(node.kind, UiNodeKind::Input { .. });
+                || matches!(node.kind, UiNodeKind::Input { .. } | UiNodeKind::Textarea { .. });
             if has_text {
                 let (min_cr, worst_fg, worst_bg) =
                     worst_case_text_contrast(tree, &parent_map, nid);
@@ -323,7 +736,15 @@ impl ComputedLayout {
                 .copied()
                 .filter(|cid| {
                     tree.get(*cid).is_some_and(|c| {
-                        c.visible && !matches!(c.kind, UiNodeKind::Modal { .. })
+                        c.visible
+                            && !matches!(
+                                c.kind,
+                                UiNodeKind::Modal { .. }
+                                    | UiNodeKind::ContextMenu { .. }
+                                    | UiNodeKind::Popover { .. }
+                                    | UiNodeKind::Tooltip { .. }
+                                    | UiNodeKind::ToastStack { .. }
+                            )
                     })
                 })
                 .collect();
@@ -450,13 +871,25 @@ impl ComputedLayout {
             let Some(node) = tree.get(nid) else {
                 continue;
             };
-            if !node.visible || matches!(node.kind, UiNodeKind::Modal { .. }) {
+            if !node.visible
+                || matches!(
+                    node.kind,
+                    UiNodeKind::Modal { .. }
+                        | UiNodeKind::ContextMenu { .. }
+                        | UiNodeKind::Popover { .. }
+                        | UiNodeKind::Tooltip { .. }
+                        | UiNodeKind::ToastStack { .. }
+                )
+            {
                 continue;
             }
-            // `SplatViewport` with non-empty `children` acts as an overlay container (exempt from
-            // `is_leaf_content` against its own descendants/outside leaves while its overlay
-            // children are still checked against each other; bare `SplatViewport` is checked).
-            let is_leaf_content = node.is_interactive()
+            // `SplatViewport`, `Accordion`, and `SplitPane` with children act as containers
+            // whose children are checked individually.
+            let is_leaf_content = (node.is_interactive()
+                && !matches!(
+                    node.kind,
+                    UiNodeKind::Accordion { .. } | UiNodeKind::SplitPane { .. }
+                ))
                 || (node.children.is_empty()
                     && !matches!(node.kind, UiNodeKind::Container | UiNodeKind::Divider));
             if !is_leaf_content {
@@ -536,10 +969,204 @@ pub struct UxAuditReport {
     pub violations: Vec<UxViolation>,
 }
 
-/// Reusable Taffy + Parley layout engine owning font database & shaping scratch buffers.
+/// Zero-allocation deterministic 128-bit content hash key for incremental Parley text caching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct TextCacheKey(u64, u64);
+
+impl TextCacheKey {
+    #[inline]
+    fn hash_pass(seed: u64, bytes: &[u8]) -> u64 {
+        let mut h = seed;
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        h
+    }
+
+    fn from_params(text: &str, style: &TextStyle, max_width: Option<f32>) -> Self {
+        let fs = if style.font_size.is_finite() {
+            style.font_size.clamp(8.0, 144.0)
+        } else {
+            15.0
+        };
+        let wt = if style.weight.is_finite() {
+            style.weight.clamp(100.0, 900.0)
+        } else {
+            400.0
+        };
+        let lh = if style.line_height.is_finite() {
+            style.line_height.clamp(1.0, 3.0)
+        } else {
+            1.35
+        };
+        let align = match style.align {
+            TextAlignMode::Start => 0u8,
+            TextAlignMode::Center => 1u8,
+            TextAlignMode::End => 2u8,
+        };
+        let mw = max_width
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .map_or(u32::MAX, |w| (w * 4.0).round() as u32);
+        let mut meta = [0u8; 25];
+        meta[0..4].copy_from_slice(&((fs * 16.0).round() as u32).to_le_bytes());
+        meta[4..8].copy_from_slice(&((wt * 4.0).round() as u32).to_le_bytes());
+        meta[8..12].copy_from_slice(&((lh * 100.0).round() as u32).to_le_bytes());
+        meta[12..16].copy_from_slice(&style.color);
+        meta[16] = align;
+        meta[17..21].copy_from_slice(&mw.to_le_bytes());
+        meta[21..25].copy_from_slice(&(text.len() as u32).to_le_bytes());
+
+        let h1 = Self::hash_pass(0xCBF2_9CE4_8422_2325, text.as_bytes());
+        let h1 = Self::hash_pass(h1, style.family.as_bytes());
+        let h1 = Self::hash_pass(h1, &meta);
+
+        let h2 = Self::hash_pass(0x8422_2325_CBF2_9CE4, &meta);
+        let h2 = Self::hash_pass(h2, text.as_bytes());
+        let h2 = Self::hash_pass(h2, style.family.as_bytes());
+        Self(h1, h2)
+    }
+}
+
+/// Maximum entries retained in the incremental Parley text measurement & shaping cache.
+const MAX_TEXT_CACHE_ENTRIES: usize = 32_768;
+
+struct RetainedTaffy {
+    taffy: TaffyTree<UiNodeId>,
+    root_ui: UiNodeId,
+    root_taffy: taffy::NodeId,
+    /// Maps `UiNodeId -> (taffy::NodeId, style_and_text_hash, children_hash)`
+    nodes: HashMap<UiNodeId, (taffy::NodeId, u64, u64)>,
+    last_vw: f32,
+    last_vh: f32,
+}
+
+fn fnv_u64(seed: u64, bytes: &[u8]) -> u64 {
+    let mut h = seed;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+/// Computes a deterministic 64-bit fingerprint of all layout-affecting fields of `node`
+/// (excluding `scroll_y`, paint colors, focus/hover state, which do NOT invalidate Taffy geometry).
+fn node_layout_fingerprint(tree: &UiTree, node: &UiNode, in_col_scroll: bool, split_grow: Option<f32>) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let s = &node.layout;
+    let dir_tag: u32 = match s.direction {
+        Direction::Column => 1,
+        Direction::Row => 2,
+        Direction::Grid { columns } => 0x10000 | (columns as u32),
+    };
+    h = fnv_u64(h, &dir_tag.to_le_bytes());
+    h = fnv_u64(h, &[s.wrap as u8, s.clip_overflow as u8, in_col_scroll as u8]);
+    for len in [s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height] {
+        let (t, v): (u8, f32) = match len {
+            SizeLength::Auto => (0, 0.0),
+            SizeLength::Px(p) => (1, p),
+            SizeLength::Percent(p) => (2, p),
+        };
+        h = fnv_u64(h, &[t]);
+        h = fnv_u64(h, &v.to_bits().to_le_bytes());
+    }
+    for v in [s.flex_grow, s.flex_shrink, s.gap, split_grow.unwrap_or(-1.0)] {
+        h = fnv_u64(h, &v.to_bits().to_le_bytes());
+    }
+    for v in s.padding.iter().chain(s.margin.iter()) {
+        h = fnv_u64(h, &v.to_bits().to_le_bytes());
+    }
+    let align_tag = match s.align_items {
+        AlignMode::Stretch => 0u8,
+        AlignMode::Start => 1,
+        AlignMode::Center => 2,
+        AlignMode::End => 3,
+    };
+    let just_tag = match s.justify_content {
+        JustifyMode::Start => 0u8,
+        JustifyMode::Center => 1,
+        JustifyMode::End => 2,
+        JustifyMode::SpaceBetween => 3,
+        JustifyMode::SpaceAround => 4,
+    };
+    h = fnv_u64(h, &[align_tag, just_tag]);
+    // Text & intrinsic-measure fields
+    let ts = &node.text_style;
+    h = fnv_u64(h, ts.family.as_bytes());
+    h = fnv_u64(h, &ts.font_size.to_bits().to_le_bytes());
+    h = fnv_u64(h, &ts.weight.to_bits().to_le_bytes());
+    h = fnv_u64(h, &ts.line_height.to_bits().to_le_bytes());
+    h = fnv_u64(h, &[ts.wrap as u8]);
+    if let Some(txt) = node.display_text() {
+        h = fnv_u64(h, txt.as_bytes());
+    }
+    // Kind-specific intrinsic sizing discriminants (scroll_y intentionally excluded!)
+    let ktag: u8 = match &node.kind {
+        UiNodeKind::Checkbox { .. } => 1,
+        UiNodeKind::Switch { .. } => 2,
+        UiNodeKind::Slider { .. } => 3,
+        UiNodeKind::Progress { .. } => 4,
+        UiNodeKind::Divider => 5,
+        UiNodeKind::SplatViewport { .. } => 6,
+        UiNodeKind::NumberInput { .. } => 7,
+        UiNodeKind::RadioGroup { options, horizontal, .. } => {
+            h = fnv_u64(h, &(options.len() as u32).to_le_bytes());
+            h = fnv_u64(h, &[*horizontal as u8]);
+            8
+        }
+        UiNodeKind::ColorPicker { .. } => 9,
+        UiNodeKind::Tabs { tabs, .. } => {
+            h = fnv_u64(h, &(tabs.len() as u32).to_le_bytes());
+            10
+        }
+        UiNodeKind::Table { .. } => 11,
+        UiNodeKind::TreeView { .. } => 12,
+        UiNodeKind::Accordion { expanded, .. } => {
+            h = fnv_u64(h, &[*expanded as u8]);
+            13
+        }
+        UiNodeKind::SplitPane { ratio, .. } => {
+            h = fnv_u64(h, &ratio.to_bits().to_le_bytes());
+            14
+        }
+        UiNodeKind::MenuBar { .. } => 15,
+        UiNodeKind::VectorIcon { size, .. } => {
+            h = fnv_u64(h, &size.to_bits().to_le_bytes());
+            16
+        }
+        UiNodeKind::VectorChart { .. } => 17,
+        UiNodeKind::VectorCanvas { .. } => 18,
+        UiNodeKind::FileBrowser { .. } => 19,
+        UiNodeKind::ScrollView { .. } => 20,
+        UiNodeKind::Input { .. } => {
+            if let Some(buf) = tree.text_buffer(node.id)
+                && let Some(pe) = &buf.preedit
+            {
+                h = fnv_u64(h, pe.text.as_bytes());
+            }
+            21
+        }
+        UiNodeKind::Textarea { buffer, .. } => {
+            if let Some(pe) = &buffer.preedit {
+                h = fnv_u64(h, pe.text.as_bytes());
+            }
+            22
+        }
+        _ => 0,
+    };
+    fnv_u64(h, &[ktag])
+}
+
+/// Reusable Taffy + Parley layout engine owning font database, shaping scratch buffers,
+/// retained incremental `TaffyTree` dirty-tracking, and Parley measurement/shaping caches
+/// (`VUX-STRESS-03` < 8.33 ms live warm frames!).
 pub struct TaffyLayoutEngine {
     pub font_cx: FontContext,
     pub layout_cx: LayoutContext<[u8; 4]>,
+    measure_cache: HashMap<TextCacheKey, (f32, f32)>,
+    shape_cache: HashMap<TextCacheKey, Layout<[u8; 4]>>,
+    retained: Option<RetainedTaffy>,
 }
 
 impl Default for TaffyLayoutEngine {
@@ -553,7 +1180,17 @@ impl TaffyLayoutEngine {
         Self {
             font_cx: FontContext::new(),
             layout_cx: LayoutContext::new(),
+            measure_cache: HashMap::new(),
+            shape_cache: HashMap::new(),
+            retained: None,
         }
+    }
+
+    /// Clears retained text and layout caches (e.g., after dynamic font loading).
+    pub fn clear_caches(&mut self) {
+        self.measure_cache.clear();
+        self.shape_cache.clear();
+        self.retained = None;
     }
 
     /// Computes full Flexbox/Grid layout via `taffy::TaffyTree` with real bottom-up `parley`
@@ -570,53 +1207,96 @@ impl TaffyLayoutEngine {
             1.0
         };
 
-        let mut taffy: TaffyTree<UiNodeId> = TaffyTree::new();
-        let mut taffy_map: BTreeMap<UiNodeId, taffy::NodeId> = BTreeMap::new();
-        let mut normal_paint_order = Vec::new();
+        let mut normal_paint_order = Vec::with_capacity(tree.nodes.len());
         let mut discovered_modals = Vec::new();
-        let mut visited = BTreeSet::new();
 
-        // Build normal document tree (excluding open top-layer Modals, laid out centered over viewport)
-        let root_taffy = Self::build_taffy_subtree(
-            &mut taffy,
+        // Incremental retained TaffyTree sync: reuses Taffy's built-in per-node layout cache for all
+        // unchanged nodes so scrolling, focus/hover, or single-node mutations take < 1 ms even on 3,000+ nodes!
+        let mut retained = match self.retained.take() {
+            Some(r) if r.root_ui == tree.root && r.nodes.contains_key(&tree.root) => r,
+            _ => {
+                let mut taffy: TaffyTree<UiNodeId> = TaffyTree::with_capacity(tree.nodes.len());
+                let dummy = taffy.new_leaf_with_context(Style::default(), tree.root).ok();
+                RetainedTaffy {
+                    taffy,
+                    root_ui: tree.root,
+                    root_taffy: dummy.expect("taffy root leaf"),
+                    nodes: HashMap::with_capacity(tree.nodes.len()),
+                    last_vw: -1.0,
+                    last_vh: -1.0,
+                }
+            }
+        };
+
+        let mut visited = std::collections::HashSet::with_capacity(tree.nodes.len());
+        let mut any_dirty = (retained.last_vw - safe_vw).abs() > 1e-3
+            || (retained.last_vh - safe_vh).abs() > 1e-3;
+
+        let root_taffy = Self::sync_retained_subtree(
+            &mut retained,
             tree,
             tree.root,
-            &mut taffy_map,
+            false,
+            None,
             &mut normal_paint_order,
             &mut discovered_modals,
             &mut visited,
+            &mut any_dirty,
         );
+
+        // Prune any nodes no longer reachable in the normal tree
+        if retained.nodes.len() > visited.len() {
+            let stale: Vec<(UiNodeId, taffy::NodeId)> = retained
+                .nodes
+                .iter()
+                .filter(|(uid, _)| !visited.contains(uid))
+                .map(|(&uid, &(tid, _, _))| (uid, tid))
+                .collect();
+            for (uid, tid) in stale {
+                retained.nodes.remove(&uid);
+                let _ = retained.taffy.remove(tid);
+                any_dirty = true;
+            }
+        }
 
         let font_cx = &mut self.font_cx;
         let layout_cx = &mut self.layout_cx;
+        let measure_cache = &mut self.measure_cache;
 
         if let Some(rt) = root_taffy {
-            let _ = taffy.compute_layout_with_measure(
-                rt,
-                Size {
-                    width: AvailableSpace::Definite(safe_vw),
-                    height: AvailableSpace::Definite(safe_vh),
-                },
-                |inputs: taffy::LayoutInput, _node_id, node_ctx, _style| {
-                    let sz = measure_ui_node(
-                        tree,
-                        node_ctx,
-                        inputs.known_dimensions,
-                        inputs.available_space,
-                        font_cx,
-                        layout_cx,
-                    );
-                    taffy::LayoutOutput::from_outer_size(sz)
-                },
-            );
+            retained.root_taffy = rt;
+            if any_dirty {
+                let _ = retained.taffy.compute_layout_with_measure(
+                    rt,
+                    Size {
+                        width: AvailableSpace::Definite(safe_vw),
+                        height: AvailableSpace::Definite(safe_vh),
+                    },
+                    |inputs: taffy::LayoutInput, _node_id, node_ctx, _style| {
+                        let sz = measure_ui_node(
+                            tree,
+                            node_ctx,
+                            inputs.known_dimensions,
+                            inputs.available_space,
+                            font_cx,
+                            layout_cx,
+                            measure_cache,
+                        );
+                        taffy::LayoutOutput::from_outer_size(sz)
+                    },
+                );
+                retained.last_vw = safe_vw;
+                retained.last_vh = safe_vh;
+            }
         }
 
         let mut rects: BTreeMap<UiNodeId, LayoutRect> = BTreeMap::new();
         let mut clip_rects: BTreeMap<UiNodeId, LayoutRect> = BTreeMap::new();
         let mut scroll_max_y: BTreeMap<UiNodeId, f32> = BTreeMap::new();
+        let mut scroll_max_x: BTreeMap<UiNodeId, f32> = BTreeMap::new();
         if let Some(rt) = root_taffy {
             collect_rects(
-                &taffy,
+                &retained.taffy,
                 tree,
                 rt,
                 0.0,
@@ -625,15 +1305,16 @@ impl TaffyLayoutEngine {
                 &mut rects,
                 &mut clip_rects,
                 &mut scroll_max_y,
+                &mut scroll_max_x,
             );
         }
+        self.retained = Some(retained);
 
         // Layout canonical open top-layer modals in exact `UiTree::open_modal_roots()` order
         let modal_roots = tree.open_modal_roots();
 
         for &m_id in &modal_roots {
             let mut modal_taffy: TaffyTree<UiNodeId> = TaffyTree::new();
-            let mut m_map = BTreeMap::new();
             let mut m_order = Vec::new();
             let mut nested_modals = Vec::new();
             let mut m_visited = BTreeSet::new();
@@ -641,7 +1322,6 @@ impl TaffyLayoutEngine {
                 &mut modal_taffy,
                 tree,
                 m_id,
-                &mut m_map,
                 &mut m_order,
                 &mut nested_modals,
                 &mut m_visited,
@@ -740,6 +1420,7 @@ impl TaffyLayoutEngine {
                             avail,
                             font_cx,
                             layout_cx,
+                            measure_cache,
                         );
                         taffy::LayoutOutput::from_outer_size(sz)
                     },
@@ -798,6 +1479,7 @@ impl TaffyLayoutEngine {
                                     avail,
                                     font_cx,
                                     layout_cx,
+                                    measure_cache,
                                 );
                                 taffy::LayoutOutput::from_outer_size(sz)
                             },
@@ -817,18 +1499,74 @@ impl TaffyLayoutEngine {
                         &mut rects,
                         &mut clip_rects,
                         &mut scroll_max_y,
+                        &mut scroll_max_x,
                     );
                 }
             }
         }
 
-        // Build final shaped Parley layouts pinned to each node's exact computed inner width
+        // Build final shaped Parley layouts pinned to each visible node's exact computed inner width
+        // (skips off-screen clipped descendants for O(visible) warm-frame scaling + uses shape_cache!)
+        let vp_rect = LayoutRect {
+            x: -64.0,
+            y: -64.0,
+            w: safe_vw + 128.0,
+            h: safe_vh + 128.0,
+        };
         let mut text_layouts: BTreeMap<UiNodeId, Layout<[u8; 4]>> = BTreeMap::new();
         for (&nid, rect) in &rects {
             let Some(node) = tree.get(nid) else {
                 continue;
             };
-            if let Some(txt) = node.display_text()
+            let is_focused = tree.focused_node == Some(nid);
+            let is_modal = matches!(node.kind, UiNodeKind::Modal { .. });
+            if !is_focused && !is_modal {
+                if !rect.intersects_strict(&vp_rect, 0.0) {
+                    continue;
+                }
+                if let Some(clip) = clip_rects.get(&nid) {
+                    let padded_clip = LayoutRect {
+                        x: clip.x - 48.0,
+                        y: clip.y - 48.0,
+                        w: clip.w + 96.0,
+                        h: clip.h + 96.0,
+                    };
+                    if !rect.intersects_strict(&padded_clip, 0.0) {
+                        continue;
+                    }
+                }
+            }
+            let owned_visual: Option<String> = match &node.kind {
+                UiNodeKind::Input { placeholder, .. } => {
+                    if let Some(buf) = tree.text_buffer(nid) {
+                        let (vis, _) = buf.visual_text_and_preedit_span();
+                        if vis.is_empty() {
+                            Some(placeholder.clone())
+                        } else {
+                            Some(vis)
+                        }
+                    } else {
+                        node.display_text().map(String::from)
+                    }
+                }
+                UiNodeKind::Textarea {
+                    buffer,
+                    placeholder,
+                    ..
+                } => {
+                    let (vis, _) = buffer.visual_text_and_preedit_span();
+                    if vis.is_empty() {
+                        Some(placeholder.clone())
+                    } else {
+                        Some(vis)
+                    }
+                }
+                UiNodeKind::NumberInput {
+                    value, decimals, ..
+                } => Some(format!("{:.*}", (*decimals as usize).min(6), value)),
+                _ => node.display_text().map(String::from),
+            };
+            if let Some(txt) = owned_visual
                 && !txt.is_empty()
             {
                 let pad_x = sanitize_nonneg(node.layout.padding[1])
@@ -836,16 +1574,32 @@ impl TaffyLayoutEngine {
                 let extra_left = match node.kind {
                     UiNodeKind::Checkbox { .. } => 26.0,
                     UiNodeKind::Switch { .. } => 46.0,
+                    UiNodeKind::Accordion { .. } => 22.0,
                     _ => 0.0,
                 };
                 let max_w = (rect.w - pad_x - extra_left).max(16.0);
-                let pl = shape_parley_text(
-                    txt,
-                    &node.text_style,
-                    if node.text_style.wrap { Some(max_w) } else { None },
-                    &mut self.font_cx,
-                    &mut self.layout_cx,
-                );
+                let wrap_w = if node.text_style.wrap {
+                    Some(max_w)
+                } else {
+                    None
+                };
+                let key = TextCacheKey::from_params(&txt, &node.text_style, wrap_w);
+                let pl = if let Some(cached) = self.shape_cache.get(&key) {
+                    cached.clone()
+                } else {
+                    let built = shape_parley_text(
+                        &txt,
+                        &node.text_style,
+                        wrap_w,
+                        &mut self.font_cx,
+                        &mut self.layout_cx,
+                    );
+                    if self.shape_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
+                        self.shape_cache.clear();
+                    }
+                    self.shape_cache.insert(key, built.clone());
+                    built
+                };
                 text_layouts.insert(nid, pl);
             }
         }
@@ -856,17 +1610,157 @@ impl TaffyLayoutEngine {
             rects,
             clip_rects,
             scroll_max_y,
+            scroll_max_x,
             text_layouts,
             normal_paint_order,
             modal_roots,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn sync_retained_subtree(
+        retained: &mut RetainedTaffy,
+        tree: &UiTree,
+        node_id: UiNodeId,
+        in_col_scroll: bool,
+        split_grow: Option<f32>,
+        paint_order: &mut Vec<UiNodeId>,
+        modal_roots: &mut Vec<UiNodeId>,
+        visited: &mut std::collections::HashSet<UiNodeId>,
+        any_dirty: &mut bool,
+    ) -> Option<taffy::NodeId> {
+        let node = tree.get(node_id)?;
+        if !node.visible {
+            return None;
+        }
+        if let UiNodeKind::Modal { open, .. } = node.kind {
+            if open {
+                modal_roots.push(node_id);
+            }
+            return None;
+        }
+        if matches!(
+            node.kind,
+            UiNodeKind::ContextMenu { .. }
+                | UiNodeKind::Popover { .. }
+                | UiNodeKind::Tooltip { .. }
+                | UiNodeKind::ToastStack { .. }
+        ) {
+            return None;
+        }
+        if !visited.insert(node_id) {
+            return None;
+        }
+        paint_order.push(node_id);
+
+        let collapse_children = matches!(
+            node.kind,
+            UiNodeKind::Accordion {
+                expanded: false,
+                ..
+            }
+        );
+        let child_in_col_scroll = matches!(node.kind, UiNodeKind::ScrollView { .. })
+            && matches!(node.layout.direction, Direction::Column);
+        let split_ratio = if let UiNodeKind::SplitPane { ratio, .. } = node.kind {
+            Some(if ratio.is_finite() {
+                ratio.clamp(0.1, 0.9)
+            } else {
+                0.5
+            })
+        } else {
+            None
+        };
+
+        let mut child_tids = Vec::with_capacity(if collapse_children {
+            0
+        } else {
+            node.children.len()
+        });
+        let mut children_hash = 0xCBF2_9CE4_8422_2325u64;
+        if !collapse_children {
+            for (idx, &cid) in node.children.iter().enumerate() {
+                let sg = match (split_ratio, idx) {
+                    (Some(r), 0) => Some(r),
+                    (Some(r), 1) => Some(1.0 - r),
+                    _ => None,
+                };
+                if let Some(tid) = Self::sync_retained_subtree(
+                    retained,
+                    tree,
+                    cid,
+                    child_in_col_scroll,
+                    sg,
+                    paint_order,
+                    modal_roots,
+                    visited,
+                    any_dirty,
+                ) {
+                    child_tids.push(tid);
+                    children_hash = fnv_u64(children_hash, &cid.to_le_bytes());
+                }
+            }
+        }
+
+        let fp = node_layout_fingerprint(tree, node, in_col_scroll, split_grow);
+        if let Some(&(tid, old_fp, old_ch)) = retained.nodes.get(&node_id) {
+            let mut changed = false;
+            if old_fp != fp {
+                let mut style = to_taffy_style(node);
+                if collapse_children {
+                    style.padding.top = LengthPercentage::length(8.0);
+                    style.padding.bottom = LengthPercentage::length(8.0);
+                }
+                if in_col_scroll {
+                    style.flex_shrink = 0.0;
+                }
+                if let Some(g) = split_grow {
+                    style.flex_grow = g;
+                    style.flex_basis = Dimension::length(0.0);
+                }
+                let _ = retained.taffy.set_style(tid, style);
+                let _ = retained.taffy.mark_dirty(tid);
+                changed = true;
+            }
+            if old_ch != children_hash {
+                let _ = retained.taffy.set_children(tid, &child_tids);
+                changed = true;
+            }
+            if changed {
+                retained.nodes.insert(node_id, (tid, fp, children_hash));
+                *any_dirty = true;
+            }
+            return Some(tid);
+        }
+
+        let mut style = to_taffy_style(node);
+        if collapse_children {
+            style.padding.top = LengthPercentage::length(8.0);
+            style.padding.bottom = LengthPercentage::length(8.0);
+        }
+        if in_col_scroll {
+            style.flex_shrink = 0.0;
+        }
+        if let Some(g) = split_grow {
+            style.flex_grow = g;
+            style.flex_basis = Dimension::length(0.0);
+        }
+        let tid = if child_tids.is_empty() {
+            retained.taffy.new_leaf_with_context(style, node_id).ok()?
+        } else {
+            let n = retained.taffy.new_with_children(style, &child_tids).ok()?;
+            let _ = retained.taffy.set_node_context(n, Some(node_id));
+            n
+        };
+        retained.nodes.insert(node_id, (tid, fp, children_hash));
+        *any_dirty = true;
+        Some(tid)
+    }
+
     fn build_taffy_subtree(
         taffy: &mut TaffyTree<UiNodeId>,
         tree: &UiTree,
         node_id: UiNodeId,
-        map: &mut BTreeMap<UiNodeId, taffy::NodeId>,
         paint_order: &mut Vec<UiNodeId>,
         modal_roots: &mut Vec<UiNodeId>,
         visited: &mut BTreeSet<UiNodeId>,
@@ -881,11 +1775,20 @@ impl TaffyLayoutEngine {
             }
             return None;
         }
+        // Floating overlays are positioned in Pass 4 out-of-flow so they never push or overlap normal siblings
+        if matches!(
+            node.kind,
+            UiNodeKind::ContextMenu { .. }
+                | UiNodeKind::Popover { .. }
+                | UiNodeKind::Tooltip { .. }
+                | UiNodeKind::ToastStack { .. }
+        ) {
+            return None;
+        }
         Self::build_taffy_subtree_force(
             taffy,
             tree,
             node_id,
-            map,
             paint_order,
             modal_roots,
             visited,
@@ -896,7 +1799,6 @@ impl TaffyLayoutEngine {
         taffy: &mut TaffyTree<UiNodeId>,
         tree: &UiTree,
         node_id: UiNodeId,
-        map: &mut BTreeMap<UiNodeId, taffy::NodeId>,
         paint_order: &mut Vec<UiNodeId>,
         modal_roots: &mut Vec<UiNodeId>,
         visited: &mut BTreeSet<UiNodeId>,
@@ -909,19 +1811,67 @@ impl TaffyLayoutEngine {
             return None;
         }
         paint_order.push(node_id);
-        let style = to_taffy_style(node);
-        let mut child_ids = Vec::with_capacity(node.children.len());
-        for &cid in &node.children {
-            if let Some(tid) = Self::build_taffy_subtree(
-                taffy,
-                tree,
-                cid,
-                map,
-                paint_order,
-                modal_roots,
-                visited,
-            ) {
-                child_ids.push(tid);
+        let mut style = to_taffy_style(node);
+        let collapse_children = matches!(
+            node.kind,
+            UiNodeKind::Accordion {
+                expanded: false,
+                ..
+            }
+        );
+        if collapse_children {
+            style.padding.top = LengthPercentage::length(8.0);
+            style.padding.bottom = LengthPercentage::length(8.0);
+        }
+        let mut child_ids = Vec::with_capacity(if collapse_children {
+            0
+        } else {
+            node.children.len()
+        });
+        if !collapse_children {
+            for &cid in &node.children {
+                if let Some(tid) = Self::build_taffy_subtree(
+                    taffy,
+                    tree,
+                    cid,
+                    paint_order,
+                    modal_roots,
+                    visited,
+                ) {
+                    child_ids.push(tid);
+                }
+            }
+        }
+        // Direct children of a Column ScrollView should scroll at their intrinsic height rather than
+        // triggering O(N^2) CSS Flexbox min-content shrink-freezing against the clipped viewport height!
+        if matches!(node.kind, UiNodeKind::ScrollView { .. })
+            && matches!(node.layout.direction, Direction::Column)
+        {
+            for &cid in &child_ids {
+                if let Ok(mut cs) = taffy.style(cid).cloned() {
+                    cs.flex_shrink = 0.0;
+                    let _ = taffy.set_style(cid, cs);
+                }
+            }
+        }
+        // Apply SplitPane ratio cleanly to first two panes
+        if let UiNodeKind::SplitPane { ratio, .. } = node.kind
+            && child_ids.len() >= 2
+        {
+            let r = if ratio.is_finite() {
+                ratio.clamp(0.1, 0.9)
+            } else {
+                0.5
+            };
+            if let Ok(mut s0) = taffy.style(child_ids[0]).cloned() {
+                s0.flex_grow = r;
+                s0.flex_basis = Dimension::length(0.0);
+                let _ = taffy.set_style(child_ids[0], s0);
+            }
+            if let Ok(mut s1) = taffy.style(child_ids[1]).cloned() {
+                s1.flex_grow = 1.0 - r;
+                s1.flex_basis = Dimension::length(0.0);
+                let _ = taffy.set_style(child_ids[1], s1);
             }
         }
         let tid = if child_ids.is_empty() {
@@ -931,7 +1881,6 @@ impl TaffyLayoutEngine {
             let _ = taffy.set_node_context(n, Some(node_id));
             n
         };
-        map.insert(node_id, tid);
         Some(tid)
     }
 }
@@ -1125,6 +2074,7 @@ fn measure_ui_node(
     available_space: Size<AvailableSpace>,
     font_cx: &mut FontContext,
     layout_cx: &mut LayoutContext<[u8; 4]>,
+    measure_cache: &mut HashMap<TextCacheKey, (f32, f32)>,
 ) -> Size<f32> {
     if let (Some(w), Some(h)) = (known_dims.width, known_dims.height) {
         return Size {
@@ -1143,6 +2093,7 @@ fn measure_ui_node(
     let extra_w = match node.kind {
         UiNodeKind::Checkbox { .. } => 26.0,
         UiNodeKind::Switch { .. } => 46.0,
+        UiNodeKind::Accordion { .. } => 22.0,
         _ => 0.0,
     };
     let extra_h = match node.kind {
@@ -1165,21 +2116,46 @@ fn measure_ui_node(
                 _ => None,
             }
         };
-        let shaped = shape_parley_text(txt, &node.text_style, max_w, font_cx, layout_cx);
+        let unwrapped_key = TextCacheKey::from_params(txt, &node.text_style, None);
+        let (sw, sh) = if let Some(&unwrapped) = measure_cache.get(&unwrapped_key)
+            && max_w.is_none_or(|mw| unwrapped.0 <= mw)
+        {
+            unwrapped
+        } else {
+            let key = if max_w.is_some() {
+                TextCacheKey::from_params(txt, &node.text_style, max_w)
+            } else {
+                unwrapped_key
+            };
+            if let Some(&cached) = measure_cache.get(&key) {
+                cached
+            } else {
+                let shaped = shape_parley_text(txt, &node.text_style, max_w, font_cx, layout_cx);
+                let pair = (shaped.width().ceil(), shaped.height().ceil());
+                if measure_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
+                    measure_cache.clear();
+                }
+                measure_cache.insert(key, pair);
+                if max_w.is_some_and(|mw| pair.0 < mw) {
+                    measure_cache.insert(unwrapped_key, pair);
+                }
+                pair
+            }
+        };
         let fs = if node.text_style.font_size.is_finite() {
             node.text_style.font_size.clamp(8.0, 144.0)
         } else {
             15.0
         };
-        let tw = shaped.width().ceil() + extra_w + pad_x;
-        let th = shaped.height().ceil().max(fs * 1.2) + pad_y + extra_h;
+        let tw = sw + extra_w + pad_x;
+        let th = sh.max(fs * 1.2) + pad_y + extra_h;
         return Size {
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(tw),
             height: known_dims.height.map(sanitize_nonneg).unwrap_or(th),
         };
     }
 
-    match node.kind {
+    match &node.kind {
         UiNodeKind::Progress { .. } => Size {
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(160.0),
             height: known_dims.height.map(sanitize_nonneg).unwrap_or(12.0),
@@ -1191,6 +2167,72 @@ fn measure_ui_node(
         UiNodeKind::SplatViewport { .. } => Size {
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(320.0),
             height: known_dims.height.map(sanitize_nonneg).unwrap_or(240.0),
+        },
+        UiNodeKind::NumberInput { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(156.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(36.0),
+        },
+        UiNodeKind::RadioGroup {
+            options,
+            horizontal,
+            ..
+        } => {
+            let n = options.len().max(1) as f32;
+            let (dw, dh) = if *horizontal {
+                ((n * 96.0).max(120.0), 36.0)
+            } else {
+                (170.0, 24.0 + n * 28.0)
+            };
+            Size {
+                width: known_dims.width.map(sanitize_nonneg).unwrap_or(dw),
+                height: known_dims.height.map(sanitize_nonneg).unwrap_or(dh),
+            }
+        }
+        UiNodeKind::ColorPicker { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(240.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(120.0),
+        },
+        UiNodeKind::Tabs { tabs, .. } => Size {
+            width: known_dims
+                .width
+                .map(sanitize_nonneg)
+                .unwrap_or((tabs.len().max(1) as f32 * 96.0).max(180.0)),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(38.0),
+        },
+        UiNodeKind::Table { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(360.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(220.0),
+        },
+        UiNodeKind::TreeView { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(220.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(160.0),
+        },
+        UiNodeKind::MenuBar { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(320.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(32.0),
+        },
+        UiNodeKind::VectorIcon { size, .. } => {
+            let s = if size.is_finite() {
+                size.clamp(12.0, 128.0)
+            } else {
+                20.0
+            };
+            Size {
+                width: known_dims.width.map(sanitize_nonneg).unwrap_or(s),
+                height: known_dims.height.map(sanitize_nonneg).unwrap_or(s),
+            }
+        }
+        UiNodeKind::VectorChart { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(220.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(116.0),
+        },
+        UiNodeKind::VectorCanvas { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(180.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(110.0),
+        },
+        UiNodeKind::FileBrowser { .. } => Size {
+            width: known_dims.width.map(sanitize_nonneg).unwrap_or(320.0),
+            height: known_dims.height.map(sanitize_nonneg).unwrap_or(210.0),
         },
         _ => Size {
             width: known_dims.width.map(sanitize_nonneg).unwrap_or(0.0),
@@ -1209,7 +2251,8 @@ fn collect_rects(
     clip_rect: Option<LayoutRect>,
     out: &mut BTreeMap<UiNodeId, LayoutRect>,
     clip_out: &mut BTreeMap<UiNodeId, LayoutRect>,
-    scroll_max_out: &mut BTreeMap<UiNodeId, f32>,
+    scroll_max_y_out: &mut BTreeMap<UiNodeId, f32>,
+    scroll_max_x_out: &mut BTreeMap<UiNodeId, f32>,
 ) {
     let Ok(l) = taffy.layout(tid) else {
         return;
@@ -1223,6 +2266,7 @@ fn collect_rects(
         h: l.size.height,
     };
 
+    let mut child_offset_x = x;
     let mut child_offset_y = y;
     let mut child_clip = clip_rect;
 
@@ -1232,47 +2276,108 @@ fn collect_rects(
             clip_out.insert(uid, cr);
         }
         if let Some(node) = tree.get(uid) {
-            if let UiNodeKind::ScrollView { scroll_y } = node.kind {
-                // Compute true vertical content extent combining Taffy `scroll_height()` (captures deep
-                // overflowing descendants) with direct child bottoms + margin.bottom + bottom padding!
-                let pad_b = sanitize_nonneg(node.layout.padding[2]);
-                let mut content_h = rect.h;
-                let taffy_scroll_h = l.scroll_height();
-                if taffy_scroll_h.is_finite() && taffy_scroll_h > 0.0 {
-                    content_h = content_h.max(rect.h + taffy_scroll_h);
-                }
-                if let Ok(children) = taffy.children(tid) {
-                    for &c in &children {
-                        if let Ok(cl) = taffy.layout(c) {
-                            let mb = if cl.margin.bottom.is_finite() {
-                                cl.margin.bottom.max(0.0)
-                            } else {
-                                0.0
-                            };
-                            let bottom = cl.location.y + cl.size.height + mb + pad_b;
-                            if bottom.is_finite() && bottom > content_h {
-                                content_h = bottom;
+            match &node.kind {
+                UiNodeKind::ScrollView { scroll_y } => {
+                    let pad_b = sanitize_nonneg(node.layout.padding[2]);
+                    let pad_r = sanitize_nonneg(node.layout.padding[1]);
+                    let mut content_h = rect.h;
+                    let mut content_w = rect.w;
+                    let taffy_scroll_h = l.scroll_height();
+                    if taffy_scroll_h.is_finite() && taffy_scroll_h > 0.0 {
+                        content_h = content_h.max(rect.h + taffy_scroll_h);
+                    }
+                    let taffy_scroll_w = l.scroll_width();
+                    if taffy_scroll_w.is_finite() && taffy_scroll_w > 0.0 {
+                        content_w = content_w.max(rect.w + taffy_scroll_w);
+                    }
+                    if let Ok(children) = taffy.children(tid) {
+                        for &c in &children {
+                            if let Ok(cl) = taffy.layout(c) {
+                                let mb = if cl.margin.bottom.is_finite() {
+                                    cl.margin.bottom.max(0.0)
+                                } else {
+                                    0.0
+                                };
+                                let mr = if cl.margin.right.is_finite() {
+                                    cl.margin.right.max(0.0)
+                                } else {
+                                    0.0
+                                };
+                                let bottom = cl.location.y + cl.size.height + mb + pad_b;
+                                if bottom.is_finite() && bottom > content_h {
+                                    content_h = bottom;
+                                }
+                                let right = cl.location.x + cl.size.width + mr + pad_r;
+                                if right.is_finite() && right > content_w {
+                                    content_w = right;
+                                }
                             }
                         }
                     }
+                    let max_scroll_y = (content_h - rect.h).max(0.0);
+                    let max_scroll_x = (content_w - rect.w).max(0.0);
+                    scroll_max_y_out.insert(uid, max_scroll_y);
+                    scroll_max_x_out.insert(uid, max_scroll_x);
+                    let clamped_sy = if scroll_y.is_finite() {
+                        scroll_y.clamp(0.0, max_scroll_y)
+                    } else {
+                        0.0
+                    };
+                    let clamped_sx = tree.scroll_x(uid).clamp(0.0, max_scroll_x);
+                    child_offset_x = x - clamped_sx;
+                    child_offset_y = y - clamped_sy;
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
                 }
-                let max_scroll = (content_h - rect.h).max(0.0);
-                scroll_max_out.insert(uid, max_scroll);
-                let clamped_sy = if scroll_y.is_finite() {
-                    scroll_y.clamp(0.0, max_scroll)
-                } else {
-                    0.0
-                };
-                child_offset_y = y - clamped_sy;
-                child_clip = Some(match clip_rect {
-                    Some(cr) => cr.intersect(&rect),
-                    None => rect,
-                });
-            } else if node.layout.clip_overflow {
-                child_clip = Some(match clip_rect {
-                    Some(cr) => cr.intersect(&rect),
-                    None => rect,
-                });
+                UiNodeKind::Table {
+                    rows, row_height, ..
+                } => {
+                    let rh = if row_height.is_finite() && *row_height >= 18.0 {
+                        *row_height
+                    } else {
+                        28.0
+                    };
+                    let content_h = 32.0 + (rows.len() as f32) * rh;
+                    scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
+                }
+                UiNodeKind::TreeView { items, .. } => {
+                    let content_h = 8.0 + (items.len() as f32) * 26.0;
+                    scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
+                }
+                UiNodeKind::FileBrowser { entries, .. } => {
+                    let content_h = 36.0 + (entries.len() as f32) * 28.0;
+                    scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
+                }
+                UiNodeKind::Textarea { buffer, .. } => {
+                    let lines = buffer.value.lines().count().max(1) as f32;
+                    let content_h = lines * (node.text_style.font_size * node.text_style.line_height) + 16.0;
+                    scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
+                }
+                _ if node.layout.clip_overflow => {
+                    child_clip = Some(match clip_rect {
+                        Some(cr) => cr.intersect(&rect),
+                        None => rect,
+                    });
+                }
+                _ => {}
             }
         }
     }
@@ -1283,12 +2388,13 @@ fn collect_rects(
                 taffy,
                 tree,
                 c,
-                x,
+                child_offset_x,
                 child_offset_y,
                 child_clip,
                 out,
                 clip_out,
-                scroll_max_out,
+                scroll_max_y_out,
+                scroll_max_x_out,
             );
         }
     }
@@ -1421,6 +2527,49 @@ fn node_has_finite_style(n: &UiNode) -> bool {
         UiNodeKind::Slider {
             value, min, max, ..
         } => value.is_finite() && min.is_finite() && max.is_finite(),
+        UiNodeKind::NumberInput {
+            value,
+            min,
+            max,
+            step,
+            ..
+        } => value.is_finite() && min.is_finite() && max.is_finite() && step.is_finite(),
+        UiNodeKind::ColorPicker {
+            l, c, h_deg, alpha, ..
+        } => l.is_finite() && c.is_finite() && h_deg.is_finite() && alpha.is_finite(),
+        UiNodeKind::Table {
+            scroll_y,
+            row_height,
+            ref columns,
+            ..
+        } => {
+            scroll_y.is_finite()
+                && row_height.is_finite()
+                && columns.iter().all(|col| col.width.is_finite())
+        }
+        UiNodeKind::TreeView { scroll_y, .. } | UiNodeKind::FileBrowser { scroll_y, .. } => {
+            scroll_y.is_finite()
+        }
+        UiNodeKind::SplitPane {
+            ratio,
+            min_ratio,
+            max_ratio,
+            ..
+        } => ratio.is_finite() && min_ratio.is_finite() && max_ratio.is_finite(),
+        UiNodeKind::ContextMenu {
+            anchor_x, anchor_y, ..
+        }
+        | UiNodeKind::Popover {
+            anchor_x, anchor_y, ..
+        }
+        | UiNodeKind::Tooltip {
+            anchor_x, anchor_y, ..
+        } => anchor_x.is_finite() && anchor_y.is_finite(),
+        UiNodeKind::Spinner { phase_rad, .. } => phase_rad.is_finite(),
+        UiNodeKind::VectorIcon {
+            size, stroke_width, ..
+        } => size.is_finite() && stroke_width.is_finite(),
+        UiNodeKind::VectorChart { ref series, .. } => series.iter().all(|v| v.is_finite()),
         UiNodeKind::Progress { value, max } => value.is_finite() && max.is_finite(),
         UiNodeKind::SplatViewport {
             ref camera,

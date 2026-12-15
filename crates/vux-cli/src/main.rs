@@ -10,6 +10,7 @@ mod dsl_cmd;
 mod dsl_lsp;
 mod elf_audit;
 mod library_cmd;
+mod run_cmd;
 mod screen_cmd;
 mod serve;
 mod showcase;
@@ -71,6 +72,7 @@ fn print_usage() {
            vux verify --suite <adr|all> [--adr 01,02,...] [--receipt-dir|--out-dir <dir>]\n\
            vux whitepaper <sync|verify> [--root <dir>]\n\
            vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]\n\
+           vux run <app.vuxdsl> [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
            vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]\n\
            vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]\n\
            vux library <catalog|template> [args]\n\
@@ -98,6 +100,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "library" => library_cmd::run_library_cli(&args[1..]),
         "sim" => library_cmd::run_sim_cli(&args[1..]),
         "splat" => splat_cmd::run_splat_cli(&args[1..]),
+        "run" => run_cmd::run_app_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),
         other => Err(format!("unknown subcommand '{}'", other)),
     }

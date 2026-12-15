@@ -9,6 +9,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use vux_math::splat::{GaussianSplat2D, GaussianSplat3D, SplatRenderMode};
 use vux_math::{Camera3D, OklchColor, Vec2, Vec3, linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped};
 
+use crate::icons::VectorIconName;
+use crate::keymap::{CursorHint, KeyCode, Modifiers};
+use crate::text_edit::{TextBuffer, char_index_to_byte};
+use crate::theme::ThemeKind;
+
 /// Unique node identifier within a [`UiTree`].
 pub type UiNodeId = u64;
 
@@ -374,7 +379,164 @@ pub struct SplatClusterLandmark {
     pub sample_count: u32,
 }
 
-/// Widget semantics with real interactive state.
+/// Typed column specification for a virtualized pure-vector [`UiNodeKind::Table`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableColumn {
+    pub title: String,
+    pub width: f32,
+    pub sortable: bool,
+    pub align: TextAlignMode,
+}
+
+impl TableColumn {
+    pub fn new(title: impl Into<String>, width: f32) -> Self {
+        Self {
+            title: title.into(),
+            width,
+            sortable: true,
+            align: TextAlignMode::Start,
+        }
+    }
+}
+
+/// Hierarchical item inside a pure-vector [`UiNodeKind::TreeView`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TreeItem {
+    pub id: String,
+    pub label: String,
+    pub depth: u16,
+    pub has_children: bool,
+    pub expanded: bool,
+    pub icon: Option<VectorIconName>,
+}
+
+/// Single action entry inside a [`UiNodeKind::MenuBar`] or [`UiNodeKind::ContextMenu`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MenuItemSpec {
+    pub id: String,
+    pub label: String,
+    pub shortcut: Option<String>,
+    pub icon: Option<VectorIconName>,
+    pub disabled: bool,
+    pub separator: bool,
+}
+
+impl MenuItemSpec {
+    pub fn action(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            shortcut: None,
+            icon: None,
+            disabled: false,
+            separator: false,
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            shortcut: None,
+            icon: None,
+            disabled: true,
+            separator: true,
+        }
+    }
+}
+
+/// Top-level dropdown menu inside a [`UiNodeKind::MenuBar`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MenuSpec {
+    pub title: String,
+    pub items: Vec<MenuItemSpec>,
+}
+
+/// Semantic severity of a pure-vector toast notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ToastLevel {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Single notification entry in a [`UiNodeKind::ToastStack`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToastItem {
+    pub id: String,
+    pub title: String,
+    pub message: String,
+    pub level: ToastLevel,
+    pub dismissible: bool,
+}
+
+/// Pure-vector analytical chart visualization variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum VectorChartKind {
+    #[default]
+    Sparkline,
+    Line,
+    Bar,
+    Gauge,
+}
+
+/// Pure analytical vector draw command for [`UiNodeKind::VectorCanvas`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum VectorDrawCmd {
+    Line {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        color: [u8; 4],
+        width: f32,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        fill: Option<[u8; 4]>,
+        stroke: Option<[u8; 4]>,
+        stroke_width: f32,
+    },
+    Circle {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        fill: Option<[u8; 4]>,
+        stroke: Option<[u8; 4]>,
+        stroke_width: f32,
+    },
+    Polyline {
+        points: Vec<[f32; 2]>,
+        color: [u8; 4],
+        width: f32,
+        closed: bool,
+    },
+    CubicBezier {
+        p0: [f32; 2],
+        p1: [f32; 2],
+        p2: [f32; 2],
+        p3: [f32; 2],
+        color: [u8; 4],
+        width: f32,
+    },
+}
+
+/// Entry displayed inside a 100% pure-vector [`UiNodeKind::FileBrowser`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileBrowserEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+/// Widget semantics with real interactive state (`VUX-SPEC-10` — 100% pure analytical vectors).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UiNodeKind {
     Container,
@@ -392,6 +554,20 @@ pub enum UiNodeKind {
         caret: usize,
         focused: bool,
     },
+    Textarea {
+        buffer: TextBuffer,
+        placeholder: String,
+        focused: bool,
+        rows: u16,
+    },
+    NumberInput {
+        label: String,
+        value: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        decimals: u8,
+    },
     Checkbox {
         label: String,
         checked: bool,
@@ -400,20 +576,128 @@ pub enum UiNodeKind {
         label: String,
         checked: bool,
     },
+    RadioGroup {
+        label: String,
+        options: Vec<String>,
+        selected: usize,
+        horizontal: bool,
+    },
     Slider {
         label: String,
         value: f64,
         min: f64,
         max: f64,
     },
+    Select {
+        label: String,
+        options: Vec<String>,
+        selected: Option<usize>,
+        placeholder: String,
+        open: bool,
+    },
+    Combobox {
+        label: String,
+        options: Vec<String>,
+        selected: Option<usize>,
+        query: String,
+        placeholder: String,
+        open: bool,
+    },
+    ColorPicker {
+        label: String,
+        l: f64,
+        c: f64,
+        h_deg: f64,
+        alpha: f64,
+    },
+    Tabs {
+        tabs: Vec<String>,
+        active: usize,
+    },
+    Table {
+        columns: Vec<TableColumn>,
+        rows: Vec<Vec<String>>,
+        sort_col: Option<usize>,
+        sort_asc: bool,
+        selected_row: Option<usize>,
+        scroll_y: f32,
+        row_height: f32,
+    },
+    TreeView {
+        items: Vec<TreeItem>,
+        selected: Option<String>,
+        scroll_y: f32,
+    },
+    Accordion {
+        title: String,
+        expanded: bool,
+    },
+    SplitPane {
+        horizontal: bool,
+        ratio: f32,
+        min_ratio: f32,
+        max_ratio: f32,
+    },
+    MenuBar {
+        menus: Vec<MenuSpec>,
+        open_menu: Option<usize>,
+    },
+    ContextMenu {
+        items: Vec<MenuItemSpec>,
+        open: bool,
+        anchor_x: f32,
+        anchor_y: f32,
+    },
+    Popover {
+        title: String,
+        open: bool,
+        anchor_x: f32,
+        anchor_y: f32,
+    },
+    Tooltip {
+        text: String,
+        visible: bool,
+        anchor_x: f32,
+        anchor_y: f32,
+    },
+    ToastStack {
+        toasts: Vec<ToastItem>,
+    },
     Progress {
         value: f64,
         max: f64,
+    },
+    Spinner {
+        label: String,
+        phase_rad: f32,
     },
     Badge {
         label: String,
     },
     Divider,
+    VectorIcon {
+        icon: VectorIconName,
+        size: f32,
+        stroke_width: f32,
+        color: [u8; 4],
+    },
+    VectorChart {
+        kind: VectorChartKind,
+        title: String,
+        series: Vec<f64>,
+        labels: Vec<String>,
+        accent: [u8; 4],
+    },
+    VectorCanvas {
+        commands: Vec<VectorDrawCmd>,
+    },
+    FileBrowser {
+        current_dir: String,
+        entries: Vec<FileBrowserEntry>,
+        selected: Option<usize>,
+        filter: String,
+        scroll_y: f32,
+    },
     ScrollView {
         scroll_y: f32,
     },
@@ -551,6 +835,179 @@ impl UiNode {
                 paint.background = None;
                 paint.corner_radius = 8.0;
             }
+            UiNodeKind::Textarea { rows, .. } => {
+                let h = ((*rows).max(2) as f32) * 20.0 + 18.0;
+                layout.min_height = SizeLength::Px(h);
+                layout.min_width = SizeLength::Px(220.0);
+                layout.padding = [8.0, 12.0, 8.0, 12.0];
+                layout.clip_overflow = true;
+                paint.background = Some([22, 27, 38, 255]);
+                paint.border_color = Some([72, 86, 112, 255]);
+                paint.border_width = 1.5;
+                paint.corner_radius = 6.0;
+                text_style.wrap = true;
+            }
+            UiNodeKind::NumberInput { .. } => {
+                layout.min_height = SizeLength::Px(36.0);
+                layout.min_width = SizeLength::Px(150.0);
+                layout.padding = [6.0, 36.0, 6.0, 36.0];
+                paint.background = Some([22, 27, 38, 255]);
+                paint.border_color = Some([72, 86, 112, 255]);
+                paint.border_width = 1.5;
+                paint.corner_radius = 6.0;
+                text_style.align = TextAlignMode::Center;
+                text_style.wrap = false;
+            }
+            UiNodeKind::RadioGroup { options, horizontal, .. } => {
+                let n = options.len().max(1) as f32;
+                if *horizontal {
+                    layout.min_height = SizeLength::Px(36.0);
+                    layout.min_width = SizeLength::Px((n * 96.0).max(120.0));
+                } else {
+                    layout.min_height = SizeLength::Px(24.0 + n * 28.0);
+                    layout.min_width = SizeLength::Px(160.0);
+                }
+                layout.padding = [4.0, 8.0, 4.0, 8.0];
+            }
+            UiNodeKind::Select { .. } | UiNodeKind::Combobox { .. } => {
+                layout.min_height = SizeLength::Px(36.0);
+                layout.min_width = SizeLength::Px(170.0);
+                layout.padding = [8.0, 30.0, 8.0, 12.0];
+                paint.background = Some([22, 27, 38, 255]);
+                paint.border_color = Some([72, 86, 112, 255]);
+                paint.border_width = 1.5;
+                paint.corner_radius = 6.0;
+                text_style.wrap = false;
+            }
+            UiNodeKind::ColorPicker { .. } => {
+                layout.min_height = SizeLength::Px(116.0);
+                layout.min_width = SizeLength::Px(220.0);
+                layout.padding = [10.0, 12.0, 10.0, 12.0];
+                paint.background = Some([22, 27, 38, 255]);
+                paint.border_color = Some([62, 76, 104, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
+            UiNodeKind::Tabs { tabs, .. } => {
+                layout.min_height = SizeLength::Px(38.0);
+                layout.min_width = SizeLength::Px((tabs.len().max(1) as f32 * 88.0).max(160.0));
+                layout.width = SizeLength::Percent(100.0);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 6.0;
+                paint.background = Some([18, 23, 35, 255]);
+            }
+            UiNodeKind::Table { .. } => {
+                layout.min_height = SizeLength::Px(180.0);
+                layout.min_width = SizeLength::Px(280.0);
+                layout.width = SizeLength::Percent(100.0);
+                layout.clip_overflow = true;
+                paint.background = Some([18, 23, 34, 255]);
+                paint.border_color = Some([58, 70, 96, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
+            UiNodeKind::TreeView { .. } => {
+                layout.min_height = SizeLength::Px(140.0);
+                layout.min_width = SizeLength::Px(180.0);
+                layout.clip_overflow = true;
+                paint.background = Some([18, 23, 34, 255]);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
+            UiNodeKind::Accordion { .. } => {
+                layout.min_height = SizeLength::Px(36.0);
+                layout.width = SizeLength::Percent(100.0);
+                layout.padding = [38.0, 12.0, 10.0, 12.0];
+                layout.gap = 8.0;
+                paint.background = Some([22, 28, 42, 255]);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
+            UiNodeKind::SplitPane { horizontal, .. } => {
+                layout.direction = if *horizontal {
+                    Direction::Row
+                } else {
+                    Direction::Column
+                };
+                layout.min_height = SizeLength::Px(120.0);
+                layout.min_width = SizeLength::Px(180.0);
+                layout.width = SizeLength::Percent(100.0);
+                layout.gap = 8.0;
+            }
+            UiNodeKind::MenuBar { .. } => {
+                layout.min_height = SizeLength::Px(32.0);
+                layout.width = SizeLength::Percent(100.0);
+                paint.background = Some([18, 23, 35, 255]);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+            }
+            UiNodeKind::ContextMenu { .. } | UiNodeKind::Popover { .. } => {
+                layout.min_width = SizeLength::Px(176.0);
+                layout.padding = [6.0, 6.0, 6.0, 6.0];
+                paint.background = Some([24, 31, 46, 255]);
+                paint.border_color = Some([86, 114, 174, 255]);
+                paint.border_width = 1.2;
+                paint.corner_radius = 8.0;
+                paint.shadow_blur = 14.0;
+                paint.shadow_offset_y = 6.0;
+                paint.shadow_color = Some([0, 0, 0, 160]);
+            }
+            UiNodeKind::Tooltip { .. } => {
+                layout.padding = [5.0, 9.0, 5.0, 9.0];
+                paint.background = Some([14, 19, 30, 245]);
+                paint.border_color = Some([92, 134, 214, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 5.0;
+                text_style.font_size = 12.0;
+                text_style.wrap = false;
+            }
+            UiNodeKind::ToastStack { .. } => {
+                layout.min_width = SizeLength::Px(260.0);
+            }
+            UiNodeKind::Spinner { .. } => {
+                layout.min_height = SizeLength::Px(28.0);
+                layout.min_width = SizeLength::Px(28.0);
+                layout.padding = [4.0, 8.0, 4.0, 32.0];
+                text_style.wrap = false;
+            }
+            UiNodeKind::VectorIcon { size, .. } => {
+                let s = size.clamp(12.0, 128.0);
+                layout.width = SizeLength::Px(s);
+                layout.height = SizeLength::Px(s);
+                layout.min_width = SizeLength::Px(s);
+                layout.min_height = SizeLength::Px(s);
+            }
+            UiNodeKind::VectorChart { .. } => {
+                layout.min_height = SizeLength::Px(110.0);
+                layout.min_width = SizeLength::Px(180.0);
+                layout.padding = [8.0, 10.0, 8.0, 10.0];
+                paint.background = Some([18, 24, 36, 255]);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
+            UiNodeKind::VectorCanvas { .. } => {
+                layout.min_height = SizeLength::Px(96.0);
+                layout.min_width = SizeLength::Px(140.0);
+                layout.clip_overflow = true;
+                paint.background = Some([14, 19, 30, 255]);
+                paint.border_color = Some([56, 68, 92, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 6.0;
+            }
+            UiNodeKind::FileBrowser { .. } => {
+                layout.min_height = SizeLength::Px(200.0);
+                layout.min_width = SizeLength::Px(260.0);
+                layout.width = SizeLength::Percent(100.0);
+                layout.clip_overflow = true;
+                paint.background = Some([18, 23, 34, 255]);
+                paint.border_color = Some([62, 78, 108, 255]);
+                paint.border_width = 1.0;
+                paint.corner_radius = 8.0;
+            }
             UiNodeKind::Container | UiNodeKind::Text { .. } => {}
         }
 
@@ -573,9 +1030,41 @@ impl UiNode {
             self.kind,
             UiNodeKind::Button { .. }
                 | UiNodeKind::Input { .. }
+                | UiNodeKind::Textarea { .. }
+                | UiNodeKind::NumberInput { .. }
                 | UiNodeKind::Checkbox { .. }
                 | UiNodeKind::Switch { .. }
+                | UiNodeKind::RadioGroup { .. }
                 | UiNodeKind::Slider { .. }
+                | UiNodeKind::Select { .. }
+                | UiNodeKind::Combobox { .. }
+                | UiNodeKind::ColorPicker { .. }
+                | UiNodeKind::Tabs { .. }
+                | UiNodeKind::Table { .. }
+                | UiNodeKind::TreeView { .. }
+                | UiNodeKind::Accordion { .. }
+                | UiNodeKind::SplitPane { .. }
+                | UiNodeKind::MenuBar { .. }
+                | UiNodeKind::ContextMenu { .. }
+                | UiNodeKind::ToastStack { .. }
+                | UiNodeKind::FileBrowser { .. }
+        )
+    }
+
+    pub fn is_text_editable(&self) -> bool {
+        matches!(
+            self.kind,
+            UiNodeKind::Input { .. } | UiNodeKind::Textarea { .. } | UiNodeKind::Combobox { .. }
+        )
+    }
+
+    pub fn is_floating_overlay(&self) -> bool {
+        matches!(
+            self.kind,
+            UiNodeKind::ContextMenu { open: true, .. }
+                | UiNodeKind::Popover { open: true, .. }
+                | UiNodeKind::Tooltip { visible: true, .. }
+                | UiNodeKind::ToastStack { .. }
         )
     }
 
@@ -586,7 +1075,8 @@ impl UiNode {
             | UiNodeKind::Checkbox { label, .. }
             | UiNodeKind::Switch { label, .. }
             | UiNodeKind::Slider { label, .. }
-            | UiNodeKind::Badge { label } => Some(label.as_str()),
+            | UiNodeKind::Badge { label }
+            | UiNodeKind::Spinner { label, .. } => Some(label.as_str()),
             UiNodeKind::Input { value, placeholder, .. } => {
                 if value.is_empty() {
                     Some(placeholder.as_str())
@@ -594,21 +1084,98 @@ impl UiNode {
                     Some(value.as_str())
                 }
             }
-            UiNodeKind::Modal { title, .. } => Some(title.as_str()),
+            UiNodeKind::Textarea {
+                buffer,
+                placeholder,
+                ..
+            } => {
+                if buffer.value.is_empty() {
+                    Some(placeholder.as_str())
+                } else {
+                    Some(buffer.value.as_str())
+                }
+            }
+            UiNodeKind::Select {
+                options,
+                selected,
+                placeholder,
+                ..
+            } => selected
+                .and_then(|i| options.get(i))
+                .map(String::as_str)
+                .or(Some(placeholder.as_str())),
+            UiNodeKind::Combobox {
+                query,
+                options,
+                selected,
+                placeholder,
+                ..
+            } => {
+                if !query.is_empty() {
+                    Some(query.as_str())
+                } else {
+                    selected
+                        .and_then(|i| options.get(i))
+                        .map(String::as_str)
+                        .or(Some(placeholder.as_str()))
+                }
+            }
+            UiNodeKind::Accordion { title, .. }
+            | UiNodeKind::Popover { title, .. }
+            | UiNodeKind::Modal { title, .. } => Some(title.as_str()),
+            UiNodeKind::Tooltip { text, .. } => Some(text.as_str()),
             _ => None,
         }
     }
 }
 
-/// Interactive UI events dispatched by [`UiTree`] or native OS windows.
+/// Interactive UI events dispatched by [`UiTree`], native OS windows, or [`crate::harness::AppTestHarness`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiEvent {
     Click { node_id: UiNodeId, action_id: String },
+    DoubleClick { node_id: UiNodeId, action_id: String },
+    SecondaryClick { node_id: UiNodeId, x: f32, y: f32 },
+    HoverChanged { from: Option<UiNodeId>, to: Option<UiNodeId> },
+    FocusChanged { from: Option<UiNodeId>, to: Option<UiNodeId> },
     Toggle { node_id: UiNodeId, checked: bool },
     SliderChanged { node_id: UiNodeId, value: f64 },
+    NumberChanged { node_id: UiNodeId, value: f64 },
+    RadioSelected { node_id: UiNodeId, index: usize, value: String },
+    SelectChanged { node_id: UiNodeId, index: usize, value: String },
+    ColorChanged {
+        node_id: UiNodeId,
+        l: f64,
+        c: f64,
+        h_deg: f64,
+        alpha: f64,
+        rgba: [u8; 4],
+    },
+    TabChanged { node_id: UiNodeId, index: usize, label: String },
+    TableSort { node_id: UiNodeId, column: usize, ascending: bool },
+    TableRowSelected { node_id: UiNodeId, row: usize },
+    TreeNodeToggled { node_id: UiNodeId, item_id: String, expanded: bool },
+    TreeNodeSelected { node_id: UiNodeId, item_id: String },
+    AccordionToggled { node_id: UiNodeId, expanded: bool },
+    SplitResized { node_id: UiNodeId, ratio: f32 },
+    MenuAction { node_id: UiNodeId, action_id: String },
+    ToastDismissed { node_id: UiNodeId, toast_id: String },
+    FileSelected { node_id: UiNodeId, path: String, is_dir: bool },
+    FileDirChanged { node_id: UiNodeId, path: String },
     TextChanged { node_id: UiNodeId, value: String },
+    TextSubmitted { node_id: UiNodeId, value: String },
+    ImePreedit {
+        node_id: UiNodeId,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    },
+    ImeCommit { node_id: UiNodeId, text: String },
     Scroll { node_id: UiNodeId, scroll_y: f32 },
+    Scroll2D { node_id: UiNodeId, scroll_x: f32, scroll_y: f32 },
     ModalClosed { node_id: UiNodeId },
+    KeyShortcut { command_id: String },
+    FilesDropped { paths: Vec<String> },
+    ThemeChanged { kind: ThemeKind },
+    WindowResized { width: u32, height: u32 },
 }
 
 /// Retained arena-backed UI tree with deterministic `BTreeMap` indexing and interactive mutations.
@@ -617,7 +1184,30 @@ pub struct UiTree {
     pub root: UiNodeId,
     pub background: [u8; 4],
     pub focused_node: Option<UiNodeId>,
+    #[serde(default)]
+    pub hovered_node: Option<UiNodeId>,
+    #[serde(default)]
+    pub active_node: Option<UiNodeId>,
     pub nodes: BTreeMap<UiNodeId, UiNode>,
+    /// Extended pure-vector editing buffers (`selection`, `undo`/`redo`, `IME preedit`, `password`,
+    /// `scroll_x`) keyed by `UiNodeId` for `UiNodeKind::Input` nodes.
+    #[serde(default)]
+    pub input_buffers: BTreeMap<UiNodeId, TextBuffer>,
+    /// Optional horizontal scroll offsets keyed by `UiNodeId` for `ScrollView` nodes.
+    #[serde(default)]
+    pub scroll_x_offsets: BTreeMap<UiNodeId, f32>,
+    /// Tri-state indeterminate checkbox set.
+    #[serde(default)]
+    pub indeterminate_checkboxes: BTreeSet<UiNodeId>,
+    /// Optional hover tooltip strings attached to any widget node.
+    #[serde(default)]
+    pub node_tooltips: BTreeMap<UiNodeId, String>,
+    /// Optional explicit cursor hints attached to any widget node.
+    #[serde(default)]
+    pub node_cursors: BTreeMap<UiNodeId, CursorHint>,
+    /// Monotonic structural/state version counter enabling O(1) layout/text cache validation.
+    #[serde(default)]
+    pub version: u64,
     next_id: UiNodeId,
 }
 
@@ -634,19 +1224,40 @@ impl UiTree {
             root: 1,
             background,
             focused_node: None,
+            hovered_node: None,
+            active_node: None,
             nodes,
+            input_buffers: BTreeMap::new(),
+            scroll_x_offsets: BTreeMap::new(),
+            indeterminate_checkboxes: BTreeSet::new(),
+            node_tooltips: BTreeMap::new(),
+            node_cursors: BTreeMap::new(),
+            version: 1,
             next_id: 2,
         }
+    }
+
+    #[inline]
+    pub fn bump_version(&mut self) {
+        self.version = self.version.wrapping_add(1);
     }
 
     pub fn add_node(&mut self, parent: UiNodeId, key: impl Into<String>, kind: UiNodeKind) -> UiNodeId {
         let id = self.next_id;
         self.next_id += 1;
+        if let UiNodeKind::Input { ref value, caret, .. } = kind {
+            let mut buf = TextBuffer::single_line(value.clone());
+            let b = char_index_to_byte(&buf.value, caret);
+            buf.anchor = b;
+            buf.focus = b;
+            self.input_buffers.insert(id, buf);
+        }
         let node = UiNode::new(id, key, kind);
         self.nodes.insert(id, node);
         if let Some(p) = self.nodes.get_mut(&parent) {
             p.children.push(id);
         }
+        self.bump_version();
         id
     }
 
@@ -655,7 +1266,188 @@ impl UiTree {
     }
 
     pub fn get_mut(&mut self, id: UiNodeId) -> Option<&mut UiNode> {
+        self.bump_version();
         self.nodes.get_mut(&id)
+    }
+
+    /// Returns the synchronized [`TextBuffer`] for an `Input` or `Textarea` node.
+    pub fn text_buffer(&self, id: UiNodeId) -> Option<&TextBuffer> {
+        match self.nodes.get(&id).map(|n| &n.kind) {
+            Some(UiNodeKind::Textarea { buffer, .. }) => Some(buffer),
+            Some(UiNodeKind::Input { .. }) => self.input_buffers.get(&id),
+            _ => None,
+        }
+    }
+
+    /// Ensures an `Input` node has an up-to-date [`TextBuffer`] synchronized with its `value`/`caret`.
+    pub fn ensure_input_buffer(&mut self, id: UiNodeId) -> Option<&mut TextBuffer> {
+        let (val, caret) = match self.nodes.get(&id).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { value, caret, .. }) => (value.clone(), *caret),
+            _ => return None,
+        };
+        let buf = self
+            .input_buffers
+            .entry(id)
+            .or_insert_with(|| TextBuffer::single_line(val.clone()));
+        buf.sync_from_value_and_char_caret(&val, caret);
+        Some(buf)
+    }
+
+    /// Configures an `Input` node as password-masked (renders analytical vector dots `•`).
+    pub fn set_input_password(&mut self, id: UiNodeId, password: bool) {
+        if let Some(buf) = self.ensure_input_buffer(id) {
+            buf.password = password;
+            self.bump_version();
+        }
+    }
+
+    /// Marks or clears tri-state indeterminate status on a `Checkbox` node.
+    pub fn set_checkbox_indeterminate(&mut self, id: UiNodeId, indeterminate: bool) {
+        if indeterminate {
+            self.indeterminate_checkboxes.insert(id);
+        } else {
+            self.indeterminate_checkboxes.remove(&id);
+        }
+        self.bump_version();
+    }
+
+    /// Returns horizontal scroll offset for a `ScrollView` node.
+    pub fn scroll_x(&self, id: UiNodeId) -> f32 {
+        self.scroll_x_offsets
+            .get(&id)
+            .copied()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(0.0)
+    }
+
+    /// Resolves the dynamic OS cursor hint for a hovered/targeted node.
+    pub fn cursor_hint_for(&self, id: Option<UiNodeId>) -> CursorHint {
+        let Some(nid) = id else {
+            return CursorHint::Default;
+        };
+        if let Some(&custom) = self.node_cursors.get(&nid) {
+            return custom;
+        }
+        let Some(node) = self.nodes.get(&nid) else {
+            return CursorHint::Default;
+        };
+        if node.a11y.disabled {
+            return CursorHint::NotAllowed;
+        }
+        match node.kind {
+            UiNodeKind::Input { .. }
+            | UiNodeKind::Textarea { .. }
+            | UiNodeKind::Combobox { .. } => CursorHint::Text,
+            UiNodeKind::SplitPane { horizontal, .. } => {
+                if horizontal {
+                    CursorHint::ColResize
+                } else {
+                    CursorHint::RowResize
+                }
+            }
+            UiNodeKind::Slider { .. } | UiNodeKind::ColorPicker { .. } => {
+                if self.active_node == Some(nid) {
+                    CursorHint::Grabbing
+                } else {
+                    CursorHint::Grab
+                }
+            }
+            _ if node.is_interactive() => CursorHint::Pointer,
+            _ => CursorHint::Default,
+        }
+    }
+
+    /// True if the currently focused node accepts OS IME text composition.
+    pub fn has_text_focus(&self) -> bool {
+        self.focused_node
+            .and_then(|fid| self.nodes.get(&fid))
+            .is_some_and(|n| n.visible && !n.a11y.disabled && n.is_text_editable())
+    }
+
+    /// Updates hovered node and emits `UiEvent::HoverChanged` when hover transitions.
+    pub fn set_hovered(&mut self, next: Option<UiNodeId>) -> Option<UiEvent> {
+        if self.hovered_node == next {
+            return None;
+        }
+        let prev = self.hovered_node;
+        self.hovered_node = next;
+        self.bump_version();
+        Some(UiEvent::HoverChanged {
+            from: prev,
+            to: next,
+        })
+    }
+
+    /// Synchronizes `Input` fields back from its `TextBuffer` after an edit.
+    fn sync_input_from_buffer(&mut self, id: UiNodeId) -> Option<String> {
+        let (val, char_caret) = {
+            let buf = self.input_buffers.get(&id)?;
+            (buf.value.clone(), buf.caret_char_index())
+        };
+        if let Some(node) = self.nodes.get_mut(&id)
+            && let UiNodeKind::Input { value, caret, .. } = &mut node.kind
+        {
+            *value = val.clone();
+            *caret = char_caret;
+            self.bump_version();
+            return Some(val);
+        }
+        None
+    }
+
+    /// Collects all visible open floating overlay nodes (`Select`/`Combobox` open popups,
+    /// `MenuBar` open dropdown, `ContextMenu`, `Popover`, `Tooltip`, `ToastStack`) rendered in
+    /// Pass 4 strictly above normal layers!
+    pub fn active_overlay_nodes(&self) -> Vec<UiNodeId> {
+        let mut out = Vec::new();
+        for (&id, n) in &self.nodes {
+            if !n.visible {
+                continue;
+            }
+            let has_overlay = match &n.kind {
+                UiNodeKind::Select { open: true, .. }
+                | UiNodeKind::Combobox { open: true, .. }
+                | UiNodeKind::ContextMenu { open: true, .. }
+                | UiNodeKind::Popover { open: true, .. }
+                | UiNodeKind::Tooltip { visible: true, .. } => true,
+                UiNodeKind::MenuBar {
+                    open_menu: Some(_), ..
+                } => true,
+                UiNodeKind::ToastStack { toasts } => !toasts.is_empty(),
+                _ => false,
+            };
+            if has_overlay {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// Closes open floating popups (`Select`, `Combobox`, `MenuBar`, `ContextMenu`, `Popover`).
+    pub fn close_floating_overlays(&mut self) -> bool {
+        let mut closed = false;
+        for n in self.nodes.values_mut() {
+            match &mut n.kind {
+                UiNodeKind::Select { open, .. }
+                | UiNodeKind::Combobox { open, .. }
+                | UiNodeKind::ContextMenu { open, .. }
+                | UiNodeKind::Popover { open, .. }
+                    if *open =>
+                {
+                    *open = false;
+                    closed = true;
+                }
+                UiNodeKind::MenuBar { open_menu, .. } if open_menu.is_some() => {
+                    *open_menu = None;
+                    closed = true;
+                }
+                _ => {}
+            }
+        }
+        if closed {
+            self.bump_version();
+        }
+        closed
     }
 
     pub fn find_by_key(&self, key: &str) -> Option<UiNodeId> {
@@ -811,18 +1603,34 @@ impl UiTree {
             && let Some(prev_node) = self.nodes.get_mut(&prev)
         {
             prev_node.a11y.focused = false;
-            if let UiNodeKind::Input { focused, .. } = &mut prev_node.kind {
-                *focused = false;
+            match &mut prev_node.kind {
+                UiNodeKind::Input { focused, .. } => *focused = false,
+                UiNodeKind::Textarea { focused, buffer, .. } => {
+                    *focused = false;
+                    buffer.clear_preedit();
+                }
+                _ => {}
+            }
+            if let Some(buf) = self.input_buffers.get_mut(&prev) {
+                buf.clear_preedit();
             }
         }
         self.focused_node = Some(node_id);
         if let Some(node) = self.nodes.get_mut(&node_id) {
             node.a11y.focused = true;
-            if let UiNodeKind::Input { value, caret, focused, .. } = &mut node.kind {
-                *focused = true;
-                *caret = (*caret).min(value.chars().count());
+            match &mut node.kind {
+                UiNodeKind::Input { value, caret, focused, .. } => {
+                    *focused = true;
+                    *caret = (*caret).min(value.chars().count());
+                }
+                UiNodeKind::Textarea { focused, buffer, .. } => {
+                    *focused = true;
+                    buffer.clamp_indices();
+                }
+                _ => {}
             }
         }
+        self.bump_version();
         true
     }
 
@@ -860,24 +1668,63 @@ impl UiTree {
             return None;
         }
         match self.nodes.get(&fid).map(|n| &n.kind) {
-            Some(UiNodeKind::Button { .. } | UiNodeKind::Checkbox { .. } | UiNodeKind::Switch { .. }) => {
-                self.handle_click_on(fid, 0.5)
+            Some(
+                UiNodeKind::Button { .. }
+                | UiNodeKind::Checkbox { .. }
+                | UiNodeKind::Switch { .. }
+                | UiNodeKind::Accordion { .. }
+                | UiNodeKind::Select { .. }
+                | UiNodeKind::Combobox { .. },
+            ) => self.handle_click_on(fid, 0.5),
+            Some(UiNodeKind::Input { value, .. }) => Some(UiEvent::TextSubmitted {
+                node_id: fid,
+                value: value.clone(),
+            }),
+            Some(UiNodeKind::Textarea { .. }) => {
+                if let Some(node) = self.nodes.get_mut(&fid)
+                    && let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                    && buffer.insert_newline()
+                {
+                    let val = buffer.value.clone();
+                    self.bump_version();
+                    return Some(UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    });
+                }
+                None
             }
             _ => None,
         }
     }
 
-    /// Nudges a focused `Slider` by `step_fraction` (e.g. `+0.05` / `-0.05`) or moves an `Input` caret.
+    /// Nudges a focused `Slider`, `NumberInput`, `RadioGroup`, `Tabs`, `Select`, or text caret.
     pub fn nudge_focused(&mut self, dir: i32) -> Option<UiEvent> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
             return None;
         }
+        let is_input = self
+            .nodes
+            .get(&fid)
+            .is_some_and(|n| !n.a11y.disabled && n.visible && matches!(n.kind, UiNodeKind::Input { .. }));
+        if is_input {
+            if let Some(buf) = self.ensure_input_buffer(fid) {
+                if dir < 0 {
+                    buf.move_left(false);
+                } else {
+                    buf.move_right(false);
+                }
+            }
+            let _ = self.sync_input_from_buffer(fid);
+            return None;
+        }
+
         let node = self.nodes.get_mut(&fid)?;
         if node.a11y.disabled || !node.visible {
             return None;
         }
-        match &mut node.kind {
+        let ev = match &mut node.kind {
             UiNodeKind::Slider { value, min, max, .. } => {
                 if !min.is_finite() || !max.is_finite() || *max <= *min {
                     return None;
@@ -890,22 +1737,103 @@ impl UiTree {
                     value: *value,
                 })
             }
-            UiNodeKind::Input { value, caret, .. } => {
-                let len = value.chars().count();
-                let cur = (*caret).min(len);
-                *caret = if dir < 0 {
-                    cur.saturating_sub(1)
+            UiNodeKind::NumberInput {
+                value,
+                min,
+                max,
+                step,
+                ..
+            } => {
+                if !min.is_finite() || !max.is_finite() || !step.is_finite() || *max < *min {
+                    return None;
+                }
+                let s = if *step > 0.0 { *step } else { 1.0 };
+                let cur = if value.is_finite() { *value } else { *min };
+                *value = (cur + s * (dir as f64)).clamp(*min, *max);
+                Some(UiEvent::NumberChanged {
+                    node_id: fid,
+                    value: *value,
+                })
+            }
+            UiNodeKind::RadioGroup {
+                options, selected, ..
+            } => {
+                if options.is_empty() {
+                    return None;
+                }
+                let n = options.len();
+                *selected = if dir < 0 {
+                    (*selected + n - 1) % n
                 } else {
-                    (cur + 1).min(len)
+                    (*selected + 1) % n
                 };
+                Some(UiEvent::RadioSelected {
+                    node_id: fid,
+                    index: *selected,
+                    value: options[*selected].clone(),
+                })
+            }
+            UiNodeKind::Tabs { tabs, active } => {
+                if tabs.is_empty() {
+                    return None;
+                }
+                let n = tabs.len();
+                *active = if dir < 0 {
+                    (*active + n - 1) % n
+                } else {
+                    (*active + 1) % n
+                };
+                Some(UiEvent::TabChanged {
+                    node_id: fid,
+                    index: *active,
+                    label: tabs[*active].clone(),
+                })
+            }
+            UiNodeKind::Select {
+                options, selected, ..
+            } => {
+                if options.is_empty() {
+                    return None;
+                }
+                let n = options.len();
+                let next = match *selected {
+                    Some(i) => {
+                        if dir < 0 {
+                            (i + n - 1) % n
+                        } else {
+                            (i + 1) % n
+                        }
+                    }
+                    None => 0,
+                };
+                *selected = Some(next);
+                Some(UiEvent::SelectChanged {
+                    node_id: fid,
+                    index: next,
+                    value: options[next].clone(),
+                })
+            }
+            UiNodeKind::Textarea { buffer, .. } => {
+                if dir < 0 {
+                    buffer.move_left(false);
+                } else {
+                    buffer.move_right(false);
+                }
                 None
             }
             _ => None,
+        };
+        if ev.is_some() {
+            self.bump_version();
         }
+        ev
     }
 
-    /// Closes ONLY the topmost open modal (if any), clears stale out-of-scope focus, and emits `UiEvent::ModalClosed`.
+    /// Closes open floating popups first; if none were open, closes ONLY the topmost open modal.
     pub fn close_topmost_modal(&mut self) -> Option<UiEvent> {
+        if self.close_floating_overlays() {
+            return None;
+        }
         let mid = self.active_modal_root()?;
         if let Some(m) = self.nodes.get_mut(&mid)
             && let UiNodeKind::Modal { open, .. } = &mut m.kind
@@ -917,20 +1845,34 @@ impl UiTree {
                 self.focused_node = None;
                 if let Some(fnod) = self.nodes.get_mut(&fid) {
                     fnod.a11y.focused = false;
-                    if let UiNodeKind::Input { focused, .. } = &mut fnod.kind {
-                        *focused = false;
+                    match &mut fnod.kind {
+                        UiNodeKind::Input { focused, .. } => *focused = false,
+                        UiNodeKind::Textarea { focused, .. } => *focused = false,
+                        _ => {}
                     }
                 }
             }
+            self.bump_version();
             return Some(UiEvent::ModalClosed { node_id: mid });
         }
         None
     }
 
-    /// Handles a pointer click at `(x, y)` on a hit node, mutating interactive state (`Checkbox`,
-    /// `Switch`, `Input` focus, `Slider` drag position) and returning any emitted [`UiEvent`].
-    /// Strictly validates target interactivity, visibility, enabled state, and open modal scope BEFORE clearing prior focus!
+    /// Handles a pointer click at normalized `(rel_x_norm, rel_y_norm)` on a hit node.
     pub fn handle_click_on(&mut self, node_id: UiNodeId, rel_x_norm: f64) -> Option<UiEvent> {
+        self.handle_click_on_2d(node_id, rel_x_norm, 0.5, None)
+    }
+
+    /// Full 2D pointer click handler supporting Parley click-to-caret (`caret_byte`), `NumberInput`
+    /// steppers, `RadioGroup`, `Select`/`Combobox`, `ColorPicker`, `Tabs`, `Table`, `TreeView`,
+    /// `Accordion`, `SplitPane`, `MenuBar`, `ContextMenu`, `ToastStack`, and `FileBrowser`.
+    pub fn handle_click_on_2d(
+        &mut self,
+        node_id: UiNodeId,
+        rel_x_norm: f64,
+        rel_y_norm: f64,
+        caret_byte: Option<usize>,
+    ) -> Option<UiEvent> {
         if !self.is_in_active_scope(node_id) {
             return None;
         }
@@ -946,15 +1888,71 @@ impl UiTree {
             && let Some(prev_node) = self.nodes.get_mut(&prev)
         {
             prev_node.a11y.focused = false;
-            if let UiNodeKind::Input { focused, .. } = &mut prev_node.kind {
-                *focused = false;
+            match &mut prev_node.kind {
+                UiNodeKind::Input { focused, .. } => *focused = false,
+                UiNodeKind::Textarea { focused, buffer, .. } => {
+                    *focused = false;
+                    buffer.clear_preedit();
+                }
+                _ => {}
+            }
+            if let Some(buf) = self.input_buffers.get_mut(&prev) {
+                buf.clear_preedit();
             }
         }
-        let node = self.nodes.get_mut(&node_id)?;
         self.focused_node = Some(node_id);
+        self.active_node = Some(node_id);
+
+        // Handle Input buffer click-to-caret cleanly before matching mutable node
+        if matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::Input { .. })
+        ) {
+            let target_byte = caret_byte.unwrap_or_else(|| {
+                self.nodes
+                    .get(&node_id)
+                    .and_then(|n| match &n.kind {
+                        UiNodeKind::Input { value, .. } => Some(value.len()),
+                        _ => None,
+                    })
+                    .unwrap_or(0)
+            });
+            if let Some(buf) = self.ensure_input_buffer(node_id) {
+                buf.set_caret_byte(target_byte, false);
+            }
+            if let Some(node) = self.nodes.get_mut(&node_id) {
+                node.a11y.focused = true;
+                if let UiNodeKind::Input { focused, .. } = &mut node.kind {
+                    *focused = true;
+                }
+            }
+            let _ = self.sync_input_from_buffer(node_id);
+            return None;
+        }
+
+        // Clear indeterminate state when clicking a Checkbox
+        if matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::Checkbox { .. })
+        ) {
+            self.indeterminate_checkboxes.remove(&node_id);
+        }
+
+        let rx = if rel_x_norm.is_finite() {
+            rel_x_norm.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let ry = if rel_y_norm.is_finite() {
+            rel_y_norm.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+
+        let node = self.nodes.get_mut(&node_id)?;
         node.a11y.focused = true;
 
-        match &mut node.kind {
+        let ev = match &mut node.kind {
             UiNodeKind::Button { action_id, .. } => Some(UiEvent::Click {
                 node_id,
                 action_id: action_id.clone(),
@@ -970,20 +1968,447 @@ impl UiTree {
                 if !rel_x_norm.is_finite() || !min.is_finite() || !max.is_finite() || *max <= *min {
                     return None;
                 }
-                let t = rel_x_norm.clamp(0.0, 1.0);
-                *value = *min + (*max - *min) * t;
+                *value = *min + (*max - *min) * rx;
                 Some(UiEvent::SliderChanged {
                     node_id,
                     value: *value,
                 })
             }
-            UiNodeKind::Input { value, caret, focused, .. } => {
+            UiNodeKind::NumberInput {
+                value,
+                min,
+                max,
+                step,
+                ..
+            } => {
+                let s = if step.is_finite() && *step > 0.0 {
+                    *step
+                } else {
+                    1.0
+                };
+                let cur = if value.is_finite() { *value } else { *min };
+                if rx < 0.28 {
+                    *value = (cur - s).clamp(*min, *max);
+                    Some(UiEvent::NumberChanged {
+                        node_id,
+                        value: *value,
+                    })
+                } else if rx > 0.72 {
+                    *value = (cur + s).clamp(*min, *max);
+                    Some(UiEvent::NumberChanged {
+                        node_id,
+                        value: *value,
+                    })
+                } else {
+                    None
+                }
+            }
+            UiNodeKind::RadioGroup {
+                options,
+                selected,
+                horizontal,
+                ..
+            } => {
+                if options.is_empty() {
+                    return None;
+                }
+                let t = if *horizontal { rx } else { ry };
+                let idx = ((t * (options.len() as f64)).floor() as usize).min(options.len() - 1);
+                *selected = idx;
+                Some(UiEvent::RadioSelected {
+                    node_id,
+                    index: idx,
+                    value: options[idx].clone(),
+                })
+            }
+            UiNodeKind::Select { open, .. } | UiNodeKind::Combobox { open, .. } => {
+                *open = !*open;
+                None
+            }
+            UiNodeKind::ColorPicker {
+                l,
+                c,
+                h_deg,
+                alpha,
+                ..
+            } => {
+                // 3 horizontal analytical OKLCH bars: L (top third), C (middle), H (bottom)
+                if ry < 0.34 {
+                    *l = (0.15 + rx * 0.80).clamp(0.0, 1.0);
+                } else if ry < 0.67 {
+                    *c = (rx * 0.32).clamp(0.0, 0.37);
+                } else {
+                    *h_deg = (rx * 360.0).clamp(0.0, 360.0);
+                }
+                let rgba = oklch_to_srgb_u8(OklchColor::new(*l, *c, h_deg.to_radians(), *alpha));
+                Some(UiEvent::ColorChanged {
+                    node_id,
+                    l: *l,
+                    c: *c,
+                    h_deg: *h_deg,
+                    alpha: *alpha,
+                    rgba,
+                })
+            }
+            UiNodeKind::Tabs { tabs, active } => {
+                if tabs.is_empty() {
+                    return None;
+                }
+                let idx = ((rx * (tabs.len() as f64)).floor() as usize).min(tabs.len() - 1);
+                *active = idx;
+                Some(UiEvent::TabChanged {
+                    node_id,
+                    index: idx,
+                    label: tabs[idx].clone(),
+                })
+            }
+            UiNodeKind::Accordion { expanded, .. } => {
+                *expanded = !*expanded;
+                Some(UiEvent::AccordionToggled {
+                    node_id,
+                    expanded: *expanded,
+                })
+            }
+            UiNodeKind::SplitPane {
+                horizontal,
+                ratio,
+                min_ratio,
+                max_ratio,
+            } => {
+                let raw = if *horizontal { rx as f32 } else { ry as f32 };
+                let lo = min_ratio.clamp(0.1, 0.9);
+                let hi = max_ratio.clamp(lo, 0.95);
+                *ratio = raw.clamp(lo, hi);
+                Some(UiEvent::SplitResized {
+                    node_id,
+                    ratio: *ratio,
+                })
+            }
+            UiNodeKind::MenuBar { menus, open_menu } => {
+                if menus.is_empty() {
+                    return None;
+                }
+                let idx = ((rx * (menus.len() as f64)).floor() as usize).min(menus.len() - 1);
+                *open_menu = if *open_menu == Some(idx) {
+                    None
+                } else {
+                    Some(idx)
+                };
+                None
+            }
+            UiNodeKind::Textarea { buffer, focused, .. } => {
                 *focused = true;
-                *caret = value.chars().count();
+                if let Some(b) = caret_byte {
+                    buffer.set_caret_byte(b, false);
+                } else {
+                    let end = buffer.value.len();
+                    buffer.set_caret_byte(end, false);
+                }
                 None
             }
             _ => None,
+        };
+        self.bump_version();
+        ev
+    }
+
+    /// Handles continuous pointer drag capture (`Slider`, `ColorPicker`, `SplitPane`, `Input`/`Textarea` drag-select).
+    pub fn handle_drag_on(
+        &mut self,
+        node_id: UiNodeId,
+        rel_x_norm: f64,
+        rel_y_norm: f64,
+        caret_byte: Option<usize>,
+    ) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
         }
+        let rx = if rel_x_norm.is_finite() {
+            rel_x_norm.clamp(0.0, 1.0)
+        } else {
+            return None;
+        };
+        let ry = if rel_y_norm.is_finite() {
+            rel_y_norm.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+
+        if matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::Input { .. })
+        ) {
+            if let Some(b) = caret_byte
+                && let Some(buf) = self.ensure_input_buffer(node_id)
+            {
+                buf.set_caret_byte(b, true);
+            }
+            let _ = self.sync_input_from_buffer(node_id);
+            return None;
+        }
+
+        let node = self.nodes.get_mut(&node_id)?;
+        if node.a11y.disabled || !node.visible {
+            return None;
+        }
+        let ev = match &mut node.kind {
+            UiNodeKind::Slider { value, min, max, .. } => {
+                if !min.is_finite() || !max.is_finite() || *max <= *min {
+                    return None;
+                }
+                *value = *min + (*max - *min) * rx;
+                Some(UiEvent::SliderChanged {
+                    node_id,
+                    value: *value,
+                })
+            }
+            UiNodeKind::ColorPicker {
+                l,
+                c,
+                h_deg,
+                alpha,
+                ..
+            } => {
+                if ry < 0.34 {
+                    *l = (0.15 + rx * 0.80).clamp(0.0, 1.0);
+                } else if ry < 0.67 {
+                    *c = (rx * 0.32).clamp(0.0, 0.37);
+                } else {
+                    *h_deg = (rx * 360.0).clamp(0.0, 360.0);
+                }
+                let rgba = oklch_to_srgb_u8(OklchColor::new(*l, *c, h_deg.to_radians(), *alpha));
+                Some(UiEvent::ColorChanged {
+                    node_id,
+                    l: *l,
+                    c: *c,
+                    h_deg: *h_deg,
+                    alpha: *alpha,
+                    rgba,
+                })
+            }
+            UiNodeKind::SplitPane {
+                horizontal,
+                ratio,
+                min_ratio,
+                max_ratio,
+            } => {
+                let raw = if *horizontal { rx as f32 } else { ry as f32 };
+                let lo = min_ratio.clamp(0.1, 0.9);
+                let hi = max_ratio.clamp(lo, 0.95);
+                *ratio = raw.clamp(lo, hi);
+                Some(UiEvent::SplitResized {
+                    node_id,
+                    ratio: *ratio,
+                })
+            }
+            UiNodeKind::Textarea { buffer, .. } => {
+                if let Some(b) = caret_byte {
+                    buffer.set_caret_byte(b, true);
+                }
+                None
+            }
+            _ => None,
+        };
+        self.bump_version();
+        ev
+    }
+
+    /// Selects an option inside a `Select` or `Combobox` dropdown and closes the overlay.
+    pub fn select_option(&mut self, node_id: UiNodeId, index: usize) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        if node.a11y.disabled || !node.visible {
+            return None;
+        }
+        let ev = match &mut node.kind {
+            UiNodeKind::Select {
+                options,
+                selected,
+                open,
+                ..
+            } => {
+                if index >= options.len() {
+                    return None;
+                }
+                *selected = Some(index);
+                *open = false;
+                Some(UiEvent::SelectChanged {
+                    node_id,
+                    index,
+                    value: options[index].clone(),
+                })
+            }
+            UiNodeKind::Combobox {
+                options,
+                selected,
+                query,
+                open,
+                ..
+            } => {
+                if index >= options.len() {
+                    return None;
+                }
+                *selected = Some(index);
+                *query = options[index].clone();
+                *open = false;
+                Some(UiEvent::SelectChanged {
+                    node_id,
+                    index,
+                    value: options[index].clone(),
+                })
+            }
+            _ => None,
+        };
+        if ev.is_some() {
+            self.bump_version();
+        }
+        ev
+    }
+
+    /// Sorts a [`UiNodeKind::Table`] deterministically by column `col` (toggles asc/desc).
+    pub fn sort_table_by_column(&mut self, node_id: UiNodeId, col: usize) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::Table {
+            columns,
+            rows,
+            sort_col,
+            sort_asc,
+            ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        if col >= columns.len() || !columns[col].sortable {
+            return None;
+        }
+        let asc = if *sort_col == Some(col) {
+            !*sort_asc
+        } else {
+            true
+        };
+        *sort_col = Some(col);
+        *sort_asc = asc;
+        rows.sort_by(|a, b| {
+            let sa = a.get(col).map(String::as_str).unwrap_or("");
+            let sb = b.get(col).map(String::as_str).unwrap_or("");
+            let ord = match (sa.parse::<f64>(), sb.parse::<f64>()) {
+                (Ok(na), Ok(nb)) if na.is_finite() && nb.is_finite() => na.total_cmp(&nb),
+                _ => sa.cmp(sb),
+            };
+            if asc { ord } else { ord.reverse() }
+        });
+        self.bump_version();
+        Some(UiEvent::TableSort {
+            node_id,
+            column: col,
+            ascending: asc,
+        })
+    }
+
+    /// Selects a row in [`UiNodeKind::Table`].
+    pub fn select_table_row(&mut self, node_id: UiNodeId, row: usize) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::Table {
+            rows, selected_row, ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        if row >= rows.len() {
+            return None;
+        }
+        *selected_row = Some(row);
+        self.bump_version();
+        Some(UiEvent::TableRowSelected { node_id, row })
+    }
+
+    /// Toggles expand/collapse or selects an item in [`UiNodeKind::TreeView`].
+    pub fn click_tree_item(&mut self, node_id: UiNodeId, index: usize, toggle_chevron: bool) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::TreeView {
+            items, selected, ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        let item = items.get_mut(index)?;
+        let item_id = item.id.clone();
+        if toggle_chevron && item.has_children {
+            item.expanded = !item.expanded;
+            let expanded = item.expanded;
+            self.bump_version();
+            return Some(UiEvent::TreeNodeToggled {
+                node_id,
+                item_id,
+                expanded,
+            });
+        }
+        *selected = Some(item_id.clone());
+        self.bump_version();
+        Some(UiEvent::TreeNodeSelected { node_id, item_id })
+    }
+
+    /// Dismisses a toast by ID from [`UiNodeKind::ToastStack`].
+    pub fn dismiss_toast(&mut self, node_id: UiNodeId, toast_id: &str) -> Option<UiEvent> {
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::ToastStack { toasts } = &mut node.kind else {
+            return None;
+        };
+        let before = toasts.len();
+        toasts.retain(|t| t.id != toast_id);
+        if toasts.len() < before {
+            self.bump_version();
+            return Some(UiEvent::ToastDismissed {
+                node_id,
+                toast_id: toast_id.to_string(),
+            });
+        }
+        None
+    }
+
+    /// Selects or enters an entry inside a pure-vector [`UiNodeKind::FileBrowser`].
+    pub fn click_file_entry(&mut self, node_id: UiNodeId, index: usize, open_dir: bool) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::FileBrowser {
+            current_dir,
+            entries,
+            selected,
+            ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        let entry = entries.get(index)?.clone();
+        *selected = Some(index);
+        if open_dir && entry.is_dir {
+            *current_dir = entry.path.clone();
+            *selected = None;
+            self.bump_version();
+            return Some(UiEvent::FileDirChanged {
+                node_id,
+                path: entry.path,
+            });
+        }
+        self.bump_version();
+        Some(UiEvent::FileSelected {
+            node_id,
+            path: entry.path,
+            is_dir: entry.is_dir,
+        })
     }
 
     /// Sets numeric or text value directly (used by AccessKit `Action::SetValue` / assistive tech),
@@ -992,16 +2417,41 @@ impl UiTree {
         if !self.is_in_active_scope(node_id) {
             return None;
         }
+        if matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::Input { .. })
+        ) {
+            let disabled_or_hidden = self
+                .nodes
+                .get(&node_id)
+                .is_none_or(|n| n.a11y.disabled || !n.visible);
+            if disabled_or_hidden {
+                return None;
+            }
+            if let Some(buf) = self.ensure_input_buffer(node_id) {
+                buf.select_all();
+                let _ = buf.delete_backward();
+                let _ = buf.insert_text(new_val);
+            }
+            let val = self.sync_input_from_buffer(node_id)?;
+            return Some(UiEvent::TextChanged {
+                node_id,
+                value: val,
+            });
+        }
         let node = self.nodes.get_mut(&node_id)?;
         if node.a11y.disabled || !node.visible {
             return None;
         }
-        if let UiNodeKind::Input { value, caret, .. } = &mut node.kind {
-            *value = new_val.chars().filter(|c| !c.is_control()).collect();
-            *caret = value.chars().count();
+        if let UiNodeKind::Textarea { buffer, .. } = &mut node.kind {
+            buffer.select_all();
+            let _ = buffer.delete_backward();
+            let _ = buffer.insert_text(new_val);
+            let val = buffer.value.clone();
+            self.bump_version();
             return Some(UiEvent::TextChanged {
                 node_id,
-                value: value.clone(),
+                value: val,
             });
         }
         None
@@ -1015,77 +2465,524 @@ impl UiTree {
         if node.a11y.disabled || !node.visible {
             return None;
         }
-        if let UiNodeKind::Slider { value, min, max, .. } = &mut node.kind {
-            if !min.is_finite() || !max.is_finite() || *max <= *min {
-                return None;
+        match &mut node.kind {
+            UiNodeKind::Slider { value, min, max, .. } => {
+                if !min.is_finite() || !max.is_finite() || *max <= *min {
+                    return None;
+                }
+                *value = new_val.clamp(*min, *max);
+                let out = *value;
+                self.bump_version();
+                Some(UiEvent::SliderChanged {
+                    node_id,
+                    value: out,
+                })
             }
-            *value = new_val.clamp(*min, *max);
-            return Some(UiEvent::SliderChanged {
-                node_id,
-                value: *value,
-            });
+            UiNodeKind::NumberInput { value, min, max, .. } => {
+                if !min.is_finite() || !max.is_finite() || *max < *min {
+                    return None;
+                }
+                *value = new_val.clamp(*min, *max);
+                let out = *value;
+                self.bump_version();
+                Some(UiEvent::NumberChanged {
+                    node_id,
+                    value: out,
+                })
+            }
+            _ => None,
         }
-        None
     }
 
-    /// Routes typed text into the currently focused `Input` node (respecting visibility, enabled & modal trap).
+    /// Routes typed text into the currently focused `Input`, `Textarea`, or `Combobox` node.
     pub fn handle_text_input(&mut self, text: &str) -> Option<UiEvent> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
             return None;
         }
-        let node = self.nodes.get_mut(&fid)?;
-        if node.a11y.disabled || !node.visible {
-            return None;
-        }
-        if let UiNodeKind::Input { value, caret, .. } = &mut node.kind {
-            let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
-            if filtered.is_empty() {
+        let kind_tag = {
+            let n = self.nodes.get(&fid)?;
+            if n.a11y.disabled || !n.visible {
                 return None;
             }
-            let char_len = value.chars().count();
-            *caret = (*caret).min(char_len);
-            let byte_idx = value
-                .char_indices()
-                .nth(*caret)
-                .map(|(i, _)| i)
-                .unwrap_or(value.len());
-            value.insert_str(byte_idx, &filtered);
-            *caret += filtered.chars().count();
-            return Some(UiEvent::TextChanged {
-                node_id: fid,
-                value: value.clone(),
-            });
+            match n.kind {
+                UiNodeKind::Input { .. } => 1u8,
+                UiNodeKind::Textarea { .. } => 2u8,
+                UiNodeKind::Combobox { .. } => 3u8,
+                _ => 0u8,
+            }
+        };
+        match kind_tag {
+            1 => {
+                let changed = self
+                    .ensure_input_buffer(fid)
+                    .is_some_and(|b| b.insert_text(text));
+                if changed {
+                    let val = self.sync_input_from_buffer(fid)?;
+                    return Some(UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    });
+                }
+                None
+            }
+            2 => {
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                    && buffer.insert_text(text)
+                {
+                    let val = buffer.value.clone();
+                    self.bump_version();
+                    return Some(UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    });
+                }
+                None
+            }
+            3 => {
+                let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
+                if filtered.is_empty() {
+                    return None;
+                }
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::Combobox { query, open, .. } = &mut node.kind {
+                    query.push_str(&filtered);
+                    *open = true;
+                    let val = query.clone();
+                    self.bump_version();
+                    return Some(UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    });
+                }
+                None
+            }
+            _ => None,
         }
-        None
     }
 
-    /// Routes Backspace into the currently focused `Input` node (respecting visibility, enabled, modal trap & clamped caret).
+    /// Routes Backspace into the currently focused editable node.
     pub fn handle_backspace(&mut self) -> Option<UiEvent> {
+        self.handle_edit_key(KeyCode::Backspace, Modifiers::NONE, None)
+    }
+
+    /// Routes Delete into the currently focused editable node.
+    pub fn handle_delete(&mut self) -> Option<UiEvent> {
+        self.handle_edit_key(KeyCode::Delete, Modifiers::NONE, None)
+    }
+
+    /// Full text-editing key handler supporting `Shift` selection, `Ctrl/Super` word nav, `Home`/`End`,
+    /// `Delete`, `Up`/`Down`, `Ctrl+A`, `Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, and `Ctrl+C/X/V` via `clip`.
+    pub fn handle_edit_key(
+        &mut self,
+        key: KeyCode,
+        mods: Modifiers,
+        clipboard_paste: Option<&str>,
+    ) -> Option<UiEvent> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
             return None;
         }
-        let node = self.nodes.get_mut(&fid)?;
-        if node.a11y.disabled || !node.visible {
+        let kind_tag = {
+            let n = self.nodes.get(&fid)?;
+            if n.a11y.disabled || !n.visible {
+                return None;
+            }
+            match n.kind {
+                UiNodeKind::Input { .. } => 1u8,
+                UiNodeKind::Textarea { .. } => 2u8,
+                UiNodeKind::Combobox { .. } => 3u8,
+                _ => 0u8,
+            }
+        };
+        if kind_tag == 3 {
+            if key == KeyCode::Backspace
+                && let Some(node) = self.nodes.get_mut(&fid)
+                && let UiNodeKind::Combobox { query, .. } = &mut node.kind
+                && query.pop().is_some()
+            {
+                let val = query.clone();
+                self.bump_version();
+                return Some(UiEvent::TextChanged {
+                    node_id: fid,
+                    value: val,
+                });
+            }
             return None;
         }
-        if let UiNodeKind::Input { value, caret, .. } = &mut node.kind {
-            let char_len = value.chars().count();
-            *caret = (*caret).min(char_len);
-            if *caret > 0 {
-                let target_char = *caret - 1;
-                if let Some((byte_idx, ch)) = value.char_indices().nth(target_char) {
-                    value.replace_range(byte_idx..byte_idx + ch.len_utf8(), "");
-                    *caret -= 1;
-                    return Some(UiEvent::TextChanged {
-                        node_id: fid,
-                        value: value.clone(),
-                    });
+        if kind_tag == 0 {
+            return None;
+        }
+
+        let cmd = mods.any_command();
+        let shift = mods.shift;
+        let apply = |buf: &mut TextBuffer| -> bool {
+            match key {
+                KeyCode::Backspace => {
+                    if cmd {
+                        buf.delete_word_backward()
+                    } else {
+                        buf.delete_backward()
+                    }
                 }
+                KeyCode::Delete => {
+                    if cmd {
+                        buf.delete_word_forward()
+                    } else {
+                        buf.delete_forward()
+                    }
+                }
+                KeyCode::ArrowLeft => {
+                    if cmd {
+                        buf.move_word_left(shift);
+                    } else {
+                        buf.move_left(shift);
+                    }
+                    false
+                }
+                KeyCode::ArrowRight => {
+                    if cmd {
+                        buf.move_word_right(shift);
+                    } else {
+                        buf.move_right(shift);
+                    }
+                    false
+                }
+                KeyCode::ArrowUp => {
+                    buf.move_up(shift);
+                    false
+                }
+                KeyCode::ArrowDown => {
+                    buf.move_down(shift);
+                    false
+                }
+                KeyCode::Home => {
+                    if cmd {
+                        buf.move_doc_start(shift);
+                    } else {
+                        buf.move_home(shift);
+                    }
+                    false
+                }
+                KeyCode::End => {
+                    if cmd {
+                        buf.move_doc_end(shift);
+                    } else {
+                        buf.move_end(shift);
+                    }
+                    false
+                }
+                KeyCode::Char('a') if cmd => {
+                    buf.select_all();
+                    false
+                }
+                KeyCode::Char('z') if cmd && !shift => buf.undo(),
+                KeyCode::Char('z') if cmd && shift => buf.redo(),
+                KeyCode::Char('y') if cmd => buf.redo(),
+                KeyCode::Char('v') if cmd => clipboard_paste.is_some_and(|p| buf.paste(p)),
+                _ => false,
+            }
+        };
+
+        if kind_tag == 1 {
+            let changed = self.ensure_input_buffer(fid).is_some_and(apply);
+            let val = self.sync_input_from_buffer(fid)?;
+            self.bump_version();
+            if changed {
+                return Some(UiEvent::TextChanged {
+                    node_id: fid,
+                    value: val,
+                });
+            }
+            return None;
+        }
+        let node = self.nodes.get_mut(&fid)?;
+        if let UiNodeKind::Textarea { buffer, .. } = &mut node.kind {
+            let changed = apply(buffer);
+            let val = buffer.value.clone();
+            self.bump_version();
+            if changed {
+                return Some(UiEvent::TextChanged {
+                    node_id: fid,
+                    value: val,
+                });
             }
         }
         None
+    }
+
+    /// Copies selected text from the currently focused `Input` / `Textarea`.
+    pub fn copy_focused_selection(&mut self) -> Option<String> {
+        let fid = self.focused_node?;
+        if !self.is_in_active_scope(fid) {
+            return None;
+        }
+        match self.nodes.get(&fid).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                self.ensure_input_buffer(fid).and_then(|b| b.copy_selection())
+            }
+            Some(UiNodeKind::Textarea { buffer, .. }) => buffer.copy_selection(),
+            _ => None,
+        }
+    }
+
+    /// Cuts selected text from the currently focused `Input` / `Textarea`.
+    pub fn cut_focused_selection(&mut self) -> Option<(String, UiEvent)> {
+        let fid = self.focused_node?;
+        if !self.is_in_active_scope(fid) {
+            return None;
+        }
+        match self.nodes.get(&fid).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                let cut = self.ensure_input_buffer(fid)?.cut_selection()?;
+                let val = self.sync_input_from_buffer(fid)?;
+                Some((
+                    cut,
+                    UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    },
+                ))
+            }
+            Some(UiNodeKind::Textarea { .. }) => {
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::Textarea { buffer, .. } = &mut node.kind {
+                    let cut = buffer.cut_selection()?;
+                    let val = buffer.value.clone();
+                    self.bump_version();
+                    return Some((
+                        cut,
+                        UiEvent::TextChanged {
+                            node_id: fid,
+                            value: val,
+                        },
+                    ));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Routes an OS IME preedit event into the focused pure-vector text buffer.
+    pub fn handle_ime_preedit(
+        &mut self,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    ) -> Option<UiEvent> {
+        let fid = self.focused_node?;
+        if !self.is_in_active_scope(fid) {
+            return None;
+        }
+        match self.nodes.get(&fid).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                if let Some(buf) = self.ensure_input_buffer(fid) {
+                    buf.set_preedit(text.clone(), cursor_range);
+                }
+                self.bump_version();
+                Some(UiEvent::ImePreedit {
+                    node_id: fid,
+                    text,
+                    cursor_range,
+                })
+            }
+            Some(UiNodeKind::Textarea { .. }) => {
+                if let Some(node) = self.nodes.get_mut(&fid)
+                    && let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                {
+                    buffer.set_preedit(text.clone(), cursor_range);
+                    self.bump_version();
+                    return Some(UiEvent::ImePreedit {
+                        node_id: fid,
+                        text,
+                        cursor_range,
+                    });
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Commits an OS IME string into the focused pure-vector text buffer.
+    pub fn handle_ime_commit(&mut self, text: &str) -> Option<UiEvent> {
+        let fid = self.focused_node?;
+        if !self.is_in_active_scope(fid) {
+            return None;
+        }
+        match self.nodes.get(&fid).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                let changed = self
+                    .ensure_input_buffer(fid)
+                    .is_some_and(|b| b.commit_preedit(text));
+                let _ = self.sync_input_from_buffer(fid);
+                if changed {
+                    Some(UiEvent::ImeCommit {
+                        node_id: fid,
+                        text: text.to_string(),
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(UiNodeKind::Textarea { .. }) => {
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                    && buffer.commit_preedit(text)
+                {
+                    self.bump_version();
+                    return Some(UiEvent::ImeCommit {
+                        node_id: fid,
+                        text: text.to_string(),
+                    });
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Handles double-click word selection on a focused text widget or emits `UiEvent::DoubleClick`.
+    pub fn handle_double_click_at(
+        &mut self,
+        node_id: UiNodeId,
+        caret_byte: Option<usize>,
+    ) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        match self.nodes.get(&node_id).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                if let Some(b) = caret_byte
+                    && let Some(buf) = self.ensure_input_buffer(node_id)
+                {
+                    buf.select_word_at(b);
+                }
+                let _ = self.sync_input_from_buffer(node_id);
+                None
+            }
+            Some(UiNodeKind::Textarea { .. }) => {
+                if let Some(b) = caret_byte
+                    && let Some(node) = self.nodes.get_mut(&node_id)
+                    && let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                {
+                    buffer.select_word_at(b);
+                    self.bump_version();
+                }
+                None
+            }
+            Some(UiNodeKind::Button { action_id, .. }) => Some(UiEvent::DoubleClick {
+                node_id,
+                action_id: action_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Handles triple-click line selection on a focused text widget.
+    pub fn handle_triple_click_at(&mut self, node_id: UiNodeId, caret_byte: Option<usize>) {
+        if !self.is_in_active_scope(node_id) {
+            return;
+        }
+        let Some(b) = caret_byte else {
+            return;
+        };
+        match self.nodes.get(&node_id).map(|n| &n.kind) {
+            Some(UiNodeKind::Input { .. }) => {
+                if let Some(buf) = self.ensure_input_buffer(node_id) {
+                    buf.select_line_at(b);
+                }
+                let _ = self.sync_input_from_buffer(node_id);
+            }
+            Some(UiNodeKind::Textarea { .. }) => {
+                if let Some(node) = self.nodes.get_mut(&node_id)
+                    && let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
+                {
+                    buffer.select_line_at(b);
+                    self.bump_version();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Scrolls a `ScrollView`, `Table`, `TreeView`, `FileBrowser`, or `Textarea` in 2D (`dx`, `dy`).
+    pub fn apply_scroll_2d(
+        &mut self,
+        node_id: UiNodeId,
+        dx: f32,
+        dy: f32,
+        max_x: f32,
+        max_y: f32,
+    ) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let is_scroll_view = matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::ScrollView { .. })
+        );
+        if is_scroll_view {
+            let cur_x = self.scroll_x(node_id);
+            let next_x = if dx.is_finite() {
+                (cur_x + dx).clamp(0.0, max_x.max(0.0))
+            } else {
+                cur_x
+            };
+            self.scroll_x_offsets.insert(node_id, next_x);
+            let next_y = if let Some(node) = self.nodes.get_mut(&node_id)
+                && let UiNodeKind::ScrollView { scroll_y } = &mut node.kind
+            {
+                let cur_y = if scroll_y.is_finite() { *scroll_y } else { 0.0 };
+                *scroll_y = if dy.is_finite() {
+                    (cur_y + dy).clamp(0.0, max_y.max(0.0))
+                } else {
+                    cur_y
+                };
+                *scroll_y
+            } else {
+                0.0
+            };
+            self.bump_version();
+            return if dx.abs() > 1e-4 {
+                Some(UiEvent::Scroll2D {
+                    node_id,
+                    scroll_x: next_x,
+                    scroll_y: next_y,
+                })
+            } else {
+                Some(UiEvent::Scroll {
+                    node_id,
+                    scroll_y: next_y,
+                })
+            };
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let new_y = match &mut node.kind {
+            UiNodeKind::Table { scroll_y, .. }
+            | UiNodeKind::TreeView { scroll_y, .. }
+            | UiNodeKind::FileBrowser { scroll_y, .. } => {
+                let cur = if scroll_y.is_finite() { *scroll_y } else { 0.0 };
+                *scroll_y = (cur + dy).clamp(0.0, max_y.max(0.0));
+                Some(*scroll_y)
+            }
+            UiNodeKind::Textarea { buffer, .. } => {
+                let cur = if buffer.scroll_y.is_finite() {
+                    buffer.scroll_y
+                } else {
+                    0.0
+                };
+                buffer.scroll_y = (cur + dy).clamp(0.0, max_y.max(0.0));
+                Some(buffer.scroll_y)
+            }
+            _ => None,
+        }?;
+        self.bump_version();
+        Some(UiEvent::Scroll {
+            node_id,
+            scroll_y: new_y,
+        })
     }
 
     /// Bridges a compiled `vux_dsl::RuntimeWorld` directly into a Taffy/Parley/Vello/AccessKit [`UiTree`].
@@ -1497,7 +3394,7 @@ impl UiTree {
             id_map.insert(ent.id, uid);
         }
 
-        // Also surface any open navigation modals on top
+        // Also surface any open navigation modals on top with a guaranteed focusable dismiss control
         for modal_name in &world.nav.pointer.modal_stack {
             let mid = tree.add_node(
                 tree.root,
@@ -1511,6 +3408,14 @@ impl UiTree {
             if let Some(m) = tree.get_mut(mid) {
                 m.z_index = 1000;
             }
+            let _ = tree.add_node(
+                mid,
+                format!("modal_{modal_name}_dismiss"),
+                UiNodeKind::Button {
+                    label: String::from("Close"),
+                    action_id: format!("modal.close.{modal_name}"),
+                },
+            );
         }
 
         if let Some(fid) = pending_focus {

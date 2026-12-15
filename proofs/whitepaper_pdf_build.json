@@ -4,14 +4,14 @@
   "compiler": "Tectonic 0.17.0",
   "artifacts": {
     "tex_path": "docs/whitepaper/vectorux_whitepaper.tex",
-    "tex_bytes": 80131,
-    "tex_sha256": "46defbb9992b533194070e95ca568957e80ef5b398921be36dfa0eb9f8615475",
+    "tex_bytes": 80124,
+    "tex_sha256": "32571f7fb21415fa06a3cecfe9ba00d372261840c48f2f5eaba0cfe8e3bf9c9b",
     "bib_path": "docs/whitepaper/references.bib",
     "bib_bytes": 9356,
     "bib_sha256": "cf63061bde816ac7710a55d68dd323b49f4b3280ec9f9b8ef4c2f90c0f902f64",
     "pdf_path": "docs/whitepaper/vectorux_whitepaper.pdf",
-    "pdf_bytes": 1631230,
-    "pdf_sha256": "653324459fb0b713f977dea7cf2f651b64f86aeb933fc7bbbd1d338ae70637fe",
+    "pdf_bytes": 1633064,
+    "pdf_sha256": "13cb22fc0d717b00b791a3a760266a9a1d326c19bd186db1c04d4191b73bdf3a",
     "pdf_pages": 14,
     "vector_figures": [
       {
@@ -53,8 +53,8 @@
     "adr13": "e40950d2213fd15e5e5317533073525285d6f591a9f8c81cc33e51ac6fe619e6",
     "adr14": "7f31a515c5c07b4f886ed9b30fa029edaab07f42ae3e51ae6bf9b3554887a3ac",
     "thumbv6m": "b17d13f632cfb3fcef04f04543251e40da9840b62561ec420daf5cc416b9bac4",
-    "wasm32": "2f4ed5142e2401a5b479baa09ab05104d874bdcfb042c85e9abb8d0e29041d98",
-    "studio_e2e": "d90d432d533877f7639e5ad3ca0dbb77be6e6e21deef73b6b7f7fe898d8fc5c9"
+    "wasm32": "817e8aa199f2434b4df3903a6f2e6a03e9a9f939a09e0264b4ca3f297050458a",
+    "studio_e2e": "eba7a6c8a8ec00b72b7035adbbacf1c917ec1d269a47fee51bf7e5e931aedddc"
   },
   "diagnostics": {
     "warning_count": 1536,
@@ -139,8 +139,8 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "2f28a67ba7bab164c2d33446911ec76635c8012db0f41b1d5b4509fff599b12a",
+  "deterministic_payload_sha256": "80b8f54bc537d936d2e09ed77aff2fc62ac26e3c6ad55ef65f5a219b3aa17f28",
   "run_metadata": {
-    "timestamp_utc": "2026-12-15T00:30:46Z"
+    "timestamp_utc": "2026-12-15T00:51:41Z"
   }
 }

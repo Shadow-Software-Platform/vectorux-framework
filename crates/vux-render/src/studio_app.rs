@@ -39,8 +39,9 @@ use crate::tessellator::{
     LAYER_UI_PANEL, LAYER_UI_WIDGET, LiveHtmlSceneInput, SHADER_PRESET_COUNT, Scene3DTessellator,
     ShaderPreset, TessRenderMode, TriBuffer, emit_circle_2d, emit_line_2d, emit_rounded_rect_2d,
     emit_rounded_rect_bordered_2d, emit_stage_box_pub, emit_stage_quad_pub,
-    mat4_look_at_col_major, mat4_mul_col_major, mat4_ortho_2d_col_major,
-    mat4_ortho_world_col_major, mat4_perspective_col_major, oklch_deg_to_lin_f32,
+    emit_vux_font_text_2d, mat4_look_at_col_major, mat4_mul_col_major, mat4_ortho_2d_col_major,
+    mat4_ortho_world_col_major, mat4_perspective_col_major, measure_vux_font_text_2d,
+    oklch_deg_to_lin_f32,
     tessellate_braille_tty_preview, tessellate_bsp_plane,
     tessellate_capsule, tessellate_color_slice_2d, tessellate_cylinder,
     tessellate_extruded_rounded_rect, tessellate_live_html_scene,
@@ -5491,10 +5492,11 @@ pub fn studio_render_frame_with_ui_cache(
         let rx = rx0 + 10.0;
         let rw = right_w - 20.0;
         if !in_builder {
+            // Use zero-Earcut `vux-font` Mode-1 analytical strokes for dynamic numeric readouts in `ui_dyn`!
             let s_stief = format!("{:.2}R", state.stiefel_t);
             let n_st = clamp_finite_f64(state.stiefel_t as f64 / (2.0 * PI), 0.0, 1.0, 0.0);
-            let vw_st = glyphs.measure_text(&s_stief, 7.2);
-            glyphs.emit_text_2d(&mut ui, &s_stief, rx + rw - vw_st, dyn_coords.stiefel_ry, 7.2, pal.text_accent);
+            let vw_st = measure_vux_font_text_2d(&s_stief, 7.2);
+            emit_vux_font_text_2d(&mut ui, &s_stief, rx + rw - vw_st, dyn_coords.stiefel_ry, 7.2, 1.05, pal.text_accent);
             let ty_st = dyn_coords.stiefel_ry + 14.0;
             emit_rounded_rect_2d(&mut ui, rx, ty_st, (rw * n_st).max(4.0), 4.0, 2.0, pal.track_fill, true, LAYER_UI_WIDGET, 2);
             let kx_st = rx + n_st * rw;
@@ -5520,21 +5522,22 @@ pub fn studio_render_frame_with_ui_cache(
                 (dyn_coords.non_builder_rows_ry[3], r_bsp.as_str(), pal.text_accent),
             ];
             for (row_y, val, col) in dyn_rows {
-                let vw = glyphs.measure_text(val, 7.2);
-                glyphs.emit_text_2d(&mut ui, val, rx + rw - vw - 2.0, row_y, 7.2, col);
+                let vw = measure_vux_font_text_2d(val, 7.2);
+                emit_vux_font_text_2d(&mut ui, val, rx + rw - vw - 2.0, row_y, 7.2, 1.05, col);
             }
             let cam_xyz = format!("{:.1}, {:.1}, {:.1}", eye.x, eye.y, eye.z);
-            let cw = glyphs.measure_text(&cam_xyz, 7.2);
-            glyphs.emit_text_2d(&mut ui, &cam_xyz, rx + rw - cw - 2.0, dyn_coords.cam_xyz_ry, 7.2, pal.text_bright);
+            let cw = measure_vux_font_text_2d(&cam_xyz, 7.2);
+            emit_vux_font_text_2d(&mut ui, &cam_xyz, rx + rw - cw - 2.0, dyn_coords.cam_xyz_ry, 7.2, 1.05, pal.text_bright);
         } else if (state.builder_mode % 3) == 2 {
             let scene_t = format!("{}", scene.tri_count);
-            let vw = glyphs.measure_text(&scene_t, 7.2);
-            glyphs.emit_text_2d(
+            let vw = measure_vux_font_text_2d(&scene_t, 7.2);
+            emit_vux_font_text_2d(
                 &mut ui,
                 &scene_t,
                 rx + rw - vw - 2.0,
                 dyn_coords.eng_tris_ry,
                 7.2,
+                1.05,
                 pal.text_bright,
             );
         }
@@ -5644,23 +5647,32 @@ pub fn studio_render_frame_with_ui_cache(
     let mvp_ui = mat4_ortho_2d_col_major(w, h);
 
     // Compute deterministic SHA-256 over emitted vertices + splats + matrices for cross-ISA parity!
+    // Batches 64-byte blocks (16 f32s) into `Sha256Hasher::update` to eliminate per-float slice overhead.
+    let hash_f32_slice = |h: &mut Sha256Hasher, vals: &[f32]| {
+        let mut blk = [0u8; 64];
+        let (chunks, rem) = vals.as_chunks::<16>();
+        for c in chunks {
+            for (i, &f) in c.iter().enumerate() {
+                blk[i * 4..i * 4 + 4].copy_from_slice(&f.to_bits().to_le_bytes());
+            }
+            h.update(&blk);
+        }
+        if !rem.is_empty() {
+            for (i, &f) in rem.iter().enumerate() {
+                blk[i * 4..i * 4 + 4].copy_from_slice(&f.to_bits().to_le_bytes());
+            }
+            h.update(&blk[..rem.len() * 4]);
+        }
+    };
     let mut hsh = Sha256Hasher::new();
     hsh.update(&scene.tri_count.to_le_bytes());
     hsh.update(&splat_count.to_le_bytes());
     hsh.update(&total_ui_tris.to_le_bytes());
-    for &f in &mvp_3d {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
-    for &f in &scene.data {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
-    for &f in &splats {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
+    hash_f32_slice(&mut hsh, &mvp_3d);
+    hash_f32_slice(&mut hsh, &scene.data);
+    hash_f32_slice(&mut hsh, &splats);
     hsh.update(&active_meta.static_sha256);
-    for &f in &ui.data[dyn_start_floats..] {
-        hsh.update(&f.to_bits().to_le_bytes());
-    }
+    hash_f32_slice(&mut hsh, &ui.data[dyn_start_floats..]);
     let frame_sha256 = hsh.finalize();
 
     StudioFrameOutput {

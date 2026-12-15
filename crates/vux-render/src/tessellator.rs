@@ -774,6 +774,59 @@ pub fn mat4_ortho_world_col_major(half_w: f64, half_h: f64) -> [f32; 16] {
 // Analytical 3D Solid Tessellators (VUX-EQ)
 // ============================================================================
 
+/// Precomputed Z->X->Y Euler rotation (exact bit-for-bit match to `rot_euler_xyz`, 1x trig per solid!).
+#[derive(Clone, Copy)]
+struct EulerRot {
+    has_z: bool,
+    sz: f64,
+    cz: f64,
+    has_x: bool,
+    sx: f64,
+    cx: f64,
+    has_y: bool,
+    sy: f64,
+    cy: f64,
+}
+
+impl EulerRot {
+    #[inline]
+    fn new(rot: [f64; 3]) -> Self {
+        let has_z = rot[2] != 0.0;
+        let (sz, cz) = if has_z { sin_cos_f64(rot[2]) } else { (0.0, 1.0) };
+        let has_x = rot[0] != 0.0;
+        let (sx, cx) = if has_x { sin_cos_f64(rot[0]) } else { (0.0, 1.0) };
+        let has_y = rot[1] != 0.0;
+        let (sy, cy) = if has_y { sin_cos_f64(rot[1]) } else { (0.0, 1.0) };
+        Self { has_z, sz, cz, has_x, sx, cx, has_y, sy, cy }
+    }
+
+    #[inline]
+    fn apply(&self, p: Vec3) -> Vec3 {
+        let mut x = p.x;
+        let mut y = p.y;
+        let mut z = p.z;
+        if self.has_z {
+            let nx = x * self.cz - y * self.sz;
+            let ny = x * self.sz + y * self.cz;
+            x = nx;
+            y = ny;
+        }
+        if self.has_x {
+            let ny = y * self.cx - z * self.sx;
+            let nz = y * self.sx + z * self.cx;
+            y = ny;
+            z = nz;
+        }
+        if self.has_y {
+            let nx = x * self.cy + z * self.sy;
+            let nz = -x * self.sy + z * self.cy;
+            x = nx;
+            z = nz;
+        }
+        Vec3::new(x, y, z)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn tessellate_sphere(
     col: &mut Scene3DTessellator,
@@ -788,22 +841,32 @@ pub fn tessellate_sphere(
 ) {
     let su = seg_u.max(6);
     let sv = seg_v.max(4);
-    let sample_pt = |iu: usize, iv: usize| -> (Vec3, Vec3) {
-        let phi = (iv as f64 / sv as f64) * PI;
-        let th = (iu as f64 / su as f64) * (2.0 * PI);
-        let (sp, cp) = sin_cos_f64(phi);
-        let (st, ct) = sin_cos_f64(th);
-        let n = Vec3::new(sp * ct, cp, sp * st);
-        (center + n * radius, n)
-    };
+    let mut u_sc = Vec::with_capacity(su + 1);
+    for iu in 0..=su {
+        u_sc.push(sin_cos_f64((iu as f64 / su as f64) * (2.0 * PI)));
+    }
+    let mut v_sc = Vec::with_capacity(sv + 1);
+    for iv in 0..=sv {
+        v_sc.push(sin_cos_f64((iv as f64 / sv as f64) * PI));
+    }
+    let stride = su + 1;
+    let mut grid = Vec::with_capacity((sv + 1) * stride);
+    for &(sp, cp) in &v_sc {
+        for &(st, ct) in &u_sc {
+            let n = Vec3::new(sp * ct, cp, sp * st);
+            grid.push((center + n * radius, n));
+        }
+    }
     let merid_step = (su / 4).max(1);
     for iv in 0..sv {
+        let row0 = iv * stride;
+        let row1 = (iv + 1) * stride;
+        let is_eq = if iv == sv / 2 { 1.0 } else { 0.4 };
         for iu in 0..su {
-            let (ap, an) = sample_pt(iu, iv);
-            let (bp, bn) = sample_pt(iu + 1, iv);
-            let (cp, cn) = sample_pt(iu + 1, iv + 1);
-            let (dp, dn) = sample_pt(iu, iv + 1);
-            let is_eq = if iv == sv / 2 { 1.0 } else { 0.4 };
+            let (ap, an) = grid[row0 + iu];
+            let (bp, bn) = grid[row0 + iu + 1];
+            let (cp, cn) = grid[row1 + iu + 1];
+            let (dp, dn) = grid[row1 + iu];
             let is_mer = if iu % merid_step == 0 { 1.0 } else { 0.4 };
             if iv > 0 {
                 col.add_tri(ap, cp, bp, an, cn, bn, color, 0.35, 0.4, is_eq, opaque, LAYER_SCENE_SOLID, true, mode, eye);
@@ -831,26 +894,37 @@ pub fn tessellate_torus(
 ) {
     let su = seg_u.max(8);
     let sv = seg_v.max(6);
-    let sample_pt = |iu: usize, iv: usize| -> (Vec3, Vec3) {
-        let u = (iu as f64 / su as f64) * (2.0 * PI);
-        let v = (iv as f64 / sv as f64) * (2.0 * PI);
-        let (su_v, cu_v) = sin_cos_f64(u);
-        let (sv_v, cv_v) = sin_cos_f64(v);
-        let r = major_r + minor_r * cv_v;
-        let lp = Vec3::new(r * cu_v, minor_r * sv_v, r * su_v);
-        let ln = Vec3::new(cv_v * cu_v, sv_v, cv_v * su_v);
-        (center + rot_euler_xyz(lp, rot), vec3_norm_det(rot_euler_xyz(ln, rot)))
-    };
+    let erot = EulerRot::new(rot);
+    let mut u_sc = Vec::with_capacity(su + 1);
+    for iu in 0..=su {
+        u_sc.push(sin_cos_f64((iu as f64 / su as f64) * (2.0 * PI)));
+    }
+    let mut v_sc = Vec::with_capacity(sv + 1);
+    for iv in 0..=sv {
+        v_sc.push(sin_cos_f64((iv as f64 / sv as f64) * (2.0 * PI)));
+    }
+    let stride = sv + 1;
+    let mut grid = Vec::with_capacity((su + 1) * stride);
+    for &(su_v, cu_v) in &u_sc {
+        for &(sv_v, cv_v) in &v_sc {
+            let r = major_r + minor_r * cv_v;
+            let lp = Vec3::new(r * cu_v, minor_r * sv_v, r * su_v);
+            let ln = Vec3::new(cv_v * cu_v, sv_v, cv_v * su_v);
+            grid.push((center + erot.apply(lp), vec3_norm_det(erot.apply(ln))));
+        }
+    }
     let maj_step = (sv / 4).max(1);
     let min_step = (su / 8).max(1);
     for iu in 0..su {
+        let row0 = iu * stride;
+        let row1 = (iu + 1) * stride;
+        let min_e = if iu % min_step == 0 { 1.0 } else { 0.4 };
         for iv in 0..sv {
-            let (ap, an) = sample_pt(iu, iv);
-            let (bp, bn) = sample_pt(iu + 1, iv);
-            let (cp, cn) = sample_pt(iu + 1, iv + 1);
-            let (dp, dn) = sample_pt(iu, iv + 1);
+            let (ap, an) = grid[row0 + iv];
+            let (bp, bn) = grid[row1 + iv];
+            let (cp, cn) = grid[row1 + iv + 1];
+            let (dp, dn) = grid[row0 + iv + 1];
             let maj = if iv % maj_step == 0 { 1.0 } else { 0.4 };
-            let min_e = if iu % min_step == 0 { 1.0 } else { 0.4 };
             col.add_tri(ap, bp, cp, an, bn, cn, color, maj, 0.4, 0.35, opaque, LAYER_SCENE_SOLID, true, mode, eye);
             col.add_tri(ap, cp, dp, an, cn, dn, color, 0.35, 0.4, min_e, opaque, LAYER_SCENE_SOLID, true, mode, eye);
         }
@@ -879,32 +953,51 @@ pub fn tessellate_superquadric(
     let ax = axes.x.max(1.0e-4);
     let ay = axes.y.max(1.0e-4);
     let az = axes.z.max(1.0e-4);
-    let sample_pt = |iu: usize, iv: usize| -> (Vec3, Vec3) {
+    let inv_ax = 1.0 / ax;
+    let inv_ay = 1.0 / ay;
+    let inv_az = 1.0 / az;
+    let erot = EulerRot::new(rot);
+
+    let mut v_tab = Vec::with_capacity(sv + 1);
+    for iv in 0..=sv {
         let eta = -PI * 0.5 + (iv as f64 / sv as f64) * PI;
-        let omg = -PI + (iu as f64 / su as f64) * (2.0 * PI);
         let (se, ce) = sin_cos_f64(eta);
-        let (so, co) = sin_cos_f64(omg);
-        let cee = signed_pow_f64(ce, e1);
-        let lp = Vec3::new(
-            ax * cee * signed_pow_f64(co, e2),
+        v_tab.push((
+            signed_pow_f64(ce, e1),
             ay * signed_pow_f64(se, e1),
-            az * cee * signed_pow_f64(so, e2),
-        );
-        let cen = signed_pow_f64(ce, 2.0 - e1);
-        let ln = vec3_norm_det(Vec3::new(
-            (cen * signed_pow_f64(co, 2.0 - e2)) / ax,
-            signed_pow_f64(se, 2.0 - e1) / ay,
-            (cen * signed_pow_f64(so, 2.0 - e2)) / az,
+            signed_pow_f64(ce, 2.0 - e1),
+            signed_pow_f64(se, 2.0 - e1) * inv_ay,
         ));
-        (center + rot_euler_xyz(lp, rot), vec3_norm_det(rot_euler_xyz(ln, rot)))
-    };
+    }
+    let mut u_tab = Vec::with_capacity(su + 1);
+    for iu in 0..=su {
+        let omg = -PI + (iu as f64 / su as f64) * (2.0 * PI);
+        let (so, co) = sin_cos_f64(omg);
+        u_tab.push((
+            ax * signed_pow_f64(co, e2),
+            az * signed_pow_f64(so, e2),
+            signed_pow_f64(co, 2.0 - e2) * inv_ax,
+            signed_pow_f64(so, 2.0 - e2) * inv_az,
+        ));
+    }
+    let stride = su + 1;
+    let mut grid = Vec::with_capacity((sv + 1) * stride);
+    for &(cee, py, cen, ny) in &v_tab {
+        for &(ax_co, az_so, n_co, n_so) in &u_tab {
+            let lp = Vec3::new(ax_co * cee, py, az_so * cee);
+            let ln = vec3_norm_det(Vec3::new(cen * n_co, ny, cen * n_so));
+            grid.push((center + erot.apply(lp), vec3_norm_det(erot.apply(ln))));
+        }
+    }
     for iv in 0..sv {
+        let row0 = iv * stride;
+        let row1 = (iv + 1) * stride;
+        let eq = if iv == sv / 2 { 1.0 } else { 0.4 };
         for iu in 0..su {
-            let (ap, an) = sample_pt(iu, iv);
-            let (bp, bn) = sample_pt(iu + 1, iv);
-            let (cp, cn) = sample_pt(iu + 1, iv + 1);
-            let (dp, dn) = sample_pt(iu, iv + 1);
-            let eq = if iv == sv / 2 { 1.0 } else { 0.4 };
+            let (ap, an) = grid[row0 + iu];
+            let (bp, bn) = grid[row0 + iu + 1];
+            let (cp, cn) = grid[row1 + iu + 1];
+            let (dp, dn) = grid[row1 + iu];
             if iv > 0 {
                 col.add_tri(ap, bp, cp, an, bn, cn, color, eq, 0.4, 0.35, opaque, LAYER_SCENE_SOLID, true, mode, eye);
             }

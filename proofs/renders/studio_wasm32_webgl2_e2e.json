@@ -11,19 +11,19 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 4981117,
+    "size_bytes": 4988357,
     "import_count": 0,
     "arena_peak_bytes": 16960608,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
     "scene_tris": 1449,
-    "ui_tris": 18741,
-    "opaque_tris": 20190,
+    "ui_tris": 18680,
+    "opaque_tris": 20129,
     "trans_tris": 0,
-    "vux_font_glyph_tris": 16303,
+    "vux_font_glyph_tris": 16242,
     "bsp_max_depth": 4,
-    "frame_sha256": "d2d8c62660eab7750dcce5761c1439066a5f4fe983dcd4ca4a193879471bd774"
+    "frame_sha256": "320d809d793fbff9527a81bca6221f551a58ac4eea0079054a2f09bcf4fe5899"
   },
   "scene2_stiefel16d_bsp_depth": 6,
   "scene3_vuxfont_mode2_scene_tris": 1527,
@@ -120,7 +120,7 @@
     },
     {
       "name": "spatial_dock_alignment_and_vux_font_triangulation",
-      "measured": 16303,
+      "measured": 16242,
       "threshold": ">= 1000 closed-outline UI glyph triangles with left dock < W/2 and right dock > W/2",
       "unit": "triangles",
       "passed": true
@@ -179,7 +179,7 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "d90d432d533877f7639e5ad3ca0dbb77be6e6e21deef73b6b7f7fe898d8fc5c9",
+  "deterministic_payload_sha256": "eba7a6c8a8ec00b72b7035adbbacf1c917ec1d269a47fee51bf7e5e931aedddc",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -193,18 +193,18 @@
     "proofs/renders/studio_10_lumina_3dgs.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-12-14T21:14:28Z",
-    "wasm_120_frame_median_ms": 10.9,
-    "wasm_120_frame_p99_ms": 12.4,
+    "timestamp_utc": "2026-12-15T00:49:43Z",
+    "wasm_120_frame_median_ms": 3.3,
+    "wasm_120_frame_p99_ms": 3.7,
     "zbuf_comparison": {
       "certified_depth_bits": 0,
-      "certified_median_ms": 10.9,
-      "certified_p99_ms": 12.4,
+      "certified_median_ms": 3.3,
+      "certified_p99_ms": 3.7,
       "zbuf_depth_bits": 24,
       "zbuf_bench_enabled": true,
-      "zbuf_median_ms": 11,
-      "zbuf_p99_ms": 13
+      "zbuf_median_ms": 3.3,
+      "zbuf_p99_ms": 3.8
     },
-    "wall_clock_ms": 13286.97
+    "wall_clock_ms": 8797.44
   }
 }

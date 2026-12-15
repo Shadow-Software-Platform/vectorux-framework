@@ -15,8 +15,8 @@
   },
   "pixel_probes": {
     "focus_changed_pixel_fraction": 0.332657,
-    "state_changed_pixel_fraction": 0.594323,
-    "distinct_signature_l1_mad": 16.9013,
+    "state_changed_pixel_fraction": 0.594531,
+    "distinct_signature_l1_mad": 16.9046,
     "slider_track_spread_fraction": 0.9958,
     "settle_reads": 1,
     "render_mode_before": 0,
@@ -53,7 +53,7 @@
     },
     {
       "name": "appf_distinct_signature_l1_mad",
-      "measured": 16.9013,
+      "measured": 16.9046,
       "threshold": ">= 6.0 mean L1 luma across 32x32 grid",
       "passed": true
     },
@@ -82,10 +82,10 @@
       "passed": true
     }
   ],
-  "deterministic_payload_sha256": "d49995efd575922beaf8bc9aadbfc070a99ade929a5224c209037d4a3331c090",
+  "deterministic_payload_sha256": "df9970ddaf04fdf143ee04b9f3c5727a71ef3854fdb776364ce2a6e9230a02c7",
   "run_metadata": {
-    "timestamp_utc": "2026-12-14T21:14:33.007169+00:00",
-    "wall_clock_ms": 4587.64,
+    "timestamp_utc": "2026-12-15T00:49:59.652706+00:00",
+    "wall_clock_ms": 4283.35,
     "viewport": [
       1280,
       720

@@ -61,10 +61,16 @@ jobs:
           python scripts/build_docs_site.py --doc-dir target/doc --out _site
           test -f _site/index.html
           test -f _site/.nojekyll
+          test -f _site/vux/vux-portal.js
+          test -f _site/vux/vux-splat-fx.js
+          test -f _site/vux/vux-slug-fonts.vuxf
+          test -f _site/assets/splat_plates/manifest.json
+          test -f _site/assets/api/manifest.json
+          test -f _site/assets/pages/home.json
+          test -f _site/assets/pages/course.json
+          test -f _site/assets/pages/whitepaper.json
           test -f _site/guide/index.html
           test -f _site/course/index.html
-          test -f _site/course/course.css
-          test -f _site/course/course.js
           test -f _site/atari/index.html
           test -f _site/atari/hatari.js
           test -f _site/atari/hatari.wasm

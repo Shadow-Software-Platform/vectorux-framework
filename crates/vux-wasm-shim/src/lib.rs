@@ -55,10 +55,10 @@ use vux_math::{
 };
 use vux_render::screen_sor::VuxScreenGraph;
 use vux_render::studio_app::{
-    BuilderDragOp, ScreenBuilderSession, StudioUiStaticCacheMeta, preset_slug,
-    studio_key_down_with_builder, studio_pointer_down_with_builder,
-    studio_pointer_move_with_builder, studio_pointer_up_with_builder,
-    studio_render_frame_with_ui_cache, widget_label,
+    BuilderDragOp, MAX_STUDIO_SPLATS, STUDIO_SPLAT_STRIDE_F32, ScreenBuilderSession,
+    StudioUiStaticCacheMeta, preset_slug, studio_key_down_with_builder,
+    studio_pointer_down_with_builder, studio_pointer_move_with_builder,
+    studio_pointer_up_with_builder, studio_render_frame_with_ui_cache, widget_label,
 };
 use vux_render::{
     BrailleTtyBackend, Canvas2dJsBackend, DisplayBackend, LiveHtmlSceneInput, Mono1BitBackend,
@@ -1460,6 +1460,8 @@ const DEFAULT_STUDIO_LIVE_HTML: &str = r##"<!DOCTYPE html>
 </body>
 </html>"##;
 
+const MAX_STUDIO_SPLAT_F32: usize = MAX_STUDIO_SPLATS * STUDIO_SPLAT_STRIDE_F32;
+
 static STUDIO_STATE_WORDS: [AtomicU32; 40] = [const { AtomicU32::new(0) }; 40];
 static STUDIO_META_WORDS: [AtomicU32; MAX_STUDIO_META_U32] =
     [const { AtomicU32::new(0) }; MAX_STUDIO_META_U32];
@@ -1467,6 +1469,8 @@ static STUDIO_SCENE_WORDS: [AtomicU32; MAX_STUDIO_SCENE_F32] =
     [const { AtomicU32::new(0) }; MAX_STUDIO_SCENE_F32];
 static STUDIO_UI_WORDS: [AtomicU32; MAX_STUDIO_UI_F32] =
     [const { AtomicU32::new(0) }; MAX_STUDIO_UI_F32];
+static STUDIO_SPLAT_WORDS: [AtomicU32; MAX_STUDIO_SPLAT_F32] =
+    [const { AtomicU32::new(0) }; MAX_STUDIO_SPLAT_F32];
 static STUDIO_HITZONE_WORDS: [AtomicU32; MAX_STUDIO_HITZONE_F32] =
     [const { AtomicU32::new(0) }; MAX_STUDIO_HITZONE_F32];
 static STUDIO_HITZONE_LABELS: [AtomicU8; MAX_STUDIO_HITZONES * HITZONE_LABEL_STRIDE] =
@@ -1775,6 +1779,12 @@ pub extern "C" fn wasm_studio_ui_ptr() -> u32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
+pub extern "C" fn wasm_studio_splat_ptr() -> u32 {
+    STUDIO_SPLAT_WORDS.as_ptr() as usize as u32
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 pub extern "C" fn wasm_studio_meta_ptr() -> u32 {
     STUDIO_META_WORDS.as_ptr() as usize as u32
 }
@@ -2060,6 +2070,9 @@ pub extern "C" fn wasm_studio_set_param(key: u32, val_bits: u32) {
             1 => {
                 st.scene_index = val_bits % STUDIO_SCENE_COUNT;
                 st.builder_active = st.scene_index == 5;
+                if st.scene_index == 6 {
+                    st.show_splats = true;
+                }
             }
             2 => st.tess_level = val_bits.clamp(1, 4),
             3 => st.auto_orbit = val_bits != 0,
@@ -2102,6 +2115,9 @@ pub extern "C" fn wasm_studio_set_param(key: u32, val_bits: u32) {
                     st.scene_index = 5;
                 }
             }
+            20 => st.show_splats = val_bits != 0,
+            21 => st.show_grid = val_bits != 0,
+            22 => st.halation_on = val_bits != 0,
             _ => {}
         }
         store_studio_state(&st);
@@ -2198,6 +2214,13 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
             STUDIO_SCENE_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
         }
 
+        let written_splat_count =
+            (out.splats.len().min(MAX_STUDIO_SPLAT_F32) / STUDIO_SPLAT_STRIDE_F32) as u32;
+        let splat_len = (written_splat_count as usize) * STUDIO_SPLAT_STRIDE_F32;
+        for (i, &f) in out.splats[..splat_len].iter().enumerate() {
+            STUDIO_SPLAT_WORDS[i].store(f.to_bits(), Ordering::Relaxed);
+        }
+
         let (
             ui_len,
             written_ui_tris,
@@ -2246,6 +2269,17 @@ pub extern "C" fn wasm_studio_render_frame(width: f32, height: f32, dt_sec: f32)
         STUDIO_META_WORDS[96].store(ui_static_gen, Ordering::Relaxed);
         STUDIO_META_WORDS[97].store(u32::from(out.ui_cache_hit), Ordering::Relaxed);
         STUDIO_META_WORDS[98].store(ui_cache_hits_total, Ordering::Relaxed);
+        STUDIO_META_WORDS[99].store(written_splat_count, Ordering::Relaxed);
+        STUDIO_META_WORDS[100].store(u32::from(st.show_splats), Ordering::Relaxed);
+        STUDIO_META_WORDS[101].store(u32::from(st.show_grid), Ordering::Relaxed);
+        STUDIO_META_WORDS[102].store(u32::from(st.halation_on), Ordering::Relaxed);
+        for i in 0..3 {
+            STUDIO_META_WORDS[103 + i].store(out.cam_right[i].to_bits(), Ordering::Relaxed);
+            STUDIO_META_WORDS[106 + i].store(out.cam_up[i].to_bits(), Ordering::Relaxed);
+            STUDIO_META_WORDS[109 + i].store(out.cam_fwd[i].to_bits(), Ordering::Relaxed);
+        }
+        STUDIO_META_WORDS[112].store(out.tan_half[0].to_bits(), Ordering::Relaxed);
+        STUDIO_META_WORDS[113].store(out.tan_half[1].to_bits(), Ordering::Relaxed);
 
         for (i, &f) in out.mvp_3d.iter().enumerate() {
             STUDIO_META_WORDS[i].store(f.to_bits(), Ordering::Relaxed);

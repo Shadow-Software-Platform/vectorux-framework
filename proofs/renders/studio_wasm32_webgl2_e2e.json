@@ -11,26 +11,26 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 4853210,
+    "size_bytes": 4981117,
     "import_count": 0,
     "arena_peak_bytes": 16960608,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
-    "scene_tris": 1051,
-    "ui_tris": 16580,
-    "opaque_tris": 17223,
-    "trans_tris": 408,
-    "vux_font_glyph_tris": 14124,
+    "scene_tris": 1449,
+    "ui_tris": 18741,
+    "opaque_tris": 20190,
+    "trans_tris": 0,
+    "vux_font_glyph_tris": 16303,
     "bsp_max_depth": 4,
-    "frame_sha256": "4a38ebc0f5204e3f333f2a9252e1ea73fb9e4b5361e4b8a30b5121659ea38532"
+    "frame_sha256": "d2d8c62660eab7750dcce5761c1439066a5f4fe983dcd4ca4a193879471bd774"
   },
   "scene2_stiefel16d_bsp_depth": 6,
-  "scene3_vuxfont_mode2_scene_tris": 1551,
+  "scene3_vuxfont_mode2_scene_tris": 1527,
   "scene4_occlusion_roi": {
-    "occluded_wire_lit_px": 3676,
-    "xray_wire_lit_px": 16692,
-    "extra_hidden_wire_px_revealed": 13016
+    "occluded_wire_lit_px": 564,
+    "xray_wire_lit_px": 2950,
+    "extra_hidden_wire_px_revealed": 2386
   },
   "scene5_live_html_metrics": {
     "hot_reload_rev_before": 1,
@@ -113,14 +113,14 @@
     },
     {
       "name": "dir05_tessellation_occlusion_vs_xray_wire_pixels",
-      "measured": 13016,
+      "measured": 2386,
       "threshold": ">= 500 extra hidden wireframe pixels revealed in X-RAY WIRE vs OCCLUDED WIRE",
       "unit": "pixels",
       "passed": true
     },
     {
       "name": "spatial_dock_alignment_and_vux_font_triangulation",
-      "measured": 14124,
+      "measured": 16303,
       "threshold": ">= 1000 closed-outline UI glyph triangles with left dock < W/2 and right dock > W/2",
       "unit": "triangles",
       "passed": true
@@ -166,13 +166,20 @@
       "threshold": "== 1 (wasm_120_frame_p99_ms <= 16.0 ms)",
       "unit": "bool",
       "passed": true
+    },
+    {
+      "name": "scene07_lumina_3dgs_splats_and_cad_camera_snap",
+      "measured": 1640,
+      "threshold": ">= 1500 oriented EWA 3DGS splats on Scene 07 with 0-bit Z-buffer and live TOP camera snap",
+      "unit": "splats",
+      "passed": true
     }
   ],
-  "passed_count": 16,
+  "passed_count": 17,
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "578fc252bc859d0860c358a7dee2a762fc7924706a6038a0be175af5f672c6fa",
+  "deterministic_payload_sha256": "d90d432d533877f7639e5ad3ca0dbb77be6e6e21deef73b6b7f7fe898d8fc5c9",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -182,21 +189,22 @@
     "proofs/renders/studio_06_vuxfont_mode2_wire.png",
     "proofs/renders/studio_07_webui_live_html_2d.png",
     "proofs/renders/studio_08_webui_live_html_3d.png",
-    "proofs/renders/studio_09_cyber_crt_eurostile.png"
+    "proofs/renders/studio_09_cyber_crt_eurostile.png",
+    "proofs/renders/studio_10_lumina_3dgs.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-12-08T18:40:22Z",
-    "wasm_120_frame_median_ms": 10.3,
-    "wasm_120_frame_p99_ms": 11.6,
+    "timestamp_utc": "2026-12-14T21:14:28Z",
+    "wasm_120_frame_median_ms": 10.9,
+    "wasm_120_frame_p99_ms": 12.4,
     "zbuf_comparison": {
       "certified_depth_bits": 0,
-      "certified_median_ms": 10.3,
-      "certified_p99_ms": 11.6,
+      "certified_median_ms": 10.9,
+      "certified_p99_ms": 12.4,
       "zbuf_depth_bits": 24,
       "zbuf_bench_enabled": true,
-      "zbuf_median_ms": 7.8,
-      "zbuf_p99_ms": 8.8
+      "zbuf_median_ms": 11,
+      "zbuf_p99_ms": 13
     },
-    "wall_clock_ms": 12197.37
+    "wall_clock_ms": 13286.97
   }
 }

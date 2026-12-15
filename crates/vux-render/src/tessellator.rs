@@ -46,6 +46,8 @@ pub const LAYER_UI_PANEL: f32 = 1.0;
 pub const LAYER_UI_WIDGET: f32 = 2.0;
 pub const LAYER_GLYPH: f32 = 3.0;
 pub const LAYER_BSP_ACCENT: f32 = 4.0;
+pub const LAYER_SCENE_ACCENT: f32 = 5.0;
+pub const LAYER_SCENE_ANODIZED: f32 = 6.0;
 
 /// Canonical WebGL2 `#version 300 es` analytical tessellation & wireframe vertex shader.
 pub const TESS_VERTEX_SHADER_300_ES: &str = r#"#version 300 es
@@ -81,12 +83,12 @@ void main() {
 /// Canonical WebGL2 `#version 300 es` analytical multi-shader + hidden-line tessellation occlusion
 /// + full X-Ray wireframe fragment shader (0-byte hardware Z-buffer, hoisted `fwidth`).
 ///
-/// Supports 5 zero-texture procedural analytical shader presets (`u_shader_preset`):
-/// - `0`: `01 PBR ANISO` — Anisotropic GGX-class studio lighting + rim fresnel.
-/// - `1`: `02 HOLO GLASS` — Iridescent spectral fresnel glass + optical scan sheen.
-/// - `2`: `03 CYBER CRT` — Phosphor scanlines + crisp neon edge bloom.
-/// - `3`: `04 TOON CAD` — Stepped cel shading + architectural ink contour edges.
-/// - `4`: `05 WEB UI` — Clean daylight SaaS/Tailwind CSS shading + white-paper cobalt wireframe.
+/// Supports 5 zero-texture procedural analytical CAD shader presets (`u_shader_preset`):
+/// - `0`: `01 PBR METAL` — KeyShot/Plasticity Cook-Torrance GGX + brushed anisotropy + softbox IBL.
+/// - `1`: `02 X-GLASS` — Precision translucent CAD inspection glass + Fresnel silhouette contours.
+/// - `2`: `03 LAB SCOPE` — Dark laboratory amber-slate phosphor + subtle technical scanlines.
+/// - `3`: `04 CAD CLAY` — Industrial design studio matcap clay + razor-sharp B-Rep crease ink.
+/// - `4`: `05 DAYLIGHT` — Clean daylight architectural CAD/Web UI shading + technical blueprint wire.
 pub const TESS_FRAGMENT_SHADER_300_ES: &str = r#"#version 300 es
 precision highp float;
 
@@ -97,8 +99,8 @@ in vec3 v_edge;
 in vec2 v_meta;
 in vec3 v_world;
 
-uniform int u_render_mode;    // 0 = SOLID VECTOR, 1 = OCCLUDED WIRE, 2 = X-RAY WIRE
-uniform int u_shader_preset;  // 0 = PBR, 1 = HOLO, 2 = CRT, 3 = TOON CAD, 4 = WEB UI
+uniform int u_render_mode;    // 0 = SOLID SHADED, 1 = OCCLUDED HIDDEN-LINE, 2 = X-RAY WIRE
+uniform int u_shader_preset;  // 0 = PBR METAL, 1 = X-GLASS, 2 = LAB SCOPE, 3 = CAD CLAY, 4 = DAYLIGHT
 uniform float u_flat_2d;      // 1.0 = 2D FLATTEN UI max-perf mode, 0.0 = 3D BSP
 uniform float u_wire_all;     // 1.0 = all tessellation triangles, 0.0 = structural contours
 uniform float u_wire_width;   // wireframe stroke width in physical pixels
@@ -106,6 +108,7 @@ uniform float u_time;         // elapsed deterministic animation time in seconds
 uniform vec3 u_bg_color;      // exact linear viewport background for opaque hidden-line masking
 uniform vec3 u_light_dir;     // normalized key light direction
 uniform vec3 u_eye_pos;       // camera eye in 3D space (or +Z for UI)
+uniform float u_linear_out;   // 1.0 = HDR linear output to RGBA16F FBO, 0.0 = direct sRGB output
 
 out vec4 fragColor;
 
@@ -114,6 +117,20 @@ vec3 linearToSrgb(vec3 c) {
   vec3 lo = cl * 12.92;
   vec3 hi = 1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055;
   return mix(hi, lo, step(cl, vec3(0.0031308)));
+}
+
+vec4 encodeOut(vec3 linRgb, float a) {
+  if (u_linear_out > 0.5) {
+    return vec4(max(linRgb, vec3(0.0)), a);
+  }
+  return vec4(linearToSrgb(linRgb), a);
+}
+
+float ggxD(float ndh, float rough) {
+  float a = rough * rough;
+  float a2 = a * a;
+  float d = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / max(3.14159265 * d * d, 1e-4);
 }
 
 void main() {
@@ -129,31 +146,35 @@ void main() {
   float isOpaque = step(0.5, v_meta.x);
   float layer = v_meta.y;
   bool isWeb = (u_shader_preset == 4);
+  bool isScene = (layer < 0.5) || (layer > 4.5);
+  bool isUiChrome = (layer > 0.5 && layer < 2.5);
+  bool isGlyph = (layer > 2.5 && layer < 3.5);
+  bool isBsp = (layer > 3.5 && layer < 4.5);
 
+  // Watchmaker / ISO 128 Technical Drafting Wireframe Ink (Zero Neon!)
   vec3 wireCol;
   if (isWeb) {
-    // Daylight architectural blueprint ink on white paper
-    if (layer < 0.5) {
-      wireCol = mix(vec3(0.08, 0.24, 0.72), v_color.rgb * 0.55, 0.22);
+    if (isScene) {
+      wireCol = mix(vec3(0.10, 0.22, 0.44), v_color.rgb * 0.50, 0.22);
     } else if (layer < 1.5) {
-      wireCol = vec3(0.18, 0.36, 0.68);
+      wireCol = vec3(0.24, 0.34, 0.52);
     } else if (layer < 2.5) {
-      wireCol = vec3(0.10, 0.30, 0.78);
-    } else if (layer < 3.5) {
-      wireCol = vec3(0.06, 0.14, 0.32);
+      wireCol = vec3(0.14, 0.30, 0.64);
+    } else if (isGlyph) {
+      wireCol = vec3(0.08, 0.12, 0.20);
     } else {
-      wireCol = vec3(0.84, 0.42, 0.08);
+      wireCol = vec3(0.72, 0.46, 0.14);
     }
-  } else if (layer < 0.5) {
-    wireCol = mix(v_color.rgb, vec3(0.32, 0.84, 1.0), 0.35);
+  } else if (isScene) {
+    wireCol = mix(vec3(0.80, 0.81, 0.84), v_color.rgb * 1.15, 0.42);
   } else if (layer < 1.5) {
-    wireCol = vec3(0.24, 0.42, 0.78);
+    wireCol = vec3(0.54, 0.46, 0.32);
   } else if (layer < 2.5) {
-    wireCol = mix(v_color.rgb, vec3(0.22, 0.85, 0.98), 0.45);
-  } else if (layer < 3.5) {
-    wireCol = mix(v_color.rgb, vec3(0.84, 0.96, 1.0), 0.35);
+    wireCol = mix(v_color.rgb, vec3(0.82, 0.68, 0.42), 0.55);
+  } else if (isGlyph) {
+    wireCol = mix(v_color.rgb, vec3(0.92, 0.90, 0.86), 0.35);
   } else {
-    wireCol = mix(v_color.rgb, vec3(0.98, 0.72, 0.16), 0.40);
+    wireCol = vec3(0.78, 0.62, 0.36);
   }
 
   if (u_render_mode == 0) {
@@ -161,98 +182,147 @@ void main() {
     float outAlpha = v_color.a;
 
     if (isWeb) {
-      // 05 WEB UI: crisp CSS-grade matte daylight surfaces, zero neon wire edges in SOLID
-      if (layer < 0.5) {
+      if (isScene) {
         if (u_flat_2d > 0.5) {
           outRgb = v_color.rgb;
         } else {
           vec3 n = normalize(v_normal);
           vec3 viewDir = normalize(u_eye_pos - v_world);
           if (dot(n, viewDir) < 0.0) n = -n;
-          float ndl = max(dot(n, u_light_dir), 0.0);
-          float hemi = 0.88 + 0.14 * ndl;
-          outRgb = clamp(v_color.rgb * hemi, 0.0, 1.0);
+          vec3 Lkey = normalize(u_light_dir);
+          vec3 Lfill = normalize(vec3(-0.70, 0.26, 0.52));
+          float ndl = max(dot(n, Lkey), 0.0);
+          float ndf = max(dot(n, Lfill), 0.0);
+          vec3 halfV = normalize(Lkey + viewDir);
+          float spec = ggxD(max(dot(n, halfV), 0.0), 0.24) * 0.14;
+          outRgb = clamp(v_color.rgb * (0.54 + 0.44 * ndl + 0.14 * ndf) + vec3(spec), 0.0, 1.0);
+          outRgb = mix(outRgb, vec3(0.14, 0.18, 0.24), wireStruct * 0.18);
         }
       }
-      fragColor = vec4(linearToSrgb(outRgb), outAlpha);
+      fragColor = encodeOut(outRgb, outAlpha);
       return;
     }
 
-    if (layer < 0.5) {
+    if (isBsp) {
+      vec3 col = vec3(0.76, 0.62, 0.38);
+      float a = clamp(v_color.a * 0.28 + wireStruct * 0.26, 0.0, 0.42);
+      fragColor = encodeOut(col, a);
+      return;
+    }
+
+    if (isScene) {
       if (u_flat_2d > 0.5) {
-        // 2D FLATTEN fast path (dark studio shaders): zero expensive lighting trig
         if (u_shader_preset == 2) {
           float scan = 0.86 + 0.14 * sin(gl_FragCoord.y * 2.1 + u_time * 3.0);
-          outRgb = v_color.rgb * scan + vec3(0.05, 0.24, 0.34) * wireStruct * 0.45;
+          outRgb = v_color.rgb * scan + vec3(0.78, 0.58, 0.24) * wireStruct * 0.35;
         } else if (u_shader_preset == 3) {
-          outRgb = mix(v_color.rgb * 1.06, vec3(0.02, 0.04, 0.08), wireStruct * 0.75);
+          outRgb = mix(v_color.rgb * 1.04, vec3(0.04, 0.045, 0.055), wireStruct * 0.72);
         } else {
-          outRgb = mix(v_color.rgb, wireCol * 1.15, wireStruct * 0.10);
+          outRgb = mix(v_color.rgb, wireCol * 1.05, wireStruct * 0.08);
         }
       } else {
         vec3 n = normalize(v_normal);
-        vec3 viewDir = normalize(u_eye_pos - v_world);
-        if (dot(n, viewDir) < 0.0) n = -n;
-        float ndl = max(dot(n, u_light_dir), 0.0);
-        float fillL = max(dot(n, normalize(vec3(-0.65, -0.35, 0.55))), 0.0);
-        vec3 halfV = normalize(u_light_dir + viewDir);
-        float ndv = max(dot(n, viewDir), 0.0);
-        float fresnel = pow(1.0 - ndv, 3.0);
+        vec3 V = normalize(u_eye_pos - v_world);
+        if (dot(n, V) < 0.0) n = -n;
+        float ndv = max(dot(n, V), 0.001);
+        float fresnel = pow(1.0 - ndv, 4.0);
+
+        vec3 Lkey  = normalize(vec3(0.58, 0.78, 0.46));
+        vec3 Lfill = normalize(vec3(-0.74, 0.26, 0.54));
+        vec3 Lrim  = normalize(vec3(-0.32, 0.56, -0.78));
+        float ndl  = max(dot(n, Lkey), 0.0);
+        float ndF  = max(dot(n, Lfill), 0.0);
+        float ndR  = max(dot(n, Lrim), 0.0);
+        vec3 Hkey  = normalize(Lkey + V);
+        vec3 Hrim  = normalize(Lrim + V);
+        float ndh  = max(dot(n, Hkey), 0.0);
+        float ndhR = max(dot(n, Hrim), 0.0);
 
         if (u_shader_preset == 0) {
-          // 01 PBR ANISO
-          float spec = pow(max(dot(n, halfV), 0.0), 32.0) * 0.28;
-          outRgb = v_color.rgb * (0.28 + 0.66 * ndl + 0.16 * fillL) + vec3(spec) + vec3(0.18, 0.52, 0.92) * fresnel * 0.18;
-          outRgb = mix(outRgb, wireCol * 1.15, wireStruct * 0.10);
+          // 01 PBR METAL — KeyShot/Plasticity Machined Metals + Bead-Blasted Aluminum + Softbox IBL
+          bool isAnodized = (layer > 5.5);
+          bool isAccent = (layer > 4.5 && layer < 5.5);
+          float metallic = isAnodized ? 0.35 : 0.88;
+          float rough = isAnodized ? 0.34 : (isAccent ? 0.16 : 0.22);
+          vec3 F0 = mix(vec3(0.04), v_color.rgb, metallic);
+          vec3 F = F0 + (1.0 - F0) * pow(1.0 - ndv, 5.0);
+
+          float Dk = ggxD(ndh, rough);
+          float Dr = ggxD(ndhR, 0.28);
+
+          vec3 R = reflect(-V, n);
+          float topBox = smoothstep(0.42, 0.84, R.y) * smoothstep(-0.25, 0.55, R.x);
+          float sideStrip = exp(-pow((R.y - 0.12) * 5.6, 2.0)) * smoothstep(0.35, -0.55, R.x);
+          vec3 ibl = vec3(1.10, 0.99, 0.86) * topBox * 0.72
+                   + vec3(0.76, 0.84, 0.95) * sideStrip * 0.54
+                   + vec3(0.04, 0.045, 0.055);
+
+          vec3 anisoT = normalize(cross(n, vec3(0.0, 1.0, 0.01)));
+          float tdh = dot(anisoT, Hkey);
+          float aniso = pow(max(1.0 - tdh * tdh, 0.0), 30.0) * ndl * (isAnodized ? 0.08 : 0.34);
+
+          vec3 keyL = vec3(1.18, 1.06, 0.92);
+          vec3 fillL = vec3(0.58, 0.68, 0.82);
+          vec3 rimL = vec3(1.02, 0.95, 0.84);
+          vec3 diff = v_color.rgb * (1.0 - metallic * 0.80) * (0.08 + 0.86 * ndl * keyL + 0.30 * ndF * fillL + 0.14 * ndR * rimL);
+          vec3 spec = F * (keyL * Dk * 0.22 + rimL * Dr * 0.18 + vec3(aniso));
+          outRgb = diff + spec + ibl * F * (0.45 + 0.55 * fresnel);
+
+          if (isAccent) {
+            outRgb += v_color.rgb * (0.28 + 0.35 * fresnel);
+          }
+          // Crisp CAD B-Rep edge highlight
+          outRgb = mix(outRgb, mix(outRgb * 1.42, vec3(0.86, 0.84, 0.80), 0.30), wireStruct * 0.26);
         } else if (u_shader_preset == 1) {
-          // 02 HOLO GLASS
-          vec3 irid = 0.5 + 0.5 * cos(6.28318 * (fresnel * 1.2 + vec3(0.0, 0.33, 0.67) + v_world.y * 0.18));
-          float spec = pow(max(dot(n, halfV), 0.0), 48.0) * 0.45;
-          outRgb = v_color.rgb * (0.38 + 0.48 * ndl) + irid * fresnel * 0.42 + vec3(spec);
-          outRgb = mix(outRgb, irid * 0.9 + vec3(0.2), wireStruct * 0.28);
+          // 02 X-GLASS — Precision Translucent CAD Inspection Glass
+          float spec = ggxD(ndh, 0.10) * 0.42;
+          outRgb = v_color.rgb * (0.20 + 0.45 * ndl) + vec3(0.78, 0.84, 0.92) * fresnel * 0.72 + vec3(spec);
+          outRgb = mix(outRgb, vec3(0.88, 0.86, 0.82), wireStruct * 0.40);
+          outAlpha = clamp(0.34 + fresnel * 0.50 + wireStruct * 0.34, 0.30, 0.92);
         } else if (u_shader_preset == 2) {
-          // 03 CYBER CRT
-          float scan = 0.80 + 0.20 * sin(gl_FragCoord.y * 2.4 + u_time * 4.0);
-          outRgb = v_color.rgb * (0.34 + 0.72 * ndl) * scan + vec3(0.04, 0.32, 0.48) * fresnel * 0.45;
-          outRgb = mix(outRgb, vec3(0.18, 0.92, 1.0), wireStruct * 0.52);
+          // 03 LAB SCOPE — Precision Amber Instrument Scan
+          float scan = 0.84 + 0.16 * sin(gl_FragCoord.y * 2.2 + u_time * 3.0);
+          outRgb = v_color.rgb * (0.22 + 0.64 * ndl) * scan + vec3(0.86, 0.66, 0.32) * fresnel * 0.58;
+          outRgb = mix(outRgb, vec3(0.92, 0.76, 0.44), wireStruct * 0.46);
         } else {
-          // 04 TOON CAD
-          float cel = (ndl > 0.72) ? 1.05 : ((ndl > 0.32) ? 0.74 : 0.46);
-          outRgb = v_color.rgb * cel;
-          outRgb = mix(outRgb, vec3(0.02, 0.03, 0.06), wireStruct * 0.82);
+          // 04 CAD CLAY — Industrial Design Studio Matcap Clay + Technical Edge Ink
+          vec3 clayBase = mix(vec3(0.76, 0.74, 0.71), v_color.rgb, 0.24);
+          float matcap = 0.24 + 0.62 * ndl + 0.18 * ndF + pow(ndh, 24.0) * 0.14;
+          float rim = pow(1.0 - ndv, 3.0) * 0.20;
+          outRgb = clayBase * matcap + vec3(rim);
+          outRgb = mix(outRgb, vec3(0.05, 0.055, 0.068), wireStruct * 0.76);
         }
       }
-    } else if (layer > 3.5) {
-      outRgb = mix(v_color.rgb, wireCol * 1.25, wireStruct * 0.75);
-    } else if (layer > 0.5 && layer < 2.5) {
-      float uiEdge = (u_shader_preset == 2) ? 0.42 : 0.22;
-      outRgb = mix(v_color.rgb, wireCol * 1.2, wireStruct * uiEdge);
+    } else if (isUiChrome) {
+      // Matte CAD Workbench Chrome (zero neon edge bleed in SOLID mode)
+      float uiEdge = (u_shader_preset == 2) ? 0.18 : 0.0;
+      outRgb = mix(v_color.rgb, wireCol * 1.05, wireStruct * uiEdge);
     }
-    fragColor = vec4(linearToSrgb(outRgb), outAlpha);
+    fragColor = encodeOut(outRgb, outAlpha);
     return;
   }
 
   if (u_render_mode == 1) {
-    float interiorWeight = (layer < 0.5) ? 0.52 : ((layer > 2.5 && layer < 3.5) ? 0.62 : 0.24);
+    float interiorWeight = isScene ? 0.44 : (isGlyph ? 0.60 : 0.22);
     float wVis = (u_wire_all > 0.5) ? max(wireStruct, wireAll * interiorWeight) : wireStruct;
     if (isOpaque > 0.5) {
       vec3 maskBg = isWeb
-        ? ((layer > 0.5 && layer < 2.5) ? vec3(0.955, 0.968, 0.988) : u_bg_color)
-        : ((layer > 0.5 && layer < 2.5) ? (u_bg_color * 1.40) : u_bg_color);
+        ? (isUiChrome ? vec3(0.955, 0.962, 0.974) : u_bg_color)
+        : (isUiChrome ? (u_bg_color * 1.25) : u_bg_color);
       vec3 col = mix(maskBg, wireCol, wVis);
-      fragColor = vec4(linearToSrgb(col), 1.0);
+      fragColor = encodeOut(col, 1.0);
     } else {
       if (wVis < 0.025) discard;
-      fragColor = vec4(linearToSrgb(wireCol), wVis * clamp(v_color.a * 1.45, 0.32, 0.92));
+      fragColor = encodeOut(wireCol, wVis * clamp(v_color.a * 1.45, 0.30, 0.90));
     }
     return;
   }
 
-  float interiorWeight = (layer < 0.5) ? 0.66 : ((layer > 2.5 && layer < 3.5) ? 0.72 : 0.30);
+  float interiorWeight = isScene ? 0.58 : (isGlyph ? 0.70 : 0.28);
   float wVis = (u_wire_all > 0.5) ? max(wireStruct, wireAll * interiorWeight) : wireStruct;
   if (wVis < 0.025) discard;
-  float alpha = (layer > 2.5 && layer < 3.5) ? (wVis * 0.98) : (wVis * 0.88);
-  fragColor = vec4(linearToSrgb(wireCol), alpha);
+  float alpha = isGlyph ? (wVis * 0.96) : (wVis * 0.86);
+  fragColor = encodeOut(wireCol, alpha);
 }
 "#;
 
@@ -285,22 +355,22 @@ impl ShaderPreset {
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::PbrAniso => "01 PBR ANISO",
-            Self::HoloGlass => "02 HOLO GLASS",
-            Self::CyberCrt => "03 CYBER CRT",
-            Self::ToonCad => "04 TOON CAD",
-            Self::WebUi => "05 WEB UI",
+            Self::PbrAniso => "01 PBR METAL",
+            Self::HoloGlass => "02 X-GLASS",
+            Self::CyberCrt => "03 LAB SCOPE",
+            Self::ToonCad => "04 CAD CLAY",
+            Self::WebUi => "05 DAYLIGHT",
         }
     }
 
     #[inline]
     pub const fn short_label(self) -> &'static str {
         match self {
-            Self::PbrAniso => "PBR ANISO",
-            Self::HoloGlass => "HOLO GLASS",
-            Self::CyberCrt => "CYBER CRT",
-            Self::ToonCad => "TOON CAD",
-            Self::WebUi => "WEB UI",
+            Self::PbrAniso => "PBR METAL",
+            Self::HoloGlass => "X-GLASS",
+            Self::CyberCrt => "LAB SCOPE",
+            Self::ToonCad => "CAD CLAY",
+            Self::WebUi => "DAYLIGHT",
         }
     }
 }
@@ -448,6 +518,19 @@ impl Scene3DTessellator {
 
     pub fn clear(&mut self) {
         self.tris.clear();
+    }
+
+    #[inline]
+    pub fn tri_len(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// Retags the material layer on triangles appended from `start` onwards.
+    #[inline]
+    pub fn set_range_layer(&mut self, start: usize, layer: f32) {
+        for tri in self.tris.iter_mut().skip(start) {
+            tri.layer = layer;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -946,6 +1029,59 @@ pub fn tessellate_capsule(
             col.add_tri(ap, bp, cp, an, bn, cn, color, seam, 0.4, 0.35, opaque, LAYER_SCENE_SOLID, true, mode, eye);
             col.add_tri(ap, cp, dp, an, cn, dn, color, 0.35, seam, 0.4, opaque, LAYER_SCENE_SOLID, true, mode, eye);
         }
+    }
+}
+
+/// Precision closed CAD cylinder with structural rim edges & flat machined end-caps.
+#[allow(clippy::too_many_arguments)]
+pub fn tessellate_cylinder(
+    col: &mut Scene3DTessellator,
+    a_pt: Vec3,
+    b_pt: Vec3,
+    radius: f64,
+    seg_u: usize,
+    color: [f32; 4],
+    layer: f32,
+    opaque: bool,
+    mode: TessRenderMode,
+    eye: Vec3,
+) {
+    let su = seg_u.max(8);
+    let axis = b_pt - a_pt;
+    let len = sqrt_f64(axis.dot(axis));
+    if len <= 1.0e-8 || radius <= 1.0e-6 {
+        return;
+    }
+    let up = axis * (1.0 / len);
+    let down = up * -1.0;
+    let tmp = if abs_f64(up.y) < 0.9 { Vec3::Y } else { Vec3::X };
+    let right = vec3_norm_det(tmp.cross(up));
+    let fwd = up.cross(right);
+
+    let mut ring_a = Vec::with_capacity(su + 1);
+    let mut ring_b = Vec::with_capacity(su + 1);
+    let mut normals = Vec::with_capacity(su + 1);
+    for i in 0..=su {
+        let th = (i as f64 / su as f64) * (2.0 * PI);
+        let (st, ct) = sin_cos_f64(th);
+        let dir = right * ct + fwd * st;
+        normals.push(dir);
+        ring_a.push(a_pt + dir * radius);
+        ring_b.push(b_pt + dir * radius);
+    }
+
+    for i in 0..su {
+        let a0 = ring_a[i];
+        let a1 = ring_a[i + 1];
+        let b0 = ring_b[i];
+        let b1 = ring_b[i + 1];
+        let n0 = normals[i];
+        let n1 = normals[i + 1];
+        col.add_tri(a0, a1, b1, n0, n1, n1, color, 1.0, 0.35, 0.35, opaque, layer, true, mode, eye);
+        col.add_tri(a0, b1, b0, n0, n1, n0, color, 0.35, 1.0, 0.35, opaque, layer, true, mode, eye);
+        // Machined bottom & top end-caps (outward CCW normals)
+        col.add_tri(a_pt, a1, a0, down, down, down, color, 0.3, 1.0, 0.3, opaque, layer, true, mode, eye);
+        col.add_tri(b_pt, b0, b1, up, up, up, color, 0.3, 1.0, 0.3, opaque, layer, true, mode, eye);
     }
 }
 

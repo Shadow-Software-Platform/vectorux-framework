@@ -281,18 +281,24 @@ def main():
             p9 = PROOFS_RENDERS / "studio_09_cyber_crt_eurostile.png"
             page.screenshot(path=str(p9))
 
-            # 5. Deterministic Scene 01 SOLID (`05 WEB UI`, `01 NEO GEOMETRIC`, 3D) + 120-frame zero-leak audit
+            # 5. Deterministic Scene 01 SOLID (`01 PBR METAL` CAD default, `01 NEO GEOMETRIC`, 3D) + 120-frame zero-leak audit
             page.evaluate("""() => {
                 const s = window.__VUX_STUDIO__;
-                s.setParam(1, 0, false);       // Scene 01: 3D UI + SDF
+                s.setParam(1, 0, false);       // Scene 01: OPTICAL ORRERY CAD Assembly
                 s.setParam(0, 0, false);       // Mode 0: SOLID
-                s.setParam(12, 4, false);      // Shader 05: WEB UI
+                s.setParam(12, 0, false);      // Shader 01: PBR METAL (CAD default)
                 s.setParam(13, 0, false);      // Font 01: NEO GEOMETRIC
                 s.setParam(14, 0, false);      // 3D mode
                 s.setParam(3, 0, false);       // auto_orbit = false
-                s.setParam(4, 0.42, true);
-                s.setParam(5, 0.24, true);
+                s.setParam(4, 0.56, true);
+                s.setParam(5, 0.30, true);
                 s.setParam(6, 0.80, true);
+                s.setParam(7, 0, false);       // BSP datum OFF by default
+                s.setParam(8, 0, false);       // Structural CAD B-Rep contours (ALL-TRI OFF)
+                s.setParam(15, 1.0, true);     // z_explode = 1.0
+                s.setParam(20, 0, false);      // Clean CAD assembly on Scene 01 (3DGS ON in Scene 07)
+                s.setParam(21, 1, false);      // CAD ground grid ON
+                s.setParam(22, 1, false);      // 35mm optical halation ON
             }""")
             pair = page.evaluate("""() => {
                 const s = window.__VUX_STUDIO__;
@@ -403,6 +409,28 @@ def main():
             p6 = PROOFS_RENDERS / "studio_06_vuxfont_mode2_wire.png"
             page.screenshot(path=str(p6))
 
+            # Capture 10: Scene 07 LUMINA 3DGS Photometric Turntable Scan (id=85, SOLID id=1) + TOP snap (id=87)
+            snap_s7 = click_widget(page, snap_s3, 85)
+            snap_s7 = click_widget(page, snap_s7, 1)
+            page.evaluate("""() => {
+                const s = window.__VUX_STUDIO__;
+                s.setParam(4, 0.48, true);
+                s.setParam(5, 0.30, true);
+                s.setParam(6, 0.80, true);
+            }""")
+            wait_frames(page, 6)
+            snap_s7 = page.evaluate("() => window.__VUX_STUDIO__.getSnapshot()")
+            p10 = PROOFS_RENDERS / "studio_10_lumina_3dgs.png"
+            page.screenshot(path=str(p10))
+            snap_s7_top = click_widget(page, snap_s7, 87)
+            lumina_3dgs_ok = (
+                snap_s7["sceneIndex"] == 6
+                and snap_s7.get("splatCount", 0) >= 1500
+                and snap_s7["depthBits"] == 0
+                and snap_s7.get("glError", 0) == 0
+                and snap_s7_top["frameSha256"] != snap_s7["frameSha256"]
+            )
+
             # 6. Opt-in Hardware Z-Buffer (?bench_zbuf=1) comparison measurement on identical Scene 01 120-frame loop
             zbuf_url = url + ("&" if "?" in url else "?") + "bench_zbuf=1"
             page_z = browser.new_page(viewport={"width": 1280, "height": 720})
@@ -419,12 +447,12 @@ def main():
                 s.setLoopPaused(true);
                 s.setParam(1, 0, false);
                 s.setParam(0, 0, false);
-                s.setParam(12, 4, false);
+                s.setParam(12, 0, false);
                 s.setParam(13, 0, false);
                 s.setParam(14, 0, false);
                 s.setParam(3, 0, false);
-                s.setParam(4, 0.42, true);
-                s.setParam(5, 0.24, true);
+                s.setParam(4, 0.56, true);
+                s.setParam(5, 0.30, true);
                 s.setParam(6, 0.80, true);
                 s.stepDeterministicFrame();
                 const times = [];
@@ -595,6 +623,13 @@ def main():
             "unit": "bool",
             "passed": p99_within_16ms,
         },
+        {
+            "name": "scene07_lumina_3dgs_splats_and_cad_camera_snap",
+            "measured": snap_s7.get("splatCount", 0),
+            "threshold": ">= 1500 oriented EWA 3DGS splats on Scene 07 with 0-bit Z-buffer and live TOP camera snap",
+            "unit": "splats",
+            "passed": lumina_3dgs_ok,
+        },
     ]
 
     passed_count = sum(1 for c in checks if c["passed"])
@@ -670,6 +705,7 @@ def main():
             "proofs/renders/studio_07_webui_live_html_2d.png",
             "proofs/renders/studio_08_webui_live_html_3d.png",
             "proofs/renders/studio_09_cyber_crt_eurostile.png",
+            "proofs/renders/studio_10_lumina_3dgs.png",
         ],
         "run_metadata": {
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

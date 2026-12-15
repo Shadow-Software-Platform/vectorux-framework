@@ -329,9 +329,9 @@ fn legacy_layout_and_mode_hitzone_contracts_preserved() {
     assert_eq!(widget_label(WIDGET_PRESET_2), "cinema-pulse");
     assert_eq!(widget_label(WIDGET_PRESET_3), "physical-gauge");
 
-    // Legacy scenes 0..5 still render cleanly
+    // Scenes 0..6 (including 07 LUMINA 3DGS) render cleanly
     let mut st = StudioState::default();
-    assert_eq!(STUDIO_SCENE_COUNT, 6);
+    assert_eq!(STUDIO_SCENE_COUNT, 7);
     let z_m1 = zones.iter().find(|z| z.id == WIDGET_MODE_1).expect("m1");
     studio_pointer_down(&mut st, z_m1.x + 5.0, z_m1.y + 5.0);
     assert_eq!(st.render_mode, 1);
@@ -441,11 +441,11 @@ fn hitzone_bounds_stay_within_viewport_at_320x240_800x600_and_1280x720() {
         }
     }
 
-    // Verify 1280x720 dock panel coordinates preserved and 800x600 stays <= 600
+    // Verify 1280x720 docked CAD panel coordinates (top bar 46px, bottom status 26px) and 800x600 stays <= 600
     let z720 = compute_ui_layout(1280.0, 720.0);
     let left720 = z720.iter().find(|z| z.id == WIDGET_PANEL_LEFT).expect("left 720");
-    assert_eq!(left720.y, 58.0);
-    assert_eq!(left720.h, 624.0);
+    assert_eq!(left720.y, 46.0);
+    assert_eq!(left720.h, 648.0);
 
     let z600 = compute_ui_layout(800.0, 600.0);
     let left600 = z600.iter().find(|z| z.id == WIDGET_PANEL_LEFT).expect("left 600");
@@ -844,8 +844,8 @@ fn round3_studio_wcag22_targets_keyboard_activation_and_focus_ring_contrast() {
     let z_reset = eng_zones.iter().find(|z| z.id == WIDGET_BTN_RESET).expect("eng reset");
     let z_scenes = eng_zones.iter().find(|z| z.id == WIDGET_SCENE_0).expect("eng scenes");
     assert!(
-        (z_reset.y - 214.0).abs() < 0.01 && (z_scenes.y - 242.0).abs() < 0.01,
-        "Engineer right dock hit-zones must match drawn y (214.0, 242.0), got ({}, {})",
+        (z_reset.y - 202.0).abs() < 0.01 && (z_scenes.y - 230.0).abs() < 0.01,
+        "Engineer right dock hit-zones must match drawn y (202.0, 230.0), got ({}, {})",
         z_reset.y,
         z_scenes.y
     );

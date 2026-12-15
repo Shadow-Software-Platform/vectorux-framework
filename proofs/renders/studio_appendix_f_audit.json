@@ -14,19 +14,19 @@
     "canvas_count": 1
   },
   "pixel_probes": {
-    "focus_changed_pixel_fraction": 0.318519,
-    "state_changed_pixel_fraction": 0.534462,
-    "distinct_signature_l1_mad": 13.1472,
-    "slider_track_spread_fraction": 0.9957,
+    "focus_changed_pixel_fraction": 0.332657,
+    "state_changed_pixel_fraction": 0.594323,
+    "distinct_signature_l1_mad": 16.9013,
+    "slider_track_spread_fraction": 0.9958,
     "settle_reads": 1,
     "render_mode_before": 0,
     "render_mode_after": 1
   },
   "target_size_24x24_audit": {
-    "interactive_hitzone_count": 33,
-    "compliant_ge_24x24_count": 33,
+    "interactive_hitzone_count": 41,
+    "compliant_ge_24x24_count": 41,
     "below_24x24_count": 0,
-    "min_width_px": 52,
+    "min_width_px": 48,
     "min_height_px": 24,
     "strict_24x24_all_pass": true,
     "advisory_finding": null,
@@ -41,25 +41,25 @@
     },
     {
       "name": "appf_focus_not_obscured_centre",
-      "measured": 33.0,
-      "threshold": "== 33 / 33 interactive hitzones unobstructed",
+      "measured": 41.0,
+      "threshold": "== 41 / 41 interactive hitzones unobstructed",
       "passed": true
     },
     {
       "name": "appf_focus_visible_and_state_change_pixels",
-      "measured": 0.318519,
+      "measured": 0.332657,
       "threshold": ">= 0.02 (isolated Tab focus) & state_changed >= 0.005",
       "passed": true
     },
     {
       "name": "appf_distinct_signature_l1_mad",
-      "measured": 13.1472,
+      "measured": 16.9013,
       "threshold": ">= 6.0 mean L1 luma across 32x32 grid",
       "passed": true
     },
     {
       "name": "appf_slider_track_spread_ge_0_5",
-      "measured": 0.9957,
+      "measured": 0.9958,
       "threshold": ">= 0.5 of track width on slider_tessellation",
       "passed": true
     },
@@ -77,15 +77,15 @@
     },
     {
       "name": "appf_wcag22_target_size_24x24_strict",
-      "measured": 33.0,
-      "threshold": "== 33 / 33 controls >= 24.0x24.0px",
+      "measured": 41.0,
+      "threshold": "== 41 / 41 controls >= 24.0x24.0px",
       "passed": true
     }
   ],
-  "deterministic_payload_sha256": "7a1b30f667d502080646ba773a354d8e9ae0228c164f7d715cb6257fa1360be5",
+  "deterministic_payload_sha256": "d49995efd575922beaf8bc9aadbfc070a99ade929a5224c209037d4a3331c090",
   "run_metadata": {
-    "timestamp_utc": "2026-12-07T22:09:52.051201+00:00",
-    "wall_clock_ms": 12391.06,
+    "timestamp_utc": "2026-12-14T21:14:33.007169+00:00",
+    "wall_clock_ms": 4587.64,
     "viewport": [
       1280,
       720

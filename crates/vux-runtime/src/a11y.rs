@@ -239,7 +239,7 @@ fn build_node(
         } => {
             let masked = tree
                 .text_buffer(ui_node.id)
-                .is_some_and(|b| b.password);
+                .is_some_and(|b| b.masked);
             if masked {
                 let dots: String = core::iter::repeat_n('\u{2022}', value.chars().count()).collect();
                 ak.set_value(dots);

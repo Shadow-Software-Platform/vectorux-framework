@@ -1293,10 +1293,10 @@ impl UiTree {
         Some(buf)
     }
 
-    /// Configures an `Input` node as password-masked (renders analytical vector dots `•`).
-    pub fn set_input_password(&mut self, id: UiNodeId, password: bool) {
+    /// Configures an `Input` node as bullet-masked (renders analytical vector dots `•`).
+    pub fn set_input_masked(&mut self, id: UiNodeId, masked: bool) {
         if let Some(buf) = self.ensure_input_buffer(id) {
-            buf.password = password;
+            buf.masked = masked;
             self.bump_version();
         }
     }

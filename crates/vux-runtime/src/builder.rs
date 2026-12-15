@@ -41,7 +41,7 @@ pub struct Element {
     pub text_style: TextStyle,
     pub a11y: A11yProps,
     pub children: Vec<Element>,
-    pub password: bool,
+    pub masked_input: bool,
     pub indeterminate: bool,
     pub tooltip: Option<String>,
     pub cursor: Option<CursorHint>,
@@ -66,7 +66,7 @@ impl Element {
             text_style: tmp.text_style,
             a11y: tmp.a11y,
             children: Vec::new(),
-            password: false,
+            masked_input: false,
             indeterminate: false,
             tooltip: None,
             cursor: None,
@@ -257,8 +257,8 @@ impl Element {
         self
     }
 
-    pub fn password(mut self, enabled: bool) -> Self {
-        self.password = enabled;
+    pub fn masked(mut self, enabled: bool) -> Self {
+        self.masked_input = enabled;
         self
     }
 
@@ -362,8 +362,8 @@ fn mount_element(
         node.text_style = el.text_style;
         node.a11y = el.a11y;
     }
-    if el.password {
-        tree.set_input_password(id, true);
+    if el.masked_input {
+        tree.set_input_masked(id, el.masked_input);
     }
     if el.indeterminate {
         tree.set_checkbox_indeterminate(id, true);
@@ -558,7 +558,7 @@ pub fn input(value: impl Into<String>, placeholder: impl Into<String>) -> Elemen
 }
 
 pub fn password_input(value: impl Into<String>, placeholder: impl Into<String>) -> Element {
-    input(value, placeholder).password(true)
+    input(value, placeholder).masked(true)
 }
 
 pub fn textarea(value: impl Into<String>, placeholder: impl Into<String>, rows: u16) -> Element {

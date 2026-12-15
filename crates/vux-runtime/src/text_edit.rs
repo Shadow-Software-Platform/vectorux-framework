@@ -89,7 +89,8 @@ pub struct TextBuffer {
     /// Caret / selection focus in valid UTF-8 byte offset (`0..=value.len()`).
     pub focus: usize,
     pub multiline: bool,
-    pub password: bool,
+    /// Masks rendered text as analytical dots (`•`) and blocks clipboard copy/cut.
+    pub masked: bool,
     pub read_only: bool,
     pub max_len: Option<usize>,
     pub scroll_x: f32,
@@ -117,7 +118,7 @@ impl TextBuffer {
             anchor: end,
             focus: end,
             multiline: false,
-            password: false,
+            masked: false,
             read_only: false,
             max_len: None,
             scroll_x: 0.0,
@@ -137,7 +138,7 @@ impl TextBuffer {
             anchor: end,
             focus: end,
             multiline: true,
-            password: false,
+            masked: false,
             read_only: false,
             max_len: None,
             scroll_x: 0.0,
@@ -536,17 +537,17 @@ impl TextBuffer {
         }
     }
 
-    /// Copies the active selection (returns `None` if password-masked or empty selection).
+    /// Copies the active selection (returns `None` if masked or empty selection).
     pub fn copy_selection(&self) -> Option<String> {
-        if self.password {
+        if self.masked {
             return None;
         }
         self.selected_text().map(String::from)
     }
 
-    /// Cuts the active selection and returns the cut string (returns `None` if read-only/password/empty).
+    /// Cuts the active selection and returns the cut string (returns `None` if read-only/masked/empty).
     pub fn cut_selection(&mut self) -> Option<String> {
-        if self.read_only || self.password {
+        if self.read_only || self.masked {
             return None;
         }
         let s = self.selected_text()?.to_string();
@@ -632,7 +633,7 @@ impl TextBuffer {
     /// Produces the visual text string for Parley shaping + optional byte span of active IME
     /// preedit inside the returned visual string (handling password masking transparently).
     pub fn visual_text_and_preedit_span(&self) -> (String, Option<(usize, usize)>) {
-        if self.password {
+        if self.masked {
             let n = self.value.chars().count();
             let mut masked: String = core::iter::repeat_n('\u{2022}', n).collect();
             if let Some(pe) = &self.preedit {
@@ -663,7 +664,7 @@ impl TextBuffer {
     /// [`Self::visual_text_and_preedit_span`] (accounts for `•` password encoding & active preedit).
     pub fn value_byte_to_visual_byte(&self, byte_idx: usize) -> usize {
         let clamped = clamp_char_boundary(&self.value, byte_idx);
-        if self.password {
+        if self.masked {
             self.value[..clamped].chars().count() * '\u{2022}'.len_utf8()
         } else if let Some(pe) = &self.preedit {
             let (a, b) = self.selection_range();

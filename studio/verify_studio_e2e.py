@@ -26,8 +26,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -154,23 +157,29 @@ def start_vux_serve(target_html: Path):
         stderr=subprocess.STDOUT,
         text=True,
     )
-    deadline = time.time() + 10.0
-    url = None
-    while time.time() < deadline:
-        line = proc.stdout.readline()
-        if not line:
-            if proc.poll() is not None:
-                raise RuntimeError(f"vux serve exited early with rc={proc.returncode}")
-            time.sleep(0.05)
-            continue
-        m = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
-        if m:
-            url = f"http://127.0.0.1:{m.group(1)}/"
-            break
-    if not url:
+    log_tail: deque[str] = deque(maxlen=60)
+    url_box: list[str] = []
+    ready_ev = threading.Event()
+
+    def _drain() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            log_tail.append(line.rstrip())
+            if not url_box:
+                m = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
+                if m:
+                    url_box.append(f"http://127.0.0.1:{m.group(1)}/")
+                    ready_ev.set()
+
+    t = threading.Thread(target=_drain, daemon=True)
+    t.start()
+    if not ready_ev.wait(timeout=15.0) or not url_box:
         proc.terminate()
-        raise RuntimeError("Timed out waiting for vux serve startup banner")
-    return proc, url
+        raise RuntimeError(
+            f"Timed out waiting for vux serve startup banner (rc={proc.poll()}). Tail:\n"
+            + "\n".join(log_tail)
+        )
+    return proc, url_box[0], log_tail
 
 
 def main():
@@ -185,25 +194,36 @@ def main():
     live_file = tmp_dir / "live_showcase.html"
     live_file.write_text(LIVE_HTML_V1, encoding="utf-8")
 
-    proc, url = start_vux_serve(live_file)
+    proc, url, serve_log_tail = start_vux_serve(live_file)
     console_errors = []
     page_errors = []
 
     try:
         with sync_playwright() as p:
+            launch_args = ["--enable-webgl", "--ignore-gpu-blocklist", "--use-gl=angle"]
+            if sys.platform != "win32":
+                launch_args.extend(["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
             browser = p.chromium.launch(
                 headless=True,
-                args=["--enable-webgl", "--ignore-gpu-blocklist", "--use-gl=angle"],
+                args=launch_args,
             )
             page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: page_errors.append(str(e)))
 
-            page.goto(url, wait_until="load")
-            page.wait_for_function(
-                "() => window.__VUX_STUDIO__ && window.__VUX_STUDIO__.ready === true && window.__VUX_STUDIO__.getSnapshot().liveServerConnected === true",
-                timeout=15000,
-            )
+            page.goto(url, wait_until="load", timeout=45000)
+            try:
+                page.wait_for_function(
+                    "() => window.__VUX_STUDIO__ && window.__VUX_STUDIO__.ready === true && window.__VUX_STUDIO__.getSnapshot().liveServerConnected === true",
+                    timeout=45000,
+                )
+            except Exception as exc:
+                diag = page.evaluate("() => ({ hasStudio: !!window.__VUX_STUDIO__, ready: window.__VUX_STUDIO__ && window.__VUX_STUDIO__.ready })")
+                raise RuntimeError(
+                    f"Studio boot timeout: {exc}\n"
+                    f"diag={diag}\nconsole_errors={console_errors}\npage_errors={page_errors}\n"
+                    f"vux_serve_tail={list(serve_log_tail)[-15:]}"
+                ) from exc
             wait_frames(page, 8)
 
             # 1. Live `vux serve` initial capture: Scene 05 LIVE HTML + 05 WEB UI + 2D FLATTEN: ON
@@ -215,7 +235,7 @@ def main():
             live_file.write_text(LIVE_HTML_V2, encoding="utf-8")
             page.wait_for_function(
                 "() => window.__VUX_STUDIO__.getSnapshot().liveHtmlRev >= 2",
-                timeout=8000,
+                timeout=20000,
             )
             wait_frames(page, 6)
             snap_live_v2 = page.evaluate("() => window.__VUX_STUDIO__.getSnapshot()")
@@ -436,10 +456,10 @@ def main():
             page_z = browser.new_page(viewport={"width": 1280, "height": 720})
             page_z.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
             page_z.on("pageerror", lambda e: page_errors.append(str(e)))
-            page_z.goto(zbuf_url, wait_until="load")
+            page_z.goto(zbuf_url, wait_until="load", timeout=45000)
             page_z.wait_for_function(
                 "() => window.__VUX_STUDIO__ && window.__VUX_STUDIO__.ready === true",
-                timeout=15000,
+                timeout=45000,
             )
             wait_frames(page_z, 6)
             zbuf_audit = page_z.evaluate("""() => {

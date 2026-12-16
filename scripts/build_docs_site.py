@@ -1647,7 +1647,6 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                         {"label": "Boot Live Atari 520STfm →", "href": "atari/"},
                         {"label": "Launch Flipper Zero Emulator →", "href": "flipper/"},
                         {"label": "Why BSP?", "href": "guide/#why-bsp", "secondary": True},
-                        {"label": "Pure-Vector 3D Studio", "href": "studio/", "secondary": True},
                         {"label": "Progressive Guide", "href": "guide/", "secondary": True},
                     ],
                 },
@@ -1777,7 +1776,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                 {"type": "eyebrow", "left": "WORLD 06", "right": "INTERACTIVE TRAINING COURSE · ALL AGES"},
                 {"type": "h2", "runs": [{"t": "bold", "v": "Learn VectorUX — "}, {"t": "grad", "v": "From First Principles"}]},
                 {"type": "p", "size": 14.8, "runs": md_to_runs("Crafted for both curious 10-year-olds and veteran graphics engineers: **5 deep chapters**, **10 interactive 60 FPS animated labs (11 modes)**, an **18-term searchable atomic glossary**, and an **8-scenario mastery exam**.")},
-                {"type": "actions", "items": [{"label": "Launch Module 1 Training Academy →", "href": "course/", "active": True}, {"label": "Open Pure-Vector 3D Studio", "href": "studio/", "secondary": True}, {"label": "Open VUX-DSL IDE", "href": "ide/", "secondary": True}]},
+                {"type": "actions", "items": [{"label": "Launch Module 1 Training Academy →", "href": "course/", "active": True}, {"label": "Open VUX-DSL IDE", "href": "ide/", "secondary": True}]},
             ],
             "bottom": [
                 {
@@ -1825,7 +1824,6 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         {"type": "actions", "items": [
             {"label": "Boot Live Atari 520STfm →", "href": "atari/"},
             {"label": "Launch Live Flipper Zero →", "href": "flipper/"},
-            {"label": "Live WebGL2 Studio", "href": "studio/", "secondary": True},
             {"label": "Inspect 25 Hardware Captures", "href": "examples/", "secondary": True},
         ]},
         {"type": "divider", "id": "why-bsp"},
@@ -2033,7 +2031,6 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Scientific Whitepaper + Lean 4 + SHA-256 Ledger (/whitepaper/)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Analytical GPU math, 5 vector figures, IEEEtran PDF, 7 Lean 4 modules, sealed proof ledger.", "featured": True},
         {"title": "4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "SPLATS", "url": "splats/", "summary": "Zero-DOM HDR16F 0-B Z-buf WebGL2 observatory: Light, USGS Seismic, NOAA Oval, Observatories.", "featured": True},
         {"title": "VectorUX Lumina — 44,015 3DGS Optical Lens (/lumina/)", "category": "LUMINA", "url": "lumina/", "summary": "Zero-DOM WebGL2 0-B Z-buf 44,015-splat EWA bokeh optical lens with X-Ray split curtain.", "featured": True},
-        {"title": "Pure-Vector 3D Studio (/studio/)", "category": "SANDBOX", "url": "studio/", "summary": "DIR-05 zero-HTML/CSS WebGL2 CAD + 3DGS Studio.", "featured": True},
         {"title": "Live VUX-DSL IDE (/ide/)", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL editor with live preview.", "featured": True},
     ]
     for _, lbl, route, summary, _ in ARCHIFY_DIAGRAMS:
@@ -2063,6 +2060,8 @@ def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
 
 def assert_compliance_and_dir01(out_dir: Path) -> None:
     violations: list[str] = []
+    if (out_dir / "studio").exists():
+        violations.append("PAGES POLICY: _site/studio/ must not be published to GitHub Pages")
     text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt"}
     for path in sorted(out_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in text_exts:
@@ -2080,7 +2079,7 @@ def assert_compliance_and_dir01(out_dir: Path) -> None:
             for tok in DIR01_BANNED_TOKENS:
                 if tok in raw:
                     violations.append(f"DIR-01 BANLIST: {rel} contains '{tok}'")
-            if path.suffix.lower() == ".html" and not rel.startswith(("studio/", "ide/")):
+            if path.suffix.lower() == ".html" and not rel.startswith(("ide/",)):
                 body_m = re.search(r"<body[^>]*>(.*?)</body>", raw, re.I | re.S)
                 if not body_m:
                     violations.append(f"DIR-05 SHELL: {rel} missing <body>")
@@ -2089,6 +2088,10 @@ def assert_compliance_and_dir01(out_dir: Path) -> None:
                     illegal = [t for t in tags if t.lower() not in ("canvas", "script")]
                     if illegal:
                         violations.append(f"DIR-05 ZERO-DOM: {rel} contains illegal body tags {illegal}")
+        # Guard against dead /studio/ portal links in generated Pages assets
+        if rel.startswith(("vux/", "assets/pages/")) or rel == "assets/search-index.json":
+            if re.search(r"""(?:["'](?:\.\./)?studio/["'])""", raw):
+                violations.append(f"DEAD LINK: {rel} still links to removed GitHub Pages route 'studio/'")
         # Check internal crate token leaks on public developer docs (whitepaper appendix intentionally cites audit scripts)
         if rel in (
             "assets/search-index.json",
@@ -2168,10 +2171,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         if not is_excluded_symbol(adr_json.name):
             shutil.copy2(adr_json, proofs_out / "adr" / adr_json.name)
 
-    # 6. Untouched DIR-05 Pure-Vector Studio (/studio/) and Live DSL IDE (/ide/)
-    (out_dir / "studio").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "studio" / "index.html", out_dir / "studio" / "index.html")
-    shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "studio" / "vux_wasm_shim.wasm")
+    # 6. Untouched DIR-05 Live DSL IDE (/ide/) — Pure-Vector Studio is local-only via `vux serve`
     (out_dir / "ide").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
     shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")

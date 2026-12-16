@@ -23,7 +23,6 @@ export const NAV_ITEMS = [
   { key: 'whitepaper',   label: 'Whitepaper',   href: 'whitepaper/' },
   { key: 'splats',       label: 'Splats',       href: 'splats/' },
   { key: 'lumina',       label: 'Lumina',       href: 'lumina/' },
-  { key: 'studio',       label: 'Studio',       href: 'studio/' },
 ];
 
 export function lerpCol(a, b, t) {
@@ -941,7 +940,7 @@ export class VuxPortalShell {
 
       this.navGeom = {
         railCount: NAV_ITEMS.length,
-        studioRight: Math.round(nx - gap),
+        railRight: Math.round(nx - gap),
         chipLeft: Math.round(chipX),
         chipRight: Math.round(chipX + courseW),
         hudLeft: Math.round(rx),
@@ -1073,7 +1072,7 @@ export class VuxPortalShell {
       gl.pushClip(mx + 14, ly, mw - 28, lh);
       let ry = ly - this.searchScroll;
       if (matches.length === 0) {
-        gl.pushText(`No matches for "${this.searchQuery}". Try: vux-math, Atari, Archify, whitepaper, Studio, Q16, BSP.`, mx + 20, ry + 24, 12, FONT_MONO, pal.muted);
+        gl.pushText(`No matches for "${this.searchQuery}". Try: vux-math, Atari, Archify, whitepaper, Lumina, Q16, BSP.`, mx + 20, ry + 24, 12, FONT_MONO, pal.muted);
       } else {
         for (let i = 0; i < matches.length; i++) {
           const it = matches[i];

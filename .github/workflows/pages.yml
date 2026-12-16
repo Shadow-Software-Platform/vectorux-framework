@@ -1,4 +1,4 @@
-name: Deploy VectorUX Documentation Portal, Studio, Archify & Whitepaper to GitHub Pages
+name: Deploy VectorUX Documentation Portal, Archify & Whitepaper to GitHub Pages
 
 on:
   push:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build 3D Docs Portal, rustdoc API, Archify Blueprints, Studio & Whitepaper
+    name: Build 3D Docs Portal, rustdoc API, Archify Blueprints & Whitepaper
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -151,8 +151,7 @@ jobs:
           test -f _site/splats/observatory_data.js
           test -f _site/lumina/index.html
           test -f _site/lumina/kyoto_splats.js
-          test -f _site/studio/index.html
-          test -f _site/studio/vux_wasm_shim.wasm
+          test ! -e _site/studio
           test -f _site/ide/index.html
           test -f _site/ide/vux_wasm_shim.wasm
           test -f _site/diagrams/anywhere-runtime-architecture.html

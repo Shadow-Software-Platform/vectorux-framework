@@ -3,7 +3,7 @@
 VectorUXFramework 100% Pure-VectorUX Portal — Playwright Chromium E2E & Pixel-Proof Verifier.
 
 Serves `_site/` under GitHub Pages subpath `/vectorux-framework/` and empirically verifies:
-  1. 0 HTTP 4xx/5xx responses, 0 console errors, 0 uncaught page errors across ALL 24 routes
+  1. 0 HTTP 4xx/5xx responses, 0 console errors, 0 uncaught page errors across ALL 23 routes
   2. Strict DIR-01 & DIR-05 invariants on EVERY VectorUX route:
        - domUiElementCount === 0 (zero div/span/p/h1..h6/button/input/svg/img/iframe/table/etc.)
        - domInnerTextLen === 0
@@ -11,7 +11,8 @@ Serves `_site/` under GitHub Pages subpath `/vectorux-framework/` and empiricall
        - WebGL2 hardware depthBits === 0 and stencilBits === 0 (0-Byte Z-Buffer!)
        - imgTags === 0 and glError === 0
   3. Full functional parity on /, /guide/, /course/, /atari/, /flipper/, /examples/,
-     /architecture/, /reference/, /api/*, /whitepaper/, /splats/, /lumina/, /studio/, /ide/, /diagrams/*
+     /architecture/, /reference/, /api/*, /whitepaper/, /splats/, /lumina/, /ide/, /diagrams/*
+     plus regression check proving /studio/ is NOT published to GitHub Pages (404)
   4. Empirical RGB pixel-diff proof of the Vectors/Splats Toggle & Continuous Reveal Slider:
        - Default load = Seamless (xrayOn=False, revealPct=0)
        - Toggle ON / 50% Split Curtain -> mean pixel delta > 1.5 vs Seamless
@@ -108,7 +109,6 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("whitepaper", f"{base}/whitepaper/"),
         ("splats", f"{base}/splats/"),
         ("lumina", f"{base}/lumina/"),
-        ("studio", f"{base}/studio/"),
         ("ide", f"{base}/ide/"),
         ("diag_arch", f"{base}/diagrams/anywhere-runtime-architecture.html"),
         ("diag_dataflow", f"{base}/diagrams/render-pipeline-dataflow.html"),
@@ -124,6 +124,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         raise RuntimeError(f"Expected actual GitHub release version in assets/release.json, got: {release_meta}")
 
     failures: list[str] = []
+    if (site_dir / "studio").exists():
+        failures.append("[studio] _site/studio/ must not exist in GitHub Pages bundle")
     report: dict[str, Any] = {"subpath_base": base, "release_version": expected_version, "routes": {}, "mobile": {}}
 
     try:
@@ -134,6 +136,11 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             browser = p.chromium.launch(headless=True, args=launch_args)
             ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
             page = ctx.new_page()
+
+            # Regression check: /studio/ must NOT be served on GitHub Pages
+            studio_resp = ctx.request.get(f"{base}/studio/")
+            if studio_resp.status != 404:
+                failures.append(f"[studio] Expected HTTP 404 for removed /studio/ route, got {studio_resp.status}")
 
             for name, url in routes:
                 http_errs: list[str] = []
@@ -157,7 +164,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
 
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    if name in ("studio", "ide"):
+                    if name == "ide":
                         page.wait_for_timeout(1600)
                         st = page.evaluate("""() => {
                             const ui = document.querySelectorAll('div,span,p,h1,h2,h3,h4,button,input,select,textarea,svg,a,img,table,iframe').length;

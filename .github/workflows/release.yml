@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to publish release assets for (e.g. v1.0.0)'
+        description: 'Existing tag to publish release assets for (e.g. v0.2.0)'
         required: true
         type: string
 
@@ -112,8 +112,10 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --latest
           else
             gh release create "$TAG" release-assets/* \
               --title "VectorUXFramework $TAG" \
-              --generate-notes
+              --generate-notes \
+              --latest
           fi

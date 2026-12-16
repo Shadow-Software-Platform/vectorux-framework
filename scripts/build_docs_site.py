@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-VectorUXFramework v0.1.0 — 100% Pure-VectorUX GitHub Pages Portal Builder.
+VectorUXFramework — 100% Pure-VectorUX GitHub Pages Portal Builder.
 
 Pure Python 3.12 stdlib (zero external pip dependencies).
 Builds `_site/` where EVERY GitHub Pages route renders 100% natively in WebGL2
@@ -36,11 +36,6 @@ REPO_SLUG = "Shadow-Software-Platform/vectorux-framework"
 REPO_URL = f"https://github.com/{REPO_SLUG}"
 
 
-def _parse_semver(tag: str) -> tuple[int, int, int] | None:
-    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
-
-
 def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
     """Resolve actual published GitHub Release version dynamically (zero hardcoded stale version)."""
     raw = (cli_version or os.environ.get("VUX_RELEASE_VERSION") or "").strip()
@@ -48,7 +43,7 @@ def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
         ver = raw.lstrip("vV")
         return ver, f"v{ver}"
 
-    # 1. Live GitHub Releases API (highest semver non-draft, non-prerelease published release)
+    # 1. Authoritative GitHub Releases Latest API (/releases/latest)
     try:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -57,38 +52,16 @@ def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
         tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
-        req = urllib.request.Request(f"https://api.github.com/repos/{REPO_SLUG}/releases?per_page=25", headers=headers)
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO_SLUG}/releases/latest", headers=headers)
         with urllib.request.urlopen(req, timeout=4) as resp:
-            rels = json.loads(resp.read().decode("utf-8"))
-        pub = [r for r in rels if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease") and r.get("tag_name")]
-        sem = [(_parse_semver(r["tag_name"]), r["tag_name"]) for r in pub if _parse_semver(r["tag_name"])]
-        if sem:
-            sem.sort(key=lambda x: x[0], reverse=True)
-            tag = sem[0][1].strip()
-            return tag.lstrip("vV"), tag
-        if pub:
-            tag = pub[0]["tag_name"].strip()
+            rel = json.loads(resp.read().decode("utf-8"))
+        if isinstance(rel, dict) and rel.get("tag_name") and not rel.get("draft"):
+            tag = str(rel["tag_name"]).strip()
             return tag.lstrip("vV"), tag
     except Exception:
         pass
 
-    # 2. Local git release tags sorted by semver descending
-    try:
-        tags = subprocess.check_output(
-            ["git", "tag", "--list", "v*", "--sort=-v:refname"],
-            cwd=str(ROOT),
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).splitlines()
-        sem_tags = [(_parse_semver(t), t.strip()) for t in tags if _parse_semver(t)]
-        if sem_tags:
-            sem_tags.sort(key=lambda x: x[0], reverse=True)
-            tag = sem_tags[0][1]
-            return tag.lstrip("vV"), tag
-    except Exception:
-        pass
-
-    # 3. Fallback to workspace Cargo.toml [workspace.package] version
+    # 2. Fallback to workspace Cargo.toml [workspace.package] version
     cargo_toml = ROOT / "Cargo.toml"
     if cargo_toml.is_file():
         m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', cargo_toml.read_text(encoding="utf-8", errors="ignore"))
@@ -96,7 +69,21 @@ def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
             ver = m.group(1).strip()
             return ver, f"v{ver}"
 
-    return "1.0.0", "v1.0.0"
+    # 3. Fallback to most recent local git release tag
+    try:
+        tags = subprocess.check_output(
+            ["git", "tag", "--list", "v*", "--sort=-creatordate"],
+            cwd=str(ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+        if tags:
+            tag = tags[0].strip()
+            return tag.lstrip("vV"), tag
+    except Exception:
+        pass
+
+    return "0.2.0", "v0.2.0"
 
 
 VERSION, RELEASE_TAG = resolve_release_version()

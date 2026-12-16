@@ -1,8 +1,20 @@
 # VectorUXFramework (`v0.2.0` — v2.0 Tiered Production Architecture)
 
+[![GitHub Release](https://img.shields.io/github/v/release/Shadow-Software-Platform/vectorux-framework?color=0ea5e9&label=Release)](https://github.com/Shadow-Software-Platform/vectorux-framework/releases/latest)
+[![CI](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/codeql.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/codeql.yml)
+[![Documentation Website](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/pages.yml/badge.svg)](https://shadow-software-platform.github.io/vectorux-framework/)
+[![Release Pipeline](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/release.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/release.yml)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024%20%7C%20forbid(unsafe__code)-f97316.svg)](./Cargo.toml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-059669.svg)](./Cargo.toml)
+
 **Author:** Raul Astudillo Markoch
 
 **Deterministic `#![no_std]` Equation Kernel + Native Production UI Runtime (`winit`/`wgpu`/`vello_cpu`/`taffy`/`parley`/`accesskit`) + Verified 2026 GenUI Protocol (`A2UI v1.0`, `AG-UI`, `MCP Apps`) with Pre-Render Equation Verification Gate**
+
+> **Visit the Pure-VectorUX Documentation Portal:**  
+> **[https://shadow-software-platform.github.io/vectorux-framework/](https://shadow-software-platform.github.io/vectorux-framework/)**  
+> 100% WebGL2 pure-vector portal (`0` HTML UI DOM, `0 B` Z-buffer, Lengyel/Slug GPU Bézier typography, 2DGS splat plates, live Atari 520STfm & Flipper Zero emulators, Interactive Training Course, Archify blueprints, and sealed scientific whitepaper).
 
 > **The Vector Law:** *Every UI surface has a deterministic mathematical representation (exact layout geometry, perceptual OKLCH contrast, touch-target bounds, and accessibility semantics) that can be verified BEFORE a single pixel is committed to screen.*
 

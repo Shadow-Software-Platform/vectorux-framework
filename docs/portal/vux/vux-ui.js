@@ -8,7 +8,7 @@ import {
 } from './vux-fonts.js';
 import { parseLatex, layoutMathNodes, drawLaidOutMath, drawVectorSvgFigure } from './vux-math-svg.js';
 
-export const DEFAULT_VERSION = '1.0.0';
+export const DEFAULT_VERSION = '0.2.0';
 export const TOPBAR_H = 54;
 
 export const NAV_ITEMS = [

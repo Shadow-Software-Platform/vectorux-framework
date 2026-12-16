@@ -28,27 +28,15 @@ function readBootConfig() {
     module: ds.module || '',
     diagram: ds.diagram || '',
     ledgerSha: ds.ledgerSha || '00000000000000000000000000000000',
-    version: ds.version || '1.0.0',
-    releaseTag: ds.releaseTag || (`v${ds.version || '1.0.0'}`),
+    version: ds.version || '0.2.0',
+    releaseTag: ds.releaseTag || (`v${ds.version || '0.2.0'}`),
   };
 }
 
-function parseSemverTag(tag) {
-  const m = String(tag || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
-
-function compareSemver(a, b) {
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return 0;
-}
-
-// Live GitHub Release version sync (only on public https:// hosts, cached 10 min in sessionStorage)
+// Live GitHub Latest Release version sync (only on public https:// hosts, cached 10 min in sessionStorage)
 function syncLiveGithubReleaseVersion(shell) {
   if (window.location.protocol !== 'https:') return;
-  const cacheKey = 'vux_gh_release_cache_v1';
+  const cacheKey = 'vux_gh_release_cache_v2';
   try {
     const raw = sessionStorage.getItem(cacheKey);
     if (raw) {
@@ -61,17 +49,13 @@ function syncLiveGithubReleaseVersion(shell) {
     }
   } catch (_) {}
 
-  fetch('https://api.github.com/repos/Shadow-Software-Platform/vectorux-framework/releases?per_page=25', {
+  fetch('https://api.github.com/repos/Shadow-Software-Platform/vectorux-framework/releases/latest', {
     headers: { Accept: 'application/vnd.github+json' },
   })
     .then((r) => (r.ok ? r.json() : null))
-    .then((rels) => {
-      if (!Array.isArray(rels)) return;
-      const pub = rels.filter((r) => r && !r.draft && !r.prerelease && r.tag_name);
-      if (!pub.length) return;
-      const sem = pub.map((r) => ({ sv: parseSemverTag(r.tag_name), tag: r.tag_name })).filter((x) => x.sv);
-      sem.sort((a, b) => compareSemver(b.sv, a.sv));
-      const bestTag = (sem[0]?.tag || pub[0].tag_name).trim();
+    .then((rel) => {
+      if (!rel || rel.draft || !rel.tag_name) return;
+      const bestTag = String(rel.tag_name).trim();
       if (!bestTag) return;
       shell.version = bestTag.replace(/^v/i, '');
       shell.releaseTag = bestTag;

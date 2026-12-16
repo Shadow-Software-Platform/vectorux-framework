@@ -8,7 +8,7 @@ import {
 } from './vux-fonts.js';
 import { parseLatex, layoutMathNodes, drawLaidOutMath, drawVectorSvgFigure } from './vux-math-svg.js';
 
-export const VERSION = '0.1.0';
+export const DEFAULT_VERSION = '1.0.0';
 export const TOPBAR_H = 54;
 
 export const NAV_ITEMS = [
@@ -226,6 +226,8 @@ export class VuxPortalShell {
     this.route = opts.route || 'home';
     this.rootPrefix = opts.rootPrefix || './';
     this.ledgerSha = opts.ledgerSha || '00000000000000000000000000000000';
+    this.version = String(opts.version || DEFAULT_VERSION).replace(/^v/i, '');
+    this.releaseTag = String(opts.releaseTag || `v${this.version}`);
     this.isHome = this.route === 'home';
     this.onThemeChange = opts.onThemeChange || null;
     this.onNavigate = opts.onNavigate || ((href, ev) => this.navigate(href, ev));
@@ -769,10 +771,10 @@ export class VuxPortalShell {
       borderW: 1, flags: 1, border: pal.hairline, layer: 1,
     });
 
-    // Brand: VECTORUX V0.1.0
+    // Brand: VECTORUX V<release> (pulled dynamically from actual GitHub Release)
     const padX = W < 440 ? 12 : 16;
     const b1w = gl.pushText('VECTORUX', padX, 32, 13, FONT_MONO_BOLD, pal.ink, { letterSpacing: 1.0 });
-    const b2w = gl.pushText(`V${VERSION}`, padX + b1w + 7, 32, 12.5, FONT_MONO, pal.cyan, { letterSpacing: 0.6 });
+    const b2w = gl.pushText(`V${this.version}`, padX + b1w + 7, 32, 12.5, FONT_MONO, pal.cyan, { letterSpacing: 0.6 });
     this.registerHit({
       id: 'brandLink', x: padX, y: 8, w: b1w + b2w + 10, h: 38,
       cursor: 'pointer', href: this.rootPrefix || './',
@@ -1040,7 +1042,7 @@ export class VuxPortalShell {
       gl.pushBox(mx, my, mw, mh, pal.bg, {
         radius: 6, borderW: 1, border: pal.hairBright, glow: 14,
       });
-      gl.pushText(`SEARCH VECTORUX v${VERSION} // ANYWHERE RUNTIME`, mx + 18, my + 26, 10.5, FONT_MONO_BOLD, pal.cyan, { letterSpacing: 1.2 });
+      gl.pushText(`SEARCH VECTORUX ${this.releaseTag} // ANYWHERE RUNTIME`, mx + 18, my + 26, 10.5, FONT_MONO_BOLD, pal.cyan, { letterSpacing: 1.2 });
 
       // Close [ESC] button
       gl.pushBox(mx + mw - 64, my + 10, 48, 24, [0, 0, 0, 0], { radius: 3, borderW: 1, border: pal.hairline });
@@ -1185,7 +1187,7 @@ export class VuxPortalShell {
     const pal = getPalette(this.lightMix);
     const shaShort = `${this.ledgerSha.slice(0, 16)}...${this.ledgerSha.slice(-8)}`;
     gl.pushBox(x, y, w, 1, pal.hairline);
-    const l1 = `VectorUXFramework v${VERSION} — Vectorized Framework for Anywhere Runtime · Author: Raul Astudillo Markoch · Rust 2024 · 0 External Deps · 0 Unsafe`;
+    const l1 = `VectorUXFramework ${this.releaseTag} — Vectorized Framework for Anywhere Runtime · Author: Raul Astudillo Markoch · Rust 2024 · 0 External Deps · 0 Unsafe`;
     const wrapped1 = wrapRichRuns([{ t: 'muted', v: l1 }], w, gl.fontBank, 11, FONT_MONO, FONT_MONO_BOLD);
     let cy = y + 18;
     cy += drawWrappedRichLines(gl, wrapped1, x, cy, pal, pal.muted, null, null);
@@ -1198,7 +1200,7 @@ export class VuxPortalShell {
       { t: 'muted', v: ' · ' },
       { t: 'link', v: 'GitHub', href: 'https://github.com/Shadow-Software-Platform/vectorux-framework' },
       { t: 'muted', v: ' · ' },
-      { t: 'link', v: `Release v${VERSION}`, href: `https://github.com/Shadow-Software-Platform/vectorux-framework/releases/tag/v${VERSION}` },
+      { t: 'link', v: `Release ${this.releaseTag}`, href: `https://github.com/Shadow-Software-Platform/vectorux-framework/releases/tag/${this.releaseTag}` },
     ];
     const wrapped2 = wrapRichRuns(l2, w, gl.fontBank, 11, FONT_MONO, FONT_MONO_BOLD);
     cy += drawWrappedRichLines(gl, wrapped2, x, cy, pal, pal.muted, (z) => this.registerHit(z), this.onNavigate);
@@ -1431,9 +1433,10 @@ export class VuxDocRenderer {
       }
 
       case 'eyebrow': {
+        const rightText = blk.versionEyebrow ? `ANYWHERE RUNTIME ${this.shell.releaseTag}` : blk.right;
         const runs = blk.runs || [
           { t: 'cyan', v: (blk.left || '').toUpperCase() },
-          ...(blk.right ? [{ t: 'muted', v: ' // ' }, { t: 'em', v: blk.right.toUpperCase() }] : []),
+          ...(rightText ? [{ t: 'muted', v: ' // ' }, { t: 'em', v: rightText.toUpperCase() }] : []),
         ];
         const lines = wrapRichRuns(runs, w, gl.fontBank, 10.8, FONT_MONO_BOLD, FONT_MONO_BOLD, 0.55);
         const h = drawWrappedRichLines(gl, lines, x, sy, pal, pal.cyan, null, null);
@@ -1569,6 +1572,63 @@ export class VuxDocRenderer {
           cy += 10;
         });
         return boxH + (isBorderless ? 10 : 14);
+      }
+
+      case 'worldSection': {
+        // Exact styles.css .world-section: full-viewport spatial chapter (min-height: 100vh)
+        // Top-left .editorial-block (scrim veil protecting text over 3D stage) + open right 3D stage
+        // + bottom full-width opaque .editorial-wide deck!
+        const minH = isMob ? 0 : Math.max(gl.cssH - TOPBAR_H - 18, 780);
+        const padL = isMob ? 12 : 22;
+        const topW = isMob ? w : Math.min(blk.maxW || 548, Math.round(w * 0.48));
+        const estTopH = blk._lastTopH || 340;
+
+        // 1. Top-left .editorial-block with opaque-to-fade scrim veil + left bright cyan accent hairline
+        gl.pushBox(x, sy, topW, estTopH, [pal.scrimStrong[0], pal.scrimStrong[1], pal.scrimStrong[2], 0.86], {
+          fillB: [pal.scrimStrong[0], pal.scrimStrong[1], pal.scrimStrong[2], isMob ? 0.82 : 0.14],
+          gradMode: 1,
+        });
+        gl.pushBox(x, sy, 2, estTopH, pal.hairBright);
+        let topH = 16;
+        for (const child of (blk.top || [])) {
+          topH += this._renderBlock(child, x + padL, docY + topH, topW - padL - 10, scrollY, timeSec, pal);
+        }
+        topH += 10;
+        blk._lastTopH = topH;
+
+        // 2. Bottom full-width .editorial-wide deck (pinned near bottom of 100vh viewport, cleanly below 3D stage!)
+        const botBlocks = blk.bottom || [];
+        let endDocY = docY + topH;
+        if (botBlocks.length > 0) {
+          const estBotH = blk._lastBotH || 180;
+          const targetBotY = isMob
+            ? (docY + topH + 18)
+            : Math.max(docY + topH + 26, docY + minH - estBotH - 22);
+          const botScreenY = targetBotY - scrollY;
+          if (!blk.bottomTransparent) {
+            const bPadX = isMob ? 14 : 24;
+            const bPadY = isMob ? 14 : 18;
+            gl.pushBox(x, botScreenY, w, estBotH, [pal.scrimStrong[0], pal.scrimStrong[1], pal.scrimStrong[2], 0.94]);
+            gl.pushBox(x, botScreenY, w, 1, pal.hairline);
+            gl.pushBox(x, botScreenY + estBotH - 1, w, 1, pal.hairline);
+            let bh = bPadY;
+            for (const child of botBlocks) {
+              bh += this._renderBlock(child, x + bPadX, targetBotY + bh, w - bPadX * 2, scrollY, timeSec, pal);
+            }
+            bh += bPadY - 6;
+            blk._lastBotH = bh;
+            endDocY = targetBotY + bh;
+          } else {
+            let bh = 0;
+            for (const child of botBlocks) {
+              bh += this._renderBlock(child, x, targetBotY + bh, w, scrollY, timeSec, pal);
+            }
+            blk._lastBotH = bh;
+            endDocY = targetBotY + bh;
+          }
+        }
+        const totalH = Math.max(minH, (endDocY - docY) + (isMob ? 28 : 34));
+        return totalH;
       }
 
       case 'editorialBox': {

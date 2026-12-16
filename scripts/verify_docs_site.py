@@ -118,8 +118,13 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     ]
 
     xray_proof_routes = {"home", "guide", "course", "examples", "whitepaper", "splats", "lumina", "api_index", "flipper"}
+    release_meta = json.loads((site_dir / "assets" / "release.json").read_text(encoding="utf-8"))
+    expected_version = str(release_meta.get("version", "")).strip()
+    if not expected_version or expected_version == "0.1.0":
+        raise RuntimeError(f"Expected actual GitHub release version in assets/release.json, got: {release_meta}")
+
     failures: list[str] = []
-    report: dict[str, Any] = {"subpath_base": base, "routes": {}, "mobile": {}}
+    report: dict[str, Any] = {"subpath_base": base, "release_version": expected_version, "routes": {}, "mobile": {}}
 
     try:
         with sync_playwright() as p:
@@ -222,6 +227,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             failures.append(f"[{name}] Canvas looks blank (luma_std={luma0:.2f})")
                         if st.get("stats", {}).get("splatCount", 0) <= 0:
                             failures.append(f"[{name}] Zero GPU Gaussian splats rendered (splatCount=0)")
+                        if st.get("version") != expected_version:
+                            failures.append(f"[{name}] Version mismatch: runtime={st.get('version')} expected={expected_version}")
 
                         route_rec: dict[str, Any] = {**st, "luma_std": round(luma0, 2)}
 
@@ -270,6 +277,27 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
 
                         # Route-specific functional parity assertions
                         if name == "home":
+                            # Regression test: verify all 6 Home Worlds have >= 720px vertical pacing & zero bleed!
+                            world_ids = ["w1-hero", "w2-hardware", "w3-crates", "w4-architecture", "w5-benchmarks", "w6-getstarted"]
+                            world_ys = []
+                            for wi, wid in enumerate(world_ids):
+                                ok_w = page.evaluate("(id) => window.__VUX_PORTAL__.scrollToAnchor(id)", wid)
+                                page.wait_for_timeout(450 if wi == 1 else 280)
+                                wst = page.evaluate("() => window.__VUX_PORTAL__.getStatus()")
+                                world_ys.append(wst["scrollY"])
+                                wshot = page.screenshot()
+                                wluma = png_luma_std(wshot)
+                                if shots_dir and wi >= 1:
+                                    (shots_dir / f"home_world0{wi + 1}.png").write_bytes(wshot)
+                                if not ok_w or wluma < 6.0:
+                                    failures.append(f"[home] World 0{wi + 1} ({wid}) failed scroll/render (ok={ok_w}, luma={wluma:.2f})")
+                            gaps = [world_ys[i + 1] - world_ys[i] for i in range(len(world_ys) - 1)]
+                            route_rec["home_world_ys"] = world_ys
+                            route_rec["home_world_gaps"] = gaps
+                            if any(g < 720 for g in gaps):
+                                failures.append(f"[home] Worlds vertically cramped/overlapping (gaps={gaps}, min 720px required)")
+                            page.evaluate("() => window.__VUX_PORTAL__.scrollTo(0)")
+                            page.wait_for_timeout(200)
                             page.evaluate("() => window.__VUX_PORTAL__.clickZone('home-zoom-100')")
                             page.evaluate("() => window.__VUX_PORTAL__.clickZone('home-shader-btn')")
                             page.evaluate("() => window.__VUX_PORTAL__.openSearch('vux-bsp')")

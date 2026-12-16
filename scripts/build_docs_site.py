@@ -20,17 +20,86 @@ import html
 from html.parser import HTMLParser
 import json
 import math
+import os
 import re
 import shutil
+import subprocess
 import sys
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTAL_DIR = ROOT / "docs" / "portal"
-VERSION = "0.1.0"
-REPO_URL = "https://github.com/Shadow-Software-Platform/vectorux-framework"
+REPO_SLUG = "Shadow-Software-Platform/vectorux-framework"
+REPO_URL = f"https://github.com/{REPO_SLUG}"
+
+
+def _parse_semver(tag: str) -> tuple[int, int, int] | None:
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
+    """Resolve actual published GitHub Release version dynamically (zero hardcoded stale version)."""
+    raw = (cli_version or os.environ.get("VUX_RELEASE_VERSION") or "").strip()
+    if raw:
+        ver = raw.lstrip("vV")
+        return ver, f"v{ver}"
+
+    # 1. Live GitHub Releases API (highest semver non-draft, non-prerelease published release)
+    try:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "VectorUXFramework-PagesBuilder",
+        }
+        tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO_SLUG}/releases?per_page=25", headers=headers)
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            rels = json.loads(resp.read().decode("utf-8"))
+        pub = [r for r in rels if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease") and r.get("tag_name")]
+        sem = [(_parse_semver(r["tag_name"]), r["tag_name"]) for r in pub if _parse_semver(r["tag_name"])]
+        if sem:
+            sem.sort(key=lambda x: x[0], reverse=True)
+            tag = sem[0][1].strip()
+            return tag.lstrip("vV"), tag
+        if pub:
+            tag = pub[0]["tag_name"].strip()
+            return tag.lstrip("vV"), tag
+    except Exception:
+        pass
+
+    # 2. Local git release tags sorted by semver descending
+    try:
+        tags = subprocess.check_output(
+            ["git", "tag", "--list", "v*", "--sort=-v:refname"],
+            cwd=str(ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+        sem_tags = [(_parse_semver(t), t.strip()) for t in tags if _parse_semver(t)]
+        if sem_tags:
+            sem_tags.sort(key=lambda x: x[0], reverse=True)
+            tag = sem_tags[0][1]
+            return tag.lstrip("vV"), tag
+    except Exception:
+        pass
+
+    # 3. Fallback to workspace Cargo.toml [workspace.package] version
+    cargo_toml = ROOT / "Cargo.toml"
+    if cargo_toml.is_file():
+        m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', cargo_toml.read_text(encoding="utf-8", errors="ignore"))
+        if m:
+            ver = m.group(1).strip()
+            return ver, f"v{ver}"
+
+    return "1.0.0", "v1.0.0"
+
+
+VERSION, RELEASE_TAG = resolve_release_version()
 
 CRATE_SPECS = [
     ("vux-math", "vux_math", "Core", "no_std · 0 unsafe", "Q16.16/Q2.30 fixed-point, pure-Rust det_f64, SDFs, EWA/2DGS Gaussian splats, RK4, kinematics, OKLCH, SHA-256"),
@@ -61,7 +130,7 @@ ARCHIFY_DIAGRAMS = [
     ("render-pipeline-dataflow", "02 · Render Dataflow", "diagrams/render-pipeline-dataflow.html", "End-to-end pure-vector dataflow from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 7 backends.", "crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs"),
     ("vux-dsl-compile-workflow", "03 · VUX-DSL Workflow", "diagrams/vux-dsl-compile-workflow.html", "Deterministic lexing, static scope resolution, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live IDE/LSP diagnostics.", "crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs"),
     ("runtime-frame-sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single canvas, WASM32 runtime, DSL engine, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-dsl/src/vm.rs · crates/vux-render/src/webgl2_sdf.rs"),
-    ("document-release-lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
+    ("document-release-lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and GitHub Releases.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
 ]
 
 SCREENSHOT_MANIFEST = [
@@ -196,6 +265,8 @@ def make_vux_shell(
         f'data-route="{html.escape(route, quote=True)}"',
         f'data-root="{html.escape(root_prefix, quote=True)}"',
         f'data-ledger-sha="{html.escape(ledger_sha, quote=True)}"',
+        f'data-version="{html.escape(VERSION, quote=True)}"',
+        f'data-release-tag="{html.escape(RELEASE_TAG, quote=True)}"',
     ]
     if page_file:
         attrs.append(f'data-page="{html.escape(page_file, quote=True)}"')
@@ -1555,12 +1626,12 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
         for api in crate_apis
     ]
     blocks = [
+        # WORLD 01 — Analytical Equation Hero + Full-Width Zoom Control + 4-Col Metrics
         {
-            "type": "editorialBox",
+            "type": "worldSection",
             "id": "w1-hero",
-            "maxW": 560,
-            "blocks": [
-                {"type": "eyebrow", "left": "THE VECTOR LAW", "right": f"ANYWHERE RUNTIME v{VERSION}"},
+            "top": [
+                {"type": "eyebrow", "left": "THE VECTOR LAW", "right": f"ANYWHERE RUNTIME {RELEASE_TAG}", "versionEyebrow": True},
                 {"type": "h1", "hero": True, "runs": [{"t": "bold", "v": "One Mathematical Graph."}, {"t": "br"}, {"t": "grad", "v": "Every Display on Earth."}]},
                 {"type": "p", "size": 15.2, "runs": md_to_runs(
                     "**For everyone:** normal apps freeze text and buttons into flat pixel grids that blur when zoomed and break across devices. "
@@ -1581,83 +1652,148 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                     ],
                 },
             ],
-        },
-        {"type": "custom", "widgetId": "home:world1-controls", "height": 42},
-        {
-            "type": "metrics",
-            "items": [
-                {"parts": [{"v": "0"}, {"v": "deps", "c": "cyan", "sm": True}, {"v": "/"}, {"v": "0"}, {"v": "unsafe", "c": "cyan", "sm": True}], "label": "Pure Rust 2024 Core"},
-                {"parts": [{"v": "0"}, {"v": "Bytes", "c": "cyan", "sm": True}], "label": "Z-Buffer Across 7 Backends"},
-                {"parts": [{"v": "25,891"}, {"v": "B", "c": "cyan", "sm": True}], "label": "ARMv6-M Flash (0 FPU)"},
-                {"parts": [{"v": "199"}, {"v": "Specs", "c": "cyan", "sm": True}], "label": "Zero-Raster HTML/SVG/MathML"},
+            "bottomTransparent": True,
+            "bottom": [
+                {"type": "custom", "widgetId": "home:world1-controls", "height": 42},
+                {
+                    "type": "metrics",
+                    "items": [
+                        {"parts": [{"v": "0"}, {"v": "deps", "c": "cyan", "sm": True}, {"v": "/"}, {"v": "0"}, {"v": "unsafe", "c": "cyan", "sm": True}], "label": "Pure Rust 2024 Core"},
+                        {"parts": [{"v": "0"}, {"v": "Bytes", "c": "cyan", "sm": True}], "label": "Z-Buffer Across 7 Backends"},
+                        {"parts": [{"v": "25,891"}, {"v": "B", "c": "cyan", "sm": True}], "label": "ARMv6-M Flash (0 FPU)"},
+                        {"parts": [{"v": "199"}, {"v": "Specs", "c": "cyan", "sm": True}], "label": "Zero-Raster HTML/SVG/MathML"},
+                    ],
+                },
             ],
         },
-        {"type": "divider", "id": "w2-hardware"},
-        {"type": "eyebrow", "leftCol": True, "left": "WORLD 02", "right": "HOLOGRAPHIC 3D DISPLAY RING · 2DGS PLATES"},
-        {"type": "h2", "leftCol": True, "text": "Verified Live Across 7 Runtime Targets"},
-        {"type": "p", "leftCol": True, "runs": md_to_runs("Click any floating 3D hardware monolith or target chip below to inspect real verified hardware captures rendered natively as VUXP 2D Gaussian Splats (zero HTML `<img>` tags). Toggle **Vectors** in the top bar and slide from `0%` to `100%` to reveal every Bézier curve, SDF wireframe, and Gaussian ellipsoid underneath.")},
-        {"type": "custom", "leftCol": True, "widgetId": "home:world2-hw", "height": 146},
-        {"type": "divider", "id": "w3-crates"},
-        {"type": "eyebrow", "left": "WORLD 03", "right": "PURE-VECTOR API & 3D CONSTELLATION"},
-        {"type": "h2", "text": "11 Public Zero-Unsafe Rust Crates in 3D Space"},
-        {"type": "p", "runs": md_to_runs("Click any polyhedron in the 3D orbital constellation or filter the live crate ledger below to jump directly into full pure-VectorUX Rust API documentation and source code.")},
-        {"type": "custom", "widgetId": "home:world3-crates", "height": 168},
-        {"type": "input", "inputId": "crateSearch", "placeholder": "Filter 11 public crates (math, font, bsp, html, render, dsl, runtime, splat, genui)...", "width": 520},
-        {"type": "table", "filterInputId": "crateSearch", "headers": ["Crate", "Surface", "Responsibility", "API"], "colWeights": [0.16, 0.17, 0.57, 0.10], "rows": crate_rows},
-        {"type": "divider", "id": "w4-architecture"},
-        {"type": "eyebrow", "left": "WORLD 04", "right": "ARCHIFY 5-MODE INTERACTIVE BLUEPRINTS"},
-        {"type": "h2", "text": "Interactive Repo-Grounded Architecture & Quickstart"},
-        {"type": "custom", "widgetId": "home:archify-tabs", "height": 420},
+        # WORLD 02 — Holographic 3D Display Ring (Right Stage) + Opaque Bottom Hardware Telemetry Deck
         {
-            "type": "custom",
-            "widgetId": "home:code-tabs",
-            "height": 210,
-            "snippets": [
-                {"label": "vux CLI & Native Apps", "code": "# Build, test & launch native GPU apps or multi-backend renderer\ncargo test --workspace --release\ncargo run -p vux-runtime --example counter_todo --release\ncargo run -p vux-cli --release -- render showcase --backend all\ncargo run -p vux-cli --release -- dsl lsp"},
-                {"label": "VUX-DSL Program", "code": "tokens atelier {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  accent: oklch(0.72, 0.16, 220, 1.0)\n}\nscreen telemetry_panel {\n  panel width: 640 height: 360 depth: 12.0 {\n    heading \"ANYWHERE RUNTIME TELEMETRY\"\n    metric label: \"Z-Buffer\" value: \"0 B\"\n  }\n}"},
-                {"label": "ARMv6-M Bare-Metal", "code": "// #![no_std] Q16.16 Flipper Zero / Cortex-M0+ (25,891 B Flash, 1,040 B SRAM)\nuse vux_math::q16::Q16;\nuse vux_render::mono_1bit::Mono1BitFb;\nlet mut fb = Mono1BitFb::<128, 64>::new(); // 1,024 B exact VRAM, 0 B Z-Buf"},
-                {"label": "Two-Tier BSP (vux-bsp)", "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;"},
+            "type": "worldSection",
+            "id": "w2-hardware",
+            "top": [
+                {"type": "eyebrow", "left": "WORLD 02", "right": "HOLOGRAPHIC 3D DISPLAY RING · 2DGS PLATES"},
+                {"type": "h2", "text": "Verified Live Across 7 Runtime Targets"},
+                {"type": "p", "size": 14.8, "runs": md_to_runs("Click any floating 3D hardware monolith on the right — or step around the carousel below — to inspect real verified captures rendered natively as VUXP 2D Gaussian Splats (`0` HTML `<img>` tags). Toggle **Vectors** in the top bar and slide `0%..100%` to reveal every Bézier curve, SDF wireframe, and Gaussian ellipsoid underneath.")},
+                {
+                    "type": "actions",
+                    "items": [
+                        {"label": "Inspect All 25 Captures →", "href": "examples/"},
+                        {"label": "Boot Live Atari 520STfm", "href": "atari/", "secondary": True},
+                        {"label": "Launch Flipper Zero", "href": "flipper/", "secondary": True},
+                    ],
+                },
+            ],
+            "bottom": [
+                {"type": "custom", "widgetId": "home:world2-hw", "height": 184},
             ],
         },
-        {"type": "divider", "id": "w5-benchmarks"},
-        {"type": "eyebrow", "left": "WORLD 05", "right": "WHY BSP? THE TWO-TIER ARCHITECTURAL BREAKTHROUGH"},
-        {"type": "h2", "text": "Why Binary Space Partitioning — And Why It Is Innovative"},
-        {"type": "p", "runs": md_to_runs("VectorUX unifies 0-byte Z-buffer visibility, compressed `O(h)` spatial queries without decompression, and smooth 60 FPS dynamic UI slabs inside one deterministic `#![no_std]` Rust kernel.")},
+        # WORLD 03 — 11-Crate 3D Constellation (Right Stage) + Opaque Bottom Public Crate Ledger
         {
-            "type": "swissGrid",
-            "cols": 3,
-            "cells": [
-                {"kicker": "01 // 0-BYTE Z-BUFFER", "title": "Exact 3D Anywhere", "accent": "cyan", "runs": md_to_runs("Eliminates 8.3 MB 1080p Z-buffers; emits exact painter's order in `<= 512 B` stack SRAM with **0 inversions** from Atari ST to WebGL2.")},
-                {"kicker": "02 // ZERO-UNZIP VUXB", "title": "Compress + Query", "accent": "em", "runs": md_to_runs("Beats JSON by **3.4–6.1×** and C `zlib` by **1.15–1.72×**, answering range queries in **47–168 μs** touching **0.83–2.65%** of bytes.")},
-                {"kicker": "03 // DECOUPLED DYNAMIC", "title": "60 FPS + Stiefel", "accent": "amb", "runs": md_to_runs("Decouples Tier-1 (`T_N`) from Tier-2 (`T_3D`) via Stiefel Padé(13) (**0 inversions**) + **0.010 ms** dynamic slabs (**161× faster**).")},
+            "type": "worldSection",
+            "id": "w3-crates",
+            "top": [
+                {"type": "eyebrow", "left": "WORLD 03", "right": "PURE-VECTOR API & 3D CONSTELLATION"},
+                {"type": "h2", "text": "11 Public Zero-Unsafe Rust Crates in 3D Space"},
+                {"type": "p", "size": 14.8, "runs": md_to_runs("Click any polyhedron in the 3D orbital constellation on the right or filter the live crate ledger below to illuminate dependency paths and jump directly into full pure-VectorUX Rust API documentation and source code.")},
+                {
+                    "type": "actions",
+                    "items": [
+                        {"label": "Open Full API Portal (/api/) →", "href": "api/"},
+                        {"label": "Complete Crate Reference", "href": "reference/", "secondary": True},
+                    ],
+                },
+            ],
+            "bottom": [
+                {"type": "custom", "widgetId": "home:world3-crates", "height": 108},
+                {"type": "input", "inputId": "crateSearch", "placeholder": "Filter 11 public crates (math, font, bsp, html, render, dsl, splat)...", "width": 560},
+                {"type": "table", "filterInputId": "crateSearch", "headers": ["Crate", "Surface", "Responsibility", "API"], "colWeights": [0.16, 0.17, 0.57, 0.10], "rows": crate_rows},
             ],
         },
+        # WORLD 04 — Archify 5-Mode Blueprints & Developer Quickstart
         {
-            "type": "actions",
-            "items": [
-                {"label": "Read Deep-Dive: Why BSP? →", "href": "guide/#why-bsp"},
-                {"label": "Interactive BSP Masterclass →", "href": "course/#ch-bsp"},
-                {"label": "Open Scientific Whitepaper", "href": "whitepaper/", "secondary": True},
-                {"label": "Download IEEEtran PDF", "href": "whitepaper/vectorux_whitepaper.pdf", "secondary": True},
+            "type": "worldSection",
+            "id": "w4-architecture",
+            "top": [
+                {"type": "eyebrow", "left": "WORLD 04", "right": "ARCHIFY 5-MODE INTERACTIVE BLUEPRINTS"},
+                {"type": "h2", "text": "Interactive Repo-Grounded Architecture"},
+                {"type": "p", "size": 14.8, "runs": md_to_runs("All five Archify showcase blueprints render natively in pure WebGL2 with live pan/zoom, guided layer filters, dark/paper mode toggle, and repo-pinned source citations across all 11 workspace crates.")},
+                {
+                    "type": "actions",
+                    "items": [
+                        {"label": "Explore Full Blueprint Suite →", "href": "architecture/"},
+                        {"label": "Open Live VUX-DSL IDE", "href": "ide/", "secondary": True},
+                    ],
+                },
+            ],
+            "bottom": [
+                {"type": "custom", "widgetId": "home:archify-tabs", "height": 420},
+                {
+                    "type": "custom",
+                    "widgetId": "home:code-tabs",
+                    "height": 204,
+                    "snippets": [
+                        {"label": "vux CLI & Native Apps", "code": "# Build, test & launch native GPU apps or multi-backend renderer\ncargo test --workspace --release\ncargo run -p vux-runtime --example counter_todo --release\ncargo run -p vux-cli --release -- render showcase --backend all\ncargo run -p vux-cli --release -- dsl lsp"},
+                        {"label": "VUX-DSL Program", "code": "tokens atelier {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  accent: oklch(0.72, 0.16, 220, 1.0)\n}\nscreen telemetry_panel {\n  panel width: 640 height: 360 depth: 12.0 {\n    heading \"ANYWHERE RUNTIME TELEMETRY\"\n    metric label: \"Z-Buffer\" value: \"0 B\"\n  }\n}"},
+                        {"label": "ARMv6-M Bare-Metal", "code": "// #![no_std] Q16.16 Flipper Zero / Cortex-M0+ (25,891 B Flash, 1,040 B SRAM)\nuse vux_math::q16::Q16;\nuse vux_render::mono_1bit::Mono1BitFb;\nlet mut fb = Mono1BitFb::<128, 64>::new(); // 1,024 B exact VRAM, 0 B Z-Buf"},
+                        {"label": "Two-Tier BSP (vux-bsp)", "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;"},
+                    ],
+                },
             ],
         },
-        {"type": "divider", "id": "w6-getstarted"},
-        {"type": "eyebrow", "left": "WORLD 06", "right": "INTERACTIVE TRAINING COURSE · ALL AGES"},
-        {"type": "h2", "runs": [{"t": "bold", "v": "Learn VectorUX — "}, {"t": "grad", "v": "From First Principles"}]},
-        {"type": "p", "runs": md_to_runs("Crafted for both curious 10-year-olds and veteran graphics engineers: **5 deep chapters**, **10 interactive 60 FPS animated labs (11 modes)**, an **18-term searchable atomic glossary**, and an **8-scenario mastery exam**.")},
+        # WORLD 05 — Why BSP? Two-Tier Architectural Breakthrough
         {
-            "type": "table",
-            "headers": ["Lesson", "Topic", "Interactive Animated Labs", "Open"],
-            "colWeights": [0.10, 0.34, 0.44, 0.12],
-            "rows": [
-                {"cells": [[{"t": "cyan", "v": "1.1"}], md_to_runs("**What Are Vectors?** Coordinates, Curves & SDFs"), md_to_runs("1000× Magnifier + Draggable Bézier & SDF Sonar"), [{"t": "link", "v": "Open →", "href": "course/#ch-vectors"}]]},
-                {"cells": [[{"t": "cyan", "v": "1.2"}], md_to_runs("**How Displays Work** (130-Year History)"), md_to_runs("6-Era Time Machine (CRT, Plotter, Atari, E-Ink, Flipper Bayer, OLED)"), [{"t": "link", "v": "Open →", "href": "course/#ch-displays"}]]},
-                {"cells": [[{"t": "cyan", "v": "1.3"}], md_to_runs("**The VectorUX Law** (Axioms A1–A4)"), md_to_runs("On-Paper 164 B Blueprint + 8-Device Axiom Stress-Tester"), [{"t": "link", "v": "Open →", "href": "course/#ch-law"}]]},
-                {"cells": [[{"t": "cyan", "v": "1.4"}], md_to_runs("**Deep Dive: BSP** (Painter → Doom → Two-Tier)"), md_to_runs("Live BSP Pinwheel + Doom solidsegs + VUXB Skip-Jump + Glass Slab + Thm 4.1"), [{"t": "link", "v": "Open →", "href": "course/#ch-bsp"}]]},
-                {"cells": [[{"t": "cyan", "v": "1.5"}], md_to_runs("**Gaussian Splats** (Bell Curves & Codecs)"), md_to_runs("Single-Splat Bell Curve & 1-Bit Bayer + 3D Orbiting Splat Sculptor"), [{"t": "link", "v": "Open →", "href": "course/#ch-splats"}]]},
+            "type": "worldSection",
+            "id": "w5-benchmarks",
+            "top": [
+                {"type": "eyebrow", "left": "WORLD 05", "right": "WHY BSP? THE TWO-TIER ARCHITECTURAL BREAKTHROUGH"},
+                {"type": "h2", "text": "Why Binary Space Partitioning — And Why It Is Innovative"},
+                {"type": "p", "size": 14.8, "runs": md_to_runs("VectorUX unifies 0-byte Z-buffer visibility, compressed `O(h)` spatial queries without decompression, and smooth 60 FPS dynamic UI slabs inside one deterministic `#![no_std]` Rust kernel.")},
+                {
+                    "type": "actions",
+                    "items": [
+                        {"label": "Read Deep-Dive: Why BSP? →", "href": "guide/#why-bsp"},
+                        {"label": "Interactive BSP Masterclass →", "href": "course/#ch-bsp"},
+                        {"label": "Open Scientific Whitepaper", "href": "whitepaper/", "secondary": True},
+                    ],
+                },
+            ],
+            "bottom": [
+                {
+                    "type": "swissGrid",
+                    "cols": 3,
+                    "cells": [
+                        {"kicker": "01 // 0-BYTE Z-BUFFER", "title": "Exact 3D Anywhere", "accent": "cyan", "runs": md_to_runs("Eliminates 8.3 MB 1080p Z-buffers; emits exact painter's order in `<= 512 B` stack SRAM with **0 inversions** from Atari ST to WebGL2.")},
+                        {"kicker": "02 // ZERO-UNZIP VUXB", "title": "Compress + Query", "accent": "em", "runs": md_to_runs("Beats JSON by **3.4–6.1×** and C `zlib` by **1.15–1.72×**, answering range queries in **47–168 μs** touching **0.83–2.65%** of bytes.")},
+                        {"kicker": "03 // DECOUPLED DYNAMIC", "title": "60 FPS + Stiefel", "accent": "amb", "runs": md_to_runs("Decouples Tier-1 (`T_N`) from Tier-2 (`T_3D`) via Stiefel Padé(13) (**0 inversions**) + **0.010 ms** dynamic slabs (**161× faster**).")},
+                    ],
+                },
             ],
         },
-        {"type": "actions", "items": [{"label": "Launch Module 1 Training Academy →", "href": "course/", "active": True}, {"label": "Open Pure-Vector 3D Studio", "href": "studio/", "secondary": True}, {"label": "Open VUX-DSL IDE", "href": "ide/", "secondary": True}]},
+        # WORLD 06 — Interactive Training Course · All Ages
+        {
+            "type": "worldSection",
+            "id": "w6-getstarted",
+            "top": [
+                {"type": "eyebrow", "left": "WORLD 06", "right": "INTERACTIVE TRAINING COURSE · ALL AGES"},
+                {"type": "h2", "runs": [{"t": "bold", "v": "Learn VectorUX — "}, {"t": "grad", "v": "From First Principles"}]},
+                {"type": "p", "size": 14.8, "runs": md_to_runs("Crafted for both curious 10-year-olds and veteran graphics engineers: **5 deep chapters**, **10 interactive 60 FPS animated labs (11 modes)**, an **18-term searchable atomic glossary**, and an **8-scenario mastery exam**.")},
+                {"type": "actions", "items": [{"label": "Launch Module 1 Training Academy →", "href": "course/", "active": True}, {"label": "Open Pure-Vector 3D Studio", "href": "studio/", "secondary": True}, {"label": "Open VUX-DSL IDE", "href": "ide/", "secondary": True}]},
+            ],
+            "bottom": [
+                {
+                    "type": "table",
+                    "headers": ["Lesson", "Topic", "Interactive Animated Labs", "Open"],
+                    "colWeights": [0.10, 0.34, 0.44, 0.12],
+                    "rows": [
+                        {"cells": [[{"t": "cyan", "v": "1.1"}], md_to_runs("**What Are Vectors?** Coordinates, Curves & SDFs"), md_to_runs("1000× Magnifier + Draggable Bézier & SDF Sonar"), [{"t": "link", "v": "Open →", "href": "course/#ch-vectors"}]]},
+                        {"cells": [[{"t": "cyan", "v": "1.2"}], md_to_runs("**How Displays Work** (130-Year History)"), md_to_runs("6-Era Time Machine (CRT, Plotter, Atari, E-Ink, Flipper Bayer, OLED)"), [{"t": "link", "v": "Open →", "href": "course/#ch-displays"}]]},
+                        {"cells": [[{"t": "cyan", "v": "1.3"}], md_to_runs("**The VectorUX Law** (Axioms A1–A4)"), md_to_runs("On-Paper 164 B Blueprint + 8-Device Axiom Stress-Tester"), [{"t": "link", "v": "Open →", "href": "course/#ch-law"}]]},
+                        {"cells": [[{"t": "cyan", "v": "1.4"}], md_to_runs("**Deep Dive: BSP** (Painter → Doom → Two-Tier)"), md_to_runs("Live BSP Pinwheel + Doom solidsegs + VUXB Skip-Jump + Glass Slab + Thm 4.1"), [{"t": "link", "v": "Open →", "href": "course/#ch-bsp"}]]},
+                        {"cells": [[{"t": "cyan", "v": "1.5"}], md_to_runs("**Gaussian Splats** (Bell Curves & Codecs)"), md_to_runs("Single-Splat Bell Curve & 1-Bit Bayer + 3D Orbiting Splat Sculptor"), [{"t": "link", "v": "Open →", "href": "course/#ch-splats"}]]},
+                    ],
+                },
+            ],
+        },
     ]
     return {"fullWidth": False, "transparent": True, "homeStage": True, "blocks": blocks}
 
@@ -2194,7 +2330,19 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
             ),
         )
 
-    # 11. Global Search Index, .nojekyll, and Strict DIR-01/DIR-05 + Governance Audit
+    # 11. Release Metadata, Global Search Index, .nojekyll, and Strict DIR-01/DIR-05 + Governance Audit
+    write_utf8(
+        out_dir / "assets" / "release.json",
+        json.dumps(
+            {
+                "version": VERSION,
+                "tag": RELEASE_TAG,
+                "repo": REPO_SLUG,
+                "url": f"{REPO_URL}/releases/tag/{RELEASE_TAG}",
+            },
+            indent=2,
+        ) + "\n",
+    )
     search_items = build_search_index(crate_apis, whatwg, lean_files)
     write_utf8(out_dir / "assets" / "search-index.json", json.dumps(search_items, ensure_ascii=False, separators=(",", ":")))
     write_utf8(out_dir / ".nojekyll", "")
@@ -2203,7 +2351,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
     total_files = sum(1 for p in out_dir.rglob("*") if p.is_file())
     total_mb = sum(p.stat().st_size for p in out_dir.rglob("*") if p.is_file()) / (1024 * 1024)
     print(
-        f"PURE-VECTORUX SITE BUILT: {out_dir} | {total_files} files ({total_mb:.2f} MiB) | "
+        f"PURE-VECTORUX SITE BUILT ({RELEASE_TAG}): {out_dir} | {total_files} files ({total_mb:.2f} MiB) | "
         f"25 VUXP 2DGS splat plates | 5 SVG figure JSONs | 5 Archify JSONs | "
         f"{len(crate_apis)} pure-Vector API crates | {len(course_parser.quiz_items)} course quiz items | "
         f"{len(search_items)} search entries | 0 HTML DOM UI | 0 DIR-01/banned violations"
@@ -2211,10 +2359,14 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
 
 
 def main() -> int:
+    global VERSION, RELEASE_TAG
     ap = argparse.ArgumentParser(description="Build 100% Pure-VectorUX GitHub Pages portal.")
     ap.add_argument("--doc-dir", type=Path, default=ROOT / "target" / "doc", help="Optional cargo doc directory (compat flag)")
     ap.add_argument("--out", type=Path, default=ROOT / "_site", help="Destination static site directory")
+    ap.add_argument("--version", type=str, default=None, help="Explicit release version tag (defaults to live GitHub Release API / git tags)")
     args = ap.parse_args()
+    if args.version:
+        VERSION, RELEASE_TAG = resolve_release_version(args.version)
     build_site(args.doc_dir.resolve(), args.out.resolve())
     return 0
 

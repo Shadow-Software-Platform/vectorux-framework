@@ -1,0 +1,258 @@
+{
+  "format": "VUXP-2DGS-v2",
+  "plate_count": 25,
+  "total_bytes_gz": 2165345,
+  "mean_psnr_db": 28.58,
+  "plates": [
+    {
+      "name": "atari_splash_solid",
+      "width": 512,
+      "height": 320,
+      "splats": 8996,
+      "bytes_gz": 70864,
+      "psnr_db": 27.36,
+      "sha256": "cdacea4f5cb556e8ef2819ec6b2087adaaa7a537f1aaba2b35c1bc068a3751ec",
+      "elapsed_s": 7.93
+    },
+    {
+      "name": "atari_splash_wire",
+      "width": 512,
+      "height": 320,
+      "splats": 8992,
+      "bytes_gz": 71880,
+      "psnr_db": 29.05,
+      "sha256": "0b318d17b097e2d3ac3c86c1e4ed7f5018b7d68f827b0fa597cc723a2c7358a5",
+      "elapsed_s": 6.66
+    },
+    {
+      "name": "atari_cli_solid",
+      "width": 512,
+      "height": 320,
+      "splats": 9492,
+      "bytes_gz": 73176,
+      "psnr_db": 28.0,
+      "sha256": "a61988cb90ef91f1202bc32e534fab52a3f3346f58e0b07ef2ece0608e651802",
+      "elapsed_s": 6.57
+    },
+    {
+      "name": "atari_maze3d_solid",
+      "width": 512,
+      "height": 320,
+      "splats": 7997,
+      "bytes_gz": 57258,
+      "psnr_db": 19.71,
+      "sha256": "98ae7dc16c53e4095533b1d93f23a746ce3d010367b478a17dedc5d697244fc3",
+      "elapsed_s": 6.58
+    },
+    {
+      "name": "atari_bsp3d_solid",
+      "width": 512,
+      "height": 320,
+      "splats": 8489,
+      "bytes_gz": 67527,
+      "psnr_db": 22.13,
+      "sha256": "8e977ba292d090fb5a97ed6fd83894ebe598b8bfd3dd1f423a615af5e34cea67",
+      "elapsed_s": 6.49
+    },
+    {
+      "name": "atari_bsp3d_wire",
+      "width": 512,
+      "height": 320,
+      "splats": 8481,
+      "bytes_gz": 68738,
+      "psnr_db": 22.58,
+      "sha256": "beda48e242d76df9220922140844258b069f4c475c2f303df2ebf5d90d761508",
+      "elapsed_s": 6.55
+    },
+    {
+      "name": "atari_sm124_mono",
+      "width": 512,
+      "height": 320,
+      "splats": 9497,
+      "bytes_gz": 84564,
+      "psnr_db": 29.3,
+      "sha256": "4e1219e04b34de8f3c1dd6836dd90610fc211cc99f5555b4505593a10df29a33",
+      "elapsed_s": 6.63
+    },
+    {
+      "name": "flipper_wasm_maze",
+      "width": 512,
+      "height": 256,
+      "splats": 6483,
+      "bytes_gz": 48330,
+      "psnr_db": 16.88,
+      "sha256": "3077212b378f7b71b118918ffeda921d2af71c0ace89acd752f89201b1ebb194",
+      "elapsed_s": 6.49
+    },
+    {
+      "name": "flipper_wasm_bsp",
+      "width": 512,
+      "height": 256,
+      "splats": 6497,
+      "bytes_gz": 53890,
+      "psnr_db": 24.46,
+      "sha256": "b3932f12047698e0857b26f419fea129cab987e16d607896d7ef1b6b4b376a58",
+      "elapsed_s": 6.45
+    },
+    {
+      "name": "flipper_sim_native",
+      "width": 512,
+      "height": 256,
+      "splats": 6498,
+      "bytes_gz": 55336,
+      "psnr_db": 28.32,
+      "sha256": "d45e78f53705ce7870d6bf7780558f5ed25e0b2fbb0a9338412b1b8e4b034341",
+      "elapsed_s": 6.47
+    },
+    {
+      "name": "braille_tty_sim",
+      "width": 512,
+      "height": 308,
+      "splats": 8499,
+      "bytes_gz": 83089,
+      "psnr_db": 33.02,
+      "sha256": "bb543aa63e30a9b5ddab8e716d207b51e1aa94d71ea07d7394ac2d97616fa3fd",
+      "elapsed_s": 6.51
+    },
+    {
+      "name": "studio_01_solid",
+      "width": 512,
+      "height": 288,
+      "splats": 9500,
+      "bytes_gz": 96958,
+      "psnr_db": 33.7,
+      "sha256": "6063ee51974ff85c6cec22e86c69510188177f7b5a366ef90d399e65cee8108b",
+      "elapsed_s": 6.73
+    },
+    {
+      "name": "studio_02_occluded_wire",
+      "width": 512,
+      "height": 288,
+      "splats": 9500,
+      "bytes_gz": 94965,
+      "psnr_db": 31.5,
+      "sha256": "30eddf93aeb9c0c58b01ba0584906eefc43ddd255d8ac53f41a1f7202211f6f0",
+      "elapsed_s": 6.58
+    },
+    {
+      "name": "studio_05_stiefel16d_solid",
+      "width": 512,
+      "height": 288,
+      "splats": 9499,
+      "bytes_gz": 96706,
+      "psnr_db": 33.53,
+      "sha256": "8dc03fa88d892d0850fdc2faa0f12586cf33ff9ecc9a55c1cc43d0a0ae5dcb6e",
+      "elapsed_s": 6.58
+    },
+    {
+      "name": "studio_06_vuxfont_mode2_wire",
+      "width": 512,
+      "height": 288,
+      "splats": 9500,
+      "bytes_gz": 94491,
+      "psnr_db": 31.7,
+      "sha256": "f0bfe4512806d06a9c319b41eed007b30cc0b53074bdb36fa9fba5ac4478c825",
+      "elapsed_s": 6.54
+    },
+    {
+      "name": "studio_07_webui_live_html_2d",
+      "width": 512,
+      "height": 288,
+      "splats": 10497,
+      "bytes_gz": 101766,
+      "psnr_db": 32.16,
+      "sha256": "870b0d97c654b7f574d174bbcb8f698cd0ee418faa156714cca4b133e1b26cd8",
+      "elapsed_s": 6.59
+    },
+    {
+      "name": "studio_09_cyber_crt_eurostile",
+      "width": 512,
+      "height": 288,
+      "splats": 9998,
+      "bytes_gz": 97426,
+      "psnr_db": 26.16,
+      "sha256": "727ad5e5443c6af2640c8b78010c1826eb984db07a0a69487e0b48ce8ec5c79a",
+      "elapsed_s": 6.63
+    },
+    {
+      "name": "studio_10_lumina_3dgs",
+      "width": 512,
+      "height": 288,
+      "splats": 10000,
+      "bytes_gz": 102423,
+      "psnr_db": 31.41,
+      "sha256": "a9179d2acae54fc0f45f3d7b4d4e16c8d78cf6dfcc7dd5a9c5a73af757c8a0b9",
+      "elapsed_s": 6.57
+    },
+    {
+      "name": "splats_multimodal_global",
+      "width": 512,
+      "height": 320,
+      "splats": 10499,
+      "bytes_gz": 106383,
+      "psnr_db": 29.6,
+      "sha256": "135d3798a84c010fa4602fcdef843ae4cdb16d943e632b843fa69ed194aded62",
+      "elapsed_s": 6.6
+    },
+    {
+      "name": "splats_cross_section_slab",
+      "width": 512,
+      "height": 320,
+      "splats": 10500,
+      "bytes_gz": 106163,
+      "psnr_db": 30.21,
+      "sha256": "de9495e19361a11f13d83765015d4af0395a426eeba9c5729e80faad7e662ad6",
+      "elapsed_s": 6.61
+    },
+    {
+      "name": "lumina_photorealistic_3dgs",
+      "width": 512,
+      "height": 320,
+      "splats": 12000,
+      "bytes_gz": 121109,
+      "psnr_db": 27.2,
+      "sha256": "ffa5e38629440f8e965c0abad47f237af90289646cefc0be200f4275f5256f8d",
+      "elapsed_s": 6.8
+    },
+    {
+      "name": "lumina_split_ellipsoids",
+      "width": 512,
+      "height": 320,
+      "splats": 12000,
+      "bytes_gz": 121144,
+      "psnr_db": 25.28,
+      "sha256": "d94f93c6f9098e8225a0e4f0c943982c766ba98f0c2bc0e456e1aacde14df83c",
+      "elapsed_s": 6.61
+    },
+    {
+      "name": "vbox_v2_multitask",
+      "width": 512,
+      "height": 320,
+      "splats": 10500,
+      "bytes_gz": 103513,
+      "psnr_db": 35.54,
+      "sha256": "228328ce3a0d156c823cbe8264f05e53e80be72ff7e532feb327f7ecd91d4198",
+      "elapsed_s": 6.55
+    },
+    {
+      "name": "vbox_v2_wireframe",
+      "width": 512,
+      "height": 320,
+      "splats": 9999,
+      "bytes_gz": 95860,
+      "psnr_db": 31.08,
+      "sha256": "eee7f00befb64517543674fe89c143cb2332af0c2d4d18e1ff0bda7548d472ad",
+      "elapsed_s": 6.54
+    },
+    {
+      "name": "openxr_vr_sim",
+      "width": 512,
+      "height": 288,
+      "splats": 9500,
+      "bytes_gz": 91786,
+      "psnr_db": 34.51,
+      "sha256": "5765bf968c3048fa047738ee641870c0090bf8d281958b1f10014dd7246c662e",
+      "elapsed_s": 6.52
+    }
+  ]
+}

@@ -1,35 +1,29 @@
 #!/usr/bin/env python3
 """
-VectorUXFramework v0.1.0 — Deterministic GitHub Pages Documentation Portal Builder.
+VectorUXFramework v0.1.0 — 100% Pure-VectorUX GitHub Pages Portal Builder.
 
 Pure Python 3.12 stdlib (zero external pip dependencies).
-Builds `_site/` containing:
-  - /               : 6-World Three.js 3D + Custom GLSL Shaders + Ease-In-Out Portal (incl. World 06 Course)
-  - /guide/         : Progressive Anywhere-Runtime Guide (All Audiences -> Embedded/Bare-Metal)
-  - /course/        : Interactive Laymen Training Course — Module 1: Atomics of VectorUX (7 Live Labs)
-  - /atari/         : Live Web Hatari v2.6.1 Atari 520STfm / 1040ST Emulator (Shadow Dojo OS v2.5.0)
-  - /flipper/       : Live Flipper Zero Hardware Web Emulator (#![no_std] Q16.16 Rust WASM)
-  - /examples/      : Live WASM32 Playgrounds + 20 Verified Multi-Runtime Hardware Captures
-  - /architecture/  : 5 Validated Repo-Backed Archify Showcase Blueprints
-  - /reference/     : Auto-Extracted Document Reference (11 Public Crates + 9 CLI Subcommands)
-  - /api/           : Full cargo rustdoc HTML documentation for all 11 workspace crates
-  - /whitepaper/    : Full Scientific Whitepaper (KaTeX Math + SVG Figures + IEEEtran PDF + Lean 4 + Sealed Ledger)
-  - /studio/        : Untouched DIR-05 Zero-HTML/CSS WebGL2 Pure-Vector Studio
-  - /ide/           : Untouched DIR-05 Pure-Vector Live VUX-DSL IDE
-  - /splats/        : Live 4-Layer Planetary Gaussian Splat Observatory (Zero-CDN WebGL2 HDR16F, 0 B Z-Buf)
-  - /lumina/        : Photorealistic 3D Gaussian Splatting Optical Lens (44k EWA Splats, 34.41 dB, 0 B Z-Buf)
-  - /diagrams/      : Finalized standalone Archify interactive blueprints
-  - /proofs/        : Cryptographic proof ledger & ADR receipts
+Builds `_site/` where EVERY GitHub Pages route renders 100% natively in WebGL2
+with:
+  - 0 HTML/CSS UI DOM elements (`domUiElementCount === 0`, `domInnerTextLen === 0`)
+  - 0-Byte Hardware Z-Buffer (`depth: false`, `stencil: false`)
+  - Public-domain Lengyel/Slug banded quadratic Bézier GPU typography (`vux-slug-fonts.vuxf`)
+  - Quantized VUXP 2D/3D Gaussian Splat plates (`assets/splat_plates/*.vuxp`, 0 `<img>` tags)
+  - Full visual & functional parity with the HTML Obsidian/Porcelain design system
+  - Seamless by default (`OFF` / `0%`) until Splats & Vectors are revealed via Toggle + Slider
 """
 
 from __future__ import annotations
 
 import argparse
 import html
+from html.parser import HTMLParser
 import json
+import math
 import re
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -37,23 +31,21 @@ ROOT = Path(__file__).resolve().parents[1]
 PORTAL_DIR = ROOT / "docs" / "portal"
 VERSION = "0.1.0"
 REPO_URL = "https://github.com/Shadow-Software-Platform/vectorux-framework"
-PAGES_URL = "https://shadow-software-platform.github.io/vectorux-framework/"
 
 CRATE_SPECS = [
-    ("vux-math", "vux_math", "Tier-0 Kernel", "no_std · 0 unsafe", "Q16.16/Q2.30 fixed-point, pure-Rust det_f64, SDFs, EWA/2DGS Gaussian splats, RK4, kinematics, OKLCH, SHA-256"),
-    ("vux-font", "vux_font", "Tier-0 Kernel", "no_std · 0 unsafe", "486-glyph Dual-Mode analytical vector font (6,088 B Mode 1 ROM + Mode 2 Beziers, BiDi)"),
-    ("vux-bsp", "vux_bsp", "Tier-0 Kernel", "no_std · 0 unsafe", "Two-Tier N-D VUXB BFOS rate-distortion codec, .vuxs spatial splat tree, Stiefel Pade(13) projector, 0 B Render BSP"),
-    ("vux-html", "vux_html", "Tier-0 Kernel", "no_std · 0 unsafe", "Complete 199-spec zero-raster WHATWG HTML + SVG 2.0 + MathML Core compiler & 87 HCI patterns"),
-    ("vux-render", "vux_render", "Tier-0 Kernel", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D) incl. splat_render, Screen SoR"),
-    ("vux-dsl", "vux_dsl", "Tier-0 Kernel", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler (incl. splat_view), bounded bytecode VM, NavFSM, IntelliSense & IDE"),
-    ("vux-runtime", "vux_runtime", "Tier-1 Native Runtime", "std · 0 unsafe", "Production native UI runtime combining Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splat/UI compositor"),
-    ("vux-splat", "vux_splat", "Tier-1 Clean-Room Codecs", "std · 0 external deps · 0 unsafe", "Clean-room .ply, .spz v1–v3, ratified KHR_gaussian_splatting .glb, RFC 1951/1952 gzip & 2DGS image fitter (.vux-gs2d)"),
-    ("vux-genui", "vux_genui", "Tier-2 Verified GenUI", "std · 0 unsafe", "A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
-    ("vux-cli", "vux", "Tier-2 Developer CLI", "std · 0 unsafe", "Unified vux developer CLI (9 subcommands incl. splat), LSP 3.17 language server, hardware simulator & dev server"),
-    ("vux-desktop", "vux_desktop", "Host Runtime", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
+    ("vux-math", "vux_math", "Core", "no_std · 0 unsafe", "Q16.16/Q2.30 fixed-point, pure-Rust det_f64, SDFs, EWA/2DGS Gaussian splats, RK4, kinematics, OKLCH, SHA-256"),
+    ("vux-font", "vux_font", "Core", "no_std · 0 unsafe", "486-glyph Dual-Mode analytical vector font (6,088 B Mode 1 ROM + Mode 2 Beziers, BiDi)"),
+    ("vux-bsp", "vux_bsp", "Core", "no_std · 0 unsafe", "Two-Tier N-D VUXB BFOS rate-distortion codec, .vuxs spatial splat tree, Stiefel Pade(13) projector, 0 B Render BSP"),
+    ("vux-html", "vux_html", "Core", "no_std · 0 unsafe", "Complete 199-spec zero-raster WHATWG HTML + SVG 2.0 + MathML Core compiler & 87 HCI patterns"),
+    ("vux-render", "vux_render", "Core", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D) incl. splat_render, Screen SoR"),
+    ("vux-dsl", "vux_dsl", "Core", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, compiler (incl. splat_view), bounded bytecode VM, NavFSM, IntelliSense & IDE"),
+    ("vux-runtime", "vux_runtime", "Engine", "std · 0 unsafe", "Production native UI runtime combining Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splat/UI compositor"),
+    ("vux-splat", "vux_splat", "Engine", "std · 0 external deps · 0 unsafe", "Clean-room .ply, .spz v1–v3, ratified KHR_gaussian_splatting .glb, RFC 1951/1952 gzip & 2DGS image fitter (.vux-gs2d)"),
+    ("vux-genui", "vux_genui", "Platform", "std · 0 unsafe", "A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
+    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (9 subcommands incl. splat), LSP 3.17 language server, hardware simulator & dev server"),
+    ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]
 
-# Internal whitepaper / audit modules excluded from public developer API & CLI docs
 INTERNAL_CRATE_MODULES: dict[str, set[str]] = {
     "vux-cli": {"whitepaper", "verify_adrs", "elf_audit", "datasets"},
 }
@@ -65,14 +57,13 @@ INTERNAL_CRATE_TOKENS = (
 )
 
 ARCHIFY_DIAGRAMS = [
-    ("arch", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "Public workspace crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-bsp/src/lib.rs · crates/vux-render/src/backend.rs"),
-    ("dataflow", "02 · Render Dataflow", "diagrams/render-pipeline-dataflow.html", "End-to-end pure-vector dataflow from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 6 backends.", "crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs"),
-    ("workflow", "03 · VUX-DSL Workflow", "diagrams/vux-dsl-compile-workflow.html", "Deterministic lexing, static scope resolution, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live IDE/LSP diagnostics.", "crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs"),
-    ("sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single <canvas>, WASM32 runtime, DSL engine, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-dsl/src/vm.rs · crates/vux-render/src/webgl2_sdf.rs"),
-    ("lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
+    ("anywhere-runtime-architecture", "01 · System Architecture", "diagrams/anywhere-runtime-architecture.html", "Public workspace crates & 4 Anywhere Runtime execution classes with repo-pinned source citations and zero-unsafe boundaries.", "crates/vux-math/src/lib.rs · crates/vux-bsp/src/lib.rs · crates/vux-render/src/backend.rs"),
+    ("render-pipeline-dataflow", "02 · Render Dataflow", "diagrams/render-pipeline-dataflow.html", "End-to-end pure-vector dataflow from HTML 199 & VUX-DSL through SceneIR, vux-font, Exact N-D BSP, VUXB codec, and Dual Arithmetic into 7 backends.", "crates/vux-html/src/scene_ir.rs · crates/vux-bsp/src/render_bsp.rs · crates/vux-render/src/webgl2_sdf.rs"),
+    ("vux-dsl-compile-workflow", "03 · VUX-DSL Workflow", "diagrams/vux-dsl-compile-workflow.html", "Deterministic lexing, static scope resolution, fuel-bounded bytecode VM execution, cross-ISA SHA-256 parity, and live IDE/LSP diagnostics.", "crates/vux-dsl/src/compiler.rs · crates/vux-dsl/src/vm.rs · crates/vux-cli/src/dsl_lsp.rs"),
+    ("runtime-frame-sequence", "04 · Frame Sequence", "diagrams/runtime-frame-sequence.html", "Complete DIR-05 120 FPS pure-vector frame call chain across single canvas, WASM32 runtime, DSL engine, Render-BSP, and WebGL2 SDF.", "studio/index.html · crates/vux-dsl/src/vm.rs · crates/vux-render/src/webgl2_sdf.rs"),
+    ("document-release-lifecycle", "05 · Verification Lifecycle", "diagrams/document-release-lifecycle.html", "Cryptographic verification and release pipeline from BMAD Specs & Lean 4 through Rust CI, Cross-ISA Parity, Sealed SHA-256 Ledger, and Release v0.1.0.", "formal/lean/SVGUIFormal/Geometry.lean · proofs/ledger_manifest.json · .github/workflows/release.yml"),
 ]
 
-# Source screenshots staged into _site/assets/screenshots/ (100% original copyright-free captures)
 SCREENSHOT_MANIFEST = [
     ("atari_splash_solid.png", "docs/portal/assets/screenshots/atari_splash_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Shadow Dojo OS v2.5.0 Splash (Solid Vector)", "Live Hatari 2.6.1 capture on 8 MHz Motorola 68000 (512 KiB ST-RAM): analytical Hannya Mask, SSP hex crest, and runtime vux-font stroke synthesis."),
     ("atari_splash_wire.png", "docs/portal/assets/screenshots/atari_splash_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — Global F6 Vector Wireframe Splash", "Live global F6 Wireframe mode exposing exact stroke geometry on 1985 16-bit MC68000 hardware with zero FPU."),
@@ -81,42 +72,46 @@ SCREENSHOT_MANIFEST = [
     ("atari_bsp3d_solid.png", "docs/portal/assets/screenshots/atari_bsp3d_solid.png", "atari", "Class 1A · MC68000", "Atari 520STfm — VectorUX Tier-0 3D Showcase Hub (Solid)", "0-byte Z-buffer exact painter's-order 3D demo launcher running live on an 8 MHz Motorola 68000."),
     ("atari_bsp3d_wire.png", "docs/portal/assets/screenshots/atari_bsp3d_wire.png", "atari", "Class 1A · MC68000", "Atari 520STfm — 3D Showcase Hub (Global F6 Wireframe)", "Pure-integer Q16.16/Q2.30 3D wireframe projection rendered directly into 32 KB Atari ST Shifter VRAM."),
     ("atari_sm124_mono.png", "docs/portal/assets/screenshots/atari_sm124_mono.png", "atari", "Class 1A · 1-Bit Mono", "Atari 1040ST SM124 Monochrome (640x400 1-Bit)", "Automatic 1-bit paper-white monochrome vector fallback on Atari SM124 high-resolution CRT."),
-    ("flipper_wasm_maze.png", "docs/portal/assets/screenshots/flipper_wasm_maze.png", "embedded", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D Raycast Maze (128x64 ST7567)", "Real #![no_std] Q16.16 Rust showcase rendering a walkable 3D maze + minimap into 1,024-byte 1-bit LCD VRAM (/flipper/)."),
-    ("flipper_wasm_bsp.png", "docs/portal/assets/screenshots/flipper_wasm_bsp.png", "embedded", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D BSP Occlusion Viewer", "Zero-Z-buffer 3D BSP scene with analytical vux-font HUD running live on our browser Flipper Zero emulator."),
-    ("flipper_sim_native.png", "proofs/ue_editor/hardware_matrix/flipper-zero/sim_frame.png", "embedded", "Class 1A · ARMv6-M", "Flipper Zero Hardware Profile Simulator (Class 1A)", "Bare-metal ARM Cortex-M0+ profile: 25,891 B Flash, 1,040 B SRAM, 0 soft-float symbols."),
-    ("braille_tty_sim.png", "proofs/ue_editor/hardware_matrix/braille-tty/sim_frame.png", "embedded", "Class 0 · Braille TTY", "Unicode Braille Terminal (U+2800..U+28FF)", "Class 0 VT100/Kitty terminal renderer fitting inside <= 8,192 B UTF-8 frames."),
-    ("studio_01_solid.png", "proofs/renders/studio_01_solid.png", "web", "Class 3 · WASM32 WebGL2", "Pure-Vector CAD + 3DGS Studio — Optical Orrery (PBR Metal)", "Precision industrial CAD workbench with RGBA16F ACES tone-mapping, 3D Axis Triad, dual-scale metric grid, 0 HTML/CSS DOM UI, and 0-bit WebGL2 depth buffer (DIR-05)."),
-    ("studio_02_occluded_wire.png", "proofs/renders/studio_02_occluded_wire.png", "web", "Class 3 · WASM32 WebGL2", "Pure-Vector 3D Studio — Occluded BSP Wireframe", "Exact Render-BSP hidden-line occlusion wireframe with 0 depth fighting."),
-    ("studio_05_stiefel16d_solid.png", "proofs/renders/studio_05_stiefel16d_solid.png", "web", "Class 3 · N-D Stiefel", "16-D Stiefel Manifold Live Geodesic Projection", "Higham Pade(13) geodesic rotation slicing 16-dimensional VUXB data into 3D."),
-    ("studio_06_vuxfont_mode2_wire.png", "proofs/renders/studio_06_vuxfont_mode2_wire.png", "web", "Class 3 · vux-font Mode 2", "Dual-Mode Analytical Vector Font (Mode 2 Quadratic Beziers)", "GPU banded winding evaluation directly from mathematical quadratic curves with 0 font atlases."),
-    ("studio_07_webui_live_html_2d.png", "proofs/renders/studio_07_webui_live_html_2d.png", "web", "Class 3 · HTML 199", "Zero-Raster Live HTML5 + SVG + MathML Compiler (2D)", "Compiles semantic HTML5 forms, tables, SVG 2.0, and MathML Core directly into pure WebGL2 vector geometry."),
-    ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "web", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Lab Scope Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
-    ("studio_10_lumina_3dgs.png", "proofs/renders/studio_10_lumina_3dgs.png", "web", "Class 3 · CAD + 3DGS", "Pure-Vector Studio — Scene 07 Lumina 3DGS Turntable", "1,640 deterministic oriented EWA 3D Gaussian Splats projected in zero-import WASM32 over a machined CAD turntable with 0-bit WebGL2 depth buffer."),
-    ("splats_multimodal_global.png", "docs/portal/assets/screenshots/splats_multimodal_global.png", "web", "Class 3 · Gaussian Splats", "4-Layer Planetary Gaussian Splat Observatory (Globe 3D)", "Zero-CDN HDR16F 0-byte Z-buffer WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 observatory laser beacons (/splats/)."),
-    ("splats_cross_section_slab.png", "docs/portal/assets/screenshots/splats_cross_section_slab.png", "web", "Class 3 · Gaussian Splats", "Above-Sky Aurora vs. Below-Crust Seismic Cross-Section Slab", "Interactive 0-byte Z-buffer cross-section showing skyward aurora curtains & observatory sightline lasers above 0 km crust and inward -652 km subduction needles below (/splats/)."),
-    ("lumina_photorealistic_3dgs.png", "docs/portal/assets/screenshots/lumina_photorealistic_3dgs.png", "web", "Class 3 · 2.5D-Lifted 3DGS", "VectorUX Lumina — 44,015 Oriented 3D Gaussian Splats (2.5D Depth-Lifted, 34.41 dB)", "Zero-CDN WebGL2 0-byte Z-buffer educational optical demo lifting a Kyoto garden plate via monocular depth into 44,015 oriented 3D Gaussians (488 KB VUXP, 0 textures, SSIM 0.9555) with live f/1.4–f/11 closed-form EWA bokeh (/lumina/)."),
-    ("lumina_split_ellipsoids.png", "docs/portal/assets/screenshots/lumina_split_ellipsoids.png", "web", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — Split-Curtain Gaussian Ellipsoid Anatomy X-Ray", "Interactive split curtain peeling back the photorealistic Kyoto garden render to reveal the exact oriented 1.45-sigma Gaussian covariance ellipses underneath (/lumina/)."),
-    ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
-    ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "linux", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
-    ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "xr", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
+    ("flipper_wasm_maze.png", "docs/portal/assets/screenshots/flipper_wasm_maze.png", "flipper", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D Raycast Maze (128x64 ST7567)", "Real #![no_std] Q16.16 Rust showcase rendering a walkable 3D maze + minimap into 1,024-byte 1-bit LCD VRAM (/flipper/)."),
+    ("flipper_wasm_bsp.png", "docs/portal/assets/screenshots/flipper_wasm_bsp.png", "flipper", "Class 1A · Flipper Zero", "Flipper Zero Live WASM — 3D BSP Occlusion Viewer", "Zero-Z-buffer 3D BSP scene with analytical vux-font HUD running live on our browser Flipper Zero emulator."),
+    ("flipper_sim_native.png", "proofs/ue_editor/hardware_matrix/flipper-zero/sim_frame.png", "flipper", "Class 1A · ARMv6-M", "Flipper Zero Hardware Profile Simulator (Class 1A)", "Bare-metal ARM Cortex-M0+ profile: 25,891 B Flash, 1,040 B SRAM, 0 soft-float symbols."),
+    ("braille_tty_sim.png", "proofs/ue_editor/hardware_matrix/braille-tty/sim_frame.png", "os", "Class 0 · Braille TTY", "Unicode Braille Terminal (U+2800..U+28FF)", "Class 0 VT100/Kitty terminal renderer fitting inside <= 8,192 B UTF-8 frames."),
+    ("studio_01_solid.png", "proofs/renders/studio_01_solid.png", "studio", "Class 3 · WASM32 WebGL2", "Pure-Vector CAD + 3DGS Studio — Optical Orrery (PBR Metal)", "Precision industrial CAD workbench with RGBA16F ACES tone-mapping, 3D Axis Triad, 0 HTML/CSS DOM UI, and 0-bit WebGL2 depth buffer (DIR-05)."),
+    ("studio_02_occluded_wire.png", "proofs/renders/studio_02_occluded_wire.png", "studio", "Class 3 · WASM32 WebGL2", "Pure-Vector 3D Studio — Occluded BSP Wireframe", "Exact Render-BSP hidden-line occlusion wireframe with 0 depth fighting."),
+    ("studio_05_stiefel16d_solid.png", "proofs/renders/studio_05_stiefel16d_solid.png", "studio", "Class 3 · N-D Stiefel", "16-D Stiefel Manifold Live Geodesic Projection", "Higham Pade(13) geodesic rotation slicing 16-dimensional VUXB data into 3D."),
+    ("studio_06_vuxfont_mode2_wire.png", "proofs/renders/studio_06_vuxfont_mode2_wire.png", "studio", "Class 3 · vux-font Mode 2", "Dual-Mode Analytical Vector Font (Mode 2 Quadratic Beziers)", "GPU banded winding evaluation directly from mathematical quadratic curves with 0 font atlases."),
+    ("studio_07_webui_live_html_2d.png", "proofs/renders/studio_07_webui_live_html_2d.png", "studio", "Class 3 · HTML 199", "Zero-Raster Live HTML5 + SVG + MathML Compiler (2D)", "Compiles semantic HTML5 forms, tables, SVG 2.0, and MathML Core directly into pure WebGL2 vector geometry."),
+    ("studio_09_cyber_crt_eurostile.png", "proofs/renders/studio_09_cyber_crt_eurostile.png", "studio", "Class 3 · HTML5 -> 3D BSP", "Live HTML5-to-3D Exploded BSP Stack (Lab Scope Shader)", "Zero-DOM WebGL2 3D exploded HTML layer view proving 0 occlusion inversions and 0-bit depth buffer."),
+    ("studio_10_lumina_3dgs.png", "proofs/renders/studio_10_lumina_3dgs.png", "gpu", "Class 3 · CAD + 3DGS", "Pure-Vector Studio — Scene 07 Lumina 3DGS Turntable", "1,640 deterministic oriented EWA 3D Gaussian Splats projected in zero-import WASM32 over a machined CAD turntable with 0-bit WebGL2 depth buffer."),
+    ("splats_multimodal_global.png", "docs/portal/assets/screenshots/splats_multimodal_global.png", "gpu", "Class 3 · Gaussian Splats", "4-Layer Planetary Gaussian Splat Observatory (Globe 3D)", "Zero-CDN HDR16F 0-byte Z-buffer WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 observatory laser beacons (/splats/)."),
+    ("splats_cross_section_slab.png", "docs/portal/assets/screenshots/splats_cross_section_slab.png", "gpu", "Class 3 · Gaussian Splats", "Above-Sky Aurora vs. Below-Crust Seismic Cross-Section Slab", "Interactive 0-byte Z-buffer cross-section showing skyward aurora curtains & observatory sightline lasers above 0 km crust and inward -652 km subduction needles below (/splats/)."),
+    ("lumina_photorealistic_3dgs.png", "docs/portal/assets/screenshots/lumina_photorealistic_3dgs.png", "gpu", "Class 3 · 2.5D-Lifted 3DGS", "VectorUX Lumina — 44,015 Oriented 3D Gaussian Splats (34.41 dB)", "Zero-CDN WebGL2 0-byte Z-buffer educational optical demo lifting a Kyoto garden plate via monocular depth into 44,015 oriented 3D Gaussians (488 KB VUXP, 0 textures, SSIM 0.9555) (/lumina/)."),
+    ("lumina_split_ellipsoids.png", "docs/portal/assets/screenshots/lumina_split_ellipsoids.png", "gpu", "Class 3 · Photorealistic 3DGS", "VectorUX Lumina — Split-Curtain Gaussian Ellipsoid Anatomy X-Ray", "Interactive split curtain peeling back the photorealistic Kyoto garden render to reveal the exact oriented 1.45-sigma Gaussian covariance ellipses underneath (/lumina/)."),
+    ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "os", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
+    ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "os", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
+    ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "studio", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
 ]
 
-# Unfinished-feature and third-party copyright/trademark scrub rules for published _site/
+CLI_COMMANDS = [
+    ("compile-html", "vux compile-html <in.html> [--out|-o <out.json>] [--aria <aria.json>]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
+    ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
+    ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
+    ("screen", "vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]", "Inspect Screen System-of-Record (SoR) frame telemetry and verify geometric invariants."),
+    ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]", "Compile, check, autofix, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
+    ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
+    ("sim", "vux sim <profiles|run|export-flipper> [args]", "Simulate any of the 13 hardware profiles with exact display axioms and quantization."),
+    ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
+    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
+]
+
 BANNED_PORTAL_TERMS = (
-    "presentron",
-    "robco",
-    "fallout",
-    "bethesda",
-    "termlink",
-    "holotape",
-    "nukesweeper",
-    "vault-tec",
-    "lcars",
-    "star trek",
-    "okuda",
-    "javadoc",
-    "vectoruxframework research",
-    "systems engineering party",
+    "presentron", "robco", "fallout", "bethesda", "termlink", "holotape",
+    "nukesweeper", "vault-tec", "lcars", "star trek", "okuda", "javadoc",
+    "vectoruxframework research", "systems engineering party",
+)
+
+DIR01_BANNED_TOKENS = (
+    "fillText", "strokeText", "measureText", "drawImage", "putImageData", "<text", "tailwindcss",
 )
 
 TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -130,22 +125,6 @@ TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"PRESET_LCARS_BRIDGE"), "PRESET_TACTICAL_CONSOLE"),
     (re.compile(r"\bOkuda\s+LCARS\b", re.I), "Swept-Frame Console"),
     (re.compile(r"Okuda", re.I), "Swept-Frame"),
-    (re.compile(r"lcars-tng-classic", re.I), "tactical-amber-classic"),
-    (re.compile(r"lcars-nemesis-blue", re.I), "tactical-ice-blue"),
-    (re.compile(r"lcars-red-alert", re.I), "tactical-alert-red"),
-    (re.compile(r"lcars-enterprise", re.I), "tactical-bridge"),
-    (re.compile(r"lcars-bridge-ops", re.I), "tactical-bridge-ops"),
-    (re.compile(r"lcars-engineering-warp", re.I), "tactical-engineering-ops"),
-    (re.compile(r"lcars-console", re.I), "tactical-console"),
-    (re.compile(r"M_VuxMaster_LCARS"), "M_VuxMaster_Tactical"),
-    (re.compile(r"mat_lcars_console"), "mat_tactical_console"),
-    (re.compile(r"vux_prim_lcars_elbow"), "vux_prim_swept_elbow"),
-    (re.compile(r"LcarsElbowFrame"), "SweptElbowFrame"),
-    (re.compile(r"LcarsTacticalSweep"), "TacticalSweep"),
-    (re.compile(r"LcarsElbow"), "SweptElbow"),
-    (re.compile(r"LcarsConsole"), "TacticalConsole"),
-    (re.compile(r"lcars_elbow"), "swept_elbow"),
-    (re.compile(r"lcars_bridge"), "tactical_console"),
     (re.compile(r"LCARS"), "TACTICAL"),
     (re.compile(r"Lcars"), "Tactical"),
     (re.compile(r"lcars", re.I), "tactical"),
@@ -160,8 +139,9 @@ TEXT_SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"Vault-Tec", re.I), "Shadow Dojo"),
     (re.compile(r"\bJavadoc\b"), "Document Reference"),
     (re.compile(r"javadoc", re.I), "document reference"),
-    (re.compile(r'Never use "VectorUXFramework Research\s*(?:&amp;|&|\\&|and)\s*Systems Engineering Party"[^|]*', re.I), "Sole-author attribution enforced across all repository and GitHub Pages content. "),
     (re.compile(r"VectorUXFramework\s+Research\s*(?:&amp;|&|\\&|and)\s*Systems\s+Engineering\s+Party", re.I), "Raul Astudillo Markoch"),
+    (re.compile(r"\bvux-wasm-shim\b"), "WASM32 Runtime"),
+    (re.compile(r"\bvux-thumb-harness\b"), "ARMv6-M Harness"),
 ]
 
 
@@ -174,22 +154,6 @@ def scrub_text(text: str) -> str:
 def is_excluded_symbol(name: str) -> bool:
     low = name.lower()
     return any(tok in low for tok in ("presentron", "lcars", "robco", "fallout", "termlink"))
-
-CLI_COMMANDS = [
-    ("compile-html", "vux compile-html <in.html> [--out|-o <out.json>] [--aria <aria.json>]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
-    ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
-    ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
-    ("screen", "vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]", "Inspect Screen System-of-Record (SoR) frame telemetry and verify geometric invariants."),
-    ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]", "Compile, check, autofix, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
-    ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
-    ("sim", "vux sim <profiles|run|export-flipper> [args]", "Simulate any of the 13 hardware profiles with exact display axioms and quantization."),
-    ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
-    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
-]
-
-
-def esc(text: str) -> str:
-    return html.escape(str(text), quote=True)
 
 
 def write_utf8(path: Path, text: str) -> None:
@@ -204,27 +168,355 @@ def slugify(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Rust Public API Extractor (document reference metadata directly from crates/*)
+# Minimal 100% Zero-DOM VectorUX HTML Shell Generator
 # ---------------------------------------------------------------------------
-PUB_MOD_RX = re.compile(r"^\s*pub\s+mod\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;")
-PUB_ITEM_RX = re.compile(
-    r"^\s*pub(?:\(crate\))?\s+(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\"C\"\s+)?(struct|enum|trait|fn|type|const)\s+([a-zA-Z_][a-zA-Z0-9_]*)"
+FAVICON_DATA = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E"
+    "%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E"
+    "%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E"
+    "%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E"
 )
-WASM_EXPORT_RX = re.compile(r"^\s*pub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^{]+))?")
 
 
-def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
+def make_vux_shell(
+    *,
+    title: str,
+    description: str,
+    route: str,
+    root_prefix: str,
+    ledger_sha: str,
+    page_file: str = "",
+    crate: str = "",
+    module: str = "",
+    diagram: str = "",
+    pre_scripts: list[str] | None = None,
+) -> str:
+    attrs = [
+        f'src="{root_prefix}vux/vux-portal.js"',
+        f'data-route="{html.escape(route, quote=True)}"',
+        f'data-root="{html.escape(root_prefix, quote=True)}"',
+        f'data-ledger-sha="{html.escape(ledger_sha, quote=True)}"',
+    ]
+    if page_file:
+        attrs.append(f'data-page="{html.escape(page_file, quote=True)}"')
+    if crate:
+        attrs.append(f'data-crate="{html.escape(crate, quote=True)}"')
+    if module:
+        attrs.append(f'data-module="{html.escape(module, quote=True)}"')
+    if diagram:
+        attrs.append(f'data-diagram="{html.escape(diagram, quote=True)}"')
+    pre_html = "".join(f'\n  <script src="{s}"></script>' for s in (pre_scripts or []))
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>{html.escape(title, quote=True)} — VectorUX Framework v{VERSION}</title>
+  <meta name="description" content="{html.escape(description, quote=True)}" />
+  <meta name="author" content="Raul Astudillo Markoch" />
+  <link rel="icon" type="image/svg+xml" href="{FAVICON_DATA}" />
+  <style>html,body{{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#04070f}}#vux-canvas{{display:block;width:100vw;height:100vh;touch-action:none}}</style>
+</head>
+<body>
+  <canvas id="vux-canvas" aria-label="VectorUX Pure-Vector WebGL2 Canvas"></canvas>{pre_html}
+  <script type="module" {" ".join(attrs)}></script>
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------------------
+# Inline Markdown -> VuxDocRenderer Rich Runs Converter
+# ---------------------------------------------------------------------------
+INLINE_TOKEN_RX = re.compile(
+    r"(`[^`]+`|(?<!\\)\$[^$\n]+?(?<!\\)\$|\*\*[^*]+\*\*|\*[^*\n]+\*|\[[^\]]+\]\([^)]+\))"
+)
+
+
+def _split_inline_code(inner: str, style_t: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    pos = 0
+    for cm in re.finditer(r"`([^`]+)`", inner):
+        if cm.start() > pos:
+            out.append({"t": style_t, "v": inner[pos:cm.start()]})
+        out.append({"t": "code", "v": cm.group(1)})
+        pos = cm.end()
+    if pos < len(inner):
+        out.append({"t": style_t, "v": inner[pos:]})
+    return out
+
+
+def md_to_runs(text: str) -> list[dict[str, Any]]:
+    text = scrub_text(text)
+    runs: list[dict[str, Any]] = []
+    pos = 0
+    for m in INLINE_TOKEN_RX.finditer(text):
+        if m.start() > pos:
+            runs.append({"t": "text", "v": text[pos:m.start()]})
+        tok = m.group(0)
+        if tok.startswith("`") and tok.endswith("`"):
+            runs.append({"t": "code", "v": tok[1:-1]})
+        elif tok.startswith("$") and tok.endswith("$"):
+            runs.append({"t": "math", "v": tok[1:-1]})
+        elif tok.startswith("**") and tok.endswith("**"):
+            runs.extend(_split_inline_code(tok[2:-2], "bold"))
+        elif tok.startswith("*") and tok.endswith("*"):
+            runs.extend(_split_inline_code(tok[1:-1], "italic"))
+        elif tok.startswith("["):
+            lm = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", tok)
+            if lm:
+                runs.append({"t": "link", "v": lm.group(1), "href": lm.group(2)})
+            else:
+                runs.append({"t": "text", "v": tok})
+        pos = m.end()
+    if pos < len(text):
+        runs.append({"t": "text", "v": text[pos:]})
+    return runs or [{"t": "text", "v": ""}]
+
+
+# ---------------------------------------------------------------------------
+# SVG -> Vector JSON Compiler (for Whitepaper Figures 1..5 — Zero <img>/<svg> DOM!)
+# ---------------------------------------------------------------------------
+def _parse_css_rules(style_txt: str) -> dict[str, dict[str, str]]:
+    rules: dict[str, dict[str, str]] = {}
+    for m in re.finditer(r"([^{]+)\{([^}]+)\}", style_txt):
+        sel = m.group(1).strip()
+        props: dict[str, str] = {}
+        for decl in m.group(2).split(";"):
+            if ":" in decl:
+                k, v = decl.split(":", 1)
+                props[k.strip().lower()] = v.strip()
+        for part in sel.split(","):
+            rules[part.strip()] = props
+    return rules
+
+
+def _parse_num(val: str | None, default: float = 0.0) -> float:
+    if not val:
+        return default
+    m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", str(val))
+    return float(m.group(1)) if m else default
+
+
+def _parse_svg_path_pts(d_str: str) -> tuple[list[list[float]], bool]:
+    tokens = re.findall(r"[A-Za-z]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", d_str)
+    pts: list[list[float]] = []
+    closed = False
+    i = 0
+    cx = cy = sx = sy = 0.0
+    cmd = ""
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+        if cmd in ("M", "m"):
+            x, y = float(tokens[i]), float(tokens[i + 1]); i += 2
+            if cmd == "m":
+                x += cx; y += cy
+            cx = sx = x; cy = sy = y
+            pts.append([round(cx, 2), round(cy, 2)])
+            cmd = "L" if cmd == "M" else "l"
+        elif cmd in ("L", "l"):
+            x, y = float(tokens[i]), float(tokens[i + 1]); i += 2
+            if cmd == "l":
+                x += cx; y += cy
+            cx, cy = x, y
+            pts.append([round(cx, 2), round(cy, 2)])
+        elif cmd in ("H", "h"):
+            x = float(tokens[i]); i += 1
+            cx = cx + x if cmd == "h" else x
+            pts.append([round(cx, 2), round(cy, 2)])
+        elif cmd in ("V", "v"):
+            y = float(tokens[i]); i += 1
+            cy = cy + y if cmd == "v" else y
+            pts.append([round(cx, 2), round(cy, 2)])
+        elif cmd in ("Q", "q"):
+            x1, y1, x2, y2 = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2]), float(tokens[i + 3]); i += 4
+            if cmd == "q":
+                x1 += cx; y1 += cy; x2 += cx; y2 += cy
+            for s in range(1, 7):
+                t = s / 6.0; u = 1.0 - t
+                pts.append([round(u*u*cx + 2*u*t*x1 + t*t*x2, 2), round(u*u*cy + 2*u*t*y1 + t*t*y2, 2)])
+            cx, cy = x2, y2
+        elif cmd in ("C", "c"):
+            x1, y1, x2, y2, x3, y3 = [float(tokens[i + k]) for k in range(6)]; i += 6
+            if cmd == "c":
+                x1 += cx; y1 += cy; x2 += cx; y2 += cy; x3 += cx; y3 += cy
+            for s in range(1, 9):
+                t = s / 8.0; u = 1.0 - t
+                px = u**3*cx + 3*u**2*t*x1 + 3*u*t**2*x2 + t**3*x3
+                py = u**3*cy + 3*u**2*t*y1 + 3*u*t**2*y2 + t**3*y3
+                pts.append([round(px, 2), round(py, 2)])
+            cx, cy = x3, y3
+        elif cmd in ("Z", "z"):
+            closed = True
+            cx, cy = sx, sy
+        else:
+            i += 1
+    return pts, closed
+
+
+def parse_svg_to_json(svg_path: Path) -> dict[str, Any]:
+    raw = svg_path.read_text(encoding="utf-8", errors="replace")
+    root = ET.fromstring(raw)
+    vb = root.attrib.get("viewBox", "")
+    if vb:
+        parts = [float(x) for x in re.split(r"[\s,]+", vb.strip()) if x]
+        w, h = parts[2], parts[3]
+    else:
+        w = _parse_num(root.attrib.get("width"), 1200)
+        h = _parse_num(root.attrib.get("height"), 660)
+
+    css_rules: dict[str, dict[str, str]] = {}
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag == "style" and el.text:
+            css_rules.update(_parse_css_rules(el.text))
+
+    def get_prop(el: ET.Element, name: str, default: str = "") -> str:
+        if name in el.attrib:
+            return el.attrib[name]
+        st = el.attrib.get("style", "")
+        for decl in st.split(";"):
+            if ":" in decl:
+                k, v = decl.split(":", 1)
+                if k.strip().lower() == name:
+                    return v.strip()
+        cls = el.attrib.get("class", "")
+        for c in cls.split():
+            if f".{c}" in css_rules and name in css_rules[f".{c}"]:
+                return css_rules[f".{c}"][name]
+        tag = el.tag.split("}")[-1]
+        if tag in css_rules and name in css_rules[tag]:
+            return css_rules[tag][name]
+        return default
+
+    items: list[dict[str, Any]] = []
+
+    def walk(node: ET.Element, tx: float = 0.0, ty: float = 0.0) -> None:
+        tf = node.attrib.get("transform", "")
+        tm = re.search(r"translate\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+))?\s*\)", tf)
+        if tm:
+            tx += float(tm.group(1))
+            ty += float(tm.group(2) or 0.0)
+        tag = node.tag.split("}")[-1]
+        if tag in ("defs", "style", "title", "desc"):
+            return
+        if tag == "rect":
+            fill = get_prop(node, "fill", "#000000")
+            stroke = get_prop(node, "stroke", "none")
+            items.append({
+                "t": "rect",
+                "x": round(_parse_num(node.attrib.get("x")) + tx, 2),
+                "y": round(_parse_num(node.attrib.get("y")) + ty, 2),
+                "w": round(_parse_num(node.attrib.get("width")), 2),
+                "h": round(_parse_num(node.attrib.get("height")), 2),
+                "rx": round(_parse_num(node.attrib.get("rx")), 2),
+                "fill": fill, "fo": _parse_num(get_prop(node, "fill-opacity"), 1.0),
+                "stroke": stroke, "so": _parse_num(get_prop(node, "stroke-opacity"), 1.0),
+                "sw": _parse_num(get_prop(node, "stroke-width"), 1.0),
+            })
+        elif tag == "circle":
+            items.append({
+                "t": "circle",
+                "cx": round(_parse_num(node.attrib.get("cx")) + tx, 2),
+                "cy": round(_parse_num(node.attrib.get("cy")) + ty, 2),
+                "r": round(_parse_num(node.attrib.get("r")), 2),
+                "fill": get_prop(node, "fill", "#000000"),
+                "fo": _parse_num(get_prop(node, "fill-opacity"), 1.0),
+                "stroke": get_prop(node, "stroke", "none"),
+                "so": _parse_num(get_prop(node, "stroke-opacity"), 1.0),
+                "sw": _parse_num(get_prop(node, "stroke-width"), 1.0),
+            })
+        elif tag == "line":
+            items.append({
+                "t": "line",
+                "x1": round(_parse_num(node.attrib.get("x1")) + tx, 2),
+                "y1": round(_parse_num(node.attrib.get("y1")) + ty, 2),
+                "x2": round(_parse_num(node.attrib.get("x2")) + tx, 2),
+                "y2": round(_parse_num(node.attrib.get("y2")) + ty, 2),
+                "stroke": get_prop(node, "stroke", "#334155"),
+                "so": _parse_num(get_prop(node, "stroke-opacity"), 1.0),
+                "sw": _parse_num(get_prop(node, "stroke-width"), 1.0),
+                "dash": bool(get_prop(node, "stroke-dasharray")),
+            })
+        elif tag in ("polyline", "polygon"):
+            raw_pts = [float(v) for v in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", node.attrib.get("points", ""))]
+            pts = [[round(raw_pts[i] + tx, 2), round(raw_pts[i + 1] + ty, 2)] for i in range(0, len(raw_pts) - 1, 2)]
+            if pts:
+                items.append({
+                    "t": "poly", "pts": pts, "closed": tag == "polygon",
+                    "fill": get_prop(node, "fill", "none" if tag == "polyline" else "#000000"),
+                    "fo": _parse_num(get_prop(node, "fill-opacity"), 1.0),
+                    "stroke": get_prop(node, "stroke", "none"),
+                    "so": _parse_num(get_prop(node, "stroke-opacity"), 1.0),
+                    "sw": _parse_num(get_prop(node, "stroke-width"), 1.2),
+                    "dash": bool(get_prop(node, "stroke-dasharray")),
+                })
+        elif tag == "path":
+            pts, closed = _parse_svg_path_pts(node.attrib.get("d", ""))
+            if pts:
+                if tx or ty:
+                    pts = [[round(p[0] + tx, 2), round(p[1] + ty, 2)] for p in pts]
+                items.append({
+                    "t": "poly", "pts": pts, "closed": closed,
+                    "fill": get_prop(node, "fill", "none"),
+                    "fo": _parse_num(get_prop(node, "fill-opacity"), 1.0),
+                    "stroke": get_prop(node, "stroke", "none"),
+                    "so": _parse_num(get_prop(node, "stroke-opacity"), 1.0),
+                    "sw": _parse_num(get_prop(node, "stroke-width"), 1.2),
+                    "dash": bool(get_prop(node, "stroke-dasharray")),
+                })
+        elif tag == "text":
+            txt = scrub_text("".join(node.itertext()).strip())
+            if txt:
+                fw = get_prop(node, "font-weight", "")
+                ff = get_prop(node, "font-family", "")
+                cls = node.attrib.get("class", "")
+                tr = node.attrib.get("transform", "")
+                items.append({
+                    "t": "text",
+                    "x": round(_parse_num(node.attrib.get("x")) + tx, 2),
+                    "y": round(_parse_num(node.attrib.get("y")) + ty, 2),
+                    "text": txt,
+                    "fs": _parse_num(get_prop(node, "font-size"), 11.0),
+                    "fill": get_prop(node, "fill", "#0F172A"),
+                    "fo": _parse_num(get_prop(node, "fill-opacity"), 1.0),
+                    "anchor": get_prop(node, "text-anchor", "start"),
+                    "bold": fw in ("600", "700", "800", "bold"),
+                    "mono": ("mono" in cls.lower()) or ("mono" in ff.lower()),
+                    "rot": "rotate(" in tr,
+                })
+            return
+        for ch in node:
+            walk(ch, tx, ty)
+
+    walk(root)
+    return {"w": w, "h": h, "items": items}
+
+
+# ---------------------------------------------------------------------------
+# Rust Public API + Source Extractor (Replaces HTML rustdoc with 100% Pure Vector)
+# ---------------------------------------------------------------------------
+PUB_ITEM_RX = re.compile(
+    r"^\s*pub\s+(?:const\s+)?(?:async\s+)?(?:extern\s+\"C\"\s+)?(struct|enum|trait|fn|type|const)\s+([a-zA-Z_][a-zA-Z0-9_]*)"
+)
+
+
+def extract_crate_api(crate_name: str, doc_crate: str, stratum: str, guar: str, summary: str) -> dict[str, Any]:
     src_dir = ROOT / "crates" / crate_name / "src"
+    excluded_mods = INTERNAL_CRATE_MODULES.get(crate_name, set())
     modules: list[dict[str, Any]] = []
-    wasm_exports: list[dict[str, str]] = []
+    all_items: list[dict[str, Any]] = []
+    sources: list[dict[str, str]] = []
     counts = {"struct": 0, "enum": 0, "trait": 0, "fn": 0, "type": 0, "const": 0}
     total_lines = 0
 
-    excluded_mods = INTERNAL_CRATE_MODULES.get(crate_name, set())
     for rs in sorted(src_dir.glob("*.rs")):
         if is_excluded_symbol(rs.stem) or rs.stem in excluded_mods:
             continue
-        lines = rs.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw_txt = scrub_text(rs.read_text(encoding="utf-8", errors="replace"))
+        lines = raw_txt.splitlines()
         total_lines += len(lines)
         mod_name = rs.stem
         mod_doc = ""
@@ -233,83 +525,85 @@ def extract_crate_api(crate_name: str, doc_crate: str | None) -> dict[str, Any]:
             if s.startswith("//!"):
                 cand = s[3:].strip()
                 if cand and not cand.startswith("#"):
-                    mod_doc = scrub_text(cand)
+                    mod_doc = cand
                     break
 
-        items: list[dict[str, Any]] = []
+        mod_items: list[dict[str, Any]] = []
         pending_doc = ""
         for lineno, ln in enumerate(lines, 1):
             stripped = ln.strip()
             if stripped.startswith("///"):
                 d = stripped[3:].strip()
                 if not pending_doc and d and not d.startswith("#"):
-                    pending_doc = scrub_text(d)
+                    pending_doc = d
                 continue
             if stripped.startswith("#[") or not stripped:
                 continue
-
-            wm = WASM_EXPORT_RX.match(ln)
-            if wm and crate_name == "vux-wasm-shim" and not is_excluded_symbol(wm.group(1)):
-                wasm_exports.append({
-                    "name": wm.group(1),
-                    "params": wm.group(2).strip(),
-                    "ret": (wm.group(3) or "()").strip(),
-                    "doc": pending_doc,
-                    "line": str(lineno),
-                })
-
             if ln.lstrip().startswith("pub ") and not ln.lstrip().startswith("pub(crate)"):
                 m = PUB_ITEM_RX.match(ln)
                 if m:
                     kind, name = m.group(1), m.group(2)
                     if not is_excluded_symbol(name):
+                        sig = stripped.split("{")[0].strip().rstrip(";").strip()
+                        if len(sig) > 96:
+                            sig = sig[:95] + "…"
                         counts[kind] = counts.get(kind, 0) + 1
-                        items.append({
+                        item = {
                             "kind": kind,
                             "name": name,
-                            "doc": pending_doc[:140],
-                            "file": f"crates/{crate_name}/src/{rs.name}",
+                            "module": mod_name,
+                            "sig": sig,
+                            "doc": pending_doc[:180],
+                            "file": rs.name,
                             "line": lineno,
-                        })
+                        }
+                        mod_items.append(item)
+                        all_items.append(item)
             pending_doc = ""
 
         modules.append({
             "name": mod_name,
-            "file": f"crates/{crate_name}/src/{rs.name}",
+            "file": rs.name,
             "lines": len(lines),
             "doc": mod_doc[:160],
-            "items": items,
+            "item_count": len(mod_items),
+        })
+        # Cap individual embedded source preview to 420 lines so payloads stay super fast
+        sources.append({
+            "file": rs.name,
+            "code": "\n".join(lines[:420]),
         })
 
     return {
-        "crate": crate_name,
-        "doc_crate": doc_crate,
+        "crate_name": crate_name,
+        "doc_name": doc_crate,
+        "stratum": stratum,
+        "guarantees": guar,
+        "summary": summary,
         "total_lines": total_lines,
         "counts": counts,
+        "item_count": len(all_items),
+        "module_count": len(modules),
         "modules": modules,
-        "wasm_exports": wasm_exports,
+        "items": all_items,
+        "sources": sources,
     }
 
 
-# ---------------------------------------------------------------------------
-# Lean 4 Formal Proof Corpus Extractor
-# ---------------------------------------------------------------------------
 def extract_lean_corpus() -> list[dict[str, Any]]:
     lean_dir = ROOT / "formal" / "lean" / "SVGUIFormal"
     out = []
     for lf in sorted(lean_dir.glob("*.lean")):
         if is_excluded_symbol(lf.stem):
             continue
-        txt = lf.read_text(encoding="utf-8", errors="replace")
+        txt = scrub_text(lf.read_text(encoding="utf-8", errors="replace"))
         theorems = re.findall(r"^\s*(?:theorem|lemma)\s+([a-zA-Z0-9_']+)", txt, re.M)
-        defs = re.findall(r"^\s*(?:def|structure|abbrev)\s+([a-zA-Z0-9_']+)", txt, re.M)
         sorry_cnt = len(re.findall(r"\bsorry\b", re.sub(r"--.*", "", txt)))
         out.append({
             "name": lf.name,
             "rel": f"formal/lean/SVGUIFormal/{lf.name}",
             "lines": len(txt.splitlines()),
-            "theorems": theorems,
-            "defs": defs,
+            "theorems": len(theorems),
             "sorry": sorry_cnt,
             "source": txt,
         })
@@ -317,2059 +611,1362 @@ def extract_lean_corpus() -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Math-Safe Markdown to HTML Converter (for VECTORUX_WHITEPAPER.md)
+# Course HTML Parser -> Lossless VuxDocRenderer JSON Blocks + 8 Quiz Items
 # ---------------------------------------------------------------------------
-def convert_inline_md(text: str) -> str:
-    # 1. Protect inline code `...` and inline math $...$ before HTML escaping / formatting
-    placeholders: list[str] = []
+class CourseHtmlToBlocks(HTMLParser):
+    """Exact Course v3 Borderless Swiss Monograph HTML -> VectorUX block compiler."""
 
-    def stash(html_frag: str) -> str:
-        idx = len(placeholders)
-        placeholders.append(html_frag)
-        return f"\x00PH{idx}\x00"
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[dict[str, Any]] = []
+        self.toc: list[dict[str, Any]] = []
+        self.quiz_items: list[dict[str, Any]] = []
+        self._depth = 0
+        self._skip_until_depth: int | None = None
+        self._target_stack: list[tuple[int, list[dict[str, Any]]]] = [(0, self.blocks)]
+        self._section_count = 0
 
-    # Protect inline code first
-    def repl_code(m: re.Match[str]) -> str:
-        return stash(f"<code>{esc(m.group(1))}</code>")
+        self._in_toc = False
+        self._toc_sub = False
+        self._toc_href = ""
+        self._toc_buf: list[str] = []
 
-    text = re.sub(r"`([^`]+)`", repl_code, text)
+        self._cur_tag: str | None = None
+        self._cur_id: str | None = None
+        self._cur_runs: list[dict[str, Any]] = []
+        self._inline_stack: list[tuple[str, str | None]] = []
 
-    # Protect inline math $...$ (single dollar, non-greedy, not starting/ending with space if multi)
-    def repl_math(m: re.Match[str]) -> str:
-        return stash(f"\\({esc(m.group(1))}\\)")
+        self._in_masthead = False
+        self._masthead_depth = -1
+        self._masthead_split: dict[str, Any] | None = None
 
-    text = re.sub(r"(?<!\\)\$([^\$\n]+?)(?<!\\)\$", repl_math, text)
+        self._split_stack: list[tuple[int, dict[str, Any]]] = []
+        self._in_meta_inline = False
+        self._meta_depth = -1
+        self._in_action_strip = False
+        self._action_depth = -1
+        self._action_items: list[dict[str, Any]] = []
+        self._action_cur: dict[str, Any] | None = None
+        self._action_buf: list[str] = []
 
-    # Escape remaining HTML
-    text = esc(text)
+        self._in_list: str | None = None
+        self._list_items: list[list[dict[str, Any]]] = []
+        self._in_li = False
 
-    # Markdown links [label](url)
-    def repl_link(m: re.Match[str]) -> str:
-        label, url = m.group(1), m.group(2)
-        if url.startswith("http://") or url.startswith("https://"):
-            return f'<a href="{url}" target="_blank" rel="noopener">{label}</a>'
-        return f'<a href="{url}">{label}</a>'
+        self._in_table = False
+        self._table_id = ""
+        self._table_headers: list[str] = []
+        self._table_rows: list[dict[str, Any]] = []
+        self._cur_row: list[list[dict[str, Any]]] = []
+        self._in_th = False
+        self._in_td = False
+        self._th_buf: list[str] = []
 
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)
+        self._in_details = False
+        self._det_summary = ""
+        self._det_body: list[dict[str, Any]] = []
+        self._in_summary = False
 
-    # Bold & Italic
-    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"\*([^*\n]+)\*", r"<em>\1</em>", text)
+        self._in_pre = False
+        self._pre_buf: list[str] = []
 
-    # Restore placeholders
-    for idx, frag in enumerate(placeholders):
-        text = text.replace(f"\x00PH{idx}\x00", frag)
-    return text
+        self._in_quiz_card = False
+        self._quiz_depth = -1
+        self._cur_quiz: dict[str, Any] = {}
+        self._in_quiz_q = False
+        self._quiz_q_buf: list[str] = []
+        self._in_quiz_opt = False
+        self._cur_opt_why = ""
+        self._opt_buf: list[str] = []
+
+        self._in_margin: str | None = None
+        self._margin_depth = -1
+        self._margin_tag = ""
+        self._margin_paras: list[list[dict[str, Any]]] = []
+        self._margin_worked: list[list[dict[str, Any]]] = []
+        self._in_margin_tag = False
+        self._in_worked_row = False
+
+        self._in_swiss = False
+        self._swiss_depth = -1
+        self._swiss_cols = 3
+        self._swiss_cells: list[dict[str, Any]] = []
+        self._cur_cell: dict[str, Any] | None = None
+        self._cell_depth = -1
+        self._cell_field: str | None = None
+        self._cell_buf: list[str] = []
+
+        self._in_takeaway = False
+        self._takeaway_depth = -1
+        self._takeaway_head = ""
+        self._in_takeaway_head = False
+        self._takeaway_cells: list[dict[str, Any]] = []
+        self._in_takeaway_item = False
+        self._takeaway_item_depth = -1
+        self._takeaway_num = ""
+        self._in_takeaway_num = False
+
+    def _emit(self, blk: dict[str, Any]) -> None:
+        self._target_stack[-1][1].append(blk)
+
+    def _flush_runs(self) -> list[dict[str, Any]]:
+        out = [r for r in self._cur_runs if r.get("v") or r.get("t") == "br"]
+        self._cur_runs = []
+        if not any((r.get("v") or "").strip() for r in out if r.get("t") != "br"):
+            return []
+        if out and out[0].get("t") != "br":
+            out[0] = dict(out[0], v=out[0].get("v", "").lstrip())
+        if out and out[-1].get("t") != "br":
+            out[-1] = dict(out[-1], v=out[-1].get("v", "").rstrip())
+        return [r for r in out if r.get("v") or r.get("t") == "br"]
+
+    def _add_text(self, txt: str) -> None:
+        if not txt:
+            return
+        cleaned = re.sub(r"\s+", " ", txt)
+        if not cleaned:
+            return
+        t_type = "text"
+        href = None
+        for st, hr in reversed(self._inline_stack):
+            if st == "code":
+                t_type = "code"; break
+            if st == "a":
+                t_type = "link"; href = hr; break
+            if st == "strong":
+                t_type = "bold"; break
+            if st == "em":
+                t_type = "italic"; break
+            if st == "grad":
+                t_type = "grad"; break
+            if st == "span-em":
+                t_type = "em"; break
+        run: dict[str, Any] = {"t": t_type, "v": scrub_text(cleaned)}
+        if href:
+            run["href"] = href
+        self._cur_runs.append(run)
+
+    @staticmethod
+    def _normalize_course_href(href: str) -> str:
+        if not href:
+            return ""
+        if href.startswith("#"):
+            return f"course/{href}"
+        if href.startswith("../"):
+            return href[3:]
+        return href
+
+    def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        void_tags = {"br", "hr", "img", "input", "meta", "link"}
+        if tag not in void_tags:
+            self._depth += 1
+        d = self._depth
+
+        attrs = dict(attrs_list)
+        cls = (attrs.get("class") or "").split()
+        el_id = attrs.get("id") or ""
+
+        if self._skip_until_depth is not None:
+            return
+
+        if self._in_pre:
+            return
+
+        # Skip sticky ribbon & roadmap rail (drawn natively in vux-portal.js / VuxDocView)
+        if "course-sticky-ribbon" in cls or "roadmap-rail" in cls or "exam-scorebar" in cls:
+            self._skip_until_depth = d
+            return
+
+        # TOC rail extraction
+        if tag == "aside" and "toc-rail" in cls:
+            self._in_toc = True
+            return
+        if self._in_toc:
+            if tag == "a":
+                self._toc_href = (attrs.get("href") or "").lstrip("#")
+                self._toc_sub = "sub" in cls
+                self._toc_buf = []
+            return
+
+        # Course v3 Zero-Card Academy Masthead (Left hero + Right 264px Telemetry Rail)
+        if "course-masthead" in cls:
+            split_blk: dict[str, Any] = {
+                "type": "editorialSplit", "rightPx": 264, "gap": 28, "left": [], "right": [],
+            }
+            self._emit(split_blk)
+            self._in_masthead = True
+            self._masthead_depth = d
+            self._masthead_split = split_blk
+            self._target_stack.append((d, split_blk["left"]))
+            return
+
+        if "telemetry-rail" in cls or "dashboard-card" in cls:
+            dash = {"type": "custom", "widgetId": "course:dashboard", "height": 204}
+            if self._in_masthead and self._masthead_split is not None:
+                self._masthead_split["right"].append(dash)
+            else:
+                self._emit(dash)
+            self._skip_until_depth = d
+            return
+
+        # Meta-inline single-line hairline stats strip
+        if "meta-inline" in cls:
+            self._in_meta_inline = True
+            self._meta_depth = d
+            self._cur_runs = []
+            self._inline_stack.clear()
+            return
+        if self._in_meta_inline:
+            if tag == "strong":
+                self._inline_stack.append(("span-em", None))
+            elif "meta-sep" in cls:
+                self._cur_runs.append({"t": "muted", "v": "  /  "})
+                self._skip_until_depth = d
+            return
+
+        # Action strip links
+        if "action-strip" in cls:
+            self._in_action_strip = True
+            self._action_depth = d
+            self._action_items = []
+            return
+        if self._in_action_strip:
+            if tag == "a":
+                self._action_cur = {
+                    "label": "",
+                    "href": self._normalize_course_href(attrs.get("href") or ""),
+                    "secondary": "secondary" in cls,
+                }
+                self._action_buf = []
+            return
+
+        # Editorial 2-column reading split (.editorial-main left + .margin-note / .myth-stack right)
+        if "editorial-split" in cls:
+            ratio = 0.50 if "wide-right" in cls else 0.568
+            split_blk = {"type": "editorialSplit", "ratio": ratio, "gap": 28, "left": [], "right": []}
+            self._emit(split_blk)
+            self._split_stack.append((d, split_blk))
+            return
+        if "editorial-main" in cls and self._split_stack:
+            self._target_stack.append((d, self._split_stack[-1][1]["left"]))
+            return
+        if "myth-stack" in cls and self._split_stack:
+            self._target_stack.append((d, self._split_stack[-1][1]["right"]))
+            return
+
+        # Margin notes & Myth/Reality borderless hairline callouts
+        if any(c in cls for c in ("margin-note", "myth-line", "callout-analogy", "callout-worked", "callout-try")):
+            if "myth" in cls:
+                acc = "rose"
+            elif "cyan" in cls or "callout-worked" in cls:
+                acc = "cyan"
+            elif "amber" in cls or "callout-try" in cls:
+                acc = "amber"
+            else:
+                acc = "emerald"
+            if self._split_stack and tag == "aside" and "margin-note" in cls:
+                self._target_stack.append((d, self._split_stack[-1][1]["right"]))
+            self._in_margin = acc
+            self._margin_depth = d
+            self._margin_tag = ""
+            self._margin_paras = []
+            self._margin_worked = []
+            self._cur_runs = []
+            self._inline_stack.clear()
+            return
+        if self._in_margin is not None:
+            if "callout-tag" in cls:
+                self._in_margin_tag = True
+                return
+            if "worked-row" in cls:
+                self._in_worked_row = True
+                self._cur_runs = []
+                self._inline_stack.clear()
+                return
+            if tag in ("p", "li"):
+                self._cur_runs = []
+                self._inline_stack.clear()
+                return
+            if tag in ("code", "strong", "em", "a"):
+                self._inline_stack.append((tag, self._normalize_course_href(attrs.get("href") or "")))
+            elif tag == "br":
+                self._cur_runs.append({"t": "br"})
+            return
+
+        # Swiss multi-column borderless grids (.swiss-grid-2/3/4)
+        if any(c in cls for c in ("swiss-grid-2", "swiss-grid-3", "swiss-grid-4")):
+            cols = 2 if "swiss-grid-2" in cls else (4 if "swiss-grid-4" in cls else 3)
+            self._in_swiss = True
+            self._swiss_depth = d
+            self._swiss_cols = cols
+            self._swiss_cells = []
+            return
+        if self._in_swiss:
+            if "swiss-cell" in cls:
+                self._cur_cell = {"kicker": "", "accent": "em", "title": "", "runs": [], "spec": ""}
+                self._cell_depth = d
+                return
+            if self._cur_cell is not None:
+                if "swiss-kicker" in cls:
+                    self._cell_field = "kicker"
+                    self._cur_cell["accent"] = "cyan" if "cyan" in cls else ("amb" if "amb" in cls else "em")
+                    self._cell_buf = []
+                elif tag == "h4":
+                    self._cell_field = "title"
+                    self._cell_buf = []
+                elif tag == "p":
+                    self._cell_field = "p"
+                    self._cur_runs = []
+                    self._inline_stack.clear()
+                elif "swiss-spec" in cls:
+                    self._cell_field = "spec"
+                    self._cell_buf = []
+                elif self._cell_field == "p" and tag in ("code", "strong", "em", "a"):
+                    self._inline_stack.append((tag, self._normalize_course_href(attrs.get("href") or "")))
+            return
+
+        # Chapter Key Takeaway Strips
+        if "takeaway-strip" in cls:
+            self._in_takeaway = True
+            self._takeaway_depth = d
+            self._takeaway_head = ""
+            self._takeaway_cells = []
+            return
+        if self._in_takeaway:
+            if "takeaway-head" in cls:
+                self._in_takeaway_head = True
+            elif "takeaway-item" in cls:
+                self._in_takeaway_item = True
+                self._takeaway_item_depth = d
+                self._takeaway_num = ""
+                self._cur_runs = []
+                self._inline_stack.clear()
+            elif "takeaway-num" in cls:
+                self._in_takeaway_num = True
+            elif self._in_takeaway_item and tag in ("code", "strong", "em", "a"):
+                self._inline_stack.append((tag, self._normalize_course_href(attrs.get("href") or "")))
+            return
+
+        # Interactive Lab Workbenches
+        if "lab-box" in cls:
+            lid = attrs.get("data-lab-id") or "lab1a"
+            self._emit({"type": "custom", "id": el_id or f"lab-{lid}", "widgetId": f"course:{lid}", "height": 340})
+            self._skip_until_depth = d
+            return
+
+        # Quiz cards extraction
+        if "quiz-card" in cls:
+            self._in_quiz_card = True
+            self._quiz_depth = d
+            self._cur_quiz = {
+                "q": int(attrs.get("data-q") or len(self.quiz_items)),
+                "ans": int(attrs.get("data-ans") or 0),
+                "question": "",
+                "options": [],
+            }
+            return
+        if self._in_quiz_card:
+            if "quiz-q" in cls:
+                self._in_quiz_q = True
+                self._quiz_q_buf = []
+            elif "quiz-opt" in cls:
+                self._in_quiz_opt = True
+                self._cur_opt_why = scrub_text(attrs.get("data-why") or "")
+                self._opt_buf = []
+            return
+
+        if el_id == "quizList":
+            self._emit({"type": "custom", "id": "quizList", "widgetId": "course:quiz", "height": 1400})
+            return
+
+        if tag == "section" and el_id:
+            self._section_count += 1
+            if self._section_count == 1:
+                self._emit({"type": "anchor", "id": el_id})
+            else:
+                self._emit({"type": "divider", "id": el_id})
+            return
+
+        if tag == "input" and el_id == "glossarySearch":
+            self._emit({
+                "type": "input",
+                "inputId": "glossarySearch",
+                "placeholder": attrs.get("placeholder") or "Filter 18 atomic terms...",
+                "width": 480,
+            })
+            return
+
+        if tag == "details":
+            self._in_details = True
+            self._det_summary = ""
+            self._det_body = []
+            self._inline_stack.clear()
+            return
+        if self._in_details and tag == "summary":
+            self._in_summary = True
+            return
+
+        if tag == "pre":
+            self._in_pre = True
+            self._pre_buf = []
+            self._inline_stack.clear()
+            return
+
+        if tag == "table":
+            self._in_table = True
+            self._table_id = el_id
+            self._table_headers = []
+            self._table_rows = []
+            self._inline_stack.clear()
+            return
+        if self._in_table:
+            if tag == "tr":
+                self._cur_row = []
+                self._inline_stack.clear()
+            elif tag == "th":
+                self._in_th = True
+                self._th_buf = []
+            elif tag == "td":
+                self._in_td = True
+                self._cur_runs = []
+                self._inline_stack.clear()
+            elif tag in ("code", "strong", "em", "a"):
+                self._inline_stack.append((tag, self._normalize_course_href(attrs.get("href") or "")))
+            return
+
+        if tag in ("ul", "ol"):
+            self._in_list = tag
+            self._list_items = []
+            self._inline_stack.clear()
+            return
+        if tag == "li":
+            self._in_li = True
+            self._cur_runs = []
+            self._inline_stack.clear()
+            return
+
+        if tag in ("h1", "h2", "h3", "h4", "p") and not self._in_details:
+            self._cur_tag = tag
+            self._cur_id = el_id or None
+            self._cur_runs = []
+            self._inline_stack.clear()
+            return
+
+        if "eyebrow" in cls:
+            self._cur_tag = "eyebrow"
+            self._cur_id = el_id or None
+            self._cur_runs = []
+            self._inline_stack.clear()
+            return
+
+        if tag == "span" and "accent-grad" in cls:
+            self._inline_stack.append(("grad", None))
+        elif tag == "span" and self._cur_tag == "eyebrow":
+            self._inline_stack.append(("span-em", None))
+        elif tag in ("code", "strong", "em", "a"):
+            self._inline_stack.append((tag, self._normalize_course_href(attrs.get("href") or "")))
+        elif tag == "br":
+            if self._in_details:
+                self._det_body.append({"t": "br"})
+            else:
+                self._cur_runs.append({"t": "br"})
+
+    def handle_endtag(self, tag: str) -> None:
+        void_tags = {"br", "hr", "img", "input", "meta", "link"}
+        d = self._depth
+        if tag not in void_tags:
+            self._depth = max(0, self._depth - 1)
+
+        if self._skip_until_depth is not None:
+            if d == self._skip_until_depth:
+                self._skip_until_depth = None
+            return
+
+        if self._in_toc:
+            if tag == "a" and self._toc_href:
+                lbl = re.sub(r"\s+", " ", "".join(self._toc_buf)).strip()
+                if lbl:
+                    self.toc.append({"id": self._toc_href, "label": lbl, "sub": self._toc_sub})
+                self._toc_href = ""
+            elif tag == "aside":
+                self._in_toc = False
+            return
+
+        if self._in_meta_inline:
+            if tag == "strong" and self._inline_stack and self._inline_stack[-1][0] == "span-em":
+                self._inline_stack.pop()
+            elif d == self._meta_depth:
+                runs = self._flush_runs()
+                if runs:
+                    self._emit({"type": "metaInline", "runs": runs})
+                self._in_meta_inline = False
+                self._meta_depth = -1
+            return
+
+        if self._in_action_strip:
+            if tag == "a" and self._action_cur is not None:
+                self._action_cur["label"] = scrub_text(re.sub(r"\s+", " ", "".join(self._action_buf)).strip())
+                if self._action_cur["label"]:
+                    self._action_items.append(self._action_cur)
+                self._action_cur = None
+            elif d == self._action_depth:
+                if self._action_items:
+                    self._emit({"type": "actions", "items": self._action_items})
+                self._in_action_strip = False
+                self._action_depth = -1
+            return
+
+        if self._in_margin is not None:
+            if self._in_margin_tag and tag == "span":
+                self._in_margin_tag = False
+                return
+            if self._in_worked_row and tag == "div":
+                runs = self._flush_runs()
+                if runs:
+                    self._margin_worked.append(runs)
+                self._in_worked_row = False
+                return
+            if tag in ("p", "li") and self._cur_runs:
+                runs = self._flush_runs()
+                if runs:
+                    self._margin_paras.append(runs)
+                return
+            if tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                self._inline_stack.pop()
+                return
+            if d == self._margin_depth:
+                leftover = self._flush_runs()
+                if leftover:
+                    self._margin_paras.append(leftover)
+                blk: dict[str, Any] = {
+                    "type": "marginNote",
+                    "borderless": True,
+                    "accent": self._in_margin,
+                    "tag": scrub_text(re.sub(r"\s+", " ", self._margin_tag).strip()),
+                    "paragraphs": self._margin_paras,
+                }
+                if self._margin_worked:
+                    blk["workedRows"] = self._margin_worked
+                self._emit(blk)
+                self._in_margin = None
+                self._margin_depth = -1
+                if self._target_stack and self._target_stack[-1][0] == d:
+                    self._target_stack.pop()
+            return
+
+        if self._in_swiss:
+            if self._cur_cell is not None:
+                if self._cell_field == "kicker" and tag == "span":
+                    self._cur_cell["kicker"] = scrub_text(re.sub(r"\s+", " ", "".join(self._cell_buf)).strip())
+                    self._cell_field = None
+                elif self._cell_field == "title" and tag == "h4":
+                    self._cur_cell["title"] = scrub_text(re.sub(r"\s+", " ", "".join(self._cell_buf)).strip())
+                    self._cell_field = None
+                elif self._cell_field == "spec" and tag == "div":
+                    self._cur_cell["spec"] = scrub_text(re.sub(r"\s+", " ", "".join(self._cell_buf)).strip())
+                    self._cell_field = None
+                elif self._cell_field == "p" and tag == "p":
+                    self._cur_cell["runs"] = self._flush_runs()
+                    self._cell_field = None
+                elif self._cell_field == "p" and tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                    self._inline_stack.pop()
+                elif d == self._cell_depth:
+                    self._swiss_cells.append(self._cur_cell)
+                    self._cur_cell = None
+                    self._cell_depth = -1
+            if d == self._swiss_depth:
+                if self._swiss_cells:
+                    self._emit({"type": "swissGrid", "cols": self._swiss_cols, "cells": self._swiss_cells})
+                self._in_swiss = False
+                self._swiss_depth = -1
+            return
+
+        if self._in_takeaway:
+            if self._in_takeaway_head and tag == "div":
+                self._in_takeaway_head = False
+            elif self._in_takeaway_num and tag == "span":
+                self._in_takeaway_num = False
+            elif self._in_takeaway_item and tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                self._inline_stack.pop()
+            elif self._in_takeaway_item and d == self._takeaway_item_depth:
+                self._takeaway_cells.append({
+                    "kicker": scrub_text(self._takeaway_num.strip()),
+                    "accent": "cyan",
+                    "runs": self._flush_runs(),
+                })
+                self._in_takeaway_item = False
+                self._takeaway_item_depth = -1
+            elif d == self._takeaway_depth:
+                if self._takeaway_head.strip():
+                    self._emit({"type": "eyebrow", "left": scrub_text(self._takeaway_head.strip())})
+                if self._takeaway_cells:
+                    self._emit({"type": "swissGrid", "cols": min(3, len(self._takeaway_cells)), "cells": self._takeaway_cells})
+                self._in_takeaway = False
+                self._takeaway_depth = -1
+            return
+
+        if self._in_quiz_card:
+            if tag == "div" and self._in_quiz_q:
+                self._cur_quiz["question"] = scrub_text(re.sub(r"\s+", " ", "".join(self._quiz_q_buf)).strip())
+                self._in_quiz_q = False
+            elif tag == "button" and self._in_quiz_opt:
+                self._cur_quiz["options"].append({
+                    "text": scrub_text(re.sub(r"\s+", " ", "".join(self._opt_buf)).strip()),
+                    "why": self._cur_opt_why,
+                })
+                self._in_quiz_opt = False
+            elif d == self._quiz_depth:
+                if len(self._cur_quiz.get("options", [])) >= 3:
+                    self.quiz_items.append(self._cur_quiz)
+                self._in_quiz_card = False
+                self._quiz_depth = -1
+            return
+
+        if self._in_pre:
+            if tag == "pre":
+                self._emit({"type": "code", "code": scrub_text("".join(self._pre_buf).strip()), "copyable": True})
+                self._in_pre = False
+            return
+
+        if self._in_details:
+            if tag == "summary":
+                self._in_summary = False
+            elif tag == "details":
+                self._det_body.extend(self._flush_runs())
+                self._emit({
+                    "type": "details",
+                    "detailsId": slugify(self._det_summary)[:40],
+                    "summary": scrub_text(self._det_summary.strip()),
+                    "runs": self._det_body or [{"t": "text", "v": ""}],
+                })
+                self._in_details = False
+            elif tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                self._inline_stack.pop()
+            return
+
+        if self._in_table:
+            if tag == "th":
+                self._table_headers.append(re.sub(r"\s+", " ", "".join(self._th_buf)).strip())
+                self._in_th = False
+            elif tag == "td":
+                self._cur_row.append(self._flush_runs())
+                self._in_td = False
+            elif tag == "tr":
+                if self._cur_row:
+                    self._table_rows.append({"cells": self._cur_row})
+                    self._cur_row = []
+            elif tag == "table":
+                blk = {
+                    "type": "table",
+                    "headers": self._table_headers,
+                    "rows": self._table_rows,
+                    "maxRows": 40,
+                }
+                if self._table_id == "glossaryTable":
+                    blk["filterInputId"] = "glossarySearch"
+                    blk["colWeights"] = [0.20, 0.36, 0.36, 0.08]
+                self._emit(blk)
+                self._in_table = False
+            elif tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                self._inline_stack.pop()
+            return
+
+        if self._in_list:
+            if tag == "li":
+                runs = self._flush_runs()
+                if runs:
+                    self._list_items.append(runs)
+                self._in_li = False
+            elif tag in ("ul", "ol"):
+                if self._list_items:
+                    self._emit({"type": "list", "ordered": tag == "ol", "items": self._list_items})
+                self._in_list = None
+            elif tag in ("code", "strong", "em", "a") and self._inline_stack and self._inline_stack[-1][0] == tag:
+                self._inline_stack.pop()
+            return
+
+        if self._cur_tag and (tag == self._cur_tag or (self._cur_tag == "eyebrow" and tag == "div")):
+            runs = self._flush_runs()
+            if runs:
+                blk = {"type": self._cur_tag, "runs": runs}
+                if self._cur_tag == "h1":
+                    blk["size"] = 44
+                    blk["vwFactor"] = 0.033
+                elif self._cur_tag == "h2":
+                    blk["size"] = 28
+                if self._cur_id:
+                    blk["id"] = self._cur_id
+                self._emit(blk)
+            self._cur_tag = None
+            self._cur_id = None
+            return
+
+        if tag in ("code", "strong", "em", "a", "span") and self._inline_stack:
+            if tag == "span" and self._inline_stack[-1][0] in ("grad", "span-em"):
+                self._inline_stack.pop()
+            elif tag == self._inline_stack[-1][0]:
+                self._inline_stack.pop()
+
+        # Close container target scopes
+        if self._target_stack and len(self._target_stack) > 1 and self._target_stack[-1][0] == d:
+            self._target_stack.pop()
+        if self._in_masthead and d == self._masthead_depth:
+            self._in_masthead = False
+            self._masthead_depth = -1
+            self._masthead_split = None
+        if self._split_stack and self._split_stack[-1][0] == d:
+            self._split_stack.pop()
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_until_depth is not None:
+            return
+        if self._in_toc:
+            if self._toc_href:
+                self._toc_buf.append(data)
+            return
+        if self._in_meta_inline:
+            self._add_text(data)
+            return
+        if self._in_action_strip:
+            if self._action_cur is not None:
+                self._action_buf.append(data)
+            return
+        if self._in_margin is not None:
+            if self._in_margin_tag:
+                self._margin_tag += data
+            else:
+                self._add_text(data)
+            return
+        if self._in_swiss:
+            if self._cell_field in ("kicker", "title", "spec"):
+                self._cell_buf.append(data)
+            elif self._cell_field == "p":
+                self._add_text(data)
+            return
+        if self._in_takeaway:
+            if self._in_takeaway_head:
+                self._takeaway_head += data
+            elif self._in_takeaway_num:
+                self._takeaway_num += data
+            elif self._in_takeaway_item:
+                self._add_text(data)
+            return
+        if self._in_quiz_card:
+            if self._in_quiz_q:
+                self._quiz_q_buf.append(data)
+            elif self._in_quiz_opt:
+                self._opt_buf.append(data)
+            return
+        if self._in_pre:
+            self._pre_buf.append(data)
+            return
+        if self._in_details:
+            if self._in_summary:
+                self._det_summary += data
+            else:
+                self._add_text(data)
+            return
+        if self._in_table:
+            if self._in_th:
+                self._th_buf.append(data)
+            elif self._in_td:
+                self._add_text(data)
+            return
+        if self._in_li or self._cur_tag:
+            self._add_text(data)
 
 
-def render_whitepaper_markdown(md_text: str) -> tuple[str, list[tuple[int, str, str]]]:
-    lines = md_text.splitlines()
-    out: list[str] = []
-    toc: list[tuple[int, str, str]] = []
+# ---------------------------------------------------------------------------
+# Whitepaper Markdown -> VuxDocRenderer Blocks Compiler
+# ---------------------------------------------------------------------------
+def compile_whitepaper_blocks(md_text: str, ledger: dict[str, Any], lean_files: list[dict[str, Any]]) -> dict[str, Any]:
+    lines = scrub_text(md_text).splitlines()
+    blocks: list[dict[str, Any]] = []
+    toc: list[dict[str, Any]] = []
     seen_ids: dict[str, int] = {}
 
-    i = 0
-    n = len(lines)
-    in_ul = False
-    in_ol = False
+    pdf_mb = (ROOT / "docs" / "whitepaper" / "vectorux_whitepaper.pdf").stat().st_size / (1024 * 1024)
+    blocks.append({"type": "eyebrow", "left": "VERIFIED PUBLICATION READER", "right": "ANALYTICAL GPU MATH + IEEEtran PDF + LEAN 4 + SHA-256 LEDGER"})
+    blocks.append({
+        "type": "actions",
+        "items": [
+            {"label": f"Download IEEEtran PDF ({pdf_mb:.2f} MiB)", "href": "whitepaper/vectorux_whitepaper.pdf"},
+            {"label": "Raw Markdown", "href": "whitepaper/VECTORUX_WHITEPAPER.md", "secondary": True},
+            {"label": "Proof Manifest JSON", "href": "proofs/ledger_manifest.json", "secondary": True},
+        ],
+    })
+    blocks.append({"type": "divider"})
 
-    def close_lists() -> None:
-        nonlocal in_ul, in_ol
-        if in_ul:
-            out.append("</ul>")
-            in_ul = False
-        if in_ol:
-            out.append("</ol>")
-            in_ol = False
-
+    i, n = 0, len(lines)
     while i < n:
-        ln = lines[i]
-        s = ln.strip()
-
-        # Fenced code block
+        s = lines[i].strip()
+        if not s:
+            i += 1
+            continue
         if s.startswith("```"):
-            close_lists()
-            lang = s[3:].strip()
             buf = []
             i += 1
             while i < n and not lines[i].strip().startswith("```"):
-                buf.append(lines[i])
-                i += 1
+                buf.append(lines[i]); i += 1
             i += 1
-            out.append(f'<pre><code class="lang-{esc(lang)}">{esc(chr(10).join(buf))}</code></pre>')
+            blocks.append({"type": "code", "code": "\n".join(buf), "copyable": True})
             continue
-
-        # Display math block $$ ... $$ (single-line or multi-line)
         if s.startswith("$$"):
-            close_lists()
             if s.endswith("$$") and len(s) > 4:
-                math_body = s[2:-2].strip()
-                out.append(f'<div class="math-block">\\[{esc(math_body)}\\]</div>')
+                blocks.append({"type": "mathBlock", "latex": s[2:-2].strip()})
                 i += 1
                 continue
             buf = [s[2:]]
             i += 1
             while i < n:
                 if lines[i].strip().endswith("$$"):
-                    buf.append(lines[i].strip()[:-2])
-                    i += 1
-                    break
-                buf.append(lines[i])
-                i += 1
-            out.append(f'<div class="math-block">\\[{esc(chr(10).join(buf).strip())}\\]</div>')
+                    buf.append(lines[i].strip()[:-2]); i += 1; break
+                buf.append(lines[i]); i += 1
+            blocks.append({"type": "mathBlock", "latex": " ".join(x.strip() for x in buf).strip()})
             continue
-
-        # Blank line
-        if not s:
-            close_lists()
-            i += 1
-            continue
-
-        # Horizontal rule
         if re.match(r"^-{3,}$", s):
-            close_lists()
-            out.append("<hr/>")
-            i += 1
-            continue
-
-        # Headings
+            blocks.append({"type": "divider"}); i += 1; continue
         hm = re.match(r"^(#{1,4})\s+(.*)$", s)
         if hm:
-            close_lists()
             lvl = len(hm.group(1))
             raw_title = hm.group(2).strip()
-            clean_title = raw_title
-            clean_title = clean_title.replace(r"\to", "→").replace(r"\rightarrow", "→")
-            clean_title = re.sub(r"\\(?:mathcal|mathbf|mathrm|text|operatorname)\{([^}]*)\}", r"\1", clean_title)
-            clean_title = re.sub(r"[`*$\\{}]", "", clean_title)
-            base_id = slugify(clean_title)[:56]
-            cnt = seen_ids.get(base_id, 0)
-            seen_ids[base_id] = cnt + 1
-            hid = base_id if cnt == 0 else f"{base_id}-{cnt}"
+            clean = re.sub(r"\\(?:mathcal|mathbf|mathrm|text|operatorname)\{([^}]*)\}", r"\1", raw_title)
+            clean = re.sub(r"[`*$\\{}]", "", clean.replace(r"\to", "→"))
+            base = slugify(clean)[:54]
+            cnt = seen_ids.get(base, 0); seen_ids[base] = cnt + 1
+            hid = base if cnt == 0 else f"{base}-{cnt}"
             if lvl in (2, 3):
-                toc.append((lvl, hid, clean_title))
-            if lvl == 1:
-                out.append(f'<h1 id="{hid}">{convert_inline_md(raw_title)}</h1>')
-            else:
-                out.append(f'<h{lvl} id="{hid}">{convert_inline_md(raw_title)}</h{lvl}>')
+                toc.append({"id": hid, "label": clean, "sub": lvl == 3})
+            blocks.append({"type": f"h{lvl}", "id": hid, "runs": md_to_runs(raw_title)})
             i += 1
             continue
-
-        # Standalone image ![alt](src)
         im = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", s)
         if im:
-            close_lists()
             alt, src = im.group(1), im.group(2)
-            # Rewrite pdf figure reference to SVG for web display
-            src = re.sub(r"\.pdf$", ".svg", src)
-            out.append(
-                f'<figure class="wp-figure"><img src="{esc(src)}" alt="{esc(alt)}" loading="lazy" />'
-                f'<figcaption>{esc(alt)}</figcaption></figure>'
-            )
+            stem = Path(src).stem
+            blocks.append({
+                "type": "svgFigure",
+                "svgUrl": f"assets/svg_figures/{stem}.json",
+                "caption": alt,
+                "height": 360,
+            })
             i += 1
             continue
-
-        # Markdown Table
         if "|" in s and i + 1 < n and re.match(r"^\|?[\s:-]+\|[\s|:-]+$", lines[i + 1].strip()):
-            close_lists()
             headers = [c.strip() for c in s.strip("|").split("|")]
             i += 2
             rows = []
             while i < n and "|" in lines[i] and lines[i].strip():
-                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                cells = [md_to_runs(c.strip()) for c in lines[i].strip().strip("|").split("|")]
+                rows.append({"cells": cells})
                 i += 1
-            th_html = "".join(f"<th>{convert_inline_md(h)}</th>" for h in headers)
-            tr_html = "".join(
-                "<tr>" + "".join(f"<td>{convert_inline_md(c)}</td>" for c in r) + "</tr>"
-                for r in rows
-            )
-            out.append(f'<div class="table-wrap"><table><thead><tr>{th_html}</tr></thead><tbody>{tr_html}</tbody></table></div>')
+            blocks.append({"type": "table", "headers": headers, "rows": rows, "maxRows": 50})
             continue
-
-        # Blockquote
         if s.startswith(">"):
-            close_lists()
             bq = []
             while i < n and lines[i].strip().startswith(">"):
-                bq.append(lines[i].strip()[1:].strip())
-                i += 1
-            out.append(f'<blockquote>{convert_inline_md(" ".join(bq))}</blockquote>')
+                bq.append(lines[i].strip()[1:].strip()); i += 1
+            blocks.append({"type": "blockquote", "runs": md_to_runs(" ".join(bq))})
             continue
-
-        # Unordered list
-        ul_m = re.match(r"^[-*]\s+(.*)$", s)
-        if ul_m:
-            if in_ol:
-                out.append("</ol>")
-                in_ol = False
-            if not in_ul:
-                out.append("<ul>")
-                in_ul = True
-            item_lines = [ul_m.group(1)]
-            i += 1
-            while i < n and lines[i].startswith("  ") and lines[i].strip() and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
-                sub = lines[i].strip()
-                if sub.startswith("$$") and sub.endswith("$$") and len(sub) > 4:
-                    item_lines.append(f'<div class="math-block">\\[{esc(sub[2:-2].strip())}\\]</div>')
-                else:
-                    item_lines.append(convert_inline_md(sub))
-                i += 1
-            first = convert_inline_md(item_lines[0])
-            rest = "".join(f"<br/>{x}" if not x.startswith("<div") else x for x in item_lines[1:])
-            out.append(f"<li>{first}{rest}</li>")
+        if re.match(r"^[-*]\s+", s):
+            items = []
+            while i < n and re.match(r"^[-*]\s+", lines[i].strip()):
+                items.append(md_to_runs(re.sub(r"^[-*]\s+", "", lines[i].strip()))); i += 1
+            blocks.append({"type": "list", "ordered": False, "items": items})
             continue
-
-        # Ordered list
-        ol_m = re.match(r"^\d+\.\s+(.*)$", s)
-        if ol_m:
-            if in_ul:
-                out.append("</ul>")
-                in_ul = False
-            if not in_ol:
-                out.append("<ol>")
-                in_ol = True
-            item_lines = [ol_m.group(1)]
-            i += 1
-            while i < n and lines[i].startswith("  ") and lines[i].strip() and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
-                sub = lines[i].strip()
-                if sub.startswith("$$") and sub.endswith("$$") and len(sub) > 4:
-                    item_lines.append(f'<div class="math-block">\\[{esc(sub[2:-2].strip())}\\]</div>')
-                else:
-                    item_lines.append(convert_inline_md(sub))
-                i += 1
-            first = convert_inline_md(item_lines[0])
-            rest = "".join(f"<br/>{x}" if not x.startswith("<div") else x for x in item_lines[1:])
-            out.append(f"<li>{first}{rest}</li>")
+        if re.match(r"^\d+\.\s+", s):
+            items = []
+            while i < n and re.match(r"^\d+\.\s+", lines[i].strip()):
+                items.append(md_to_runs(re.sub(r"^\d+\.\s+", "", lines[i].strip()))); i += 1
+            blocks.append({"type": "list", "ordered": True, "items": items})
             continue
-
-        # Paragraph
-        close_lists()
-        p_lines = [s]
-        i += 1
+        p_lines = [s]; i += 1
         while (
-            i < n
-            and lines[i].strip()
+            i < n and lines[i].strip()
             and not lines[i].strip().startswith(("#", "```", "$$", ">", "- ", "* ", "|", "!["))
             and not re.match(r"^\d+\.\s+", lines[i].strip())
             and not re.match(r"^-{3,}$", lines[i].strip())
         ):
-            p_lines.append(lines[i].strip())
-            i += 1
-        out.append(f'<p>{convert_inline_md(" ".join(p_lines))}</p>')
+            p_lines.append(lines[i].strip()); i += 1
+        blocks.append({"type": "p", "runs": md_to_runs(" ".join(p_lines))})
 
-    close_lists()
-    return "\n".join(out), toc
-
-
-# ---------------------------------------------------------------------------
-# Shared Shell Chrome (Topbar, Search Overlay, Footer)
-# ---------------------------------------------------------------------------
-def render_topbar(root_prefix: str, active: str, is_home: bool = False) -> str:
-    nav = [
-        ("home", "Overview", f"{root_prefix}"),
-        ("guide", "Guide", f"{root_prefix}guide/"),
-        ("atari", "Atari ST", f"{root_prefix}atari/"),
-        ("flipper", "Flipper", f"{root_prefix}flipper/"),
-        ("examples", "Examples", f"{root_prefix}examples/"),
-        ("architecture", "Architecture", f"{root_prefix}architecture/"),
-        ("reference", "Reference", f"{root_prefix}reference/"),
-        ("api", "API", f"{root_prefix}api/"),
-        ("whitepaper", "Whitepaper", f"{root_prefix}whitepaper/"),
-        ("splats", "Splats", f"{root_prefix}splats/"),
-        ("lumina", "Lumina", f"{root_prefix}lumina/"),
-        ("studio", "Studio", f"{root_prefix}studio/"),
+    # Publication SVG Figures Gallery
+    blocks.append({"type": "divider", "id": "publication-figures"})
+    blocks.append({"type": "eyebrow", "left": "VECTOR PUBLICATION PLATES", "right": "PURE-WEBGL2 ANALYTICAL FIGURES"})
+    blocks.append({"type": "h2", "text": "Empirical Benchmark Figures (Fig. 1–5)"})
+    fig_defs = [
+        ("fig1_compression_comparison", "Figure 1 — VUXB v1.0 0-ULP Lossless Compression vs. JSON, CBOR & C zlib"),
+        ("fig2_rate_distortion_curves", "Figure 2 — Closed-Loop BFOS Rate-Distortion Pareto Frontier Across Corpora"),
+        ("fig3_zoom_ram_scaling", "Figure 3 — Analytical Zoom RAM Scaling (0 B Growth vs. 962.67× Mesh Explosion)"),
+        ("fig4_armv6m_flash_footprint", "Figure 4 — Bare-Metal ARMv6-M (thumbv6m) Flash & SRAM Footprint Audit"),
+        ("fig5_gaussian_splat_benchmarks", "Figure 5 — Clean-Room Gaussian Splat Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity"),
     ]
-    nav_html = "".join(
-        f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
-        for key, label, href in nav
-    )
-    course_active = active == "course"
-    course_chip_cls = "course-nav-chip active" if course_active else "course-nav-chip"
-    course_aria = ' aria-current="page"' if course_active else ""
-    course_mobile_cls = "mobile-course-card active" if course_active else "mobile-course-card"
-    course_mobile_cta = "Active &rarr;" if course_active else "Open &rarr;"
-    home_controls = (
-        '<button class="hud-btn hud-hide-sm" id="shaderBtn" type="button">Shader: Fresnel SDF</button>'
-        '<button class="hud-btn hud-hide-sm" id="wireBtn" type="button">DIR-05 Wire: OFF</button>'
-        if is_home
-        else ""
-    )
-    drawer_home_block = (
-        """      <div class="mobile-drawer-section">
-        <div class="mobile-drawer-lbl">3D Stage &amp; Shader Controls</div>
-        <div class="mobile-drawer-controls">
-          <button class="hud-btn" id="drawerShaderBtn" type="button">Shader: Fresnel SDF</button>
-          <button class="hud-btn" id="drawerWireBtn" type="button">DIR-05 Wire: OFF</button>
-        </div>
-      </div>
-      <div class="mobile-drawer-section">
-        <div class="mobile-drawer-lbl">Jump to 3D Spatial World</div>
-        <div class="mobile-worlds-grid">
-          <a href="#world-01" class="active" data-world="0" data-jump="0">01 &middot; Equation</a>
-          <a href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-          <a href="#world-03" data-world="2" data-jump="2">03 &middot; 11 Crates</a>
-          <a href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
-          <a href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
-          <a href="#world-06" data-world="5" data-jump="5">06 &middot; Course</a>
-        </div>
-      </div>"""
-        if is_home
-        else ""
-    )
-    return f"""  <header class="topbar">
-    <a class="brand" href="{root_prefix}">
-      <span>VectorUX</span>
-      <span class="ver">v{VERSION}</span>
-    </a>
-    <div class="nav-cluster">
-      <nav class="nav-rail" aria-label="Primary documentation navigation">
-        {nav_html}
-      </nav>
-      <span class="nav-divider" aria-hidden="true"></span>
-      <a class="{course_chip_cls}" href="{root_prefix}course/"{course_aria}>
-        <span class="course-chip-dot" aria-hidden="true"></span>
-        <span>Course</span>
-      </a>
-    </div>
-    <div class="hud-actions">
-      {home_controls}
-      <button class="hud-btn" id="searchBtn" type="button" aria-label="Search documentation">Search <span class="kbd-hint">[Ctrl+K]</span></button>
-      <button class="hud-btn" id="themeBtn" type="button">Porcelain</button>
-      <button class="hud-btn menu-toggle" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileDrawer" aria-label="Toggle navigation menu">Menu &#9776;</button>
-    </div>
-  </header>
-  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" aria-hidden="true"></div>
-  <nav class="mobile-drawer" id="mobileDrawer" aria-label="Mobile documentation menu" aria-hidden="true">
-    <div class="mobile-drawer-section">
-      <div class="mobile-drawer-lbl">Documentation &amp; Runtimes ({len(nav)} Sections)</div>
-      <div class="mobile-nav-grid">
-        {nav_html}
-      </div>
-      <a class="{course_mobile_cls}" href="{root_prefix}course/"{course_aria}>
-        <span><span class="course-chip-dot" style="display:inline-block;margin-right:8px;" aria-hidden="true"></span>Training Course &middot; Atomics</span>
-        <span>{course_mobile_cta}</span>
-      </a>
-    </div>
-{drawer_home_block}
-  </nav>"""
+    for stem, cap in fig_defs:
+        blocks.append({"type": "svgFigure", "svgUrl": f"assets/svg_figures/{stem}.json", "caption": cap, "height": 520})
 
+    # Lean 4 Interactive Corpus
+    total_thms = sum(lf["theorems"] for lf in lean_files)
+    total_sorry = sum(lf["sorry"] for lf in lean_files)
+    blocks.append({"type": "divider", "id": "lean4-corpus"})
+    blocks.append({"type": "eyebrow", "left": "MACHINE-CHECKED PROOFS", "right": f"{len(lean_files)} LEAN 4 MODULES · {total_thms} THEOREMS · {total_sorry} SORRY"})
+    blocks.append({"type": "h2", "text": "Lean 4 Formal Verification Corpus (formal/lean/SVGUIFormal/)"})
+    blocks.append({"type": "custom", "widgetId": "whitepaper:lean4-viewer", "height": 420})
 
-def render_search_overlay() -> str:
-    return f"""  <div class="search-overlay" id="searchOverlay" role="dialog" aria-modal="true" aria-label="Search documentation">
-    <div class="search-panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.14em;">SEARCH VECTORUX v{VERSION} // ANYWHERE RUNTIME</span>
-        <button class="hud-btn" id="closeSearchBtn" type="button">ESC</button>
-      </div>
-      <input id="searchInput" type="text" placeholder="Search crates, Rust APIs, Archify blueprints, CLI, HTML tags, Atari 520STfm, whitepaper..." />
-      <div class="search-list" id="searchList"></div>
-    </div>
-  </div>"""
-
-
-def render_footer(root_prefix: str, ledger_sha: str) -> str:
-    return f"""  <footer class="site-footer">
-    <div>VectorUXFramework v{VERSION} &mdash; Vectorized Framework for Anywhere Runtime &middot; Author: Raul Astudillo Markoch &middot; Rust 2024 &middot; 0 External Deps &middot; 0 Unsafe</div>
-    <div>
-      Sealed Ledger Root: <span class="c-cyan">{esc(ledger_sha[:16])}...{esc(ledger_sha[-8:])}</span> &middot;
-      <a href="{root_prefix}proofs/ledger_manifest.json">ledger_manifest.json</a> &middot;
-      <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub</a> &middot;
-      <a href="{REPO_URL}/releases/tag/v{VERSION}" target="_blank" rel="noopener">Release v{VERSION}</a>
-    </div>
-  </footer>"""
-
-
-def wrap_inner_page(
-    *,
-    title: str,
-    description: str,
-    root_prefix: str,
-    active: str,
-    body_html: str,
-    ledger_sha: str,
-    extra_head: str = "",
-    extra_scripts: str = "",
-) -> str:
-    return f"""<!DOCTYPE html>
-<html lang="en" data-theme="dark" data-root-prefix="{root_prefix}">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>{esc(title)} — VectorUX Framework v{VERSION}</title>
-  <meta name="description" content="{esc(description)}" />
-  <meta name="author" content="Raul Astudillo Markoch" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="{root_prefix}styles.css" />
-  {extra_head}
-</head>
-<body>
-  <canvas id="vux-ambient-stage" aria-hidden="true"></canvas>
-{render_topbar(root_prefix, active, is_home=False)}
-{body_html}
-{render_footer(root_prefix, ledger_sha)}
-{render_search_overlay()}
-  <script src="{root_prefix}search.js"></script>
-  <script type="module" src="{root_prefix}ambient-shader.js"></script>
-  {extra_scripts}
-</body>
-</html>
-"""
-
-
-# ---------------------------------------------------------------------------
-# Page 1: Flagship 5-World 3D Spatial Portal (/)
-# ---------------------------------------------------------------------------
-def build_home_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) -> str:
+    # Sealed SHA-256 Proof Ledger
     root_sha = ledger["deterministic_ledger_root_sha256"]
-    tel = ledger["audit_telemetry"]
-    total_files = len(ledger.get("files", []))
+    blocks.append({"type": "divider", "id": "sealed-ledger"})
+    blocks.append({"type": "eyebrow", "left": "CRYPTOGRAPHIC EVIDENCE CHAIN", "right": f"{len(ledger.get('files', []))} SEALED ARTIFACTS"})
+    blocks.append({"type": "h2", "text": "Deterministic SHA-256 Proof Ledger"})
+    blocks.append({"type": "p", "runs": [{"t": "mono", "v": f"Root Digest: {root_sha}"}]})
+    blocks.append({"type": "input", "inputId": "ledgerFilter", "placeholder": f"Filter {len(ledger.get('files', []))} sealed proof files...", "width": 460})
+    blocks.append({
+        "type": "table",
+        "filterInputId": "ledgerFilter",
+        "headers": ["Artifact Path", "Size", "SHA-256 Digest"],
+        "colWeights": [0.46, 0.14, 0.40],
+        "maxRows": 60,
+        "rows": [
+            {"cells": [[{"t": "cyan", "v": f["path"]}], [{"t": "mono", "v": f"{f['bytes']:,} B"}], [{"t": "muted", "v": f["sha256"][:32] + "…"}]]}
+            for f in ledger.get("files", [])
+        ],
+    })
 
-    crate_rows = []
-    for (cname, dname, tier, guar, desc), api in zip(CRATE_SPECS, crate_apis):
-        mod_cnt = len(api["modules"])
-        sym_cnt = sum(api["counts"].values())
-        href = f"api/{dname}/index.html" if dname else f"reference/#crate-{cname}"
-        link_lbl = "rustdoc ->" if dname else "ABI ref ->"
-        crate_rows.append(
-            f'<tr data-crate="{esc(cname)}">'
-            f'<td class="mono c-cyan"><strong>{esc(cname)}</strong></td>'
-            f'<td class="mono">{mod_cnt} mods / {sym_cnt} pub</td>'
-            f'<td>{esc(desc)}</td>'
-            f'<td class="mono"><a href="{href}">{link_lbl}</a></td>'
-            f"</tr>"
-        )
-
-    arch_btns = "".join(
-        f'<button class="tab-btn {"active" if idx == 0 else ""}" data-diag="{key}" type="button">{esc(lbl)}</button>'
-        for idx, (key, lbl, _, _, _) in enumerate(ARCHIFY_DIAGRAMS)
-    )
-    first_arch = ARCHIFY_DIAGRAMS[0]
-
-    return f"""<!DOCTYPE html>
-<html lang="en" data-theme="dark" data-root-prefix="./">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>VectorUX Framework v{VERSION} — Vectorized UI &amp; Data Runtime for Anywhere</title>
-  <meta name="description" content="One pure-vector mathematical equation graph running identically on 8 MHz Atari 520STfm, ARMv6-M Flipper Zero, zero-import WASM32 WebGL2, bare-metal Linux, and Unreal Engine 5.8." />
-  <meta name="author" content="Raul Astudillo Markoch" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050a14'/%3E%3Cpath d='M7 8l9 17 9-17' fill='none' stroke='%2338bdf8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='2.3' fill='%2310b981'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css" />
-</head>
-<body class="has-mobile-world-bar">
-  <canvas id="vux-3d-stage" aria-label="Interactive Three.js 3D shader stage for VectorUX Framework"></canvas>
-
-{render_topbar("./", "home", is_home=True)}
-
-  <aside class="depth-rail" aria-label="3D spatial chapters">
-    <a class="depth-item active" href="#world-01" data-world="0" data-jump="0">01 &middot; Equation</a>
-    <a class="depth-item" href="#world-02" data-world="1" data-jump="1">02 &middot; Anywhere</a>
-    <a class="depth-item" href="#world-03" data-world="2" data-jump="2">03 &middot; 11 Crates</a>
-    <a class="depth-item" href="#world-04" data-world="3" data-jump="3">04 &middot; Archify</a>
-    <a class="depth-item" href="#world-05" data-world="4" data-jump="4">05 &middot; Why BSP?</a>
-    <a class="depth-item" href="#world-06" data-world="5" data-jump="5">06 &middot; Course</a>
-  </aside>
-
-  <nav class="mobile-world-bar" id="mobileWorldBar" aria-label="3D worlds and shader controls">
-    <div class="mobile-world-steps">
-      <a href="#world-01" class="active" data-world="0" data-jump="0" aria-label="World 01 Equation">01</a>
-      <a href="#world-02" data-world="1" data-jump="1" aria-label="World 02 Anywhere">02</a>
-      <a href="#world-03" data-world="2" data-jump="2" aria-label="World 03 Crates">03</a>
-      <a href="#world-04" data-world="3" data-jump="3" aria-label="World 04 Archify">04</a>
-      <a href="#world-05" data-world="4" data-jump="4" aria-label="World 05 Why BSP">05</a>
-      <a href="#world-06" data-world="5" data-jump="5" aria-label="World 06 Training Course">06</a>
-    </div>
-    <div class="mobile-world-toggles">
-      <button class="hud-btn" id="mShaderBtn" type="button">Shader: SDF</button>
-      <button class="hud-btn" id="mWireBtn" type="button">Wire: OFF</button>
-    </div>
-  </nav>
-
-  <div class="coord-readout" id="coordReadout">WORLD 01 // SHADER: FRESNEL SDF // SOLID VUX // Z-BUF 0 B</div>
-
-  <main class="scroll-worlds">
-    <!-- WORLD 01: PREMISE & EQUATION FIELD -->
-    <section class="world-section in-view" id="world-01">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">THE VECTOR LAW // <span>ANYWHERE RUNTIME v{VERSION}</span></div>
-        <h1>One Mathematical Graph.<br/><span class="accent-grad">Every Display on Earth.</span></h1>
-        <p class="prose">
-          <strong>For everyone:</strong> normal apps freeze text and buttons into flat pixel grids that blur when zoomed and break across devices.
-          <strong>VectorUX</strong> keeps every glyph, layout, and 3D surface as live math — running the same zero-dependency core from a
-          <strong>1985 8&nbsp;MHz Atari&nbsp;520STfm</strong> and a pocket <strong>Flipper&nbsp;Zero</strong> to <strong>WebGL2</strong>, bare-metal <strong>Linux</strong>, and <strong>Unreal Engine&nbsp;5.8</strong>.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" href="course/">Start Interactive Training Course &rarr;</a>
-          <a class="link-action" href="lumina/">Photorealistic 3DGS Lens &rarr;</a>
-          <a class="link-action" href="splats/">Explore 4-Layer Splat Observatory &rarr;</a>
-          <a class="link-action" href="atari/">Boot Live Atari 520STfm &rarr;</a>
-          <a class="link-action" href="flipper/">Launch Flipper Zero Emulator &rarr;</a>
-          <a class="link-action secondary" href="guide/#why-bsp">Why BSP?</a>
-          <a class="link-action secondary" href="studio/">Pure-Vector 3D Studio</a>
-          <a class="link-action secondary" href="guide/">Progressive Guide</a>
-        </div>
-      </div>
-
-      <div class="reveal" style="display:flex;flex-direction:column;gap:14px;">
-        <div class="control-bar">
-          <span class="c-cyan">ANALYTICAL ZOOM: <strong id="zoomLbl">1&times;</strong></span>
-          <input id="zoomSlider" type="range" min="1" max="100" value="1" aria-label="Analytical zoom multiplier" />
-          <span>VectorUX RAM: <strong class="c-em">23,600 B (0 B &Delta;)</strong></span>
-          <span>Raster Mesh Error: <strong class="c-amb" id="rasErr">0.5 px</strong></span>
-          <span class="muted desktop-only-hint">Keys: [S] shader &middot; [W] wireframe &middot; drag canvas</span>
-        </div>
-        <div class="metric-line">
-          <div><div class="metric-val">0 <em>deps</em> / 0 <em>unsafe</em></div><div class="metric-lbl">Pure Rust 2024 Core</div></div>
-          <div><div class="metric-val">0 <em>Bytes</em></div><div class="metric-lbl">Z-Buffer Across 7 Backends</div></div>
-          <div><div class="metric-val">25,891 <em>B</em></div><div class="metric-lbl">ARMv6-M Flash (0 FPU)</div></div>
-          <div><div class="metric-val">199 <em>Specs</em></div><div class="metric-lbl">Zero-Raster HTML/SVG/MathML</div></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- WORLD 02: 3D HARDWARE MONOLITH RING -->
-    <section class="world-section" id="world-02">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 02 // <span>HOLOGRAPHIC 3D DISPLAY RING</span></div>
-        <h2>Verified Live Across 7 Runtime Targets</h2>
-        <p class="prose">
-          Click any floating 3D hardware display — or step around the carousel — to inspect real verified captures with eased quartic rotation and CRT/hologram shader focus.
-        </p>
-        <div class="action-strip">
-          <button class="link-action" id="prevHwBtn" type="button">&larr; Prev Target</button>
-          <button class="link-action" id="nextHwBtn" type="button">Next Target &rarr;</button>
-          <a class="link-action secondary" id="hwLink" href="atari/">Launch Live Emulator / Captures &rarr;</a>
-        </div>
-      </div>
-
-      <div class="editorial-wide reveal swap-fade" id="hwTelemetry">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;">
-          <div>
-            <div class="eyebrow" id="hwClass" style="margin-bottom:4px;">CLASS 1A // BARE-METAL MC68000</div>
-            <h2 id="hwTitle" style="font-size:22px;margin:0 0 6px;">Atari 520STfm — Shadow Dojo OS v2.5.0 (8 MHz 68000)</h2>
-          </div>
-          <span class="mono c-cyan" id="hwIndex" style="font-size:12px;">TARGET 01 / 07</span>
-        </div>
-        <p class="prose" id="hwDesc" style="margin:0 0 12px;"></p>
-        <div class="metric-line" style="max-width:none;background:none;backdrop-filter:none;">
-          <div><div class="metric-val" id="hwArith" style="font-size:15px;">Q16.16 / Q2.30</div><div class="metric-lbl">Arithmetic Kernel</div></div>
-          <div><div class="metric-val" id="hwZbuf" style="font-size:15px;">0 Bytes</div><div class="metric-lbl">Z-Buffer Memory</div></div>
-          <div><div class="metric-val" id="hwFoot" style="font-size:15px;">512 KiB ST-RAM</div><div class="metric-lbl">Verified Footprint</div></div>
-          <div><div class="metric-val c-em" id="hwProof" style="font-size:15px;">Live Web Hatari 2.6.1</div><div class="metric-lbl">Empirical Receipt</div></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- WORLD 03: 3D 11-CRATE CONSTELLATION & DOCUMENT REFERENCE RUSTDOC INDEX -->
-    <section class="world-section" id="world-03">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 03 // <span>DOCUMENT REFERENCE API &amp; 3D CONSTELLATION</span></div>
-        <h2>11 Public Zero-Unsafe Rust Crates in 3D Space</h2>
-        <p class="prose">
-          Click any polyhedron in the 3D orbital constellation or any row in the live ledger below to illuminate dependency paths across the public framework crates and jump straight into full generated <code>rustdoc</code> HTML documentation.
-        </p>
-        <div class="action-strip">
-          <button class="link-action" id="explodeBtn" type="button">Explode Strata: OFF</button>
-          <a class="link-action secondary" id="pickedCrateApiLink" href="api/vux_math/index.html">Open vux-math rustdoc &rarr;</a>
-          <a class="link-action secondary" href="reference/">Full Document Reference Index</a>
-        </div>
-        <div class="mono c-em" id="pickedCrateHud" style="font-size:12px;margin-top:12px;">ACTIVE NODE: vux-math</div>
-      </div>
-
-      <div class="editorial-wide reveal">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
-          <span class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;">AUTO-EXTRACTED PUBLIC CRATE LEDGER &rarr; FULL RUSTDOC AT /api/</span>
-          <input class="inline-input" id="crateSearch" type="text" placeholder="Filter 11 public crates (math, font, bsp, html, render, dsl, runtime, splat, genui)..." />
-        </div>
-        <div class="table-wrap" style="margin:0;">
-          <table class="ledger-table" id="crateTable">
-            <thead>
-              <tr><th>Crate</th><th>Surface</th><th>Responsibility</th><th>Reference</th></tr>
-            </thead>
-            <tbody>
-              {"".join(crate_rows)}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- WORLD 04: LIVE ARCHIFY 5-MODE INTERACTIVE BLUEPRINTS + QUICKSTART -->
-    <section class="world-section" id="world-04">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 04 // <span>ARCHIFY 5-MODE VERIFIED BLUEPRINTS</span></div>
-        <h2>Interactive Repo-Grounded Architecture</h2>
-        <p class="prose">
-          All five Archify showcase blueprints below are compiled, validated, and browser-checked directly against commit <code>1c501b9</code> with clickable GitHub source line anchors.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" id="archOpenFull" href="{first_arch[2]}" target="_blank" rel="noopener">Open Fullscreen Blueprint &rarr;</a>
-          <a class="link-action secondary" href="architecture/">Dedicated Archify Explorer</a>
-        </div>
-      </div>
-
-      <div class="editorial-wide reveal">
-        <div class="tab-rail" id="archTabs">{arch_btns}</div>
-        <div id="archSwap" class="swap-fade" style="margin-bottom:12px;">
-          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-            <span class="mono c-em" id="diagRoute" style="font-size:12px;">{first_arch[2]}</span>
-            <span class="mono muted" id="diagSources" style="font-size:11px;">{esc(first_arch[4])}</span>
-          </div>
-          <p class="prose" id="diagSummary" style="margin:6px 0 0;font-size:14px;">{esc(first_arch[3])}</p>
-        </div>
-        <iframe id="archLiveFrame" class="stage-frame compact" src="{first_arch[2]}" title="Interactive Archify Blueprint" loading="lazy"></iframe>
-
-        <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--hairline);">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-            <div class="tab-rail" id="codeTabs" style="margin-bottom:0;border-bottom:none;">
-              <button class="tab-btn active" data-code="cli" type="button">vux CLI &amp; Native Apps</button>
-              <button class="tab-btn" data-code="dsl" type="button">VUX-DSL Program</button>
-              <button class="tab-btn" data-code="mcu" type="button">ARMv6-M Bare-Metal</button>
-              <button class="tab-btn" data-code="bsp" type="button">Two-Tier BSP (vux-bsp)</button>
-            </div>
-            <button class="hud-btn" id="copyCodeBtn" type="button">Copy Snippet</button>
-          </div>
-          <pre class="code-strip swap-fade" id="codeBlock" style="margin-top:10px;"># Build, test &amp; launch native GPU apps or multi-backend renderer
-cargo test --workspace --release
-cargo run -p vux-runtime --example counter_todo --release
-cargo run -p vux-cli --release -- render showcase --backend all
-cargo run -p vux-cli --release -- dsl lsp</pre>
-        </div>
-      </div>
-    </section>
-
-    <!-- WORLD 05: WHY BSP? TWO-TIER N-D -> 3D INNOVATION & WHITEPAPER -->
-    <section class="world-section" id="world-05">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 05 // <span>WHY BSP? THE TWO-TIER ARCHITECTURAL BREAKTHROUGH</span></div>
-        <h2>Why Binary Space Partitioning &mdash; And Why It Is Innovative</h2>
-        <p class="prose">
-          Most modern engines split UI visibility, data compression, and 3D analytics across three incompatible silos (Z-buffers, gzip/JSON, and t-SNE/UMAP). VectorUX uses a <strong>decoupled Two-Tier BSP</strong> so one mathematical structure eliminates hardware depth buffers, answers spatial queries <em>inside</em> compressed streams without decompression, and stays 60&nbsp;FPS dynamic via <code>0.010&nbsp;ms</code> slab updates.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" href="guide/#why-bsp">Read Deep-Dive: Why BSP? &rarr;</a>
-          <a class="link-action" href="course/#ch-bsp">Interactive BSP Masterclass &rarr;</a>
-          <a class="link-action secondary" href="whitepaper/">Open Full KaTeX Whitepaper</a>
-          <a class="link-action secondary" href="whitepaper/vectorux_whitepaper.pdf">Download IEEEtran PDF</a>
-        </div>
-      </div>
-
-      <div class="editorial-wide reveal">
-        <div class="split-3" style="margin-bottom:20px;">
-          <div>
-            <div class="mono c-cyan" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">01 // 0-BYTE Z-BUFFER ANYWHERE</div>
-            <p class="prose" style="font-size:13.5px;margin:0;">
-              A 1080p 32-bit Z-buffer burns <strong>8.3 MB</strong> of VRAM and still breaks translucent modals. VectorUX's <strong>Tier-2 Render-BSP</strong> emits exact painter's order in <strong>&le; 512 B</strong> of stack SRAM with <strong>0 occlusion inversions</strong> — enabling identical 3D UI on an 8&nbsp;MHz Atari ST, a 1,024&nbsp;B Flipper Zero LCD, pen plotters, and WebGL2.
-            </p>
-          </div>
-          <div class="split-divider">
-            <div class="mono c-em" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">02 // COMPRESS + QUERY WITHOUT UNZIPPING</div>
-            <p class="prose" style="font-size:13.5px;margin:0;">
-              <strong>Tier-1 Data-BSP (<code>VUXB</code>)</strong> puts compressed leaves directly inside an <em>N</em>-D hyperplane tree pruned by exact BFOS dynamic programming. It beats JSON by <strong>3.4&ndash;6.1&times;</strong> and host C <code>zlib</code> by <strong>1.15&ndash;1.72&times;</strong>, while answering range queries in <strong>47&ndash;168 &mu;s</strong> by scanning just <strong>0.83%&ndash;2.65%</strong> of bytes.
-            </p>
-          </div>
-          <div class="split-divider">
-            <div class="mono c-amb" style="font-size:11px;letter-spacing:0.12em;margin-bottom:6px;">03 // DECOUPLED + 60 FPS DYNAMIC</div>
-            <p class="prose" style="font-size:13.5px;margin:0;">
-              Projecting an <em>N</em>-D BSP directly to 3D causes <strong>1,616</strong> visibility inversions (Theorem 4.1). Decoupling Tier-1 from Tier-2 via <strong>Stiefel Pad&eacute;(13) geodesics</strong> + two-level dynamic slabs gives <strong>0 inversions</strong>, <strong>0.010 ms</strong> moving UI updates (<strong>161&times;</strong> faster than rebuild), and <strong>2.50 ms</strong> live <em>N</em>-D rotation.
-            </p>
-          </div>
-        </div>
-
-        <div class="table-wrap" style="margin:0;">
-          <table class="ledger-table" style="font-size:12.5px;">
-            <thead>
-              <tr><th>Capability</th><th>Conventional Stack (Z-Buffer + JSON/gzip + t-SNE)</th><th>VectorUX Two-Tier BSP (<code>vux-bsp</code>)</th></tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono c-cyan">3D Visibility &amp; Transparency</td><td>8.3 MB Z-buffer @ 1080p; Z-fighting; fails on alpha modals &amp; 1-bit displays</td><td><strong>0 B Z-buffer</strong> (&le; 512 B Q30 stack); exact order &amp; transparency on MC68000 to WebGL2</td></tr>
-              <tr><td class="mono c-cyan">Compressed Spatial Queries</td><td>Must decompress 100% of gzip/JSON before filtering or indexing</td><td><strong>0.83%&ndash;2.65% bytes scanned</strong> via <code>right_skip_bytes</code>; <strong>1.1&ndash;2.6 &mu;s</strong> point / <strong>47&ndash;168 &mu;s</strong> range</td></tr>
-              <tr><td class="mono c-cyan">Dynamic UI &amp; N-D Rotation</td><td>Static 1990s BSP myth or non-invertible t-SNE/UMAP point clouds</td><td><strong>0.010 ms</strong> dynamic UI slabs (161&times; faster); <strong>0.0025 ms</strong> traversal; invertible Stiefel geodesics</td></tr>
-              <tr><td class="mono c-cyan">Honest Physics Limits</td><td>Hidden blow-up or silent quality degradation</td><td>Automatic <code>0x04</code> raw fallback at Shannon noise floor; oblique PCA only where variance spreads diagonally (<strong>+16.38%</strong> on A2)</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- WORLD 06: INTERACTIVE TRAINING COURSE — ATOMICS OF VECTORUX -->
-    <section class="world-section" id="world-06">
-      <div class="editorial-block reveal">
-        <div class="eyebrow">WORLD 06 // <span>INTERACTIVE TRAINING COURSE &middot; ALL AGES</span></div>
-        <h2>Learn Everything About VectorUX &mdash; <span class="accent-grad">From First Principles</span></h2>
-        <p class="prose">
-          Crafted so a curious 10-year-old and a veteran graphics engineer can both master every idea without losing a single technical detail. Explore <strong>5 thorough chapters</strong> and <strong>11 live 60&nbsp;FPS animated lab modes</strong> covering Vectors, 130 years of Display History, the Doom-to-VectorUX Law, John Carmack's BSP &amp; VectorUX Two-Tier BSP, and Gaussian Splats.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" href="course/">Launch Module 1: Atomics of VectorUX &rarr;</a>
-          <a class="link-action secondary" href="course/#ch-bsp">Jump to BSP Masterclass</a>
-          <a class="link-action secondary" href="course/#ch-splats">Jump to Gaussian Splats</a>
-        </div>
-      </div>
-
-      <div class="editorial-wide reveal">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
-          <span class="mono c-em" style="font-size:11px;letter-spacing:0.12em;">MODULE 01 SYLLABUS // INTRODUCTION TO THE ATOMICS OF VECTORUX (5 CHAPTERS + 11 LAB MODES + 18-TERM GLOSSARY + 8-SCENARIO EXAM)</span>
-          <a class="mono c-cyan" href="course/" style="font-size:11.5px;">OPEN FULL COURSE &rarr;</a>
-        </div>
-        <div class="table-wrap" style="margin:0;">
-          <table class="ledger-table" style="font-size:12.5px;">
-            <thead>
-              <tr><th>Lesson</th><th>Topic</th><th>Interactive Animated Labs</th><th>Launch</th></tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono c-cyan">1.1</td><td><strong>What Are Vectors?</strong> (Coordinates, Curves &amp; SDFs)</td><td>1000&times; Infinite Magnifier + Draggable B&eacute;zier String Art &amp; SDF Sonar</td><td class="mono"><a href="course/#ch-vectors">Open &rarr;</a></td></tr>
-              <tr><td class="mono c-cyan">1.2</td><td><strong>How Do Displays Work?</strong> (130-Year Physics History)</td><td>6-Era Hardware Time Machine (XY CRT, Plotter, Braille, Atari ST, Flipper 1-Bit Bayer, OLED)</td><td class="mono"><a href="course/#ch-displays">Open &rarr;</a></td></tr>
-              <tr><td class="mono c-cyan">1.3</td><td><strong>The VectorUX Law</strong> (Doom Law &rarr; Paper Blueprint &amp; Axioms)</td><td>On-Paper Equation Sketchpad + &ldquo;Can It Run VectorUX?&rdquo; A1&ndash;A4 Axiom Stress-Tester</td><td class="mono"><a href="course/#ch-law">Open &rarr;</a></td></tr>
-              <tr><td class="mono c-cyan">1.4</td><td><strong>Deep Dive: BSP</strong> (6-Part Masterclass: Painter &rarr; Doom &rarr; Two-Tier)</td><td>Live BSP Builder + <code>s(eye)</code> Trace + Doom <code>solidsegs</code> + VUXB Skip-Jump + Glass Slab + Theorem 4.1 Split-View</td><td class="mono"><a href="course/#ch-bsp">Open &rarr;</a></td></tr>
-              <tr><td class="mono c-cyan">1.5</td><td><strong>Gaussian Splats</strong> (Bell Curves, EWA &amp; Clean-Room Codecs)</td><td>Single-Splat Bell Curve &amp; 1-Bit Bayer + 3D Orbiting Splat Sculptor w/ 50% X-Ray</td><td class="mono"><a href="course/#ch-splats">Open &rarr;</a></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
-
-{render_footer("./", root_sha)}
-{render_search_overlay()}
-  <script src="search.js"></script>
-  <script type="module" src="home-3d.js"></script>
-</body>
-</html>
-"""
+    toc.extend([
+        {"id": "publication-figures", "label": "Publication SVG Figures", "sub": False},
+        {"id": "lean4-corpus", "label": "Lean 4 Formal Corpus", "sub": False},
+        {"id": "sealed-ledger", "label": "Sealed SHA-256 Ledger", "sub": False},
+    ])
+    return {"tocTitle": "ON THIS PAGE — WHITEPAPER", "toc": toc, "blocks": blocks, "leanModules": lean_files}
 
 
 # ---------------------------------------------------------------------------
-# Page 2: Progressive Guide (/guide/) — All Audiences -> Embedded/Bare-Metal
+# Portal Page Payload Builders (Home, Guide, Examples, Architecture, Reference, Atari, Flipper)
 # ---------------------------------------------------------------------------
-def build_guide_page(ledger: dict[str, Any], whatwg: dict[str, Any]) -> str:
+def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
+    crate_rows = [
+        {
+            "cells": [
+                [{"t": "link", "v": api["crate_name"], "href": f"api/{api['doc_name']}/index.html"}],
+                [{"t": "mono", "v": f"{api['module_count']} mods / {api['item_count']} pub"}],
+                [{"t": "text", "v": api["summary"]}],
+                [{"t": "link", "v": "API →", "href": f"api/{api['doc_name']}/index.html"}],
+            ]
+        }
+        for api in crate_apis
+    ]
+    blocks = [
+        {
+            "type": "editorialBox",
+            "id": "w1-hero",
+            "maxW": 560,
+            "blocks": [
+                {"type": "eyebrow", "left": "THE VECTOR LAW", "right": f"ANYWHERE RUNTIME v{VERSION}"},
+                {"type": "h1", "hero": True, "runs": [{"t": "bold", "v": "One Mathematical Graph."}, {"t": "br"}, {"t": "grad", "v": "Every Display on Earth."}]},
+                {"type": "p", "size": 15.2, "runs": md_to_runs(
+                    "**For everyone:** normal apps freeze text and buttons into flat pixel grids that blur when zoomed and break across devices. "
+                    "**VectorUX** keeps every glyph, layout, and 3D surface as live math — running the same zero-dependency core from a "
+                    "**1985 8 MHz Atari 520STfm** and a pocket **Flipper Zero** to **WebGL2**, bare-metal **Linux**, and **Unreal Engine 5.8**."
+                )},
+                {
+                    "type": "actions",
+                    "items": [
+                        {"label": "Start Interactive Training Course →", "href": "course/"},
+                        {"label": "Photorealistic 3DGS Lens →", "href": "lumina/"},
+                        {"label": "Explore 4-Layer Splat Observatory →", "href": "splats/"},
+                        {"label": "Boot Live Atari 520STfm →", "href": "atari/"},
+                        {"label": "Launch Flipper Zero Emulator →", "href": "flipper/"},
+                        {"label": "Why BSP?", "href": "guide/#why-bsp", "secondary": True},
+                        {"label": "Pure-Vector 3D Studio", "href": "studio/", "secondary": True},
+                        {"label": "Progressive Guide", "href": "guide/", "secondary": True},
+                    ],
+                },
+            ],
+        },
+        {"type": "custom", "widgetId": "home:world1-controls", "height": 42},
+        {
+            "type": "metrics",
+            "items": [
+                {"parts": [{"v": "0"}, {"v": "deps", "c": "cyan", "sm": True}, {"v": "/"}, {"v": "0"}, {"v": "unsafe", "c": "cyan", "sm": True}], "label": "Pure Rust 2024 Core"},
+                {"parts": [{"v": "0"}, {"v": "Bytes", "c": "cyan", "sm": True}], "label": "Z-Buffer Across 7 Backends"},
+                {"parts": [{"v": "25,891"}, {"v": "B", "c": "cyan", "sm": True}], "label": "ARMv6-M Flash (0 FPU)"},
+                {"parts": [{"v": "199"}, {"v": "Specs", "c": "cyan", "sm": True}], "label": "Zero-Raster HTML/SVG/MathML"},
+            ],
+        },
+        {"type": "divider", "id": "w2-hardware"},
+        {"type": "eyebrow", "leftCol": True, "left": "WORLD 02", "right": "HOLOGRAPHIC 3D DISPLAY RING · 2DGS PLATES"},
+        {"type": "h2", "leftCol": True, "text": "Verified Live Across 7 Runtime Targets"},
+        {"type": "p", "leftCol": True, "runs": md_to_runs("Click any floating 3D hardware monolith or target chip below to inspect real verified hardware captures rendered natively as VUXP 2D Gaussian Splats (zero HTML `<img>` tags). Toggle **Vectors** in the top bar and slide from `0%` to `100%` to reveal every Bézier curve, SDF wireframe, and Gaussian ellipsoid underneath.")},
+        {"type": "custom", "leftCol": True, "widgetId": "home:world2-hw", "height": 146},
+        {"type": "divider", "id": "w3-crates"},
+        {"type": "eyebrow", "left": "WORLD 03", "right": "PURE-VECTOR API & 3D CONSTELLATION"},
+        {"type": "h2", "text": "11 Public Zero-Unsafe Rust Crates in 3D Space"},
+        {"type": "p", "runs": md_to_runs("Click any polyhedron in the 3D orbital constellation or filter the live crate ledger below to jump directly into full pure-VectorUX Rust API documentation and source code.")},
+        {"type": "custom", "widgetId": "home:world3-crates", "height": 168},
+        {"type": "input", "inputId": "crateSearch", "placeholder": "Filter 11 public crates (math, font, bsp, html, render, dsl, runtime, splat, genui)...", "width": 520},
+        {"type": "table", "filterInputId": "crateSearch", "headers": ["Crate", "Surface", "Responsibility", "API"], "colWeights": [0.16, 0.17, 0.57, 0.10], "rows": crate_rows},
+        {"type": "divider", "id": "w4-architecture"},
+        {"type": "eyebrow", "left": "WORLD 04", "right": "ARCHIFY 5-MODE INTERACTIVE BLUEPRINTS"},
+        {"type": "h2", "text": "Interactive Repo-Grounded Architecture & Quickstart"},
+        {"type": "custom", "widgetId": "home:archify-tabs", "height": 420},
+        {
+            "type": "custom",
+            "widgetId": "home:code-tabs",
+            "height": 210,
+            "snippets": [
+                {"label": "vux CLI & Native Apps", "code": "# Build, test & launch native GPU apps or multi-backend renderer\ncargo test --workspace --release\ncargo run -p vux-runtime --example counter_todo --release\ncargo run -p vux-cli --release -- render showcase --backend all\ncargo run -p vux-cli --release -- dsl lsp"},
+                {"label": "VUX-DSL Program", "code": "tokens atelier {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  accent: oklch(0.72, 0.16, 220, 1.0)\n}\nscreen telemetry_panel {\n  panel width: 640 height: 360 depth: 12.0 {\n    heading \"ANYWHERE RUNTIME TELEMETRY\"\n    metric label: \"Z-Buffer\" value: \"0 B\"\n  }\n}"},
+                {"label": "ARMv6-M Bare-Metal", "code": "// #![no_std] Q16.16 Flipper Zero / Cortex-M0+ (25,891 B Flash, 1,040 B SRAM)\nuse vux_math::q16::Q16;\nuse vux_render::mono_1bit::Mono1BitFb;\nlet mut fb = Mono1BitFb::<128, 64>::new(); // 1,024 B exact VRAM, 0 B Z-Buf"},
+                {"label": "Two-Tier BSP (vux-bsp)", "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;"},
+            ],
+        },
+        {"type": "divider", "id": "w5-benchmarks"},
+        {"type": "eyebrow", "left": "WORLD 05", "right": "WHY BSP? THE TWO-TIER ARCHITECTURAL BREAKTHROUGH"},
+        {"type": "h2", "text": "Why Binary Space Partitioning — And Why It Is Innovative"},
+        {"type": "p", "runs": md_to_runs("VectorUX unifies 0-byte Z-buffer visibility, compressed `O(h)` spatial queries without decompression, and smooth 60 FPS dynamic UI slabs inside one deterministic `#![no_std]` Rust kernel.")},
+        {
+            "type": "swissGrid",
+            "cols": 3,
+            "cells": [
+                {"kicker": "01 // 0-BYTE Z-BUFFER", "title": "Exact 3D Anywhere", "accent": "cyan", "runs": md_to_runs("Eliminates 8.3 MB 1080p Z-buffers; emits exact painter's order in `<= 512 B` stack SRAM with **0 inversions** from Atari ST to WebGL2.")},
+                {"kicker": "02 // ZERO-UNZIP VUXB", "title": "Compress + Query", "accent": "em", "runs": md_to_runs("Beats JSON by **3.4–6.1×** and C `zlib` by **1.15–1.72×**, answering range queries in **47–168 μs** touching **0.83–2.65%** of bytes.")},
+                {"kicker": "03 // DECOUPLED DYNAMIC", "title": "60 FPS + Stiefel", "accent": "amb", "runs": md_to_runs("Decouples Tier-1 (`T_N`) from Tier-2 (`T_3D`) via Stiefel Padé(13) (**0 inversions**) + **0.010 ms** dynamic slabs (**161× faster**).")},
+            ],
+        },
+        {
+            "type": "actions",
+            "items": [
+                {"label": "Read Deep-Dive: Why BSP? →", "href": "guide/#why-bsp"},
+                {"label": "Interactive BSP Masterclass →", "href": "course/#ch-bsp"},
+                {"label": "Open Scientific Whitepaper", "href": "whitepaper/", "secondary": True},
+                {"label": "Download IEEEtran PDF", "href": "whitepaper/vectorux_whitepaper.pdf", "secondary": True},
+            ],
+        },
+        {"type": "divider", "id": "w6-getstarted"},
+        {"type": "eyebrow", "left": "WORLD 06", "right": "INTERACTIVE TRAINING COURSE · ALL AGES"},
+        {"type": "h2", "runs": [{"t": "bold", "v": "Learn VectorUX — "}, {"t": "grad", "v": "From First Principles"}]},
+        {"type": "p", "runs": md_to_runs("Crafted for both curious 10-year-olds and veteran graphics engineers: **5 deep chapters**, **10 interactive 60 FPS animated labs (11 modes)**, an **18-term searchable atomic glossary**, and an **8-scenario mastery exam**.")},
+        {
+            "type": "table",
+            "headers": ["Lesson", "Topic", "Interactive Animated Labs", "Open"],
+            "colWeights": [0.10, 0.34, 0.44, 0.12],
+            "rows": [
+                {"cells": [[{"t": "cyan", "v": "1.1"}], md_to_runs("**What Are Vectors?** Coordinates, Curves & SDFs"), md_to_runs("1000× Magnifier + Draggable Bézier & SDF Sonar"), [{"t": "link", "v": "Open →", "href": "course/#ch-vectors"}]]},
+                {"cells": [[{"t": "cyan", "v": "1.2"}], md_to_runs("**How Displays Work** (130-Year History)"), md_to_runs("6-Era Time Machine (CRT, Plotter, Atari, E-Ink, Flipper Bayer, OLED)"), [{"t": "link", "v": "Open →", "href": "course/#ch-displays"}]]},
+                {"cells": [[{"t": "cyan", "v": "1.3"}], md_to_runs("**The VectorUX Law** (Axioms A1–A4)"), md_to_runs("On-Paper 164 B Blueprint + 8-Device Axiom Stress-Tester"), [{"t": "link", "v": "Open →", "href": "course/#ch-law"}]]},
+                {"cells": [[{"t": "cyan", "v": "1.4"}], md_to_runs("**Deep Dive: BSP** (Painter → Doom → Two-Tier)"), md_to_runs("Live BSP Pinwheel + Doom solidsegs + VUXB Skip-Jump + Glass Slab + Thm 4.1"), [{"t": "link", "v": "Open →", "href": "course/#ch-bsp"}]]},
+                {"cells": [[{"t": "cyan", "v": "1.5"}], md_to_runs("**Gaussian Splats** (Bell Curves & Codecs)"), md_to_runs("Single-Splat Bell Curve & 1-Bit Bayer + 3D Orbiting Splat Sculptor"), [{"t": "link", "v": "Open →", "href": "course/#ch-splats"}]]},
+            ],
+        },
+        {"type": "actions", "items": [{"label": "Launch Module 1 Training Academy →", "href": "course/", "active": True}, {"label": "Open Pure-Vector 3D Studio", "href": "studio/", "secondary": True}, {"label": "Open VUX-DSL IDE", "href": "ide/", "secondary": True}]},
+    ]
+    return {"fullWidth": False, "transparent": True, "homeStage": True, "blocks": blocks}
+
+
+def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
     elements = whatwg.get("elements", [])
     input_types = whatwg.get("input_types", [])
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-
-    elem_rows = "".join(
-        f'<tr><td class="mono c-cyan">&lt;{esc(e["tag"])}&gt;</td>'
-        f'<td>{esc(e.get("description", ""))}</td>'
-        f'<td class="mono" style="font-size:11.5px;">{esc(e.get("categories", ""))}</td>'
-        f'<td class="mono muted" style="font-size:11.5px;">{esc(e.get("interface", ""))}</td></tr>'
-        for e in elements
-    )
-    input_list = ", ".join(
-        f'<code>{esc(it["type"] if isinstance(it, dict) else str(it))}</code>'
-        for it in input_types
-    )
-
-    body = f"""  <div class="page-shell">
-    <aside class="toc-rail" aria-label="Guide outline">
-      <button class="toc-toggle" type="button" aria-expanded="false">
-        <span>On This Page &mdash; Progressive Guide (18)</span>
-        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
-      </button>
-      <ul class="toc-list">
-        <li><a href="#everyone">1. For Everyone (Plain English)</a></li>
-        <li><a href="#vector-law" class="sub">The Vector Law Axiom</a></li>
-        <li><a href="#why-bsp">2. Why BSP? (Core Innovation)</a></li>
-        <li><a href="#bsp-no-zbuf" class="sub">Why Not a Z-Buffer?</a></li>
-        <li><a href="#bsp-unified" class="sub">Compress + Query + Visualize</a></li>
-        <li><a href="#bsp-two-tier" class="sub">Two-Tier Separation (Thm 4.1)</a></li>
-        <li><a href="#bsp-dynamic" class="sub">60 FPS Dynamic Slabs</a></li>
-        <li><a href="#bsp-comparison" class="sub">Traditional vs. VectorUX BSP</a></li>
-        <li><a href="#designers">3. For Designers &amp; UX</a></li>
-        <li><a href="#display-classes" class="sub">5 Display Classes</a></li>
-        <li><a href="#typography-color" class="sub">vux-font &amp; OKLCH Color</a></li>
-        <li><a href="#developers">4. For Application Developers</a></li>
-        <li><a href="#quickstart" class="sub">Quick Start &amp; CLI</a></li>
-        <li><a href="#vux-dsl" class="sub">VUX-DSL Reactive Language</a></li>
-        <li><a href="#html199" class="sub">199-Spec HTML/SVG/MathML</a></li>
-        <li><a href="#embedded">5. For Embedded &amp; Bare-Metal</a></li>
-        <li><a href="#dual-arith" class="sub">Q16.16 vs det_f64</a></li>
-        <li><a href="#atari-case" class="sub">Atari 520STfm Case Study</a></li>
-      </ul>
-    </aside>
-
-    <article class="doc-article">
-      <section class="doc-section" id="everyone">
-        <div class="eyebrow">PROGRESSIVE DOCUMENTATION // <span>START HERE FOR ALL AUDIENCES</span></div>
-        <h1>VectorUX: A Vectorized Framework for <span class="accent-grad">Anywhere Runtime</span></h1>
-        <p>
-          Most user interfaces are drawn like photographs: text is stamped into small image tiles, icons are fixed pixel grids, and 3D views require a heavy gaming GPU and megabytes of depth-buffer memory. When you zoom in, move to an e-ink reader, boot a minimalist Linux console, or target a 1980s or pocket microcontroller, those pixel stacks collapse.
-        </p>
-        <p>
-          <strong>VectorUX takes the opposite approach.</strong> Every letter, button, scrollbar, chart, and 3D surface stays as pure mathematical equations (curves, planes, and Signed Distance Fields) all the way to the physical display. Because the scene is compact mathematics rather than pre-baked pixels, one single UI definition renders crisply from <strong>1&times; to 1000&times; zoom with 0 bytes of extra RAM</strong> — on a 1985 8&nbsp;MHz Atari 520STfm, a Flipper Zero pocket device, a browser WebGL2 canvas, a bare-metal Linux framebuffer, or Unreal Engine 5.8.
-        </p>
-        <blockquote id="vector-law">
-          <strong>The Vector Law:</strong> "If a device has a display satisfying minimal separability, contrast, temporal realizability, and deterministic addressability axioms, it can render any finite VectorUX Equation Graph with deterministically bounded geometric error and zero raster assets."
-        </blockquote>
-        <div class="action-strip">
-          <a class="link-action" href="../atari/">Boot Live Atari 520STfm &rarr;</a>
-          <a class="link-action" href="../flipper/">Launch Live Flipper Zero &rarr;</a>
-          <a class="link-action secondary" href="../studio/">Live WebGL2 Studio</a>
-          <a class="link-action secondary" href="../examples/">Inspect 20 Hardware Captures</a>
-        </div>
-      </section>
-
-      <section class="doc-section" id="why-bsp">
-        <div class="eyebrow">ARCHITECTURAL BREAKTHROUGH // <span>WHY BINARY SPACE PARTITIONING (BSP)?</span></div>
-        <h2>Why VectorUX Uses BSP &mdash; And What Makes It Innovative</h2>
-        <p>
-          When most engineers hear <em>Binary Space Partitioning (BSP)</em>, they picture 1990s 3D video game maps that took twenty minutes to compile and could never move. So why would a modern Rust framework choose BSP as its foundational geometry and data structure?
-        </p>
-        <p>
-          <strong>Because VectorUX solves three hard problems at once that conventional stacks break apart:</strong> (1) exact 3D &amp; layered UI visibility on devices with <strong>0 bytes of Z-buffer</strong>, (2) <strong>zero-decompression spatial queries</strong> directly inside a compressed high-dimensional file, and (3) smooth, invertible <strong><em>N</em>-D &rarr; 3D visual exploration</strong> at 60&nbsp;FPS. No Z-buffer, no BVH, and no gzip/JSON + t-SNE stack can do all three inside one deterministic <code>#![no_std]</code> kernel.
-        </p>
-
-        <h3 id="bsp-no-zbuf">2.1 Why Not Just Use a Hardware Z-Buffer?</h3>
-        <p>
-          A traditional Z-buffer stores a per-pixel depth value across the whole screen. At <code>1920&times;1080&times;32-bit</code>, that costs <strong>8.3&nbsp;MB of VRAM</strong> before you draw a single widget, demands GPU depth hardware, suffers from floating-point Z-fighting on thin UI layers, and <em>still fails</em> on semi-transparent panels (glass cards, shadows, tooltips) because Z-buffers cannot sort alpha-blended fragments. Worse, an 8&nbsp;MHz Atari 520STfm, a Flipper Zero with <strong>1,024&nbsp;B</strong> of 1-bit LCD VRAM, a 1016&nbsp;DPI pen plotter, or a Braille terminal simply <strong>does not have a Z-buffer</strong>.
-        </p>
-        <p>
-          VectorUX's <strong>Tier-2 Render-BSP (<code>vux_bsp::RenderBsp3D</code> / <code>RenderBspSliceQ30</code>)</strong> partitions 3D panels and primitives along oriented planes so an iterative explicit-stack traversal (<code>MAX_RENDER_BSP_DEPTH = 64</code>, <strong>&le; 512&nbsp;B SRAM</strong> on integer Q30) emits every surface in exact back-to-front or front-to-back visibility order for <em>any</em> camera angle:
-        </p>
-        <ul>
-          <li><strong>Zero Z-buffer hardware required:</strong> Identical exact 3D occlusion runs live in <a href="../atari/">Web Hatari (MC68000)</a>, <a href="../flipper/">Flipper Zero (ARMv6-M)</a>, and <a href="../studio/">WebGL2</a> (verified <code>DEPTH_BITS = 0</code>).</li>
-          <li><strong>Perfect analytical transparency &amp; 0% Z-fighting:</strong> Translucent overlays and coplanar panels composite strictly back-to-front (with explicit coplanar emission when the camera lies exactly on a split plane, achieving <strong>0 occlusion inversions</strong> across 36 camera poses).</li>
-          <li><strong>Front-to-back hidden-line clipping:</strong> Physical vector pen plotters (HP-GL/2) and occluded wireframe views skip hidden rear strokes instead of scribbling over foreground geometry.</li>
-        </ul>
-
-        <h3 id="bsp-unified">2.2 One Tree Unifies Compression, Spatial Indexing &amp; 3D Visualization</h3>
-        <p>
-          In conventional data applications, high-dimensional datasets (telemetry streams, sensor matrices, embeddings, frame states) are trapped in a three-way split: an opaque compressed archive (<code>gzip</code>/<code>brotli</code>/JSON) that must be fully unzipped to inspect a single row, a separate spatial index (KD-tree/R-tree) rebuilt in RAM, and a non-invertible scatter projection (t-SNE/UMAP) for 3D visualization.
-        </p>
-        <p>
-          VectorUX's <strong>Tier-1 Data-BSP (<code>VUXB</code> v1.0)</strong> merges all three into a single wire format. It recursively splits <em>N</em>-dimensional space using candidate <code>AxisAligned</code>, <code>SparseKAxis</code>, or <code>ObliquePca</code> hyperplanes, prunes the tree to the exact globally optimal rate-distortion frontier via <code>O(|T_0|)</code> <strong>BFOS dynamic programming</strong>, and stores bit-exact adaptive columnar residuals inside each leaf:
-        </p>
-        <ul>
-          <li><strong>Beats general-purpose compressors on structured manifolds:</strong> Lossless <code>0-ULP</code> <code>VUXB</code> is <strong>3.4&ndash;6.1&times; smaller than JSON</strong> and beats host C <code>lz4</code> and <code>zlib</code> by <strong>1.15&ndash;1.72&times;</strong> on structured 16D&ndash;32D datasets (<code>A1&ndash;A4</code>), while bounded-error lossy mode reaches <strong>140&times;&ndash;711&times;</strong> compression.</li>
-          <li><strong>Query <em>inside</em> the compressed file without decompressing it:</strong> Every internal node embeds an exact <code>right_skip_bytes</code> offset and bounding box. <code>VuxbView::query_point</code> and <code>query_range</code> skip entire irrelevant subtrees in <code>O(1)</code> pointer hops — answering point queries in <strong>1.1&ndash;2.6&nbsp;&mu;s</strong> and range queries in <strong>47&ndash;168&nbsp;&mu;s</strong> while touching just <strong>0.83%&ndash;2.65%</strong> of the compressed file.</li>
-          <li><strong>Built-in safety &amp; honest physics floor:</strong> Strict slice-shrinking decoding prevents malicious cycles and OOM bombs (<code>0</code> panics across 100,000 fuzz mutations), and pure i.i.d. noise automatically triggers <code>0x04 IncompressibleRawFallbackLeaf</code> (<code>0.999&times;</code>, zero blow-up) instead of fighting the Shannon entropy bound.</li>
-        </ul>
-
-        <h3 id="bsp-two-tier">2.3 The Key Architectural Innovation: Decoupling Tier 1 from Tier 2 (Theorem 4.1)</h3>
-        <p>
-          A subtle geometric trap defeats naive multi-dimensional BSP renderers: you <strong>cannot</strong> traverse an <em>N</em>-dimensional Data-BSP directly in painter's order after projecting its leaves into 3D. Whenever a high-dimensional split normal has <em>any</em> component orthogonal to the 3D viewing frame, points from the front and back <em>N</em>-D half-spaces project onto overlapping 3D regions — causing severe visual occlusion glitches (empirically <strong>1,616 occlusion inversions</strong> in VectorUX's negative control).
-        </p>
-        <p>
-          VectorUX solves this with strict <strong>Two-Tier Coupled Decoupling</strong> bridged by a smooth manifold projector:
-        </p>
-        <div class="split-3" style="margin:14px 0 18px;">
-          <div>
-            <h4>Tier 1: N-D Data BSP (<code>T_N</code>)</h4>
-            <p style="font-size:13.5px;">Lives in <code>R^N</code>. Owns BFOS compression, adaptive columnar leaves, SHA-256 integrity, and <code>O(h)</code> streaming queries without touching camera geometry.</p>
-          </div>
-          <div class="split-divider">
-            <h4>Bridge: Stiefel Pad&eacute;(13)</h4>
-            <p style="font-size:13.5px;">Rotates smoothly across hidden dimensions <code>4..N</code> along exact <code>SO(N)</code> geodesics in <code>O(N)</code> time (<code>||Y^T Y - I|| = 0.0</code>), mapping extra axes into OKLCH color &amp; superquadric shape.</p>
-          </div>
-          <div class="split-divider">
-            <h4>Tier 2: 3D Render BSP (<code>T_3D</code>)</h4>
-            <p style="font-size:13.5px;">Lives strictly in <code>R^3</code>. Partitions the projected 3D leaves or UI surfaces cleanly along 3D planes, guaranteeing <strong>0 occlusion inversions</strong> and <strong>0 B Z-buffer</strong>.</p>
-          </div>
-        </div>
-
-        <h3 id="bsp-dynamic">2.4 Busting the &ldquo;Static 1990s BSP&rdquo; Myth: Real-Time 60/120 FPS UI</h3>
-        <p>
-          Classic game BSP trees were slow because they merged static world triangles and dynamic moving entities into one giant monolithic compile. VectorUX separates them using a <strong>Two-Level Static Backdrop + Dynamic Slab</strong> architecture (<code>vux_bsp::DynamicSlab</code>):
-        </p>
-        <ul>
-          <li><strong>Static UI Backdrop:</strong> Builds a 2,000-primitive screen layout in <strong>2.454&nbsp;ms</strong> (max depth <code>11</code>, split ratio <code>1.0</code>).</li>
-          <li><strong>Dynamic Moving UI Slabs:</strong> Moving dialogs, tooltips, popovers, cursors, and dragging cards update in <strong>0.010&nbsp;ms</strong> (32 slabs) to <strong>0.015&nbsp;ms</strong> (64 slabs) — <strong>161.5&times; faster</strong> than rebuilding — and full desktop back-to-front traversal completes in <strong>0.0025&nbsp;ms</strong>.</li>
-          <li><strong>Live <em>N</em>-D Data Rotation:</strong> Even when rotating a 16-dimensional dataset live along a Stiefel geodesic, <code>RenderBsp3D::build_stiefel_leaves</code> rebuilds 512 projected 3D leaf volumes in <strong>2.502&nbsp;ms</strong> median (<strong>2.813&nbsp;ms</strong> p99) — well inside a 16.6&nbsp;ms 60&nbsp;FPS frame budget.</li>
-        </ul>
-
-        <h3 id="bsp-comparison">2.5 Side-by-Side: Conventional Stack vs. VectorUX Two-Tier BSP</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Dimension</th><th>Conventional UI / Data Stack</th><th>VectorUX Two-Tier BSP (<code>vux-bsp</code>)</th></tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono c-cyan">Depth Memory</td><td>8.3 MB Z-buffer @ 1080p; impossible on MCUs / Atari ST / plotters</td><td><strong>0 B Z-buffer</strong> (&le; 512 B Q30 stack SRAM) across all 7 display backends</td></tr>
-              <tr><td class="mono c-cyan">Alpha &amp; Overlays</td><td>Requires separate OIT / depth-peeling passes; Z-fighting risk</td><td><strong>Exact back-to-front order</strong> by construction; 0 occlusion inversions</td></tr>
-              <tr><td class="mono c-cyan">Data File &amp; Index</td><td>Separate gzip/JSON archive + separate RAM KD-tree/R-tree</td><td><strong>One <code>VUXB</code> file</strong>: 3.4&ndash;6.1&times; smaller than JSON + <code>1.1&ndash;168 &mu;s</code> queries scanning &lt; 2.7% bytes</td></tr>
-              <tr><td class="mono c-cyan">High-D Exploration</td><td>Static non-invertible t-SNE / UMAP projections</td><td><strong>Invertible Stiefel Pad&eacute;(13) geodesics</strong> + <code>2.50 ms</code> live 3D BSP leaf updates</td></tr>
-              <tr><td class="mono c-cyan">Interactive UI Motion</td><td>Assumed &ldquo;too slow to rebuild&rdquo;</td><td><strong>0.010 ms</strong> two-level dynamic slab updates (161&times; faster than rebuild)</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <pre><code>// Real vux-bsp API: compress once, query without decompressing, render with 0 B Z-buffer
-use vux_bsp::{{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb}};
-
-let mut diags = Vec::new();
-let vuxb_bytes = encode_vuxb(&amp;records, count, dims, &amp;DataBspConfig::default(), &amp;mut diags)?;
-let view = VuxbView::parse(&amp;vuxb_bytes)?;
-let (hits, matched, stats) = view.query_range(&amp;min_b, &amp;max_b, &amp;DecodeBudget::default())?;
-let render_tree = RenderBsp3D::build_static(&amp;prims, 2.0)?; // 0 B Z-buffer exact order</code></pre>
-
-        <div class="action-strip">
-          <a class="link-action" href="../course/#ch-bsp">Interactive BSP Training Course (Module 1) &rarr;</a>
-          <a class="link-action" href="../atari/">See 0-Byte Z-Buffer BSP on 8 MHz Atari ST &rarr;</a>
-          <a class="link-action" href="../flipper/">See 0-Byte Z-Buffer BSP on Flipper Zero &rarr;</a>
-          <a class="link-action secondary" href="../api/vux_bsp/index.html">Open vux_bsp rustdoc</a>
-          <a class="link-action secondary" href="../whitepaper/#4-two-tier-coupled-bsp-compression-native-3d-visualizati">Read Formal Proofs (Section 4)</a>
-        </div>
-      </section>
-
-      <section class="doc-section" id="designers">
-        <div class="eyebrow">TIER 3 // <span>FOR DESIGNERS &amp; UX ARCHITECTS</span></div>
-        <h2>One Design Language Across Five Hardware Classes</h2>
-        <p>
-          Instead of redrawing separate mockups for mobile, web, terminal, e-ink, and XR, VectorUX maps your design tokens, OKLCH palette, and 87 built-in HCI patterns deterministically onto five formal display classes:
-        </p>
-        <div class="table-wrap" id="display-classes">
-          <table>
-            <thead>
-              <tr><th>Class</th><th>Backend Crate Module</th><th>Target Displays</th><th>Arithmetic</th><th>Z-Buffer</th></tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono c-cyan">Class 0</td><td class="mono">braille_tty</td><td>VT100/Kitty TTY, Unicode Braille U+2800..U+28FF, tactile displays</td><td>Q16.16 Integer</td><td class="c-em">0 Bytes</td></tr>
-              <tr><td class="mono c-cyan">Class 1A</td><td class="mono">mono_1bit</td><td>ARM Cortex-M0+ Flipper Zero, Atari SM124, SSD1306 OLED, E-Ink</td><td>100% Integer Q16.16</td><td class="c-em">0 Bytes</td></tr>
-              <tr><td class="mono c-cyan">Class 1B</td><td class="mono">rgb_raster</td><td>VectorUX Linux OS /dev/fb0, Atari STfm RGB, headless CI golden oracle</td><td>det_f64 / Q16</td><td class="c-em">0 Bytes</td></tr>
-              <tr><td class="mono c-cyan">Class 2</td><td class="mono">svg_path, plotter_hpgl, canvas2d_js</td><td>SVG 2.0 documents, 1016 DPI HP-GL/2 pen plotters, XY vector CRTs</td><td>det_f64</td><td class="c-em">0 Bytes</td></tr>
-              <tr><td class="mono c-cyan">Class 3</td><td class="mono">webgl2_sdf</td><td>Browser WebGL2 (GLSL 300 es), Unreal Engine 5.8, spatial XR HMDs</td><td>det_f64 rebase &rarr; GPU f32</td><td class="c-em">0 Bytes</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <h3 id="typography-color">Dual-Mode Analytical Typography &amp; Perceptual OKLCH</h3>
-        <ul>
-          <li><strong>Zero Font Atlases (<code>vux-font</code>):</strong> 486 unique Tier-1 glyphs (ASCII, Latin-1, Greek/Math, UI/Box, Hebrew, Arabic contextual RTL, Hiragana, Katakana, Kanji/Ruby). Mode 1 single-stroke ROM fits in <code>6,088 B</code> core (<code>20,254 B</code> full); Mode 2 quadratic B&eacute;zier outlines evaluate directly on WebGL2 via public-domain Lengyel/Slug banded winding with <code>0.006132 px</code> max Hausdorff error across 0&deg;&ndash;75&deg; tilt.</li>
-          <li><strong>Zero Kerning Collisions:</strong> Bandwise analytical optical kerning verified across all <code>486&sup2; = 236,196</code> bold pairs with <code>0</code> collisions in both <code>f64</code> and <code>Q16</code>.</li>
-          <li><strong>Perceptual OKLCH Operators:</strong> Operator A maps unbounded data fields into a cusp-free sRGB interior cylinder (<code>C0 = 0.08</code>); Operator B provides full-gamut UI color with exact clamped WCAG 2.1 contrast ratio verification (1:1 to 21:1).</li>
-        </ul>
-      </section>
-
-      <section class="doc-section" id="developers">
-        <div class="eyebrow">TIER 4 // <span>FOR APPLICATION &amp; WEB DEVELOPERS</span></div>
-        <h2>Public Rust Workspace &amp; Live Developer Tooling</h2>
-        <p>
-          Every public crate enforces <code>#![forbid(unsafe_code)]</code>. Tier-0 core kernel crates (<code>vux-math</code>, <code>vux-font</code>, <code>vux-bsp</code>, <code>vux-html</code>, <code>vux-render</code>, <code>vux-dsl</code>) and the clean-room codec crate (<code>vux-splat</code>) carry <strong>zero external runtime dependencies</strong>, while Tier-1/2 host crates (<code>vux-runtime</code>, <code>vux-genui</code>) add production native GPU rendering, 4-pass <code>0 B</code> Z-buffer Gaussian splatting, OpenType shaping, OS accessibility, and Verified GenUI protocols.
-        </p>
-
-        <h3 id="quickstart">Quick Start</h3>
-        <pre><code># Clone and run the full workspace test suite
-git clone {REPO_URL}.git
-cd vectorux-framework
-cargo test --workspace --release
-
-# Launch native GPU examples (Taffy + Parley + Vello + AccessKit + wgpu)
-cargo run -p vux-runtime --example counter_todo --release
-cargo run -p vux-genui --example genui_agent_surface --release
-
-# Render all 7 zero-Z display backends, benchmark Gaussian splats, or start LSP
-cargo run --release -p vux-cli -- render showcase --backend all
-cargo run --release -p vux-cli -- splat bench --splats 1024 --width 320 --height 240
-cargo run --release -p vux-cli -- dsl lsp
-cargo run --release -p vux-cli -- serve --port 8080</code></pre>
-
-        <h3 id="vux-dsl">VUX-DSL Reactive Architecture</h3>
-        <p>
-          <code>vux-dsl</code> provides a declarative UI language compiled into a deterministic, fuel-bounded register bytecode VM with built-in Global Navigation FSM, correlation-ID EventBus, scoped context menus, and a headless equation testing VM:
-        </p>
-        <pre><code>tokens atelier {{
-  bg: oklch(0.14, 0.02, 255, 1.0)
-  accent: oklch(0.72, 0.16, 220, 1.0)
-}}
-
-screen telemetry_panel {{
-  panel width: 640 height: 360 depth: 12.0 {{
-    heading "ANYWHERE RUNTIME TELEMETRY"
-    metric label: "Z-Buffer" value: "0 B"
-    button "Inspect 3D Wireframe" on_click: emit("toggle_wire")
-  }}
-}}
-
-navigation root initial: telemetry {{
-  viewport telemetry route: "/telemetry" screen: telemetry_panel {{
-    on "open_detail" -&gt; detail
-  }}
-}}</code></pre>
-
-        <h3 id="html199">Complete 199-Specification Zero-Raster HTML + SVG + MathML Catalog</h3>
-        <p>
-          <code>vux-html</code> compiles <strong>{len(elements)} WHATWG HTML elements</strong> + <strong>{len(input_types)} <code>&lt;input&gt;</code> states</strong> + 7 modern interactive APIs (<code>popover</code>, <code>commandfor</code>, <code>switch</code>, <code>contenteditable</code>, <code>draggable</code>, <code>is=""</code>, <code>HTMLMediaElement</code>) + 26 SVG 2.0 Core + 28 MathML Core elements directly into pure-vector SceneIR with zero OS widgets.
-        </p>
-        <p class="mono" style="font-size:12px;">Supported &lt;input&gt; states ({len(input_types)}): {input_list}</p>
-        <div style="margin:12px 0;">
-          <input class="inline-input" id="htmlTagFilter" type="text" placeholder="Filter {len(elements)} WHATWG HTML elements (e.g. canvas, dialog, table, input, math)..." />
-        </div>
-        <div class="table-wrap" style="max-height:420px;overflow-y:auto;">
-          <table class="ledger-table" id="htmlTagTable">
-            <thead><tr><th>Tag</th><th>Specification Description</th><th>Categories</th><th>DOM Interface</th></tr></thead>
-            <tbody>{elem_rows}</tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="doc-section" id="embedded">
-        <div class="eyebrow">TIER 5 // <span>FOR EMBEDDED, BARE-METAL &amp; RETRO SYSTEMS ENGINEERS</span></div>
-        <h2>Deterministic Dual-Arithmetic &amp; Bare-Metal Execution</h2>
-
-        <h3 id="dual-arith">Q16.16 / Q2.30 Integer vs. Pure-Rust <code>det_f64</code></h3>
-        <div class="split-2">
-          <div>
-            <h4>Class 0 / Class 1A — Pure Integer (<code>--no-default-features</code>)</h4>
-            <ul>
-              <li>Local domain <code>[-128, +128]</code> in <code>i32</code> Q16.16 with unsigned-magnitude RNE rounding.</li>
-              <li><code>i64</code> Q32.32 dot products &amp; 30-step restoring <code>u64</code> division (zero <code>u128</code>, zero soft-float).</li>
-              <li><code>i32</code> Q2.30 rotation matrices &amp; Q46 Render-BSP plane tests (<code>0 / 50,000</code> sign flips).</li>
-              <li>Verified ARM Cortex-M0+ ELF32: <strong>25,891 B Flash</strong>, <strong>1,040 B SRAM</strong>, <strong>0 <code>__aeabi_d*</code></strong>.</li>
-            </ul>
-          </div>
-          <div class="split-divider">
-            <h4>Class 1B / 2 / 3 — Deterministic <code>det_f64</code></h4>
-            <ul>
-              <li>Zero OS <code>libm</code> calls and zero hardware FMA contraction (<code>mul_add</code> banned).</li>
-              <li>54-bit integer-rounded <code>sqrt_f64</code> (&le; 0.5 ULP) and 1280-bit Payne-Hanek trig (&le; 1.0 ULP).</li>
-              <li>Veltkamp-Dekker double-double <code>ln_f64_dd</code>/<code>exp_f64_dd</code> (&le; 2.0 ULP).</li>
-              <li><strong>100.0% SHA-256 bit-parity</strong> across <code>x86_64 -O0/-O3</code> and 0-import <code>wasm32</code>.</li>
-            </ul>
-          </div>
-        </div>
-
-        <h3 id="atari-case">Flagship Retro Verification: Atari 520STfm (8 MHz MC68000, 512 KiB ST-RAM)</h3>
-        <p>
-          To prove VectorUX's Anywhere Runtime premise beyond modern hardware, the entire original <code>SHADOW DOJO OS / SSP-68K v2.5.0</code> bare-metal operating environment on a 1985 Atari 520STfm runs on pure VectorUX Q16.16/Q12 integer math and <code>vux-font</code> runtime stroke synthesis: zero bitmap fonts, zero raster logos, analytical Hannya Mask and SSP hex crest emblems, a walkable 3D Q12 DDA raycast labyrinth, global <code>F6</code> wireframe inspection, interactive <code>F7</code> 3D BSP 0-byte Z-buffer projection, and automatic SM124 1-bit monochrome fallback — runnable live in your browser via Web Hatari 2.6.1.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" href="../atari/">Run Live Atari 520STfm in Browser &rarr;</a>
-          <a class="link-action" href="../flipper/">Run Live Flipper Zero in Browser &rarr;</a>
-          <a class="link-action secondary" href="../examples/#atari">View All 7 Atari Captures</a>
-          <a class="link-action secondary" href="../whitepaper/">Read Mathematical Proofs</a>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    extra_js = """  <script>
-    const hf = document.getElementById('htmlTagFilter');
-    if (hf) {
-      hf.addEventListener('input', () => {
-        const q = hf.value.trim().toLowerCase();
-        document.querySelectorAll('#htmlTagTable tbody tr').forEach((tr) => {
-          tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
-        });
-      });
-    }
-  </script>"""
-
-    return wrap_inner_page(
-        title="Progressive Guide",
-        description="Progressive VectorUX documentation from plain English for all audiences through designers, developers, and bare-metal embedded engineers.",
-        root_prefix="../",
-        active="guide",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts=extra_js,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 3: Interactive Examples & Verified Multi-Runtime Gallery (/examples/)
-# ---------------------------------------------------------------------------
-def build_examples_page(ledger: dict[str, Any]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-
-    shots_json = json.dumps(
-        [
-            {
-                "file": f"../assets/screenshots/{fname}",
-                "group": grp,
-                "badge": badge,
-                "title": title,
-                "desc": desc,
-            }
-            for fname, _, grp, badge, title, desc in SCREENSHOT_MANIFEST
-        ],
-        ensure_ascii=False,
-    )
-
-    first = SCREENSHOT_MANIFEST[0]
-    body = f"""  <div class="page-shell full-width">
-    <article class="doc-article">
-      <section class="doc-section">
-        <div class="eyebrow">INTERACTIVE SANDBOXES // <span>LIVE BROWSER EMULATORS &amp; ZERO-IMPORT WASM32</span></div>
-        <h1>Interactive Examples &amp; <span class="accent-grad">Multi-Runtime Captures</span></h1>
-        <p>
-          Boot the real MC68000 <strong>Atari 520STfm</strong> (<code>Web Hatari v2.6.1</code> running <code>SHADOW DOJO OS v2.5.0</code>), control the compiled <code>#![no_std]</code> Q16.16 <strong>Flipper Zero</strong> showcase, or launch the zero-import <strong>WebGL2 Pure-Vector 3D Studio</strong> directly in your browser below, and inspect all <strong>{len(SCREENSHOT_MANIFEST)} verified hardware captures</strong>.
-        </p>
-
-        <div class="tab-rail" id="sandboxTabs">
-          <button class="tab-btn active" data-sandbox="../atari/" data-poster="../assets/screenshots/atari_splash_solid.png" type="button">01 &middot; Live Atari 520STfm (Web Hatari)</button>
-          <button class="tab-btn" data-sandbox="../flipper/" data-poster="../assets/screenshots/flipper_wasm_maze.png" type="button">02 &middot; Live Flipper Zero (Q16 WASM)</button>
-          <button class="tab-btn" data-sandbox="../studio/" data-poster="../assets/screenshots/studio_01_solid.png" type="button">03 &middot; Pure-Vector 3D Studio (/studio/)</button>
-          <button class="tab-btn" data-sandbox="../ide/" data-poster="../assets/screenshots/studio_07_webui_live_html_2d.png" type="button">04 &middot; Live VUX-DSL IDE (/ide/)</button>
-          <button class="tab-btn" data-sandbox="../splats/" data-poster="../assets/screenshots/splats_multimodal_global.png" type="button">05 &middot; 4-Layer Gaussian Splat Observatory (/splats/)</button>
-          <button class="tab-btn" data-sandbox="../lumina/" data-poster="../assets/screenshots/lumina_photorealistic_3dgs.png" type="button">06 &middot; Photorealistic 3DGS Optical Lens (/lumina/)</button>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
-          <span class="mono c-em" id="sandboxStatus" style="font-size:12px;">READY // Click Activate Inline or Open Fullscreen to run live in-browser</span>
-          <div class="action-strip" style="margin-top:0;">
-            <button class="link-action" id="activateSandboxBtn" type="button">Activate Live Runtime Inline</button>
-            <a class="link-action secondary" id="openSandboxFull" href="../atari/">Open Dedicated Emulator Page &rarr;</a>
-          </div>
-        </div>
-        <div id="sandboxMount">
-          <img id="sandboxPoster" src="../assets/screenshots/atari_splash_solid.png" alt="Live Atari 520STfm Shadow Dojo OS v2.5.0 preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />
-        </div>
-      </section>
-
-      <section class="doc-section" id="atari">
-        <div class="eyebrow">EMPIRICAL VISUAL PROOF // <span>{len(SCREENSHOT_MANIFEST)} VERIFIED RUNTIME SCREENSHOTS</span></div>
-        <h2>Cross-Hardware Capture Inspector</h2>
-        <p>
-          Every image below is a real capture from the target runtime or hardware simulator — Atari 520STfm / 1040ST (Hatari 2.6.1 MC68000 running Shadow Dojo OS v2.5.0), Flipper Zero Q16.16 WASM &amp; Class 0 Braille TTY, WASM32 WebGL2 Studio, VectorUX Linux OS (VirtualBox <code>/dev/fb0</code>), and OpenXR spatial VR.
-        </p>
-
-        <div class="tab-rail" id="shotFilterTabs">
-          <button class="tab-btn active" data-grp="all" type="button">All ({len(SCREENSHOT_MANIFEST)})</button>
-          <button class="tab-btn" data-grp="atari" type="button" id="grp-atari">Atari 520STfm 68k (7)</button>
-          <button class="tab-btn" data-grp="embedded" type="button">Flipper Zero &amp; Braille TTY (4)</button>
-          <button class="tab-btn" data-grp="web" type="button">WebGL2 Studio &amp; Splats (10)</button>
-          <button class="tab-btn" data-grp="linux" type="button" id="linux">Linux /dev/fb0 OS (2)</button>
-          <button class="tab-btn" data-grp="xr" type="button" id="xr">Spatial XR (1)</button>
-        </div>
-
-        <div class="shot-stage">
-          <div class="shot-viewport">
-            <img id="activeShotImg" src="../assets/screenshots/{first[0]}" alt="{esc(first[4])}" />
-          </div>
-          <div class="swap-fade" id="activeShotMeta">
-            <div class="eyebrow" id="activeShotBadge">{esc(first[3])}</div>
-            <h3 id="activeShotTitle" style="margin-top:0;">{esc(first[4])}</h3>
-            <p id="activeShotDesc">{esc(first[5])}</p>
-            <div class="action-strip">
-              <button class="link-action" id="shotPrevBtn" type="button">&larr; Prev Capture</button>
-              <button class="link-action" id="shotNextBtn" type="button">Next Capture &rarr;</button>
-              <a class="link-action secondary" id="shotRawLink" href="../assets/screenshots/{first[0]}" target="_blank" rel="noopener">Open Full PNG</a>
-            </div>
-            <div class="mono muted" id="shotCounter" style="font-size:11.5px;margin-top:14px;">CAPTURE 01 / {len(SCREENSHOT_MANIFEST):02d}</div>
-          </div>
-        </div>
-
-        <div class="table-wrap" style="margin-top:18px;">
-          <table class="ledger-table" id="shotLedger">
-            <thead><tr><th>#</th><th>Hardware Class</th><th>Capture</th><th>Verification Summary</th></tr></thead>
-            <tbody id="shotLedgerBody"></tbody>
-          </table>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    extra_js = f"""  <script>
-    const SHOTS = {shots_json};
-    let filtered = [...SHOTS];
-    let shotIdx = 0;
-
-    function selectShot(i) {{
-      if (!filtered.length) return;
-      shotIdx = ((i % filtered.length) + filtered.length) % filtered.length;
-      const s = filtered[shotIdx];
-      const meta = document.getElementById('activeShotMeta');
-      meta.classList.add('swapping');
-      setTimeout(() => {{
-        document.getElementById('activeShotImg').src = s.file;
-        document.getElementById('activeShotImg').alt = s.title;
-        document.getElementById('activeShotBadge').textContent = s.badge;
-        document.getElementById('activeShotTitle').textContent = s.title;
-        document.getElementById('activeShotDesc').textContent = s.desc;
-        document.getElementById('shotRawLink').href = s.file;
-        document.getElementById('shotCounter').textContent = `CAPTURE ${{String(shotIdx + 1).padStart(2, '0')}} / ${{String(filtered.length).padStart(2, '0')}}`;
-        document.querySelectorAll('#shotLedgerBody tr').forEach((tr, ri) => tr.classList.toggle('selected', ri === shotIdx));
-        meta.classList.remove('swapping');
-      }}, 120);
-    }}
-
-    function renderShotTable() {{
-      const tbody = document.getElementById('shotLedgerBody');
-      tbody.innerHTML = filtered.map((s, idx) =>
-        `<tr data-idx="${{idx}}" style="cursor:pointer;"><td class="mono c-cyan" style="white-space:nowrap;">${{String(idx + 1).padStart(2, '0')}}</td><td class="mono" style="white-space:nowrap;">${{s.badge}}</td><td><strong>${{s.title}}</strong></td><td class="muted">${{s.desc}}</td></tr>`
-      ).join('');
-      tbody.querySelectorAll('tr').forEach((tr) => tr.addEventListener('click', () => selectShot(Number(tr.dataset.idx))));
-      selectShot(0);
-    }}
-
-    document.getElementById('shotFilterTabs').addEventListener('click', (e) => {{
-      const btn = e.target.closest('button[data-grp]');
-      if (!btn) return;
-      document.querySelectorAll('#shotFilterTabs button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const g = btn.dataset.grp;
-      filtered = g === 'all' ? [...SHOTS] : SHOTS.filter((s) => s.group === g);
-      renderShotTable();
-    }});
-    document.getElementById('shotPrevBtn').addEventListener('click', () => selectShot(shotIdx - 1));
-    document.getElementById('shotNextBtn').addEventListener('click', () => selectShot(shotIdx + 1));
-    renderShotTable();
-
-    // Live Interactive Sandbox Activation (Atari Web Hatari, Flipper WASM, Studio, IDE)
-    let currentSandbox = '../atari/';
-    let currentPoster = '../assets/screenshots/atari_splash_solid.png';
-    let sandboxLive = false;
-    function mountSandbox(url, poster) {{
-      currentSandbox = url;
-      if (poster) currentPoster = poster;
-      document.getElementById('openSandboxFull').href = url;
-      if (sandboxLive) {{
-        document.getElementById('sandboxMount').innerHTML = `<iframe class="stage-frame tall" src="${{url}}" title="Live VectorUX Interactive Runtime"></iframe>`;
-        document.getElementById('sandboxStatus').textContent = `LIVE // Running ${{url}} directly inside browser`;
-      }} else {{
-        document.getElementById('sandboxMount').innerHTML = `<img src="${{currentPoster}}" alt="Runtime preview" style="width:100%;max-height:540px;object-fit:contain;border:1px solid var(--hairline);background:#02050c;display:block;" />`;
-      }}
-    }}
-    document.getElementById('sandboxTabs').addEventListener('click', (e) => {{
-      const btn = e.target.closest('button[data-sandbox]');
-      if (!btn) return;
-      document.querySelectorAll('#sandboxTabs button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      mountSandbox(btn.dataset.sandbox, btn.dataset.poster);
-    }});
-    document.getElementById('activateSandboxBtn').addEventListener('click', () => {{
-      sandboxLive = true;
-      mountSandbox(currentSandbox, currentPoster);
-    }});
-  </script>"""
-
-    return wrap_inner_page(
-        title="Interactive Examples & Runtime Captures",
-        description="Live browser Atari 520STfm Web Hatari emulator, live Flipper Zero Q16.16 WASM emulator, Pure-Vector 3D Studio, and 20 verified screenshots across all VectorUX display classes.",
-        root_prefix="../",
-        active="examples",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts=extra_js,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 3B: Live Web Hatari Atari 520STfm / 1040ST Emulator (/atari/)
-# ---------------------------------------------------------------------------
-def build_atari_emulator_page(ledger: dict[str, Any]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    body = """  <div class="page-shell full-width">
-    <article class="doc-article">
-      <section class="doc-section">
-        <div class="eyebrow">CLASS 1A LIVE HARDWARE EMULATOR // <span>WEB HATARI v2.6.1 &middot; MC68000 &middot; EMUTOS 1.4 GPLv2</span></div>
-        <h1>Atari 520STfm &mdash; <span class="accent-grad">Shadow Dojo OS v2.5.0</span></h1>
-        <p>
-          This page executes the real compiled <strong>Motorola 68000</strong> bare-metal operating system floppy (<code>atari-st-os.st</code>, 720&nbsp;KiB FAT12) inside official <strong>Hatari&nbsp;v2.6.1</strong> compiled to single-threaded WebAssembly (zero <code>SharedArrayBuffer</code> required). Everything drawn on the Atari ST screen uses pure-integer <code>Q16.16 / Q12</code> math, runtime <code>vux-font</code> glyph strokes, and a <strong>0-byte Z-buffer</strong> &mdash; zero bitmap fonts, zero FPU.
-        </p>
-
-        <div class="tab-rail" style="margin-bottom:14px;">
-          <a class="tab-btn active" data-atari-profile="rgb" href="./?monitor=rgb" style="text-decoration:none;">Atari 520STfm &middot; 512 KiB RGB (640&times;200)</a>
-          <a class="tab-btn" data-atari-profile="mono" href="./?monitor=mono" style="text-decoration:none;">Atari 1040ST &middot; 1 MiB SM124 Mono (640&times;400)</a>
-          <a class="tab-btn" href="../flipper/" style="text-decoration:none;">Switch to Flipper Zero Emulator &rarr;</a>
-        </div>
-
-        <div class="emu-stage">
-          <div>
-            <div class="crt-frame">
-              <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0" aria-label="Live Atari 520STfm Web Hatari emulator display"></canvas>
-              <div class="crt-overlay" id="atariOverlay">
-                <div class="eyebrow" style="margin:0;">WEB HATARI v2.6.1 // LOADING MC68000 WASM</div>
-                <div class="mono" id="atariOverlayTitle" style="font-size:13px;color:var(--ink);">Downloading Hatari WASM + EmuTOS + Shadow Dojo OS floppy...</div>
-              </div>
-            </div>
-
-            <form class="atari-cmd-bar" id="atariCmdForm" aria-label="Send command to Atari ST">
-              <input class="inline-input" id="atariCmdInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type Atari command (MAZE, DEMOS, SNAKE, HELP)..." aria-label="Atari ST CLI command" />
-              <button class="link-action" id="atariCmdSend" type="submit">Send &crarr;</button>
-            </form>
-
-            <div class="fkey-strip" aria-label="Atari ST Function and Directional Keys">
-              <button class="fkey-btn" data-st-key="F1" type="button">[F1] Archive</button>
-              <button class="fkey-btn" data-st-key="F2" type="button">[F2] Cipher</button>
-              <button class="fkey-btn" data-st-key="F4" type="button">[F4] Splash</button>
-              <button class="fkey-btn" data-st-key="F5" type="button">[F5] Lock</button>
-              <button class="fkey-btn accent" data-st-key="F6" type="button">[F6] Wireframe</button>
-              <button class="fkey-btn accent" data-st-key="F7" type="button">[F7] 3D Showcase Hub</button>
-              <button class="fkey-btn" data-st-key="ArrowUp" type="button" aria-label="Arrow Up">&#9650;</button>
-              <button class="fkey-btn" data-st-key="ArrowLeft" type="button" aria-label="Arrow Left">&#9664;</button>
-              <button class="fkey-btn" data-st-key="ArrowDown" type="button" aria-label="Arrow Down">&#9660;</button>
-              <button class="fkey-btn" data-st-key="ArrowRight" type="button" aria-label="Arrow Right">&#9654;</button>
-              <button class="fkey-btn" data-st-key="Enter" type="button">[ENTER]</button>
-              <button class="fkey-btn" data-st-key="Escape" type="button">[ESC]</button>
-            </div>
-
-            <div class="fkey-strip" aria-label="Quick OS Command Macros">
-              <span class="mono muted" style="font-size:11px;align-self:center;">CLI MACROS:</span>
-              <button class="fkey-btn accent" data-st-cmd="MAZE" type="button">Run MAZE (3D Raycast)</button>
-              <button class="fkey-btn accent" data-st-cmd="DEMOS" type="button">Run DEMOS (6x 3D Hub)</button>
-              <button class="fkey-btn" data-st-cmd="WIREFRAME ON" type="button">WIREFRAME ON</button>
-              <button class="fkey-btn" data-st-cmd="MINESWP" type="button">MINESWP</button>
-              <button class="fkey-btn" data-st-cmd="SNAKE" type="button">SNAKE</button>
-              <button class="fkey-btn" data-st-cmd="SELFTEST" type="button">SELFTEST</button>
-            </div>
-          </div>
-
-          <div>
-            <div class="mono c-em" id="atariStatus" style="font-size:12px;margin-bottom:12px;">INITIALIZING // Fetching Web Hatari v2.6.1...</div>
-            <div class="action-strip" style="margin-top:0;margin-bottom:16px;">
-              <button class="link-action" id="atariTurboBtn" type="button">Turbo Boot: ON</button>
-              <button class="link-action secondary" id="atariResetBtn" type="button">Cold Reset</button>
-              <button class="link-action secondary" id="atariFsBtn" type="button">Fullscreen</button>
-            </div>
-
-            <h4>Interactive Commands (Click Screen to Type)</h4>
-            <div class="table-wrap" style="margin-top:6px;">
-              <table class="ledger-table" style="font-size:12px;">
-                <thead><tr><th>Input</th><th>Shadow Dojo OS Action</th></tr></thead>
-                <tbody>
-                  <tr><td class="mono c-cyan">F7 / DEMOS</td><td>Open 6-Scene VectorUX Tier-0 3D Showcase Hub</td></tr>
-                  <tr><td class="mono c-cyan">MAZE</td><td>Walkable 3D Q12 DDA Labyrinth (WASD/Arrows + M minimap)</td></tr>
-                  <tr><td class="mono c-cyan">F6</td><td>Toggle Global Pure-Vector Wireframe Mode (DIR-05)</td></tr>
-                  <tr><td class="mono c-cyan">F1 / F2 / F4 / F5</td><td>Archive Browser / Cipher Matrix / Splash / Workstation Lock</td></tr>
-                  <tr><td class="mono c-cyan">MINESWP / SNAKE / DOJOBRK</td><td>Built-in bare-metal userland arcade programs on FAT12 A:/</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h4>Live Machine Telemetry</h4>
-            <pre class="emu-log" id="atariLog">Waiting for Web Hatari v2.6.1 runtime...</pre>
-          </div>
-        </div>
-
-        <div class="metric-line" style="max-width:none;margin-top:20px;">
-          <div><div class="metric-val">8 <em>MHz</em> MC68000</div><div class="metric-lbl">1985 16-Bit CPU (0 FPU)</div></div>
-          <div><div class="metric-val">512 <em>KiB</em></div><div class="metric-lbl">ST-RAM (32 KB Shifter VRAM)</div></div>
-          <div><div class="metric-val">0 <em>Bytes</em></div><div class="metric-lbl">Z-Buffer Across 6 3D Demos</div></div>
-          <div><div class="metric-val c-em">0 <em>Bitmaps</em></div><div class="metric-lbl">100% Runtime vux-font</div></div>
-        </div>
-
-        <p class="mono muted" style="font-size:11.5px;margin-top:20px;">
-          Open-Source License Compliance: Runs unmodified-license <a href="https://github.com/hatari/hatari" target="_blank" rel="noopener">Hatari v2.6.1</a> and <a href="https://github.com/emutos/emutos" target="_blank" rel="noopener">EmuTOS 1.4</a> under <a href="LICENSE-GPLv2.txt" target="_blank" rel="noopener">GNU GPLv2 (LICENSE-GPLv2.txt)</a>. Boot disk <code>atari-st-os.st</code> is original Shadow Software Platform / Shadow Dojo OS v2.5.0.
-        </p>
-      </section>
-    </article>
-  </div>"""
-
-    return wrap_inner_page(
-        title="Live Atari 520STfm Web Hatari Emulator",
-        description="Run the real MC68000 Shadow Dojo OS v2.5.0 VectorUX floppy image live in your browser via Web Hatari v2.6.1 and GPLv2 EmuTOS.",
-        root_prefix="../",
-        active="atari",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts='  <script src="./atari-emu.js"></script>',
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 3C: Live Flipper Zero Rust WASM Hardware Emulator (/flipper/)
-# ---------------------------------------------------------------------------
-def build_flipper_emulator_page(ledger: dict[str, Any]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    body = """  <div class="page-shell full-width">
-    <article class="doc-article">
-      <section class="doc-section">
-        <div class="eyebrow">CLASS 1A LIVE HARDWARE EMULATOR // <span>#![no_std] Q16.16 RUST &middot; 128&times;64 1-BIT ST7567 LCD</span></div>
-        <h1>Flipper Zero &mdash; <span class="accent-grad">VectorUX Q16.16 Showcase</span></h1>
-        <p>
-          This interactive emulator executes the <strong>actual upstream <code>flipper/vectorux_showcase/rust-core</code> crate</strong> (pure <code>#![no_std]</code> Rust, <code>Q16.16</code> fixed-point integer math, zero floating-point operations, zero external dependencies, <code>0</code> WASM host imports) driving a live 128&times;64 monochrome ST7567 orange dot-matrix display with the exact Furi D-pad state machine from <code>vux_showcase.c</code>.
-        </p>
-
-        <div class="tab-rail" style="margin-bottom:14px;">
-          <button class="tab-btn" data-f0-preset="splash" type="button">Splash</button>
-          <button class="tab-btn" data-f0-preset="menu" type="button">Menu (7 Apps)</button>
-          <button class="tab-btn active" data-f0-preset="maze" type="button">3D Raycast Maze</button>
-          <button class="tab-btn" data-f0-preset="bsp" type="button">3D BSP Solid</button>
-          <button class="tab-btn" data-f0-preset="wire" type="button">3D BSP Wireframe</button>
-          <button class="tab-btn" data-f0-preset="telemetry" type="button">Sys Telemetry</button>
-        </div>
-
-        <div class="emu-stage">
-          <div>
-            <div class="flipper-chassis">
-              <div class="f0-lcd-bezel">
-                <canvas id="flipperLcd" width="512" height="256" data-wasm-url="./vux_flipper_showcase.wasm" aria-label="Live Flipper Zero 128x64 ST7567 dot-matrix LCD"></canvas>
-              </div>
-              <div class="f0-controls" aria-label="Flipper Zero Hardware D-Pad Controls">
-                <div class="f0-dpad">
-                  <div></div>
-                  <button class="f0-btn" data-f0-key="up" type="button" aria-label="D-Pad Up">UP</button>
-                  <div></div>
-                  <button class="f0-btn" data-f0-key="left" type="button" aria-label="D-Pad Left">LT</button>
-                  <button class="f0-btn ok" data-f0-key="ok" type="button" aria-label="Center OK">OK</button>
-                  <button class="f0-btn" data-f0-key="right" type="button" aria-label="D-Pad Right">RT</button>
-                  <div></div>
-                  <button class="f0-btn" data-f0-key="down" type="button" aria-label="D-Pad Down">DN</button>
-                  <div></div>
-                </div>
-                <button class="f0-btn back" data-f0-key="back" type="button" aria-label="Back Button">BACK [ESC]</button>
-              </div>
-            </div>
-
-            <div class="mono c-em" id="flipperStatus" style="font-size:12px;margin-top:12px;">BOOTING // Loading vux_flipper_showcase.wasm...</div>
-            <div class="mono c-cyan" id="flipperMode" style="font-size:12px;margin-top:4px;">MODE: SPLASH</div>
-            <div class="mono muted" id="flipperMetrics" style="font-size:11.5px;margin-top:4px;">VRAM: 1,024 B (1-bit) | Z-BUF: 0 B</div>
-          </div>
-
-          <div>
-            <div class="action-strip" style="margin-top:0;margin-bottom:14px;">
-              <a class="link-action" href="./vectorux_showcase.fap" download>Download Real Hardware .fap (63.8 KB) &rarr;</a>
-              <a class="link-action secondary" href="../atari/">Open Atari 520STfm Emulator</a>
-            </div>
-
-            <h4>Hardware &amp; Keyboard Mapping</h4>
-            <div class="table-wrap" style="margin-top:6px;">
-              <table class="ledger-table" style="font-size:12px;">
-                <thead><tr><th>Control</th><th>Menu / 3D Maze / 3D BSP Behavior</th></tr></thead>
-                <tbody>
-                  <tr><td class="mono c-cyan">UP / DOWN (W/S)</td><td>Select menu app &middot; Walk forward/back in 3D Maze &middot; Switch 6 BSP scenes</td></tr>
-                  <tr><td class="mono c-cyan">LEFT / RIGHT (A/D)</td><td>Turn left/right in 3D Maze &middot; Manual orbit in 3D BSP Viewer</td></tr>
-                  <tr><td class="mono c-cyan">OK (Enter / Space)</td><td>Launch selected app &middot; Toggle Maze minimap &middot; Toggle Wireframe (hold: pause spin)</td></tr>
-                  <tr><td class="mono c-cyan">BACK (Esc / Bksp)</td><td>Return to 7-app launcher menu or replay vector splash</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h4>Live 1,024-Byte ST7567 Packed 1-Bit VRAM Dump</h4>
-            <pre class="vram-dump" id="flipperVramHex">Waiting for first frame...</pre>
-          </div>
-        </div>
-
-        <div class="metric-line" style="max-width:none;margin-top:20px;">
-          <div><div class="metric-val">45,679 <em>B</em></div><div class="metric-lbl">Zero-Import WASM Core</div></div>
-          <div><div class="metric-val">1,024 <em>B</em></div><div class="metric-lbl">128&times;64 1-Bit ST7567 VRAM</div></div>
-          <div><div class="metric-val">25,891 <em>B</em></div><div class="metric-lbl">ARMv6-M Flash (0 soft-float)</div></div>
-          <div><div class="metric-val c-em">63,804 <em>B</em></div><div class="metric-lbl">Compiled Flipper .fap Binary</div></div>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    return wrap_inner_page(
-        title="Live Flipper Zero VectorUX Web Emulator",
-        description="Interactive browser Flipper Zero 128x64 ST7567 LCD emulator running the real compiled #![no_std] Q16.16 Rust VectorUX showcase.",
-        root_prefix="../",
-        active="flipper",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts='  <script src="./flipper-emu.js"></script>',
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 4: Archify 5-Mode Interactive Architecture Explorer (/architecture/)
-# ---------------------------------------------------------------------------
-def build_architecture_page(ledger: dict[str, Any]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    tabs = "".join(
-        f'<button class="tab-btn {"active" if idx == 0 else ""}" data-idx="{idx}" type="button">{esc(lbl)}</button>'
-        for idx, (_, lbl, _, _, _) in enumerate(ARCHIFY_DIAGRAMS)
-    )
-    rows = "".join(
-        f'<tr><td class="mono c-cyan">{esc(lbl)}</td>'
-        f'<td>{esc(summary)}</td>'
-        f'<td class="mono" style="font-size:11.5px;">{esc(srcs)}</td>'
-        f'<td class="mono"><a href="../{href}" target="_blank" rel="noopener">Fullscreen &rarr;</a></td></tr>'
-        for _, lbl, href, summary, srcs in ARCHIFY_DIAGRAMS
-    )
-    diags_json = json.dumps(
-        [{"label": lbl, "href": f"../{href}", "summary": summary, "sources": srcs} for _, lbl, href, summary, srcs in ARCHIFY_DIAGRAMS],
-        ensure_ascii=False,
-    )
-    first = ARCHIFY_DIAGRAMS[0]
-
-    body = f"""  <div class="page-shell full-width">
-    <article class="doc-article">
-      <section class="doc-section">
-        <div class="eyebrow">ARCHIFY SHOWCASE SUITE // <span>5 REPO-GROUNDED INTERACTIVE BLUEPRINTS</span></div>
-        <h1>System Architecture &amp; <span class="accent-grad">Dataflow Blueprints</span></h1>
-        <p>
-          Every diagram below is generated via <strong>Archify (<code>quality: showcase</code>, <code>animation: trace</code>)</strong> against commit <code>1c501b91</code>, verified through <code>validate</code>, <code>deliver</code>, <code>check</code>, and Chromium <code>browser-check</code> with live pan/zoom, guided view toggles, and clickable GitHub source citations.
-        </p>
-
-        <div class="tab-rail" id="archExplorerTabs">{tabs}</div>
-        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:10px;">
-          <p id="archDesc" style="margin:0;max-width:820px;">{esc(first[3])}</p>
-          <a class="link-action" id="archFullLink" href="../{first[2]}" target="_blank" rel="noopener">Open Fullscreen SVG &rarr;</a>
-        </div>
-        <div class="mono muted" id="archSrcLine" style="font-size:11.5px;margin-bottom:12px;">Sources: {esc(first[4])}</div>
-        <iframe id="archFrame" class="stage-frame tall" src="../{first[2]}" title="Interactive Archify Diagram"></iframe>
-      </section>
-
-      <section class="doc-section">
-        <div class="eyebrow">BLUEPRINT INVENTORY // <span>DIRECT LINKS &amp; SOURCE ANCHORS</span></div>
-        <div class="table-wrap">
-          <table class="ledger-table">
-            <thead><tr><th>Blueprint</th><th>Architectural Scope</th><th>Verified Source Anchors</th><th>Open</th></tr></thead>
-            <tbody>{rows}</tbody>
-          </table>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    extra_js = f"""  <script>
-    const DIAGS = {diags_json};
-    document.getElementById('archExplorerTabs').addEventListener('click', (e) => {{
-      const btn = e.target.closest('button[data-idx]');
-      if (!btn) return;
-      document.querySelectorAll('#archExplorerTabs button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const d = DIAGS[Number(btn.dataset.idx)];
-      const frame = document.getElementById('archFrame');
-      frame.style.opacity = '0.25';
-      frame.src = d.href;
-      frame.onload = () => {{ frame.style.opacity = '1'; }};
-      document.getElementById('archDesc').textContent = d.summary;
-      document.getElementById('archSrcLine').textContent = 'Sources: ' + d.sources;
-      document.getElementById('archFullLink').href = d.href;
-    }});
-  </script>"""
-
-    return wrap_inner_page(
-        title="Archify Architecture Blueprints",
-        description="Interactive Archify showcase blueprints for VectorUXFramework: Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence, and Release Lifecycle.",
-        root_prefix="../",
-        active="architecture",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts=extra_js,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 5: Full Document Reference Hub (/reference/)
-# ---------------------------------------------------------------------------
-def build_reference_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-
-    toc_crates = "".join(
-        f'<li><a href="#crate-{esc(c[0])}" class="sub">{esc(c[0])}</a></li>'
-        for c in CRATE_SPECS
-    )
-
-    crate_sections = []
-    for (cname, dname, tier, guar, desc), api in zip(CRATE_SPECS, crate_apis):
-        c = api["counts"]
-        rustdoc_btn = (
-            f'<a class="link-action" href="../api/{dname}/index.html">Open Full {esc(cname)} rustdoc &rarr;</a>'
-            if dname
-            else f'<a class="link-action secondary" href="{REPO_URL}/tree/main/crates/{esc(cname)}" target="_blank" rel="noopener">Browse Source on GitHub &rarr;</a>'
-        )
-        mod_rows = []
-        for m in api["modules"]:
-            top_syms = ", ".join(f'<code>{esc(it["name"])}</code>' for it in m["items"][:8])
-            if len(m["items"]) > 8:
-                top_syms += f' <span class="muted">+{len(m["items"]) - 8} more</span>'
-            mod_link = (
-                f'<a href="../api/{dname}/{m["name"]}/index.html">{esc(m["name"])}</a>'
-                if dname and m["name"] not in ("lib", "main")
-                else esc(m["name"])
-            )
-            mod_rows.append(
-                f'<tr>'
-                f'<td class="mono c-cyan">{mod_link}</td>'
-                f'<td class="mono muted">{m["lines"]} loc &middot; {len(m["items"])} pub</td>'
-                f'<td>{esc(m["doc"] or "Module exports")}</td>'
-                f'<td style="font-size:12px;">{top_syms or "<span class=muted>internal/re-export</span>"}</td>'
-                f'</tr>'
-            )
-
-        wasm_block = ""
-        if api["wasm_exports"]:
-            w_rows = "".join(
-                f'<tr><td class="mono c-em">{esc(w["name"])}</td>'
-                f'<td class="mono" style="font-size:11.5px;">({esc(w["params"])}) &rarr; {esc(w["ret"])}</td>'
-                f'<td>{esc(w["doc"] or ("Line " + w["line"]))}</td></tr>'
-                for w in api["wasm_exports"][:40]
-            )
-            wasm_block = (
-                f'<h4>Exported Zero-Import WASM32 C-ABI Functions ({len(api["wasm_exports"])} total)</h4>'
-                f'<div class="table-wrap"><table class="ledger-table">'
-                f'<thead><tr><th>Export Symbol</th><th>Signature</th><th>Description</th></tr></thead>'
-                f'<tbody>{w_rows}</tbody></table></div>'
-            )
-
-        bsp_callout = (
-            '<div style="margin:10px 0 14px;padding:10px 14px;border-left:2px solid var(--emerald);background:rgba(52,211,153,0.06);font-size:13.5px;">'
-            '<strong>Why Two-Tier BSP?</strong> Zero-byte Z-buffer visibility across 8 MHz 68000 to WebGL2 + compressed <code>O(h)</code> N-D queries without decompression. '
-            '<a href="../guide/#why-bsp">Read the full BSP architectural rationale &rarr;</a></div>'
-            if cname == "vux-bsp"
-            else ""
-        )
-
-        crate_sections.append(
-            f'<section class="doc-section crate-block" id="crate-{esc(cname)}">'
-            f'<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;">'
-            f'<div><div class="eyebrow">{esc(tier)} // <span>{esc(guar)}</span></div>'
-            f'<h2 style="margin-bottom:6px;">{esc(cname)}</h2></div>'
-            f'{rustdoc_btn}</div>'
-            f'<p>{esc(desc)}</p>'
-            f'{bsp_callout}'
-            f'<div class="mono muted" style="font-size:12px;margin-bottom:12px;">'
-            f'Lines: <strong>{api["total_lines"]:,}</strong> &middot; '
-            f'Structs: <strong>{c["struct"]}</strong> &middot; '
-            f'Enums: <strong>{c["enum"]}</strong> &middot; '
-            f'Traits: <strong>{c["trait"]}</strong> &middot; '
-            f'Public Fns: <strong>{c["fn"]}</strong></div>'
-            f'<div class="table-wrap"><table class="ledger-table">'
-            f'<thead><tr><th>Module</th><th>Size / Exports</th><th>Summary</th><th>Key Public Symbols</th></tr></thead>'
-            f'<tbody>{"".join(mod_rows)}</tbody></table></div>'
-            f'{wasm_block}</section>'
-        )
-
-    cli_rows = "".join(
-        f'<tr><td class="mono c-cyan"><strong>{esc(cmd)}</strong></td>'
-        f'<td class="mono" style="font-size:12px;">{esc(usage)}</td>'
-        f'<td>{esc(summary)}</td></tr>'
-        for cmd, usage, summary in CLI_COMMANDS
-    )
-
-    body = f"""  <div class="page-shell">
-    <aside class="toc-rail" aria-label="Reference index">
-      <button class="toc-toggle" type="button" aria-expanded="false">
-        <span>On This Page &mdash; Document Reference ({len(CRATE_SPECS) + 3})</span>
-        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
-      </button>
-      <ul class="toc-list">
-        <li><a href="#rustdoc-gateway">Full rustdoc Portal (/api/)</a></li>
-        <li><a href="#crates-index">{len(CRATE_SPECS)}-Crate Symbol Index</a></li>
-        {toc_crates}
-        <li><a href="#cli-reference">vux CLI ({len(CLI_COMMANDS)} Subcommands)</a></li>
-      </ul>
-    </aside>
-
-    <article class="doc-article">
-      <section class="doc-section" id="rustdoc-gateway">
-        <div class="eyebrow">DOCUMENT REFERENCE API // <span>{len(CRATE_SPECS)} PUBLIC CRATES + FULL RUSTDOC</span></div>
-        <h1>Complete Crate &amp; <span class="accent-grad">CLI Reference</span></h1>
-        <p>
-          This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the <strong>{len(CRATE_SPECS)} public VectorUX workspace crates</strong> (excluding internal verification harnesses), linked directly to the compiler-generated <strong><code>rustdoc</code> HTML documentation</strong> at <code>/api/</code>.
-        </p>
-        <div class="action-strip">
-          <a class="link-action" href="../api/">Browse Full rustdoc Index (/api/) &rarr;</a>
-          <a class="link-action secondary" href="../api/vux_math/index.html">vux_math</a>
-          <a class="link-action secondary" href="../api/vux_font/index.html">vux_font</a>
-          <a class="link-action secondary" href="../api/vux_bsp/index.html">vux_bsp</a>
-          <a class="link-action secondary" href="../api/vux_render/index.html">vux_render</a>
-          <a class="link-action secondary" href="../api/vux_dsl/index.html">vux_dsl</a>
-          <a class="link-action secondary" href="../api/vux_runtime/index.html">vux_runtime</a>
-          <a class="link-action secondary" href="../api/vux_splat/index.html">vux_splat</a>
-          <a class="link-action secondary" href="../api/vux_genui/index.html">vux_genui</a>
-        </div>
-        <div style="margin-top:18px;">
-          <input class="inline-input" id="refFilter" type="text" placeholder="Filter modules, structs, traits, functions, or CLI commands..." />
-        </div>
-      </section>
-
-      <div id="crates-index">
-        {"".join(crate_sections)}
-      </div>
-
-      <section class="doc-section" id="cli-reference">
-        <div class="eyebrow">UNIFIED HOST TOOLING // <span>crates/vux-cli/src/main.rs</span></div>
-        <h2><code>vux</code> Command-Line Interface ({len(CLI_COMMANDS)} Subcommands)</h2>
-        <div class="table-wrap">
-          <table class="ledger-table">
-            <thead><tr><th>Subcommand</th><th>Invocation</th><th>Capability</th></tr></thead>
-            <tbody>{cli_rows}</tbody>
-          </table>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    extra_js = """  <script>
-    const rf = document.getElementById('refFilter');
-    if (rf) {
-      rf.addEventListener('input', () => {
-        const q = rf.value.trim().toLowerCase();
-        document.querySelectorAll('.doc-article tbody tr').forEach((tr) => {
-          tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
-        });
-      });
-    }
-  </script>"""
-
-    return wrap_inner_page(
-        title="API & CLI Reference",
-        description=f"Complete document reference of modules and symbols across all {len(CRATE_SPECS)} public VectorUX Rust crates and {len(CLI_COMMANDS)} vux developer CLI subcommands.",
-        root_prefix="../",
-        active="reference",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_scripts=extra_js,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 6: Branded /api/index.html Landing Index into Generated rustdoc
-# ---------------------------------------------------------------------------
-def build_api_landing_page(ledger: dict[str, Any], crate_apis: list[dict[str, Any]]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    rows = []
-    for (cname, dname, tier, guar, desc), api in zip(CRATE_SPECS, crate_apis):
-        if not dname:
-            continue
-        c = api["counts"]
-        rows.append(
-            f'<tr>'
-            f'<td class="mono c-cyan"><strong><a href="{dname}/index.html">{esc(dname)}</a></strong></td>'
-            f'<td class="mono">{esc(cname)} &middot; {esc(guar)}</td>'
-            f'<td class="mono">{c["struct"]} structs / {c["enum"]} enums / {c["trait"]} traits / {c["fn"]} fns</td>'
-            f'<td>{esc(desc)}</td>'
-            f'</tr>'
-        )
-    body = f"""  <div class="page-shell full-width">
-    <article class="doc-article">
-      <section class="doc-section">
-        <div class="eyebrow">COMPILER-GENERATED RUSTDOC // <span>{len(CRATE_SPECS)} WORKSPACE CRATES &middot; 0 WARNINGS</span></div>
-        <h1>VectorUX <span class="accent-grad">rustdoc API Portal</span></h1>
-        <p>
-          Select any workspace crate below to enter the full document reference <code>rustdoc</code> HTML documentation with cross-crate search, trait implementor lists, and syntax-highlighted source navigation.
-        </p>
-        <div class="table-wrap">
-          <table class="ledger-table">
-            <thead><tr><th>rustdoc Module</th><th>Crate &amp; Guarantee</th><th>Public API Surface</th><th>Summary</th></tr></thead>
-            <tbody>{"".join(rows)}</tbody>
-          </table>
-        </div>
-        <div class="action-strip">
-          <a class="link-action" href="vux_math/index.html">Start at vux_math &rarr;</a>
-          <a class="link-action secondary" href="../reference/">Back to Unified Reference Hub</a>
-        </div>
-      </section>
-    </article>
-  </div>"""
-    return wrap_inner_page(
-        title="rustdoc API Portal",
-        description=f"Full compiler-generated rustdoc API documentation for all {len(CRATE_SPECS)} VectorUXFramework workspace crates.",
-        root_prefix="../",
-        active="api",
-        body_html=body,
-        ledger_sha=root_sha,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Page 7: Scientific Whitepaper + KaTeX + SVG Figures + Lean 4 + Ledger (/whitepaper/)
-# ---------------------------------------------------------------------------
-def build_whitepaper_page(ledger: dict[str, Any], lean_files: list[dict[str, Any]]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    md_text = scrub_text((ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md").read_text(encoding="utf-8"))
-    wp_html, toc = render_whitepaper_markdown(md_text)
-
-    toc_html = "".join(
-        f'<li><a href="#{esc(hid)}" class="{"sub" if lvl == 3 else ""}">{esc(lbl)}</a></li>'
-        for lvl, hid, lbl in toc
-    )
-
-    # Interactive Publication SVG Figures Strip
-    fig_defs = [
-        ("figures/fig1_compression_comparison.svg", "Figure 1 — VUXB v1.0 0-ULP Lossless Compression vs. JSON, CBOR & C zlib"),
-        ("figures/fig2_rate_distortion_curves.svg", "Figure 2 — Closed-Loop BFOS Rate-Distortion Pareto Frontier Across Corpora"),
-        ("figures/fig3_zoom_ram_scaling.svg", "Figure 3 — Analytical Zoom RAM Scaling (0 B Growth vs. 962.67x Mesh Explosion)"),
-        ("figures/fig4_armv6m_flash_footprint.svg", "Figure 4 — Bare-Metal ARMv6-M (thumbv6m) Flash & SRAM Footprint Audit"),
-        ("figures/fig5_gaussian_splat_benchmarks.svg", "Figure 5 — Clean-Room Gaussian Splat Compression, 2DGS Image Fit PSNR, and wgpu 30 Parity"),
+    toc = [
+        {"id": "everyone", "label": "1. For Everyone", "sub": False},
+        {"id": "vector-law", "label": "The Vector Law Axiom", "sub": True},
+        {"id": "why-bsp", "label": "2. Why BSP? (Innovation)", "sub": False},
+        {"id": "bsp-no-zbuf", "label": "Why Not a Z-Buffer?", "sub": True},
+        {"id": "bsp-unified", "label": "Compress + Query + 3D", "sub": True},
+        {"id": "bsp-two-tier", "label": "Two-Tier (Theorem 4.1)", "sub": True},
+        {"id": "bsp-dynamic", "label": "60 FPS Dynamic Slabs", "sub": True},
+        {"id": "designers", "label": "3. For Designers & UX", "sub": False},
+        {"id": "display-classes", "label": "5 Display Classes", "sub": True},
+        {"id": "developers", "label": "4. For Developers", "sub": False},
+        {"id": "html199", "label": "199-Spec HTML Matrix", "sub": True},
+        {"id": "embedded", "label": "5. Embedded & Retro", "sub": False},
+        {"id": "atari-case", "label": "Atari 520STfm Study", "sub": True},
     ]
-    figs_html = "".join(
-        f'<figure class="wp-figure"><img src="{src}" alt="{esc(cap)}" loading="lazy" /><figcaption>{esc(cap)}</figcaption></figure>'
-        for src, cap in fig_defs
-    )
+    blocks: list[dict[str, Any]] = [
+        {"type": "eyebrow", "id": "everyone", "left": "PROGRESSIVE DOCUMENTATION", "right": "START HERE FOR ALL AUDIENCES"},
+        {"type": "h1", "runs": [{"t": "bold", "v": "VectorUX: A Vectorized Framework for "}, {"t": "grad", "v": "Anywhere Runtime"}]},
+        {"type": "p", "runs": md_to_runs("Most user interfaces are drawn like photographs: text is stamped into small image tiles, icons are fixed pixel grids, and 3D views require a heavy gaming GPU and megabytes of depth-buffer memory. When you zoom in, move to an e-ink reader, boot a minimalist Linux console, or target a 1980s or pocket microcontroller, those pixel stacks collapse.")},
+        {"type": "p", "runs": md_to_runs("**VectorUX takes the opposite approach.** Every letter, button, scrollbar, chart, and 3D surface stays as pure mathematical equations (curves, planes, and Signed Distance Fields) all the way to the physical display. Because the scene is compact mathematics rather than pre-baked pixels, one single UI definition renders crisply from **1× to 1000× zoom with 0 bytes of extra RAM** — on a 1985 8 MHz Atari 520STfm, a Flipper Zero pocket device, a browser WebGL2 canvas, a bare-metal Linux framebuffer, or Unreal Engine 5.8.")},
+        {"type": "blockquote", "id": "vector-law", "runs": md_to_runs("**The Vector Law:** \"If a device has a display satisfying minimal separability, contrast, temporal realizability, and deterministic addressability axioms, it can render any finite VectorUX Equation Graph with deterministically bounded geometric error and zero raster assets.\"")},
+        {"type": "actions", "items": [
+            {"label": "Boot Live Atari 520STfm →", "href": "atari/"},
+            {"label": "Launch Live Flipper Zero →", "href": "flipper/"},
+            {"label": "Live WebGL2 Studio", "href": "studio/", "secondary": True},
+            {"label": "Inspect 25 Hardware Captures", "href": "examples/", "secondary": True},
+        ]},
+        {"type": "divider", "id": "why-bsp"},
+        {"type": "eyebrow", "left": "ARCHITECTURAL BREAKTHROUGH", "right": "WHY BINARY SPACE PARTITIONING (BSP)?"},
+        {"type": "h2", "text": "Why VectorUX Uses BSP — And What Makes It Innovative"},
+        {"type": "p", "runs": md_to_runs("When most engineers hear *Binary Space Partitioning (BSP)*, they picture 1990s 3D video game maps that took twenty minutes to compile and could never move. So why would a modern Rust framework choose BSP as its foundational geometry and data structure?")},
+        {"type": "p", "runs": md_to_runs("**Because VectorUX solves three hard problems at once that conventional stacks break apart:** (1) exact 3D & layered UI visibility on devices with **0 bytes of Z-buffer**, (2) **zero-decompression spatial queries** directly inside a compressed high-dimensional file (`VUXB`), and (3) smooth invertible **N-D → 3D** exploration at 60 FPS.")},
+        {"type": "h3", "id": "bsp-no-zbuf", "text": "2.1 Why Not Just Use a Hardware Z-Buffer?"},
+        {"type": "p", "runs": md_to_runs("A 1080p 32-bit Z-buffer burns **8.3 MB of VRAM**, suffers from Z-fighting on thin UI cards, breaks semi-transparent modals, and cannot exist on an 8 MHz Atari 520STfm, a 1,024 B Flipper Zero LCD, a pen plotter, or a Braille terminal. Tier-2 `RenderBsp3D` / `RenderBspSliceQ30` walks an explicit `<= 512 B` SRAM stack emitting exact back-to-front or front-to-back order with **0 occlusion inversions**.")},
+        {"type": "h3", "id": "bsp-unified", "text": "2.2 One Tree Unifies Compression, Spatial Indexing & 3D Visualization"},
+        {"type": "p", "runs": md_to_runs("Tier-1 `VUXB v1.0` prunes `AxisAligned`, `SparseKAxis`, and `ObliquePca` hyperplanes via exact `O(|T_0|)` **BFOS Dynamic Programming**. Lossless `0-ULP` `VUXB` is **3.4–6.1× smaller than JSON** and beats host C `zlib` by **1.15–1.72×**, while `right_skip_bytes` answers point queries in **1.1–2.6 μs** and range queries in **47–168 μs** touching just **0.83%–2.65%** of bytes.")},
+        {"type": "h3", "id": "bsp-two-tier", "text": "2.3 Decoupling Tier 1 from Tier 2 (Theorem 4.1)"},
+        {"type": "p", "runs": md_to_runs("Projecting an N-D Data-BSP directly to 3D produces **1,616 occlusion inversions** whenever `n_perp != 0`. Decoupling Tier-1 (`T_N`) from Tier-2 (`T_3D`) across an `O(N)` **Stiefel Padé(13)** geodesic (`||Y^T Y - I|| = 0.0`) guarantees **0 inversions** across all 36 orbital poses.")},
+        {"type": "h3", "id": "bsp-dynamic", "text": "2.4 Real-Time 60/120 FPS Dynamic Slabs"},
+        {"type": "p", "runs": md_to_runs("VectorUX separates a static 2,000-primitive UI backdrop (`2.454 ms` build) from moving `DynamicSlab` modals & tooltips updating in **0.010 ms** (**161.5× faster** than rebuild) with **0.0025 ms** traversal.")},
+        {"type": "code", "copyable": True, "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet mut diags = Vec::new();\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;\nlet render_tree = RenderBsp3D::build_static(&prims, 2.0)?; // 0 B Z-buffer"},
+        {"type": "divider", "id": "designers"},
+        {"type": "eyebrow", "left": "TIER 3", "right": "FOR DESIGNERS & UX ARCHITECTS"},
+        {"type": "h2", "text": "One Design Language Across Five Hardware Classes"},
+        {
+            "type": "table",
+            "id": "display-classes",
+            "headers": ["Class", "Backend Module", "Target Displays", "Arithmetic", "Z-Buffer"],
+            "colWeights": [0.12, 0.22, 0.36, 0.18, 0.12],
+            "rows": [
+                {"cells": [[{"t": "cyan", "v": "Class 0"}], [{"t": "mono", "v": "braille_tty"}], [{"t": "text", "v": "VT100/Kitty TTY, Braille U+2800..U+28FF"}], [{"t": "mono", "v": "Q16.16"}], [{"t": "em", "v": "0 B"}]]},
+                {"cells": [[{"t": "cyan", "v": "Class 1A"}], [{"t": "mono", "v": "mono_1bit"}], [{"t": "text", "v": "Flipper Zero ARMv6-M, Atari SM124, E-Ink"}], [{"t": "mono", "v": "100% Integer"}], [{"t": "em", "v": "0 B"}]]},
+                {"cells": [[{"t": "cyan", "v": "Class 1B"}], [{"t": "mono", "v": "rgb_raster"}], [{"t": "text", "v": "Linux /dev/fb0 OS, Atari 520STfm RGB"}], [{"t": "mono", "v": "det_f64/Q16"}], [{"t": "em", "v": "0 B"}]]},
+                {"cells": [[{"t": "cyan", "v": "Class 2"}], [{"t": "mono", "v": "svg, hpgl, canvas2d"}], [{"t": "text", "v": "SVG 2.0, 1016 DPI HP-GL/2 Pen Plotters"}], [{"t": "mono", "v": "det_f64"}], [{"t": "em", "v": "0 B"}]]},
+                {"cells": [[{"t": "cyan", "v": "Class 3"}], [{"t": "mono", "v": "webgl2_sdf"}], [{"t": "text", "v": "WebGL2 GLSL 300 es, Unreal Engine 5.8, XR"}], [{"t": "mono", "v": "det_f64→f32"}], [{"t": "em", "v": "0 B"}]]},
+            ],
+        },
+        {"type": "divider", "id": "developers"},
+        {"type": "eyebrow", "left": "TIER 4", "right": "FOR APPLICATION & WEB DEVELOPERS"},
+        {"type": "h2", "id": "html199", "text": f"Complete 199-Specification Zero-Raster HTML + SVG + MathML Catalog"},
+        {"type": "p", "runs": md_to_runs(f"`vux-html` compiles **{len(elements)} WHATWG HTML elements** + **{len(input_types)} `<input>` states** + 7 modern interactive APIs + 26 SVG 2.0 Core + 28 MathML Core elements directly into pure-vector SceneIR with zero OS widgets.")},
+        {"type": "input", "inputId": "htmlTagFilter", "placeholder": f"Filter {len(elements)} WHATWG HTML elements (e.g. canvas, dialog, table, input, math)...", "width": 520},
+        {
+            "type": "table",
+            "filterInputId": "htmlTagFilter",
+            "headers": ["Tag", "Specification Description", "Categories", "DOM Interface"],
+            "colWeights": [0.14, 0.42, 0.24, 0.20],
+            "maxRows": 50,
+            "rows": [
+                {"cells": [[{"t": "cyan", "v": f"<{e['tag']}>"}], [{"t": "text", "v": e.get("description", "")}], [{"t": "mono", "v": e.get("categories", "")}], [{"t": "muted", "v": e.get("interface", "")}]]}
+                for e in elements
+            ],
+        },
+        {"type": "divider", "id": "embedded"},
+        {"type": "eyebrow", "left": "TIER 5", "right": "BARE-METAL & RETRO SYSTEMS"},
+        {"type": "h2", "text": "Deterministic Dual-Arithmetic: Q16.16 Integer vs. det_f64"},
+        {
+            "type": "swissGrid",
+            "cols": 2,
+            "cells": [
+                {"kicker": "CLASS 0 / 1A · INTEGER", "title": "Q16.16 / Q2.30 (#![no_std])", "accent": "cyan", "runs": md_to_runs("Unsigned-magnitude RNE rounding, Q32.32 dots, Q46 BSP tests (`0/50,000` sign flips). Verified ARMv6-M ELF32: **25,891 B Flash**, **1,040 B SRAM**, **0 soft-float symbols**.")},
+                {"kicker": "CLASS 1B / 2 / 3 · FLOAT", "title": "Pure-Rust det_f64", "accent": "em", "runs": md_to_runs("Zero OS `libm`, zero hardware FMA, 54-bit `sqrt_f64` (`<= 0.5 ULP`), 1280-bit Payne-Hanek trig (`<= 1.0 ULP`). **100.0% SHA-256 bit-parity** across `x86_64` and 0-import `wasm32`.")},
+            ],
+        },
+        {"type": "h3", "id": "atari-case", "text": "Flagship Retro Verification: Atari 520STfm (8 MHz MC68000, 512 KiB ST-RAM)"},
+        {"type": "p", "runs": md_to_runs("The entire `SHADOW DOJO OS / SSP-68K v2.5.0` environment on a 1985 Atari 520STfm runs on pure VectorUX Q16.16/Q12 integer math and `vux-font` runtime stroke synthesis — including analytical Hannya Mask emblems, a walkable 3D Q12 DDA labyrinth, global `F6` wireframe mode, interactive `F7` 0-byte Z-buffer 3D BSP projection, and automatic SM124 1-bit monochrome fallback.")},
+    ]
+    return {"tocTitle": "ON THIS PAGE — PROGRESSIVE GUIDE", "toc": toc, "blocks": blocks}
 
-    # Lean 4 interactive viewer
-    lean_tabs = "".join(
-        f'<button class="tab-btn {"active" if idx == 0 else ""}" data-lean="{idx}" type="button">{esc(lf["name"])} ({len(lf["theorems"])} thm)</button>'
-        for idx, lf in enumerate(lean_files)
-    )
-    lean_json = json.dumps(
-        [{"name": lf["name"], "rel": lf["rel"], "theorems": len(lf["theorems"]), "sorry": lf["sorry"], "source": lf["source"]} for lf in lean_files],
-        ensure_ascii=False,
-    )
-    total_thms = sum(len(lf["theorems"]) for lf in lean_files)
-    total_sorry = sum(lf["sorry"] for lf in lean_files)
-    first_lean = lean_files[0]
 
-    # Sealed Cryptographic Proof Ledger Table
-    ledger_rows = "".join(
-        f'<tr><td class="mono c-cyan">{esc(f["path"])}</td>'
-        f'<td class="mono">{f["bytes"]:,} B</td>'
-        f'<td class="mono muted" style="font-size:11.5px;">{esc(f["sha256"])}</td></tr>'
-        for f in ledger.get("files", [])
-    )
+def build_examples_payload() -> dict[str, Any]:
+    gallery_items = [
+        {"plate": Path(fname).stem, "category": grp, "target": badge, "title": title, "summary": desc}
+        for fname, _, grp, badge, title, desc in SCREENSHOT_MANIFEST
+    ]
+    blocks = [
+        {"type": "eyebrow", "left": "EMPIRICAL VISUAL PROOF", "right": f"{len(SCREENSHOT_MANIFEST)} VERIFIED RUNTIME SCREENSHOTS"},
+        {"type": "h1", "size": 36, "runs": [{"t": "bold", "v": "Cross-Hardware Capture Inspector"}]},
+        {"type": "p", "runs": md_to_runs("Every capture below is a real output from the target runtime or hardware simulator — Atari 520STfm / 1040ST (Hatari 2.6.1 MC68000 running Shadow Dojo OS v2.5.0), Flipper Zero Q16.16 WASM, WebGL2 Studio, VectorUX Linux `/dev/fb0`, and OpenXR spatial VR — rendered natively as quantized VUXP 2D Gaussian Splats (`0` HTML `<img>` tags).")},
+        {"type": "custom", "widgetId": "examples:gallery", "height": 760},
+    ]
+    return {"fullWidth": True, "blocks": blocks, "galleryItems": gallery_items}
 
-    pdf_mb = (ROOT / "docs" / "whitepaper" / "vectorux_whitepaper.pdf").stat().st_size / (1024 * 1024)
-    body = f"""  <div class="page-shell">
-    <aside class="toc-rail" aria-label="Whitepaper table of contents">
-      <button class="toc-toggle" type="button" aria-expanded="false">
-        <span>On This Page &mdash; Whitepaper ({len(toc) + 3})</span>
-        <span class="toc-chevron" aria-hidden="true">&#9662;</span>
-      </button>
-      <ul class="toc-list">
-        {toc_html}
-        <li><a href="#publication-figures">Publication SVG Figures</a></li>
-        <li><a href="#lean4-corpus">Lean 4 Formal Corpus</a></li>
-        <li><a href="#sealed-ledger">Sealed SHA-256 Ledger</a></li>
-      </ul>
-    </aside>
 
-    <article class="doc-article" id="whitepaperBody">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:18px;border-bottom:1px solid var(--hairline);margin-bottom:24px;">
-        <div class="mono c-em" style="font-size:11.5px;">VERIFIED PUBLICATION READER // KATEX MATH + IEEEtran PDF + LEAN 4 + SHA-256 LEDGER</div>
-        <div class="action-strip" style="margin-top:0;">
-          <a class="link-action" href="vectorux_whitepaper.pdf">Download IEEEtran PDF ({pdf_mb:.2f} MiB)</a>
-          <a class="link-action secondary" href="VECTORUX_WHITEPAPER.md">Raw Markdown</a>
-          <a class="link-action secondary" href="../proofs/ledger_manifest.json">Proof Manifest JSON</a>
-        </div>
-      </div>
+def build_architecture_payload() -> dict[str, Any]:
+    diag_objs = [
+        {"id": did, "label": lbl, "route": route, "summary": summary, "sources": sources}
+        for did, lbl, route, summary, sources in ARCHIFY_DIAGRAMS
+    ]
+    blocks = [
+        {"type": "eyebrow", "left": "ARCHIFY SHOWCASE SUITE", "right": "5 REPO-GROUNDED INTERACTIVE BLUEPRINTS"},
+        {"type": "h1", "runs": [{"t": "bold", "v": "System Architecture & "}, {"t": "grad", "v": "Dataflow Blueprints"}]},
+        {"type": "p", "runs": md_to_runs("Every diagram below is generated via **Archify** (`quality: showcase`, `animation: trace`) natively in WebGL2 with live pan/zoom, guided view toggles, dark/paper blueprint switch, and clickable repository source citations.")},
+        {"type": "custom", "widgetId": "architecture:explorer", "height": 540, "diagrams": diag_objs},
+        {"type": "divider"},
+        {"type": "h2", "text": "Blueprint Catalog & Standalone Routes"},
+        {
+            "type": "table",
+            "headers": ["Blueprint", "Focus", "Key Source Anchors", "Fullscreen"],
+            "colWeights": [0.22, 0.36, 0.30, 0.12],
+            "rows": [
+                {"cells": [[{"t": "cyan", "v": lbl}], [{"t": "text", "v": summary}], [{"t": "mono", "v": sources}], [{"t": "link", "v": "Open →", "href": route}]]}
+                for _, lbl, route, summary, sources in ARCHIFY_DIAGRAMS
+            ],
+        },
+    ]
+    return {"fullWidth": True, "blocks": blocks}
 
-      {wp_html}
 
-      <section class="doc-section" id="publication-figures">
-        <div class="eyebrow">VECTOR PUBLICATION PLATES // <span>NATIVE SVG FIGURES</span></div>
-        <h2>Empirical Benchmark Figures (Fig. 1&ndash;5)</h2>
-        {figs_html}
-      </section>
+def build_reference_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
+    toc = [
+        {"id": "crates-overview", "label": "Full rustdoc Portal (/api/)", "sub": False},
+        {"id": "crates-list", "label": "11-Crate Symbol Index", "sub": False},
+        *[{"id": f"crate-{api['crate_name']}", "label": api["crate_name"], "sub": True} for api in crate_apis],
+        {"id": "cli-reference", "label": "vux CLI (9 Subcommands)", "sub": False},
+    ]
+    blocks: list[dict[str, Any]] = [
+        {"type": "eyebrow", "id": "crates-overview", "left": "DOCUMENT REFERENCE API", "right": "11 PUBLIC CRATES · FULL RUSTDOC"},
+        {"type": "h1", "runs": [{"t": "bold", "v": "Complete Crate & "}, {"t": "grad", "v": "CLI Reference"}]},
+        {"type": "p", "runs": md_to_runs("This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the **11 public VectorUX workspace crates** (excluding internal verification harnesses), linked directly to the pure-VectorUX **rustdoc** documentation at `/api/`.")},
+        {"type": "actions", "id": "crates-list", "items": [
+            {"label": "Browse Full Rustdoc Index (/api/) →", "href": "api/"},
+            *[{"label": api["crate_name"].upper(), "href": f"api/{api['doc_name']}/index.html", "secondary": True} for api in crate_apis[:7]],
+        ]},
+        {"type": "input", "inputId": "refFilter", "placeholder": "Filter modules, structs, traits, functions, or CLI...", "width": 520},
+    ]
+    for api in crate_apis:
+        blocks.append({"type": "divider", "id": f"crate-{api['crate_name']}"})
+        blocks.append({"type": "eyebrow", "left": f"{api['stratum'].upper()} STRATUM", "right": f"{api['guarantees']} · {api['total_lines']:,} LOC"})
+        blocks.append({"type": "h2", "text": api["crate_name"]})
+        blocks.append({"type": "p", "runs": [{"t": "text", "v": api["summary"]}]})
+        blocks.append({"type": "p", "size": 12.5, "mono": True, "runs": md_to_runs(f"Lines: **{api['total_lines']:,}** · Structs: **{api['counts']['struct']}** · Enums: **{api['counts']['enum']}** · Traits: **{api['counts']['trait']}** · Public Fns: **{api['counts']['fn']}**")})
+        blocks.append({
+            "type": "table",
+            "filterInputId": "refFilter",
+            "headers": ["Module", "Size / Exports", "Summary", "Key Public Symbols"],
+            "colWeights": [0.16, 0.14, 0.36, 0.34],
+            "maxRows": 20,
+            "rows": [
+                {
+                    "cells": [
+                        [{"t": "link", "v": m["name"], "href": f"api/{api['doc_name']}/{m['name']}/index.html"}],
+                        [{"t": "mono", "v": f"{m['lines']} loc · {m['item_count']} pub"}],
+                        md_to_runs(m["doc"] or m["file"]),
+                        [{"t": "cyan", "v": ", ".join([it["name"] for it in api["items"] if it["module"] == m["name"]][:5]) or m["name"]}],
+                    ]
+                }
+                for m in api["modules"]
+            ],
+        })
 
-      <section class="doc-section" id="lean4-corpus">
-        <div class="eyebrow">MACHINE-CHECKED PROOFS // <span>{len(lean_files)} LEAN 4 MODULES &middot; {total_thms} THEOREMS &middot; {total_sorry} SORRY</span></div>
-        <h2>Lean 4 Formal Verification Corpus (<code>formal/lean/SVGUIFormal/</code>)</h2>
-        <div class="tab-rail" id="leanTabs">{lean_tabs}</div>
-        <div class="mono c-em" id="leanMeta" style="font-size:12px;margin-bottom:10px;">{esc(first_lean["rel"])} &middot; {len(first_lean["theorems"])} theorems/lemmas &middot; {first_lean["sorry"]} sorry</div>
-        <pre class="code-strip" id="leanCode" style="max-height:460px;overflow:auto;">{esc(first_lean["source"])}</pre>
-      </section>
-
-      <section class="doc-section" id="sealed-ledger">
-        <div class="eyebrow">CRYPTOGRAPHIC EVIDENCE CHAIN // <span>{len(ledger.get("files", []))} SEALED ARTIFACTS</span></div>
-        <h2>Deterministic SHA-256 Proof Ledger</h2>
-        <p class="mono" style="font-size:12.5px;">
-          Root Digest: <strong class="c-cyan">{esc(root_sha)}</strong> &middot; Verify locally via <code>vux whitepaper verify</code>
-        </p>
-        <div style="margin:10px 0;">
-          <input class="inline-input" id="ledgerFilter" type="text" placeholder="Filter {len(ledger.get('files', []))} sealed proof files..." />
-        </div>
-        <div class="table-wrap" style="max-height:460px;overflow-y:auto;">
-          <table class="ledger-table" id="ledgerTable">
-            <thead><tr><th>Artifact Path</th><th>Size</th><th>SHA-256 Digest</th></tr></thead>
-            <tbody>{ledger_rows}</tbody>
-          </table>
-        </div>
-      </section>
-    </article>
-  </div>"""
-
-    extra_head = '<link rel="stylesheet" href="../vendor/katex/katex.min.css" />'
-    extra_scripts = f"""  <script src="../vendor/katex/katex.min.js"></script>
-  <script src="../vendor/katex/auto-render.min.js"></script>
-  <script>
-    if (window.renderMathInElement) {{
-      window.renderMathInElement(document.getElementById('whitepaperBody'), {{
-        delimiters: [
-          {{ left: '\\\\[', right: '\\\\]', display: true }},
-          {{ left: '\\\\(', right: '\\\\)', display: false }}
+    blocks.append({"type": "divider", "id": "cli-reference"})
+    blocks.append({"type": "eyebrow", "left": "UNIFIED DEVELOPER CLI", "right": "vux BINARY · 9 SUBCOMMANDS"})
+    blocks.append({"type": "h2", "text": "vux CLI Reference"})
+    blocks.append({
+        "type": "table",
+        "headers": ["Command", "Usage", "Description"],
+        "colWeights": [0.16, 0.38, 0.46],
+        "rows": [
+            {"cells": [[{"t": "cyan", "v": f"vux {c}"}], [{"t": "code", "v": u}], [{"t": "text", "v": d}]]}
+            for c, u, d in CLI_COMMANDS
         ],
-        throwOnError: false
-      }});
-    }}
-    const LEAN_FILES = {lean_json};
-    document.getElementById('leanTabs').addEventListener('click', (e) => {{
-      const btn = e.target.closest('button[data-lean]');
-      if (!btn) return;
-      document.querySelectorAll('#leanTabs button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const lf = LEAN_FILES[Number(btn.dataset.lean)];
-      document.getElementById('leanMeta').textContent = `${{lf.rel}} · ${{lf.theorems}} theorems/lemmas · ${{lf.sorry}} sorry`;
-      document.getElementById('leanCode').textContent = lf.source;
-    }});
-    const lfIn = document.getElementById('ledgerFilter');
-    if (lfIn) {{
-      lfIn.addEventListener('input', () => {{
-        const q = lfIn.value.trim().toLowerCase();
-        document.querySelectorAll('#ledgerTable tbody tr').forEach((tr) => {{
-          tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
-        }});
-      }});
-    }}
-  </script>"""
+    })
+    return {"tocTitle": "ON THIS PAGE — DOCUMENT REFERENCE", "toc": toc, "blocks": blocks}
 
-    return wrap_inner_page(
-        title="Scientific Whitepaper & Formal Proofs",
-        description="Complete VectorUX Scientific Whitepaper with KaTeX mathematical typesetting, SVG figures, IEEEtran PDF, Lean 4 formal proofs, and sealed SHA-256 ledger.",
-        root_prefix="../",
-        active="whitepaper",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_head=extra_head,
-        extra_scripts=extra_scripts,
-    )
+
+def build_atari_payload() -> dict[str, Any]:
+    blocks = [
+        {"type": "eyebrow", "left": "CLASS 1A LIVE HARDWARE EMULATOR", "right": "WEB HATARI v2.6.1 · MC68000 · EMUTOS 1.4 GPLv2"},
+        {"type": "h1", "runs": [{"t": "bold", "v": "Atari 520STfm — "}, {"t": "grad", "v": "Shadow Dojo OS v2.5.0"}]},
+        {"type": "p", "runs": md_to_runs("This page executes the real compiled **Motorola 68000** bare-metal operating system floppy (`atari-st-os.st`, 720 KiB FAT12) inside official **Hatari v2.6.1** compiled to single-threaded WebAssembly (zero `SharedArrayBuffer` required). Everything drawn on the Atari ST screen uses pure-integer `Q16.16` / `Q12` math, runtime `vux-font` glyph strokes, and a **0-byte Z-buffer** — zero bitmap fonts, zero FPU.")},
+        {"type": "actions", "items": [
+            {"label": "ATARI 520STFM · 512 KIB RGB (640×200)", "href": "atari/?monitor=rgb"},
+            {"label": "ATARI 1040ST · 1 MIB SM124 MONO (640×400)", "href": "atari/?monitor=mono", "secondary": True},
+            {"label": "SWITCH TO FLIPPER ZERO EMULATOR →", "href": "flipper/", "secondary": True},
+        ]},
+        {"type": "custom", "widgetId": "atari:emulator", "height": 680},
+    ]
+    return {"fullWidth": True, "blocks": blocks}
+
+
+def build_flipper_payload() -> dict[str, Any]:
+    blocks = [
+        {"type": "eyebrow", "left": "CLASS 1A LIVE HARDWARE EMULATOR", "right": "#![NO_STD] Q16.16 RUST · 128×64 1-BIT ST7567 LCD"},
+        {"type": "h1", "runs": [{"t": "bold", "v": "Flipper Zero — "}, {"t": "grad", "v": "VectorUX Q16.16 Showcase"}]},
+        {"type": "p", "runs": md_to_runs("This interactive emulator executes the **actual upstream** `flipper/vectorux_showcase/rust-core` **crate** (pure `#![no_std]` Rust, `Q16.16` fixed-point integer math, zero floating-point operations, zero external dependencies, `0` WASM host imports) driving a live 128×64 monochrome ST7567 orange dot-matrix display with the exact Furi D-pad state machine from `vux_showcase.c`.")},
+        {"type": "custom", "widgetId": "flipper:emulator", "height": 500},
+        {"type": "actions", "items": [
+            {"label": "Download Real Hardware .FAP (63.8 KB) →", "href": "flipper/vectorux_showcase.fap"},
+            {"label": "Open Atari 520STfm Emulator", "href": "atari/", "secondary": True},
+        ]},
+    ]
+    return {"fullWidth": True, "blocks": blocks}
 
 
 # ---------------------------------------------------------------------------
-# Page 8: Interactive Laymen Training Course (/course/) — Module 1: Atomics
-# ---------------------------------------------------------------------------
-def build_course_page(ledger: dict[str, Any]) -> str:
-    root_sha = ledger["deterministic_ledger_root_sha256"]
-    body_path = ROOT / "docs" / "portal" / "course" / "module1_body.html"
-    body = body_path.read_text(encoding="utf-8")
-    return wrap_inner_page(
-        title="Training Course — Module 1: Atomics of VectorUX",
-        description="Thorough all-ages interactive VectorUX Training Academy with 5 deep chapters, 11 live 60 FPS animated lab modes, Theorem 4.1 split-view visualizer, 18-term atomic glossary, and 8-scenario mastery exam.",
-        root_prefix="../",
-        active="course",
-        body_html=body,
-        ledger_sha=root_sha,
-        extra_head='<link rel="stylesheet" href="course.css" />',
-        extra_scripts='<script src="course.js"></script>',
-    )
-
-
-# ---------------------------------------------------------------------------
-# Search Index Builder (assets/search-index.json)
+# Search Index Builder & Compliance / DIR-01 Auditors
 # ---------------------------------------------------------------------------
 def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any], lean_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [
-        {"title": "Home — 3D Spatial Portal & Custom GLSL Shaders", "category": "PORTAL", "url": "", "summary": "6 interactive Three.js 3D worlds (incl. World 06 Course), Fresnel/Thermal shaders, hardware monolith ring, 11-crate constellation.", "featured": True},
-        {"title": "Training Course — Module 1: Introduction to the Atomics of VectorUX (/course/)", "category": "COURSE", "url": "course/", "summary": "Thorough all-ages interactive academy with 11 live animated lab modes, worked examples, Theorem 4.1 visualizer, 18-term atomic glossary, and 8-scenario mastery exam.", "featured": True},
-        {"title": "Course 1.1: What Are Vectors? (Coordinates, Dot Products, 1000x Magnifier, Bézier & SDF)", "category": "COURSE", "url": "course/#ch-vectors", "summary": "Interactive pixel mosaic vs. live math recipe magnifier, worked De Casteljau trace, draggable Bézier curves, smooth-union SDF sonar, and Dual-IR fonts.", "featured": False},
-        {"title": "Course 1.2: How Do Displays Work? (130-Year Hardware History Simulator)", "category": "COURSE", "url": "course/#ch-displays", "summary": "6-era display physics breakdown and live simulator: XY Vector CRT, HP-GL/2 Pen Plotter, Braille TTY, Atari 520STfm CRT, Flipper Zero 1-Bit Bayer LCD, and RGB OLED.", "featured": False},
-        {"title": "Course 1.3: The VectorUX Law (From Doom Law to On-Paper Blueprint & A1–A4 Axioms)", "category": "COURSE", "url": "course/#ch-law", "summary": "Origin from the Doom Law, annotated 164 B paper blueprint specification, Nyquist legibility floor, and live 8-device admissibility stress-tester.", "featured": False},
-        {"title": "Course 1.4: Deep Dive Into BSP (6-Part Masterclass: Painter, Doom & VectorUX Two-Tier)", "category": "COURSE", "url": "course/#ch-bsp", "summary": "Live BSP tree + s(eye) decision trace, Z-buffer limits, Carmack's 1993 1D solidsegs engine, VUXB right_skip_bytes jumps, Dynamic Glass Slabs, and Theorem 4.1 split-view.", "featured": False},
-        {"title": "Course 1.5: Introduction to Gaussian Splats (Bell Curve, EWA, Codecs & 3D Splat Cloud)", "category": "COURSE", "url": "course/#ch-splats", "summary": "Single-splat 3-sigma bell curve & 1-bit Flipper Bayer renderer, clean-room codec matrix (.spz/.vuxs/.glb), and 3D orbiting splat cloud with 50% ellipsoid X-ray curtain.", "featured": False},
-        {"title": "Course 1.6: Searchable 18-Term Atomic Glossary & Formula Cheat-Sheet", "category": "COURSE", "url": "course/#ch-glossary", "summary": "Dual-depth plain-English and mathematical glossary covering Vector, SDF, Bayer, Axioms A1–A4, BSP, solidsegs, Theorem 4.1, VUXB, Stiefel, and Gaussian Splats.", "featured": False},
-        {"title": "Gaussian Splatting (ADR-13 & ADR-14) — EWA, 2DGS, .vuxs & Clean-Room Codecs", "category": "GAUSSIAN SPLATS", "url": "reference/#crate-vux-splat", "summary": "Zero-external-dep vux-splat (.ply/.spz/.glb/gzip + 2DGS fitter), Stiefel VUXB marginals, 4-pass 0 B Z-buf wgpu 30 compositor.", "featured": True},
-        {"title": "Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "GAUSSIAN SPLATS", "url": "splats/", "summary": "Interactive 0 B Z-buf HDR16F WebGL2 demo fusing NSF NOIRLab light contamination, USGS M4.5+ seismic depth, NOAA SWPC OVATION oval, and 14 dark-sky observatory laser beacons.", "featured": True},
-        {"title": "VectorUX Lumina — 2.5D Depth-Lifted 3D Gaussian Splatting Optical Lens (/lumina/)", "category": "GAUSSIAN SPLATS", "url": "lumina/", "summary": "Zero-CDN 0 B Z-buf WebGL2 educational optical demo rendering 44,015 monocular depth-lifted 3D Gaussians (34.41 dB PSNR, SSIM 0.9555, 488 KB VUXP, 0 textures) with click-anywhere closed-form EWA bokeh and split-curtain ellipsoid X-Ray.", "featured": True},
-        {"title": "Why BSP? — Zero-Z Visibility, Compressed O(h) Queries & Two-Tier Innovation", "category": "ARCHITECTURE", "url": "guide/#why-bsp", "summary": "Why VectorUX uses decoupled Two-Tier BSP (VUXB + 0 B Z-buffer Render-BSP + Stiefel Padé(13) + 0.010 ms dynamic slabs).", "featured": True},
-        {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Run real MC68000 Shadow Dojo OS v2.5.0 (512 KiB RGB & SM124 1-Bit Mono) directly in browser via Hatari v2.6.1.", "featured": True},
-        {"title": "Live Flipper Zero Hardware Web Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Run real #![no_std] Q16.16 Rust showcase on interactive 128x64 ST7567 LCD with D-pad & 1,024 B VRAM dump.", "featured": True},
-        {"title": "Progressive Guide — All Audiences to Bare-Metal", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, vux-font, OKLCH, 199 HTML specs, Q16.16 vs det_f64, Shadow Dojo OS.", "featured": True},
-        {"title": "Interactive Examples & 20 Multi-Runtime Captures", "category": "EXAMPLES", "url": "examples/", "summary": "Live Atari ST, Flipper Zero, Studio & IDE sandboxes + 20 verified screenshots across all display classes.", "featured": True},
-        {"title": "Archify 5-Mode Interactive Blueprints", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Architecture, Dataflow, VUX-DSL Workflow, Frame Sequence & Release Lifecycle SVG blueprints.", "featured": True},
-        {"title": "Document Reference Hub (11 Public Crates + CLI)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted modules, structs, traits, functions & 9 vux developer CLI commands.", "featured": True},
-        {"title": "Full rustdoc HTML Documentation (/api/)", "category": "RUSTDOC", "url": "api/", "summary": "Compiler-generated Rust API documentation for all 11 public workspace crates.", "featured": True},
-        {"title": "Scientific Whitepaper (KaTeX + IEEEtran PDF + Lean 4)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Complete formal proofs, 5 publication SVG figures, 7 Lean 4 modules, SHA-256 proof ledger.", "featured": True},
-        {"title": "Live Pure-Vector 3D Studio (DIR-05 WebGL2)", "category": "SANDBOX", "url": "studio/", "summary": "Zero HTML/CSS UI, 0-import WASM32, 0-bit WebGL2 depth buffer.", "featured": True},
-        {"title": "Live Pure-Vector VUX-DSL IDE", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL code editor with IntelliSense and live preview.", "featured": True},
+        {"title": "Overview — 6-World 3D VectorUX Spatial Portal", "category": "PORTAL", "url": "", "summary": "100% Pure-VectorUX WebGL2 portal with Toggle & Split-Curtain Reveal Slider.", "featured": True},
+        {"title": "Training Course — Module 1: Atomics of VectorUX (/course/)", "category": "COURSE", "url": "course/", "summary": "All-ages academy: 5 chapters, 10 animated 60 FPS labs (11 modes), 18-term glossary, 8-scenario exam.", "featured": True},
+        {"title": "Progressive Guide — All Audiences to Bare-Metal (/guide/)", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, 199-spec HTML matrix, Q16.16 vs det_f64.", "featured": True},
+        {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Real 8 MHz MC68000 Shadow Dojo OS v2.5.0 running inside WebGL2 CRT phosphor shader.", "featured": True},
+        {"title": "Live Flipper Zero Q16.16 Rust WASM Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Zero-import #![no_std] Q16.16 Rust showcase on 128x64 ST7567 LCD with 1,024 B hex dump.", "featured": True},
+        {"title": "25 Multi-Runtime Hardware Captures as 2DGS Splats (/examples/)", "category": "EXAMPLES", "url": "examples/", "summary": "All 25 verified captures rendered natively as quantized VUXP 2D Gaussian Splat plates.", "featured": True},
+        {"title": "Archify 5-Mode Pure-Vector Blueprints (/architecture/)", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Interactive WebGL2 blueprints with view tabs and repo source anchors.", "featured": True},
+        {"title": "Document Reference Hub — 11 Crates + 9 CLI (/reference/)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted crate modules, symbols, and unified vux CLI reference.", "featured": True},
+        {"title": "Pure-Vector Rustdoc API & Source Explorer (/api/)", "category": "API", "url": "api/", "summary": "Zero-DOM WebGL2 API documentation and source viewer for all 11 public crates.", "featured": True},
+        {"title": "Scientific Whitepaper + Lean 4 + SHA-256 Ledger (/whitepaper/)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Analytical GPU math, 5 vector figures, IEEEtran PDF, 7 Lean 4 modules, sealed proof ledger.", "featured": True},
+        {"title": "4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "SPLATS", "url": "splats/", "summary": "Zero-DOM HDR16F 0-B Z-buf WebGL2 observatory: Light, USGS Seismic, NOAA Oval, Observatories.", "featured": True},
+        {"title": "VectorUX Lumina — 44,015 3DGS Optical Lens (/lumina/)", "category": "LUMINA", "url": "lumina/", "summary": "Zero-DOM WebGL2 0-B Z-buf 44,015-splat EWA bokeh optical lens with X-Ray split curtain.", "featured": True},
+        {"title": "Pure-Vector 3D Studio (/studio/)", "category": "SANDBOX", "url": "studio/", "summary": "DIR-05 zero-HTML/CSS WebGL2 CAD + 3DGS Studio.", "featured": True},
+        {"title": "Live VUX-DSL IDE (/ide/)", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL editor with live preview.", "featured": True},
     ]
-
-    for _, lbl, href, summary, _ in ARCHIFY_DIAGRAMS:
-        items.append({"title": f"Archify: {lbl}", "category": "ARCHIFY", "url": href, "summary": summary, "featured": False})
-
-    for (cname, dname, _, guar, desc), api in zip(CRATE_SPECS, crate_apis):
-        url = f"api/{dname}/index.html" if dname else f"reference/#crate-{cname}"
-        items.append({"title": cname, "category": f"CRATE ({guar})", "url": url, "summary": desc, "featured": False})
+    for _, lbl, route, summary, _ in ARCHIFY_DIAGRAMS:
+        items.append({"title": f"Archify: {lbl}", "category": "ARCHIFY", "url": route, "summary": summary, "featured": False})
+    for api in crate_apis:
+        items.append({"title": api["crate_name"], "category": f"CRATE ({api['stratum']})", "url": f"api/{api['doc_name']}/index.html", "summary": api["summary"], "featured": False})
         for m in api["modules"]:
             if m["name"] in ("lib", "main"):
                 continue
-            murl = f"api/{dname}/{m['name']}/index.html" if dname else f"reference/#crate-{cname}"
-            items.append({"title": f"{cname}::{m['name']}", "category": "MODULE", "url": murl, "summary": m["doc"] or f"{len(m['items'])} public symbols", "featured": False})
-            for sym in m["items"][:12]:
-                items.append({"title": f"{cname}::{m['name']}::{sym['name']}", "category": sym["kind"].upper(), "url": murl, "summary": sym["doc"], "featured": False})
-
+            items.append({"title": f"{api['crate_name']}::{m['name']}", "category": "MODULE", "url": f"api/{api['doc_name']}/{m['name']}/index.html", "summary": m["doc"], "featured": False})
     for cmd, usage, summary in CLI_COMMANDS:
         items.append({"title": f"vux {cmd}", "category": "CLI", "url": "reference/#cli-reference", "summary": f"{usage} — {summary}", "featured": False})
-
     for lf in lean_files:
-        items.append({"title": f"Lean 4: {lf['name']}", "category": "FORMAL PROOF", "url": "whitepaper/#lean4-corpus", "summary": f"{len(lf['theorems'])} theorems/lemmas, {lf['sorry']} sorry", "featured": False})
-
+        items.append({"title": f"Lean 4: {lf['name']}", "category": "FORMAL PROOF", "url": "whitepaper/#lean4-corpus", "summary": f"{lf['theorems']} theorems, {lf['sorry']} sorry", "featured": False})
     for el in whatwg.get("elements", []):
-        items.append({"title": f"<{el['tag']}> HTML Element", "category": "HTML 199", "url": "guide/#html199", "summary": f"{el.get('description', '')} ({el.get('interface', '')})", "featured": False})
-
+        items.append({"title": f"<{el['tag']}> HTML Element", "category": "HTML 199", "url": "guide/#html199", "summary": el.get("description", ""), "featured": False})
     return items
 
 
-# ---------------------------------------------------------------------------
-# Published Portal Sanitization (Unfinished Features + Third-Party IP Scrub)
-# ---------------------------------------------------------------------------
 def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
     cleaned = dict(raw_ledger)
-    clean_files = [
-        entry
-        for entry in raw_ledger.get("files", [])
-        if not is_excluded_symbol(entry.get("path", ""))
-    ]
+    clean_files = [e for e in raw_ledger.get("files", []) if not is_excluded_symbol(e.get("path", ""))]
     cleaned["files"] = clean_files
     cleaned["total_files_sealed"] = len(clean_files)
     return cleaned
 
 
-def sanitize_api_tree(api_out: Path) -> None:
-    # 1. Remove unfinished-feature, third-party-preset, and internal whitepaper/audit rustdoc files
-    presentron_dir = api_out / "vux_html" / "presentron"
-    if presentron_dir.is_dir():
-        shutil.rmtree(presentron_dir)
-    for internal_mod in INTERNAL_CRATE_MODULES.get("vux-cli", set()):
-        mod_dir = api_out / "vux" / internal_mod
-        if mod_dir.is_dir():
-            shutil.rmtree(mod_dir)
-        src_html = api_out / "src" / "vux" / f"{internal_mod}.rs.html"
-        if src_html.is_file():
-            src_html.unlink()
-    for path in list(api_out.rglob("*")):
-        if path.is_file() and is_excluded_symbol(path.name):
-            path.unlink()
-
-    # 2. Clean remaining HTML/JS/JSON files inside /api/ without breaking syntax
-    presentron_row_rx = re.compile(
-        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?(?:presentron|verify_adrs|elf_audit)(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
-        re.I | re.S,
-    )
-    vux_internal_row_rx = re.compile(
-        r"<(?:li|dt|tr)[^>]*>[^<]*(?:<[^>]+>[^<]*)*?(?:whitepaper|verify_adrs|elf_audit|datasets)(?:<[^>]+>[^<]*)*?</(?:li|dt|tr)>(?:\s*<dd[^>]*>.*?</dd>)?",
-        re.I | re.S,
-    )
-    for path in api_out.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in (".html", ".js", ".json", ".txt", ".css"):
-            continue
-        raw = path.read_text(encoding="utf-8", errors="replace")
-        rel_api = path.relative_to(api_out).as_posix()
-        low = raw.lower()
-        needs_vux_strip = rel_api.startswith("vux/") and path.suffix.lower() == ".html"
-        needs_scrub = any(term in low for term in BANNED_PORTAL_TERMS)
-        if not needs_vux_strip and not needs_scrub:
-            continue
-        cleaned = raw
-        if path.suffix.lower() == ".html":
-            cleaned = presentron_row_rx.sub("", cleaned)
-            if needs_vux_strip:
-                cleaned = vux_internal_row_rx.sub("", cleaned)
-        cleaned = scrub_text(cleaned)
-        path.write_text(cleaned, encoding="utf-8", newline="\n")
-
-
-def assert_zero_banned_terms(out_dir: Path) -> None:
+def assert_compliance_and_dir01(out_dir: Path) -> None:
     violations: list[str] = []
-    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".svg"}
+    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt"}
     for path in sorted(out_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in text_exts:
             continue
-        # Skip third-party GPL license file text & vendored minified KaTeX/Three bundles
         rel = path.relative_to(out_dir).as_posix()
-        if rel.startswith("vendor/") or rel.endswith("LICENSE-GPLv2.txt") or rel == "atari/hatari.js":
+        if rel.endswith("LICENSE-GPLv2.txt") or rel == "atari/hatari.js":
             continue
-        body = path.read_text(encoding="utf-8", errors="replace").lower()
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        low = raw.lower()
         for term in BANNED_PORTAL_TERMS:
-            if term in body:
-                violations.append(f"{rel} contains '{term}'")
-    # Verify internal whitepaper/audit crates never leak into public developer docs or crate index
-    public_doc_files = [
-        "index.html",
-        "home-3d.js",
-        "guide/index.html",
-        "course/index.html",
-        "course/course.js",
-        "reference/index.html",
-        "api/index.html",
-        "api/vux/index.html",
-        "assets/search-index.json",
-    ]
-    for rel in public_doc_files:
-        p = out_dir / rel
-        if not p.is_file():
-            continue
-        body = p.read_text(encoding="utf-8", errors="replace").lower()
-        for tok in INTERNAL_CRATE_TOKENS:
-            if tok in body:
-                violations.append(f"{rel} exposes internal whitepaper crate/module '{tok}'")
+            if term in low:
+                violations.append(f"BANNED TERM: {rel} contains '{term}'")
+        # Enforce DIR-01 strictly on all VectorUX portal JS & HTML shells
+        if rel.startswith("vux/") or path.suffix.lower() == ".html":
+            for tok in DIR01_BANNED_TOKENS:
+                if tok in raw:
+                    violations.append(f"DIR-01 BANLIST: {rel} contains '{tok}'")
+            if path.suffix.lower() == ".html" and not rel.startswith(("studio/", "ide/")):
+                body_m = re.search(r"<body[^>]*>(.*?)</body>", raw, re.I | re.S)
+                if not body_m:
+                    violations.append(f"DIR-05 SHELL: {rel} missing <body>")
+                else:
+                    tags = re.findall(r"<([a-zA-Z][a-zA-Z0-9]*)\b", body_m.group(1))
+                    illegal = [t for t in tags if t.lower() not in ("canvas", "script")]
+                    if illegal:
+                        violations.append(f"DIR-05 ZERO-DOM: {rel} contains illegal body tags {illegal}")
+        # Check internal crate token leaks on public developer docs (whitepaper appendix intentionally cites audit scripts)
+        if rel in (
+            "assets/search-index.json",
+            "assets/api/manifest.json",
+            "assets/pages/home.json",
+            "assets/pages/guide.json",
+            "assets/pages/course.json",
+            "assets/pages/reference.json",
+        ):
+            for tok in INTERNAL_CRATE_TOKENS:
+                if tok in low:
+                    violations.append(f"INTERNAL LEAK: {rel} exposes '{tok}'")
     if violations:
-        raise RuntimeError(
-            "Portal compliance audit failed — prohibited unfinished/copyright/internal terms found:\n  "
-            + "\n  ".join(violations[:40])
-        )
+        raise RuntimeError("Portal DIR-01/DIR-05 & governance audit FAILED:\n  " + "\n  ".join(violations[:40]))
 
 
 # ---------------------------------------------------------------------------
@@ -2382,146 +1979,240 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
 
     raw_ledger = json.loads((ROOT / "proofs" / "ledger_manifest.json").read_text(encoding="utf-8"))
     ledger = sanitize_ledger_for_portal(raw_ledger)
+    root_sha = ledger["deterministic_ledger_root_sha256"]
     whatwg = json.loads((ROOT / "docs" / "specs" / "whatwg_html_elements.json").read_text(encoding="utf-8"))
-    crate_apis = [extract_crate_api(c[0], c[1]) for c in CRATE_SPECS]
+    crate_apis = [extract_crate_api(*spec) for spec in CRATE_SPECS]
     lean_files = extract_lean_corpus()
 
-    # 1. Static portal CSS/JS & vendor bundles
-    for fname in ("styles.css", "search.js", "ambient-shader.js", "home-3d.js"):
-        shutil.copy2(PORTAL_DIR / fname, out_dir / fname)
-    shutil.copytree(PORTAL_DIR / "vendor", out_dir / "vendor")
+    # 1. Pure-VectorUX WebGL2 Runtime & Lengyel/Slug Font Bank (_site/vux/)
+    shutil.copytree(PORTAL_DIR / "vux", out_dir / "vux")
 
-    # 2. Finalized Archify Showcase HTML diagrams (hide internal harness label in sequence view)
-    (out_dir / "diagrams").mkdir(parents=True, exist_ok=True)
-    for _, _, rel_href, _, _ in ARCHIFY_DIAGRAMS:
-        src_html = PORTAL_DIR / rel_href
-        if not src_html.is_file():
-            raise FileNotFoundError(f"Missing finalized Archify diagram: {src_html}")
-        if rel_href.endswith("runtime-frame-sequence.html"):
-            txt = src_html.read_text(encoding="utf-8", errors="replace").replace("vux-wasm-shim", "WASM32 Runtime")
-            write_utf8(out_dir / rel_href, txt)
-        else:
-            shutil.copy2(src_html, out_dir / rel_href)
+    # 2. Pre-Fitted VUXP 2D Gaussian Splat Plates (_site/assets/splat_plates/)
+    shutil.copytree(PORTAL_DIR / "assets" / "splat_plates", out_dir / "assets" / "splat_plates")
 
-    # 3. Verified multi-runtime screenshots (100% original copyright-free captures)
-    shots_out = out_dir / "assets" / "screenshots"
-    shots_out.mkdir(parents=True, exist_ok=True)
-    for dest_name, rel_src, *_ in SCREENSHOT_MANIFEST:
-        src_png = ROOT / rel_src
-        if not src_png.is_file():
-            raise FileNotFoundError(f"Missing verified screenshot: {src_png}")
-        shutil.copy2(src_png, shots_out / dest_name)
+    # 3. Archify JSON Blueprints (_site/assets/diagrams/*.json) + Zero-DOM /diagrams/*.html routes
+    diag_json_dir = out_dir / "assets" / "diagrams"
+    diag_json_dir.mkdir(parents=True, exist_ok=True)
+    for did, lbl, rel_href, summary, _ in ARCHIFY_DIAGRAMS:
+        src_json = PORTAL_DIR / "diagrams" / "src" / f"{did}.json"
+        if not src_json.is_file():
+            raise FileNotFoundError(f"Missing Archify blueprint JSON: {src_json}")
+        cleaned = scrub_text(src_json.read_text(encoding="utf-8"))
+        write_utf8(diag_json_dir / f"{did}.json", cleaned)
+        write_utf8(
+            out_dir / rel_href,
+            make_vux_shell(
+                title=f"Archify: {lbl}",
+                description=summary,
+                route="diagram",
+                root_prefix="../",
+                ledger_sha=root_sha,
+                diagram=did,
+            ),
+        )
 
-    # 4. Untouched DIR-05 Studio (/studio/) and Live DSL IDE (/ide/)
-    (out_dir / "studio").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "studio" / "index.html", out_dir / "studio" / "index.html")
-    shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "studio" / "vux_wasm_shim.wasm")
-
-    (out_dir / "ide").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
-    shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")
-
-    # 4B. Live Browser Emulators: Web Hatari (/atari/) & Flipper Zero WASM (/flipper/)
-    atari_out = out_dir / "atari"
-    atari_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("hatari.js", "hatari.wasm", "hatari.data", "atari-emu.js", "LICENSE-GPLv2.txt"):
-        src_f = PORTAL_DIR / "emulators" / "atari" / fname
-        if not src_f.is_file():
-            raise FileNotFoundError(f"Missing Web Hatari asset: {src_f}")
-        shutil.copy2(src_f, atari_out / fname)
-
-    flipper_out = out_dir / "flipper"
-    flipper_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("vux_flipper_showcase.wasm", "vectorux_showcase.fap", "flipper-emu.js"):
-        src_f = PORTAL_DIR / "emulators" / "flipper" / fname
-        if not src_f.is_file():
-            raise FileNotFoundError(f"Missing Flipper Zero emulator asset: {src_f}")
-        shutil.copy2(src_f, flipper_out / fname)
-
-    # 4C. Live 4-Layer Planetary Gaussian Splat Observatory (/splats/)
-    splats_out = out_dir / "splats"
-    splats_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("index.html", "observatory_data.js"):
-        src_f = PORTAL_DIR / "splats" / fname
-        if not src_f.is_file():
-            raise FileNotFoundError(f"Missing Gaussian Splat demo asset: {src_f}")
-        shutil.copy2(src_f, splats_out / fname)
-
-    # 4D. VectorUX Lumina — Photorealistic 3D Gaussian Splatting Optical Lens (/lumina/)
-    lumina_out = out_dir / "lumina"
-    lumina_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("index.html", "kyoto_splats.js"):
-        src_f = PORTAL_DIR / "lumina" / fname
-        if not src_f.is_file():
-            raise FileNotFoundError(f"Missing Lumina 3DGS demo asset: {src_f}")
-        shutil.copy2(src_f, lumina_out / fname)
-
-    # 4E. Interactive Laymen Training Course (/course/) — Module 1: Atomics of VectorUX
-    course_out = out_dir / "course"
-    course_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("course.css", "course.js"):
-        src_f = PORTAL_DIR / "course" / fname
-        if not src_f.is_file():
-            raise FileNotFoundError(f"Missing Training Course asset: {src_f}")
-        shutil.copy2(src_f, course_out / fname)
-
-    # 5. Whitepaper PDF, scrubbed Markdown, and SVG figures
+    # 4. Whitepaper SVG Figures -> Vector JSON (_site/assets/svg_figures/*.json) + PDF/MD downloads
+    svg_json_dir = out_dir / "assets" / "svg_figures"
+    svg_json_dir.mkdir(parents=True, exist_ok=True)
     wp_out = out_dir / "whitepaper"
-    (wp_out / "figures").mkdir(parents=True, exist_ok=True)
+    wp_out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "docs" / "whitepaper" / "vectorux_whitepaper.pdf", wp_out / "vectorux_whitepaper.pdf")
     clean_wp_md = scrub_text((ROOT / "docs" / "whitepaper" / "VECTORUX_WHITEPAPER.md").read_text(encoding="utf-8"))
     write_utf8(wp_out / "VECTORUX_WHITEPAPER.md", clean_wp_md)
     for svg in sorted((ROOT / "docs" / "whitepaper" / "figures").glob("*.svg")):
-        shutil.copy2(svg, wp_out / "figures" / svg.name)
+        parsed = parse_svg_to_json(svg)
+        write_utf8(svg_json_dir / f"{svg.stem}.json", json.dumps(parsed, ensure_ascii=False, separators=(",", ":")))
 
-    # 6. Portal-cleaned cryptographic proof ledger & ADR receipts
+    # 5. Proofs & ADR JSON receipts
     proofs_out = out_dir / "proofs"
     (proofs_out / "adr").mkdir(parents=True, exist_ok=True)
     write_utf8(proofs_out / "ledger_manifest.json", json.dumps(ledger, indent=2) + "\n")
     shutil.copy2(ROOT / "proofs" / "whitepaper_pdf_build.json", proofs_out / "whitepaper_pdf_build.json")
     for adr_json in sorted((ROOT / "proofs" / "adr").glob("*.json")):
-        if is_excluded_symbol(adr_json.name):
-            continue
-        shutil.copy2(adr_json, proofs_out / "adr" / adr_json.name)
+        if not is_excluded_symbol(adr_json.name):
+            shutil.copy2(adr_json, proofs_out / "adr" / adr_json.name)
 
-    # 7. Full generated rustdoc API HTML (/api/) sanitized for published portal
+    # 6. Untouched DIR-05 Pure-Vector Studio (/studio/) and Live DSL IDE (/ide/)
+    (out_dir / "studio").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "studio" / "index.html", out_dir / "studio" / "index.html")
+    shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "studio" / "vux_wasm_shim.wasm")
+    (out_dir / "ide").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
+    shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")
+
+    # 7. Binary Emulator & Splat Dataset Assets (NO legacy HTML/CSS files!)
+    atari_out = out_dir / "atari"
+    atari_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("hatari.js", "hatari.wasm", "hatari.data", "LICENSE-GPLv2.txt"):
+        shutil.copy2(PORTAL_DIR / "emulators" / "atari" / fname, atari_out / fname)
+
+    flipper_out = out_dir / "flipper"
+    flipper_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("vux_flipper_showcase.wasm", "vectorux_showcase.fap"):
+        shutil.copy2(PORTAL_DIR / "emulators" / "flipper" / fname, flipper_out / fname)
+
+    splats_out = out_dir / "splats"
+    splats_out.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(PORTAL_DIR / "splats" / "observatory_data.js", splats_out / "observatory_data.js")
+
+    lumina_out = out_dir / "lumina"
+    lumina_out.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(PORTAL_DIR / "lumina" / "kyoto_splats.js", lumina_out / "kyoto_splats.js")
+
+    # 8. Pure-Vector Rustdoc API JSON Catalog + Zero-DOM HTML shells (/api/*)
+    api_json_dir = out_dir / "assets" / "api"
+    api_json_dir.mkdir(parents=True, exist_ok=True)
     api_out = out_dir / "api"
-    if not doc_dir.is_dir() or not (doc_dir / "vux_math" / "index.html").is_file():
-        raise FileNotFoundError(
-            f"Missing rustdoc output in {doc_dir}. Run `cargo doc --workspace --no-deps` first."
+    api_search_index: list[dict[str, Any]] = []
+    manifest_crates: list[dict[str, Any]] = []
+
+    for api in crate_apis:
+        write_utf8(api_json_dir / f"{api['doc_name']}.json", json.dumps(api, ensure_ascii=False, separators=(",", ":")))
+        manifest_crates.append({
+            "crate_name": api["crate_name"],
+            "doc_name": api["doc_name"],
+            "stratum": api["stratum"],
+            "guarantees": api["guarantees"],
+            "summary": api["summary"],
+            "module_count": api["module_count"],
+            "item_count": api["item_count"],
+        })
+        for it in api["items"]:
+            api_search_index.append({
+                "crate": api["crate_name"],
+                "doc_crate": api["doc_name"],
+                "module": it["module"],
+                "kind": it["kind"],
+                "name": it["name"],
+                "path": f"{it['module']}::{it['name']}",
+                "doc": it["doc"][:110],
+            })
+        # Emit Zero-DOM shell for /api/<doc_crate>/index.html and /api/<doc_crate>/<module>/index.html
+        write_utf8(
+            api_out / api["doc_name"] / "index.html",
+            make_vux_shell(
+                title=f"{api['crate_name']} API Reference",
+                description=api["summary"],
+                route="api",
+                root_prefix="../../",
+                ledger_sha=root_sha,
+                crate=api["doc_name"],
+            ),
         )
-    shutil.copytree(doc_dir, api_out)
-    sanitize_api_tree(api_out)
-    write_utf8(api_out / "index.html", build_api_landing_page(ledger, crate_apis))
+        for m in api["modules"]:
+            if m["name"] in ("lib", "main"):
+                continue
+            write_utf8(
+                api_out / api["doc_name"] / m["name"] / "index.html",
+                make_vux_shell(
+                    title=f"{api['crate_name']}::{m['name']} API",
+                    description=m["doc"] or api["summary"],
+                    route="api",
+                    root_prefix="../../../",
+                    ledger_sha=root_sha,
+                    crate=api["doc_name"],
+                    module=m["name"],
+                ),
+            )
 
-    # 8. Render all portal HTML pages
-    write_utf8(out_dir / "index.html", build_home_page(ledger, crate_apis))
-    write_utf8(out_dir / "guide" / "index.html", build_guide_page(ledger, whatwg))
-    write_utf8(course_out / "index.html", build_course_page(ledger))
-    write_utf8(atari_out / "index.html", build_atari_emulator_page(ledger))
-    write_utf8(flipper_out / "index.html", build_flipper_emulator_page(ledger))
-    write_utf8(out_dir / "examples" / "index.html", build_examples_page(ledger))
-    write_utf8(out_dir / "architecture" / "index.html", build_architecture_page(ledger))
-    write_utf8(out_dir / "reference" / "index.html", build_reference_page(ledger, crate_apis))
-    write_utf8(wp_out / "index.html", build_whitepaper_page(ledger, lean_files))
+    write_utf8(
+        api_json_dir / "manifest.json",
+        json.dumps({"crates": manifest_crates, "search_index": api_search_index}, ensure_ascii=False, separators=(",", ":")),
+    )
+    write_utf8(
+        api_out / "index.html",
+        make_vux_shell(
+            title="Rustdoc API Reference",
+            description="Pure-VectorUX WebGL2 Rustdoc API and source explorer for all 11 public VectorUX crates.",
+            route="api",
+            root_prefix="../",
+            ledger_sha=root_sha,
+        ),
+    )
 
-    # 9. Search index, .nojekyll, and automated zero-presentron/zero-copyright audit
+    # 9. Compile All Structured Page JSON Payloads (_site/assets/pages/*.json)
+    pages_dir = out_dir / "assets" / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+
+    course_parser = CourseHtmlToBlocks()
+    course_parser.feed((PORTAL_DIR / "course" / "module1_body.html").read_text(encoding="utf-8"))
+    course_payload = {
+        "courseShell": True,
+        "topOffset": 34,
+        "tocTitle": "MODULE 01 SYLLABUS",
+        "toc": course_parser.toc,
+        "tocDots": True,
+        "tocRoadmap": [
+            "01 · Atomics of VectorUX (Live)",
+            "02 · Vector Fonts & OKLCH Color",
+            "03 · Zero-Raster HTML & VUX-DSL",
+            "04 · Bare-Metal Q16 to WebGL2",
+        ],
+        "blocks": course_parser.blocks,
+        "quizItems": course_parser.quiz_items,
+    }
+
+    page_payloads = {
+        "home": build_home_payload(crate_apis),
+        "guide": build_guide_payload(whatwg),
+        "course": course_payload,
+        "atari": build_atari_payload(),
+        "flipper": build_flipper_payload(),
+        "examples": build_examples_payload(),
+        "architecture": build_architecture_payload(),
+        "reference": build_reference_payload(crate_apis),
+        "whitepaper": compile_whitepaper_blocks(clean_wp_md, ledger, lean_files),
+    }
+    for pname, payload in page_payloads.items():
+        write_utf8(pages_dir / f"{pname}.json", json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+    # 10. Emit 100% Zero-DOM Pure-VectorUX HTML Shells for ALL Portal Routes
+    route_shells = [
+        ("index.html", "Vectorized UI & Data Runtime for Anywhere", "100% Pure-VectorUX GitHub Pages Portal — Zero HTML/CSS DOM, 0 B Z-Buffer, Lengyel/Slug GPU Fonts & Gaussian Splats.", "home", "./", "home", None),
+        ("guide/index.html", "Progressive Guide", "Progressive VectorUX documentation from plain English through Why BSP?, 199-spec HTML, and bare-metal Q16.16.", "guide", "../", "guide", None),
+        ("course/index.html", "Training Course — Module 1: Atomics", "All-ages interactive VectorUX Training Academy with 10 animated 60 FPS labs (11 modes), 18-term glossary & 8-scenario exam.", "course", "../", "course", None),
+        ("atari/index.html", "Live Atari 520STfm Emulator", "Live Web Hatari v2.6.1 MC68000 emulator running Shadow Dojo OS v2.5.0 inside VectorUX WebGL2.", "atari", "../", "atari", None),
+        ("flipper/index.html", "Live Flipper Zero Emulator", "Live #![no_std] Q16.16 Rust WASM Flipper Zero emulator rendered through VectorUX ST7567 WebGL2 shader.", "flipper", "../", "flipper", None),
+        ("examples/index.html", "Interactive Examples & 25 Captures", "Live WebAssembly/WebGL2 sandboxes and 25 verified multi-runtime captures rendered as VUXP 2D Gaussian Splats.", "examples", "../", "examples", None),
+        ("architecture/index.html", "Archify 5-Mode Blueprints", "Five repo-grounded interactive pure-VectorUX WebGL2 architecture blueprints.", "architecture", "../", "architecture", None),
+        ("reference/index.html", "Document Reference Hub", "Auto-extracted reference for all 11 public VectorUX crates and 9 CLI subcommands.", "reference", "../", "reference", None),
+        ("whitepaper/index.html", "Scientific Whitepaper & Formal Proofs", "Full VectorUX Scientific Whitepaper with analytical GPU math, 5 vector figures, 7 Lean 4 modules & SHA-256 ledger.", "whitepaper", "../", "whitepaper", None),
+        ("splats/index.html", "4-Layer Planetary Gaussian Splat Observatory", "100% Zero-DOM HDR16F 0-B Z-buf WebGL2 planetary observatory fusing Light, USGS Seismic, NOAA Oval & Observatories.", "splats", "../", "", ["./observatory_data.js"]),
+        ("lumina/index.html", "Lumina — 44,015 3DGS Optical Lens", "100% Zero-DOM 0-B Z-buf WebGL2 44,015-splat EWA bokeh optical lens with split-curtain ellipsoid X-Ray.", "lumina", "../", "", ["./kyoto_splats.js"]),
+    ]
+    for rel_out, title, desc, route, root_p, pfile, pre_s in route_shells:
+        write_utf8(
+            out_dir / rel_out,
+            make_vux_shell(
+                title=title,
+                description=desc,
+                route=route,
+                root_prefix=root_p,
+                ledger_sha=root_sha,
+                page_file=pfile,
+                pre_scripts=pre_s,
+            ),
+        )
+
+    # 11. Global Search Index, .nojekyll, and Strict DIR-01/DIR-05 + Governance Audit
     search_items = build_search_index(crate_apis, whatwg, lean_files)
     write_utf8(out_dir / "assets" / "search-index.json", json.dumps(search_items, ensure_ascii=False, separators=(",", ":")))
     write_utf8(out_dir / ".nojekyll", "")
-    assert_zero_banned_terms(out_dir)
+    assert_compliance_and_dir01(out_dir)
 
     total_files = sum(1 for p in out_dir.rglob("*") if p.is_file())
+    total_mb = sum(p.stat().st_size for p in out_dir.rglob("*") if p.is_file()) / (1024 * 1024)
     print(
-        f"DOCS SITE BUILT: {out_dir} | {total_files} files | "
-        f"{len(SCREENSHOT_MANIFEST)} screenshots | 2 live hardware emulators (/atari/, /flipper/) | "
-        f"{len(ARCHIFY_DIAGRAMS)} Archify blueprints | {len(search_items)} search entries | {len(CRATE_SPECS)} rustdoc crates | 0 prohibited terms"
+        f"PURE-VECTORUX SITE BUILT: {out_dir} | {total_files} files ({total_mb:.2f} MiB) | "
+        f"25 VUXP 2DGS splat plates | 5 SVG figure JSONs | 5 Archify JSONs | "
+        f"{len(crate_apis)} pure-Vector API crates | {len(course_parser.quiz_items)} course quiz items | "
+        f"{len(search_items)} search entries | 0 HTML DOM UI | 0 DIR-01/banned violations"
     )
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build VectorUXFramework GitHub Pages portal.")
-    ap.add_argument("--doc-dir", type=Path, default=ROOT / "target" / "doc", help="Path to cargo doc output directory")
+    ap = argparse.ArgumentParser(description="Build 100% Pure-VectorUX GitHub Pages portal.")
+    ap.add_argument("--doc-dir", type=Path, default=ROOT / "target" / "doc", help="Optional cargo doc directory (compat flag)")
     ap.add_argument("--out", type=Path, default=ROOT / "_site", help="Destination static site directory")
     args = ap.parse_args()
     build_site(args.doc_dir.resolve(), args.out.resolve())

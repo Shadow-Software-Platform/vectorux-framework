@@ -28,6 +28,7 @@ import functools
 import http.server
 import io
 import json
+import re
 import socketserver
 import sys
 import threading
@@ -120,8 +121,8 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     xray_proof_routes = {"home", "guide", "course", "examples", "whitepaper", "splats", "lumina", "api_index", "flipper"}
     release_meta = json.loads((site_dir / "assets" / "release.json").read_text(encoding="utf-8"))
     expected_version = str(release_meta.get("version", "")).strip()
-    if not expected_version or expected_version == "0.1.0":
-        raise RuntimeError(f"Expected actual GitHub release version in assets/release.json, got: {release_meta}")
+    if not re.match(r"^\d+\.\d+\.\d+", expected_version) or expected_version == "1.0.0":
+        raise RuntimeError(f"Expected valid GitHub release version (not stale 1.0.0) in assets/release.json, got: {release_meta}")
 
     failures: list[str] = []
     if (site_dir / "studio").exists():

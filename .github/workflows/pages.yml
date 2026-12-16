@@ -71,45 +71,44 @@ jobs:
           repo = os.environ.get("GITHUB_REPOSITORY", "Shadow-Software-Platform/vectorux-framework")
           tok = os.environ.get("GITHUB_TOKEN", "")
 
-          def parse_semver(tag: str) -> tuple[int, int, int] | None:
-              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
-              return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
-
           tag = ""
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "VectorUXFramework-PagesBuilder",
+              **({"Authorization": f"Bearer {tok}"} if tok else {}),
+          }
           try:
               req = urllib.request.Request(
-                  f"https://api.github.com/repos/{repo}/releases?per_page=25",
-                  headers={
-                      "Accept": "application/vnd.github+json",
-                      "User-Agent": "VectorUXFramework-PagesBuilder",
-                      **({"Authorization": f"Bearer {tok}"} if tok else {}),
-                  },
+                  f"https://api.github.com/repos/{repo}/releases/latest",
+                  headers=headers,
               )
               with urllib.request.urlopen(req, timeout=8) as resp:
-                  rels = json.loads(resp.read().decode("utf-8"))
-              pub = [r for r in rels if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease") and r.get("tag_name")]
-              sem = [(parse_semver(r["tag_name"]), r["tag_name"]) for r in pub if parse_semver(r["tag_name"])]
-              if sem:
-                  sem.sort(key=lambda x: x[0], reverse=True)
-                  tag = sem[0][1]
-              elif pub:
-                  tag = pub[0]["tag_name"]
+                  rel = json.loads(resp.read().decode("utf-8"))
+              if isinstance(rel, dict) and rel.get("tag_name") and not rel.get("draft"):
+                  tag = str(rel["tag_name"]).strip()
           except Exception:
               pass
 
           if not tag:
               try:
-                  tags = subprocess.check_output(["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True).splitlines()
+                  m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', open("Cargo.toml", encoding="utf-8").read())
+                  if m:
+                      tag = f"v{m.group(1).strip()}"
+              except Exception:
+                  pass
+
+          if not tag:
+              try:
+                  tags = subprocess.check_output(["git", "tag", "--list", "v*", "--sort=-creatordate"], text=True).splitlines()
                   if tags:
                       tag = tags[0].strip()
               except Exception:
                   pass
 
           if not tag:
-              m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', open("Cargo.toml", encoding="utf-8").read())
-              tag = f"v{m.group(1)}" if m else "v1.0.0"
+              tag = "v0.2.0"
 
-          print(tag.lstrip("v"))
+          print(tag.lstrip("vV"))
           PY
           )"
           echo "version=$VER" >> "$GITHUB_OUTPUT"

@@ -28,7 +28,56 @@ function readBootConfig() {
     module: ds.module || '',
     diagram: ds.diagram || '',
     ledgerSha: ds.ledgerSha || '00000000000000000000000000000000',
+    version: ds.version || '1.0.0',
+    releaseTag: ds.releaseTag || (`v${ds.version || '1.0.0'}`),
   };
+}
+
+function parseSemverTag(tag) {
+  const m = String(tag || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareSemver(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+// Live GitHub Release version sync (only on public https:// hosts, cached 10 min in sessionStorage)
+function syncLiveGithubReleaseVersion(shell) {
+  if (window.location.protocol !== 'https:') return;
+  const cacheKey = 'vux_gh_release_cache_v1';
+  try {
+    const raw = sessionStorage.getItem(cacheKey);
+    if (raw) {
+      const c = JSON.parse(raw);
+      if (c && c.ts && (Date.now() - c.ts) < 600000 && c.tag) {
+        shell.version = c.tag.replace(/^v/i, '');
+        shell.releaseTag = c.tag;
+        return;
+      }
+    }
+  } catch (_) {}
+
+  fetch('https://api.github.com/repos/Shadow-Software-Platform/vectorux-framework/releases?per_page=25', {
+    headers: { Accept: 'application/vnd.github+json' },
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((rels) => {
+      if (!Array.isArray(rels)) return;
+      const pub = rels.filter((r) => r && !r.draft && !r.prerelease && r.tag_name);
+      if (!pub.length) return;
+      const sem = pub.map((r) => ({ sv: parseSemverTag(r.tag_name), tag: r.tag_name })).filter((x) => x.sv);
+      sem.sort((a, b) => compareSemver(b.sv, a.sv));
+      const bestTag = (sem[0]?.tag || pub[0].tag_name).trim();
+      if (!bestTag) return;
+      shell.version = bestTag.replace(/^v/i, '');
+      shell.releaseTag = bestTag;
+      try { sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), tag: bestTag })); } catch (_) {}
+    })
+    .catch(() => {});
 }
 
 // Interactive 25-plate 2DGS Hardware Capture Gallery widget (used on /examples/)
@@ -179,7 +228,10 @@ async function boot() {
     route: cfg.route,
     rootPrefix: cfg.rootPrefix,
     ledgerSha: cfg.ledgerSha,
+    version: cfg.version,
+    releaseTag: cfg.releaseTag,
   });
+  syncLiveGithubReleaseVersion(shell);
 
   const splatOptics = new VuxSplatOptics(cfg.route);
 
@@ -354,45 +406,97 @@ async function boot() {
             });
           } else if (b.widgetId === 'home:world2-hw' && home3d) {
             docRenderer.customRenderers.set(b.widgetId, (g, x, y, w, h, ts, pal) => {
-              let cx = x, cy = y;
+              // Exact full-width #hwTelemetry deck inside World 02's opaque .editorial-wide panel!
+              const sel = HW_TARGETS[home3d.hwIdx];
+              const isMob = w < 640;
+              // Top header row: Class eyebrow + Bold Title left, TARGET 0X / 07 + Prev/Next right
+              g.pushText(sel.cls, x, y + 12, 10, FONT_MONO_BOLD, pal.cyan, { letterSpacing: 0.9 });
+              const idxTxt = `TARGET ${String(home3d.hwIdx + 1).padStart(2, '0')} / ${String(HW_TARGETS.length).padStart(2, '0')}`;
+              const idxW = g.fontBank.measureWidth(idxTxt, FONT_MONO_BOLD, 11);
+              g.pushText(idxTxt, x + w - idxW, y + 14, 11, FONT_MONO_BOLD, pal.cyan);
+
+              const titleSz = isMob ? 15 : 19;
+              g.pushText(sel.title, x, y + 36, titleSz, FONT_DISPLAY, pal.ink, { letterSpacing: -0.4 });
+              const descLines = wrapRichRuns([{ t: 'text', v: sel.desc }], w, g.fontBank, isMob ? 12 : 13, FONT_SANS, FONT_SANS_BOLD);
+              drawWrappedRichLines(g, descLines.slice(0, 2), x, y + 44, pal, pal.muted, null, null);
+
+              // Target selector pill strip + Prev / Next / Open action
+              let cx = x;
+              const chipY = y + (isMob ? 84 : 86);
               HW_TARGETS.forEach((hw, idx) => {
-                const bw = g.fontBank.measureWidth(hw.label, FONT_MONO_BOLD, 10) + 14;
-                if (cx + bw > x + w) { cx = x; cy += 30; }
+                const bw = g.fontBank.measureWidth(hw.label, FONT_MONO_BOLD, 9.8) + 14;
+                if (cx + bw > x + w - 160) return;
                 const act = home3d.hwIdx === idx;
-                g.pushBox(cx, cy, bw, 26, act ? [pal.cyan[0], pal.cyan[1], pal.cyan[2], 0.18] : pal.codeBg, { radius: 4, borderW: 1, border: act ? pal.cyan : pal.hairline });
-                g.pushText(hw.label, cx + 7, cy + 17, 10, FONT_MONO_BOLD, act ? pal.cyan : pal.ink);
-                shell.registerHit({ id: `home-hw-${idx}`, x: cx, y: cy, w: bw, h: 26, cursor: 'pointer', onClick: () => home3d.selectHw(idx) });
+                g.pushBox(cx, chipY, bw, 24, act ? [pal.cyan[0], pal.cyan[1], pal.cyan[2], 0.20] : pal.codeBg, {
+                  radius: 3, borderW: 1, border: act ? pal.cyan : pal.hairline,
+                });
+                g.pushText(hw.label, cx + 7, chipY + 15.5, 9.8, FONT_MONO_BOLD, act ? pal.cyan : pal.muted);
+                shell.registerHit({ id: `home-hw-${idx}`, x: cx, y: chipY, w: bw, h: 24, cursor: 'pointer', onClick: () => home3d.selectHw(idx) });
                 cx += bw + 6;
               });
-              const sel = HW_TARGETS[home3d.hwIdx];
-              const cardY = cy + 36;
-              g.pushBox(x, cardY, w, 66, pal.bgElev, { radius: 4, borderW: 1, border: pal.hairBright });
-              g.pushText(`${sel.label}  —  ${sel.spec}`, x + 12, cardY + 24, 12, FONT_MONO_BOLD, pal.cyan);
-              g.pushText('Hardware capture displayed live on the 3D monolith screen via VUXP 2DGS (0 <img> tags).', x + 12, cardY + 46, 11.5, FONT_SANS, pal.muted);
+              // Right-aligned Prev / Next / Open Target controls
+              let rx = x + w;
+              const openLbl = 'OPEN TARGET →';
+              const ow = g.fontBank.measureWidth(openLbl, FONT_MONO_BOLD, 9.8) + 14;
+              rx -= ow;
+              g.pushBox(rx, chipY, ow, 24, [pal.emerald[0], pal.emerald[1], pal.emerald[2], 0.14], { radius: 3, borderW: 1, border: pal.emerald });
+              g.pushText(openLbl, rx + 7, chipY + 15.5, 9.8, FONT_MONO_BOLD, pal.emerald);
+              shell.registerHit({ id: 'home-hw-open', x: rx, y: chipY, w: ow, h: 24, cursor: 'pointer', onClick: () => shell.navigate(`${cfg.rootPrefix}${sel.link}`) });
+              rx -= 34;
+              g.pushBox(rx, chipY, 28, 24, pal.codeBg, { radius: 3, borderW: 1, border: pal.hairline });
+              g.pushText('→', rx + 9, chipY + 16, 11, FONT_MONO_BOLD, pal.ink);
+              shell.registerHit({ id: 'home-hw-next', x: rx, y: chipY, w: 28, h: 24, cursor: 'pointer', onClick: () => home3d.selectHw(home3d.hwIdx + 1) });
+              rx -= 34;
+              g.pushBox(rx, chipY, 28, 24, pal.codeBg, { radius: 3, borderW: 1, border: pal.hairline });
+              g.pushText('←', rx + 9, chipY + 16, 11, FONT_MONO_BOLD, pal.ink);
+              shell.registerHit({ id: 'home-hw-prev', x: rx, y: chipY, w: 28, h: 24, cursor: 'pointer', onClick: () => home3d.selectHw(home3d.hwIdx - 1) });
+
+              // 4-Column Hardware Spec Bar at bottom
+              const sy = chipY + 34;
+              g.pushBox(x, sy, w, 1, pal.hairline);
+              const specs = [
+                ['ARITHMETIC', sel.arith, pal.cyan],
+                ['Z-BUFFER', sel.zbuf, pal.emerald],
+                ['FOOTPRINT', sel.foot, pal.ink],
+                ['VERIFICATION', sel.proof, pal.amber],
+              ];
+              const cols = isMob ? 2 : 4;
+              const colW = w / cols;
+              specs.forEach(([k, v, col], si) => {
+                const sx = x + (si % cols) * colW;
+                const rowOff = Math.floor(si / cols) * 34;
+                g.pushText(k, sx, sy + 16 + rowOff, 9.2, FONT_MONO_BOLD, pal.dim, { letterSpacing: 0.8 });
+                g.pushText(v, sx, sy + 34 + rowOff, 11.4, FONT_MONO_BOLD, col);
+              });
             });
           } else if (b.widgetId === 'home:world3-crates' && home3d) {
             docRenderer.customRenderers.set(b.widgetId, (g, x, y, w, h, ts, pal) => {
               let cx = x, cy = y;
               const eLbl = home3d.exploded ? 'Collapse Strata' : 'Explode Strata';
-              const ew = g.fontBank.measureWidth(eLbl, FONT_MONO_BOLD, 10) + 16;
-              g.pushBox(cx, cy, ew, 26, [pal.amber[0], pal.amber[1], pal.amber[2], 0.16], { radius: 4, borderW: 1, border: pal.amber });
-              g.pushText(eLbl, cx + 8, cy + 17, 10, FONT_MONO_BOLD, pal.amber);
-              shell.registerHit({ id: 'home-explode-btn', x: cx, y: cy, w: ew, h: 26, cursor: 'pointer', onClick: () => { home3d.exploded = !home3d.exploded; } });
+              const ew = g.fontBank.measureWidth(eLbl, FONT_MONO_BOLD, 9.8) + 14;
+              g.pushBox(cx, cy, ew, 24, [pal.amber[0], pal.amber[1], pal.amber[2], 0.16], { radius: 3, borderW: 1, border: pal.amber });
+              g.pushText(eLbl, cx + 7, cy + 15.5, 9.8, FONT_MONO_BOLD, pal.amber);
+              shell.registerHit({ id: 'home-explode-btn', x: cx, y: cy, w: ew, h: 24, cursor: 'pointer', onClick: () => { home3d.exploded = !home3d.exploded; } });
               cx += ew + 8;
+              const isLight = pal.bg[0] > 0.5;
+              const toneCol = (rgb, a = 1.0) => (isLight ? [rgb[0] * 0.58, rgb[1] * 0.58, rgb[2] * 0.58, a] : [rgb[0], rgb[1], rgb[2], a]);
               for (const c of CONSTELLATION_CRATES) {
-                const bw = g.fontBank.measureWidth(c.id, FONT_MONO_BOLD, 9.5) + 12;
+                const bw = g.fontBank.measureWidth(c.id, FONT_MONO_BOLD, 9.4) + 12;
                 if (cx + bw > x + w) { cx = x; cy += 28; }
                 const act = home3d.activeCrate === c.id;
-                g.pushBox(cx, cy, bw, 24, act ? [c.color[0], c.color[1], c.color[2], 0.22] : pal.codeBg, { radius: 4, borderW: 1, border: act ? c.color : pal.hairline });
-                g.pushText(c.id, cx + 6, cy + 15.5, 9.5, FONT_MONO_BOLD, act ? c.color : pal.ink);
+                const cRgba = toneCol(c.color, 1.0);
+                g.pushBox(cx, cy, bw, 24, act ? toneCol(c.color, 0.22) : pal.codeBg, { radius: 3, borderW: 1, border: act ? cRgba : pal.hairline });
+                g.pushText(c.id, cx + 6, cy + 15.5, 9.4, FONT_MONO_BOLD, act ? cRgba : pal.muted);
                 shell.registerHit({ id: `home-crate-${c.id}`, x: cx, y: cy, w: bw, h: 24, cursor: 'pointer', onClick: () => { home3d.activeCrate = c.id; } });
                 cx += bw + 5;
               }
               const ac = CONSTELLATION_CRATES.find((c) => c.id === home3d.activeCrate) || CONSTELLATION_CRATES[0];
-              const cy2 = cy + 34;
-              g.pushBox(x, cy2, w, 58, pal.bgElev, { radius: 4, borderW: 1, border: ac.color });
-              g.pushText(`${ac.id}  (deps: ${ac.deps.length ? ac.deps.join(', ') : 'none — leaf'})`, x + 12, cy2 + 22, 11.5, FONT_MONO_BOLD, ac.color);
-              g.pushText(ac.role, x + 12, cy2 + 42, 12, FONT_SANS, pal.ink);
+              const acRgba = toneCol(ac.color, 1.0);
+              const cy2 = cy + 32;
+              g.pushBox(x, cy2, w, 46, toneCol(ac.color, 0.08), { radius: 3, borderW: 1, border: toneCol(ac.color, 0.42) });
+              g.pushBox(x, cy2, 2.5, 46, acRgba);
+              g.pushText(`${ac.id}  (deps: ${ac.deps.length ? ac.deps.join(', ') : 'none — Tier-0 leaf'})`, x + 12, cy2 + 18, 11, FONT_MONO_BOLD, acRgba);
+              g.pushText(ac.role, x + 12, cy2 + 36, 11.5, FONT_SANS, pal.ink);
             });
           } else if (b.widgetId === 'home:archify-tabs' || b.widgetId === 'architecture:explorer') {
             const diagList = b.diagrams || [
@@ -614,6 +718,8 @@ async function boot() {
         if (b.left) scanWidgets(b.left);
         if (b.right) scanWidgets(b.right);
         if (b.blocks) scanWidgets(b.blocks);
+        if (b.top) scanWidgets(b.top);
+        if (b.bottom) scanWidgets(b.bottom);
       }
     };
     scanWidgets(pageSpec.blocks);
@@ -638,6 +744,8 @@ async function boot() {
       return {
         ready: true,
         route: cfg.route,
+        version: shell.version,
+        releaseTag: shell.releaseTag,
         domUiElementCount: uiCount,
         domInnerTextLen: (document.body.innerText || '').trim().length,
         bodyChildTags,
@@ -768,10 +876,26 @@ async function boot() {
       standaloneArchify.render(gl, 14, TOPBAR_H + 14, gl.cssW - 28, gl.cssH - TOPBAR_H - 28, timeSec, shell.lightMix, (z) => shell.registerHit(z));
       shell.contentHeight = gl.cssH;
     } else if (docRenderer) {
-      // Home 3D WebGL2 Stage behind transparent editorial worlds!
+      // Home 3D WebGL2 Stage locked directly to actual World 01..06 anchors!
       if (home3d) {
-        const worldIdx = Math.min(5, Math.floor(scrollFrac * 6));
-        home3d.render(gl, timeSec, scrollFrac, worldIdx, (z) => shell.registerHit(z));
+        const wIds = ['w1-hero', 'w2-hardware', 'w3-crates', 'w4-architecture', 'w5-benchmarks', 'w6-getstarted'];
+        const yAnchors = wIds.map((id, i) => {
+          const ay = docRenderer.anchors.get(id);
+          return ay !== undefined ? Math.max(0, ay - TOPBAR_H - 12) : i * Math.max(820, gl.cssH);
+        });
+        let worldFloat = 0;
+        const sy = shell.scrollY;
+        for (let i = 0; i < yAnchors.length - 1; i++) {
+          const y0 = yAnchors[i], y1 = yAnchors[i + 1];
+          if (sy >= y1) worldFloat = i + 1;
+          else if (sy >= y0) {
+            const t = Math.max(0, Math.min(1, (sy - y0) / Math.max(1, y1 - y0)));
+            worldFloat = i + (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+            break;
+          }
+        }
+        const worldIdx = Math.max(0, Math.min(5, Math.round(worldFloat)));
+        home3d.render(gl, timeSec, worldFloat, worldIdx, (z) => shell.registerHit(z));
       }
       docRenderer.render(timeSec);
 

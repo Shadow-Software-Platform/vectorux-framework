@@ -209,12 +209,17 @@ export class Home3DStage {
     this.knotTris = buildTorusKnot(2, 3, 2.15, 0.56, 64, 14);
     this.voxelTris = buildBoxTris(0.21, 0.21, 0.21);
     this.octaTris = buildOctaTris(0.46);
-    this.chassisTris = buildBoxTris(2.12, 1.36, 0.10);
+    this.chassisTris = buildBoxTris(1.98, 1.26, 0.08);
+    this.planeTris = [
+      [[-1, -1, 0], [0, 0, 1], [1, -1, 0], [0, 0, 1], [1, 1, 0], [0, 0, 1]],
+      [[-1, -1, 0], [0, 0, 1], [1, 1, 0], [0, 0, 1], [-1, 1, 0], [0, 0, 1]],
+    ];
 
     // Pre-allocated staging float buffer for sorted 3D triangles (0-byte Z-buffer painter!)
     this.triStaging = new Float32Array(24000 * 15);
     this.crateHitZones = [];
     this.hwHitZones = [];
+    this._camY = 0;
   }
 
   cycleShader() {
@@ -228,7 +233,7 @@ export class Home3DStage {
     this.hwTargetAngle = -(this.hwIdx / n) * Math.PI * 2;
   }
 
-  render(gl, timeSec, scrollFrac, worldIdx, registerHit, onPickCrate, onPickHw) {
+  render(gl, timeSec, worldFloat, worldIdx, registerHit, onPickCrate, onPickHw) {
     const W = gl.cssW;
     const H = gl.cssH;
     const aspect = W / Math.max(1, H);
@@ -238,12 +243,17 @@ export class Home3DStage {
     this.hwAngle += (this.hwTargetAngle - this.hwAngle) * 0.12;
     this.explodeMix += ((this.exploded ? 1.0 : 0.0) - this.explodeMix) * 0.12;
 
-    // Camera travels cleanly through World 01 -> World 06 along -Y
-    const camY = -scrollFrac * 78.0;
+    // Camera travels cleanly through World 01 -> World 06 locked directly to world anchors (-22 units/world!)
+    const targetCamY = -worldFloat * 22.0;
+    if (Math.abs(targetCamY - this._camY) > 16) this._camY = targetCamY;
+    else this._camY += (targetCamY - this._camY) * 0.22;
+    const camY = this._camY;
+
+    const camZ = isNarrow ? 15.2 : 12.6;
     const eye = [
-      Math.sin(this.dragYaw) * 2.2,
-      camY + Math.sin(this.dragPitch) * 1.4,
-      11.8,
+      Math.sin(this.dragYaw) * 1.8,
+      camY + Math.sin(this.dragPitch) * 1.1,
+      camZ,
     ];
     const target = [0, camY, 0];
     const proj = mat4Persp(46 * Math.PI / 180, aspect, 0.2, 160);
@@ -285,10 +295,12 @@ export class Home3DStage {
       }
     };
 
-    const stageX = isNarrow ? 0.6 : 2.75;
+    const stageX = isNarrow ? 0.6 : 3.0;
+    const rightStageX = isNarrow ? 0.0 : 4.45;
 
     // WORLD 01: Analytical Fresnel TorusKnot + 3 Orbital Cyan Rings + Raster Voxel Phantom (y = 0)
-    if (Math.abs(camY - 0) < 22) {
+    if (Math.abs(worldFloat - 0) < 0.85) {
+      const fade = Math.max(0, Math.min(1, 1 - Math.abs(worldFloat) * 1.15));
       const zScale = 1.0 + Math.log10(Math.max(1, this.zoomMult)) * 0.24;
       const shKind = SHADER_PRESETS[this.shaderIdx].kind;
       pushTransformed(
@@ -297,11 +309,10 @@ export class Home3DStage {
         timeSec * 0.36 + this.dragYaw,
         timeSec * 0.22 + this.dragPitch,
         zScale * (isNarrow ? 0.76 : 1.08),
-        [0.22, 0.74, 0.97, 0.96],
+        [0.22, 0.74, 0.97, 0.96 * fade],
         shKind,
         0.0,
       );
-      // 3 Luminous Cyan Orbital Ellipse Rings matching home-3d.js!
       for (let r = 0; r < 3; r++) {
         const rad = (3.55 + r * 0.62) * (isNarrow ? 0.72 : 1.0);
         const rxA = 0.55 * r + timeSec * 0.08 * (r + 1);
@@ -321,9 +332,8 @@ export class Home3DStage {
           const sp = projectPoint(vp, [x2, y1 + 0.72, z2], W, H);
           if (sp) rPts.push([sp[0], sp[1]]);
         }
-        if (rPts.length > 4) gl.pushPolyline2D(rPts, 1.0, [0.22, 0.74, 0.97, 0.32], true);
+        if (rPts.length > 4) gl.pushPolyline2D(rPts, 1.0, [0.22, 0.74, 0.97, 0.32 * fade], true);
       }
-      // 3x3x3 Amber voxel cube phantom showing raster degradation on zoom (|x|+|y|+|z| <= 2)
       const vSpread = 0.44 + Math.log10(Math.max(1, this.zoomMult)) * 0.14;
       for (let vx = -1; vx <= 1; vx++) {
         for (let vy = -1; vy <= 1; vy++) {
@@ -335,7 +345,7 @@ export class Home3DStage {
                 -1.85 + vy * vSpread,
                 1.2 + vz * vSpread,
                 timeSec * 0.45, timeSec * 0.3, 1.0,
-                [0.96, 0.62, 0.04, 0.88],
+                [0.96, 0.62, 0.04, 0.88 * fade],
                 4, 1.0,
               );
             }
@@ -344,59 +354,122 @@ export class Home3DStage {
       }
     }
 
-    // WORLD 02: 7-Target 3D Hardware Monolith Ring with LIVE 2DGS Splat Screens (y = -18)
+    // WORLD 02: 7-Target 3D Hardware Monolith Ring cleanly framed in RIGHT HALF (y = -22, ZERO text collision!)
     const w2Monoliths = [];
-    if (Math.abs(camY - (-18)) < 22) {
-      const ringR = isNarrow ? 3.8 : 5.4;
-      const w2X = isNarrow ? 0.0 : 2.3;
-      const w2Y = -18.0;
-      const w2Z = -2.2;
+    if (Math.abs(worldFloat - 1) < 0.72) {
+      const ringR = isNarrow ? 2.55 : 3.05;
+      const w2X = isNarrow ? 0.0 : 4.55;
+      const w2Y = -22.0 + (isNarrow ? 0.25 : 1.12);
+      const w2Z = isNarrow ? -5.0 : -3.75;
+      const monoScale = isNarrow ? 0.56 : 0.74;
       HW_TARGETS.forEach((hw, idx) => {
         const ang = (idx / HW_TARGETS.length) * Math.PI * 2 + this.hwAngle;
-        const hx = w2X + Math.sin(ang) * ringR;
-        const hy = w2Y + 0.5 + Math.sin(timeSec * 1.1 + idx) * 0.14;
-        const hz = w2Z + Math.cos(ang) * ringR;
+        const focusBoost = idx === this.hwIdx ? 0.52 : 0.0;
+        const r = ringR + focusBoost;
+        const hx = w2X + Math.sin(ang) * r;
+        const hy = w2Y + (idx === this.hwIdx ? 0.22 : 0.0) + Math.sin(timeSec * 1.15 + idx) * 0.09;
+        const hz = w2Z + Math.cos(ang) * r;
         const dx = hx - eye[0], dy = hy - eye[1], dz = hz - eye[2];
         const dist2 = dx * dx + dy * dy + dz * dz;
-        w2Monoliths.push({ hw, idx, hx, hy, hz, ang, dist2 });
+        w2Monoliths.push({ hw, idx, hx, hy, hz, ang, dist2, sc: monoScale * (idx === this.hwIdx ? 1.08 : 0.88) });
       });
       w2Monoliths.sort((a, b) => b.dist2 - a.dist2);
       for (const m of w2Monoliths) {
         pushTransformed(
-          this.chassisTris, m.hx, m.hy, m.hz, m.ang, 0, isNarrow ? 0.72 : 0.96,
-          [0.05, 0.08, 0.14, 0.96], 4, 0.5,
+          this.chassisTris, m.hx, m.hy, m.hz, m.ang, 0, m.sc,
+          [0.04, 0.07, 0.13, 0.96], 4, m.idx === this.hwIdx ? 1.0 : 0.3,
         );
       }
     }
 
-    // WORLD 03: 11-Crate Fresnel Polyhedra Constellation (y = -36)
+    // WORLD 03: 11-Crate Fresnel Polyhedra Constellation framed in RIGHT UPPER HALF (y = -44)
     const crateScreenPts = [];
-    if (Math.abs(camY - (-36)) < 22) {
-      const w3X = isNarrow ? 0.0 : 3.1;
-      const w3Y = -36.0;
-      const w3Z = -1.2;
+    if (Math.abs(worldFloat - 2) < 0.76) {
+      const w3X = isNarrow ? 0.0 : 4.50;
+      const w3Y = -44.0 + (isNarrow ? 0.55 : 2.15);
+      const w3Z = isNarrow ? -4.2 : -2.1;
+      const cRad = isNarrow ? 0.58 : 0.66;
       const rotY = timeSec * 0.24 + this.dragYaw;
       const cy = Math.cos(rotY), sy = Math.sin(rotY);
 
       const posMap = new Map();
       for (const c of CONSTELLATION_CRATES) {
-        const sx0 = c.pos[0], sy0 = c.pos[1] + (c.stratum - 1) * this.explodeMix * 1.35, sz0 = c.pos[2];
+        const sx0 = c.pos[0] * cRad;
+        const sy0 = (c.pos[1] + (c.stratum - 1) * this.explodeMix * 1.25) * cRad;
+        const sz0 = c.pos[2] * cRad;
         const wx = w3X + (sx0 * cy + sz0 * sy);
         const wy = w3Y + sy0;
         const wz = w3Z + (-sx0 * sy + sz0 * cy);
         posMap.set(c.id, [wx, wy, wz]);
         const isAct = c.id === this.activeCrate;
-        const sc = (c.stratum === 0 ? 1.25 : (c.stratum === 1 ? 0.95 : 0.82)) * (isAct ? 1.22 : 1.0);
+        const sc = (c.stratum === 0 ? 1.05 : (c.stratum === 1 ? 0.82 : 0.72)) * (isAct ? 1.22 : 1.0);
         pushTransformed(
           this.octaTris, wx, wy, wz, timeSec * 0.8, timeSec * 0.5, sc,
           [c.color[0], c.color[1], c.color[2], isAct ? 0.98 : 0.78],
           4, isAct ? 1.5 : 0.2,
         );
-        const sp = projectPoint(vp, [wx, wy + 0.65, wz], W, H);
+        const sp = projectPoint(vp, [wx, wy + 0.52, wz], W, H);
         if (sp) crateScreenPts.push({ crate: c, sx: sp[0], sy: sp[1], isAct, world: [wx, wy, wz] });
       }
       this._cratePosMap = posMap;
       this._lastVp = vp;
+    }
+
+    // WORLD 04: Archify Rotating Wireframe Beacon + Perspective Drafting Floor Grid (y = -66)
+    if (Math.abs(worldFloat - 3) < 0.76) {
+      const w4X = rightStageX;
+      const w4Y = -66.0 + 1.55;
+      const w4Z = -2.2;
+      pushTransformed(
+        this.octaTris, w4X, w4Y, w4Z, timeSec * 0.42, timeSec * 0.26, 2.2,
+        [0.22, 0.74, 0.97, 0.48], 1, 0.0,
+      );
+      // Perspective architectural drafting grid lines on the right upper plane
+      for (let g = -4; g <= 4; g++) {
+        const p1 = projectPoint(vp, [w4X - 3.6, w4Y - 1.9, w4Z + g * 0.75], W, H);
+        const p2 = projectPoint(vp, [w4X + 3.6, w4Y - 1.9, w4Z + g * 0.75], W, H);
+        if (p1 && p2) gl.pushLine2D(p1[0], p1[1], p2[0], p2[1], 1.0, [0.22, 0.74, 0.97, 0.20]);
+        const q1 = projectPoint(vp, [w4X + g * 0.9, w4Y - 1.9, w4Z - 3.0], W, H);
+        const q2 = projectPoint(vp, [w4X + g * 0.9, w4Y - 1.9, w4Z + 3.0], W, H);
+        if (q1 && q2) gl.pushLine2D(q1[0], q1[1], q2[0], q2[1], 1.0, [0.20, 0.83, 0.60, 0.16]);
+      }
+    }
+
+    // WORLD 05: Two-Tier BSP Intersecting Analytical Cutting Planes + Emerald Point Cloud (y = -88)
+    if (Math.abs(worldFloat - 4) < 0.76) {
+      const w5X = rightStageX;
+      const w5Y = -88.0 + 1.15;
+      const w5Z = -2.0;
+      const rot = timeSec * 0.24 + this.dragYaw;
+      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot, 0.12, 2.35, [0.22, 0.74, 0.97, 0.26], 4, 0.0);
+      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot + Math.PI * 0.5, -0.14, 2.15, [0.20, 0.83, 0.60, 0.24], 4, 0.0);
+      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot * 0.7 + 0.5, 1.35, 1.95, [0.96, 0.62, 0.04, 0.22], 4, 0.0);
+      for (let i = 0; i < 42; i++) {
+        const a = i * 2.39996 + timeSec * 0.18;
+        const r = 0.5 + (i / 42) * 2.2;
+        const px = w5X + Math.cos(a) * r;
+        const py = w5Y + Math.sin(i * 1.7 + timeSec * 0.5) * 1.4;
+        const pz = w5Z + Math.sin(a) * r;
+        const sp = projectPoint(vp, [px, py, pz], W, H);
+        if (sp) gl.pushCircle(sp[0], sp[1], 2.2, i % 3 === 0 ? [0.96, 0.62, 0.04, 0.85] : [0.20, 0.83, 0.60, 0.85]);
+      }
+    }
+
+    // WORLD 06: Course Atomics Torus + Emerald Wireframe Cube + Amber Splat Orbit (y = -110)
+    if (Math.abs(worldFloat - 5) < 0.76) {
+      const w6X = rightStageX;
+      const w6Y = -110.0 + 1.15;
+      const w6Z = -2.0;
+      pushTransformed(
+        this.knotTris, w6X, w6Y, w6Z, timeSec * 0.30 + this.dragYaw, timeSec * 0.22, 0.74,
+        [0.20, 0.83, 0.60, 0.86], 1, 0.0,
+      );
+      for (let i = 0; i < 36; i++) {
+        const th = (i / 36) * Math.PI * 2 + timeSec * 0.35;
+        const r = 2.4 + (i % 4) * 0.25;
+        const sp = projectPoint(vp, [w6X + Math.cos(th) * r, w6Y + Math.sin(th * 2) * 0.85, w6Z + Math.sin(th) * r * 0.8], W, H);
+        if (sp) gl.pushCircle(sp[0], sp[1], 2.6, [0.96, 0.62, 0.04, 0.82]);
+      }
     }
 
     // Back-to-Front Painter Sort (0-Byte Hardware Z-Buffer!)
@@ -422,22 +495,47 @@ export class Home3DStage {
       gl.draw3DTris(buf, vi, vp, eye, timeSec, 0.0);
     }
 
-    // Draw LIVE 2DGS Splat Screens onto the front of World 02 Hardware Monoliths (back-to-front!)
+    // Draw LIVE 2DGS Splat Screens + Luminous Edge Bezels onto World 02 Hardware Monoliths (back-to-front!)
     for (const m of w2Monoliths) {
-      const sc = isNarrow ? 0.72 : 0.96;
-      const sx = m.hx + Math.sin(m.ang) * (0.12 * sc);
-      const sz = m.hz + Math.cos(m.ang) * (0.12 * sc);
+      const sc = m.sc;
+      const pw = 3.76 * sc;
+      const ph = 2.34 * sc;
+      const sx = m.hx + Math.sin(m.ang) * (0.10 * sc);
+      const sz = m.hz + Math.cos(m.ang) * (0.10 * sc);
       const model = mat4TR(sx, m.hy, sz, m.ang, 0);
       const mvp = mat4Mul(vp, model);
       const plateUrl = `${this.rootPrefix}assets/splat_plates/${m.hw.plate}.vuxp`;
-      gl.drawSplatPlate3D(plateUrl, 4.02 * sc, 2.52 * sc, mvp, 0.0);
+      gl.drawSplatPlate3D(plateUrl, pw, ph, mvp, 0.0);
+
+      // Crisp 3D glowing bezel rim around each monolith screen (matching home-3d.js EdgesGeometry!)
+      const hw2 = pw * 0.51, hh2 = ph * 0.51;
+      const ca = Math.cos(m.ang), sa = Math.sin(m.ang);
+      const corners = [
+        [-hw2, -hh2], [hw2, -hh2], [hw2, hh2], [-hw2, hh2],
+      ].map(([lx, ly]) => projectPoint(vp, [sx + lx * ca, m.hy + ly, sz - lx * sa], W, H));
+      if (corners.every(Boolean)) {
+        const isFoc = m.idx === this.hwIdx;
+        const rimCol = [m.hw.color[0], m.hw.color[1], m.hw.color[2], isFoc ? 0.92 : 0.42];
+        gl.pushPolyline2D(corners.map((c) => [c[0], c[1]]), isFoc ? 2.0 : 1.1, rimCol, true);
+      }
+
+      // Hovering orbital base ring underneath active monolith
+      if (m.idx === this.hwIdx) {
+        const rPts = [];
+        for (let s = 0; s <= 28; s++) {
+          const th = (s / 28) * Math.PI * 2;
+          const sp = projectPoint(vp, [m.hx + Math.cos(th) * 1.15, m.hy - hh2 - 0.34, m.hz + Math.sin(th) * 1.15], W, H);
+          if (sp) rPts.push([sp[0], sp[1]]);
+        }
+        if (rPts.length > 4) gl.pushPolyline2D(rPts, 1.3, [m.hw.color[0], m.hw.color[1], m.hw.color[2], 0.52], true);
+      }
 
       // Register click hit-zone for foreground monoliths
       const pCenter = projectPoint(vp, [sx, m.hy, sz], W, H);
-      if (pCenter && registerHit && Math.cos(m.ang) > 0.25) {
+      if (pCenter && registerHit && Math.cos(m.ang) > 0.15) {
         const mIdx = m.idx;
         registerHit({
-          x: pCenter[0] - 90, y: pCenter[1] - 58, w: 180, h: 116, cursor: 'pointer',
+          x: pCenter[0] - 85, y: pCenter[1] - 54, w: 170, h: 108, cursor: 'pointer',
           onClick: () => { this.selectHw(mIdx); if (onPickHw) onPickHw(mIdx); },
         });
       }

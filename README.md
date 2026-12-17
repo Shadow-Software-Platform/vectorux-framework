@@ -1,11 +1,11 @@
 # VectorUXFramework (`v0.2.0` — v2.0 Tiered Production Architecture)
 
 [![GitHub Release](https://img.shields.io/github/v/release/Shadow-Software-Platform/vectorux-framework?color=0ea5e9&label=Release)](https://github.com/Shadow-Software-Platform/vectorux-framework/releases/latest)
-[![CI](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/codeql.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/codeql.yml)
-[![Documentation Website](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/pages.yml/badge.svg)](https://shadow-software-platform.github.io/vectorux-framework/)
-[![Release Pipeline](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/release.yml/badge.svg)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/release.yml)
-[![Rust 2024](https://img.shields.io/badge/Rust-2024%20%7C%20forbid(unsafe__code)-f97316.svg)](./Cargo.toml)
+[![CI](https://img.shields.io/github/actions/workflow/status/Shadow-Software-Platform/vectorux-framework/ci.yml?branch=main&label=CI)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/Shadow-Software-Platform/vectorux-framework/codeql.yml?branch=main&label=CodeQL)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/codeql.yml)
+[![Docs Portal](https://img.shields.io/github/actions/workflow/status/Shadow-Software-Platform/vectorux-framework/pages.yml?branch=main&label=Docs%20Portal)](https://shadow-software-platform.github.io/vectorux-framework/)
+[![Release Pipeline](https://img.shields.io/github/actions/workflow/status/Shadow-Software-Platform/vectorux-framework/release.yml?label=Release%20Pipeline)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/release.yml)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024%20%7C%20forbid%28unsafe__code%29-f97316.svg)](./Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-059669.svg)](./Cargo.toml)
 
 **Author:** Raul Astudillo Markoch

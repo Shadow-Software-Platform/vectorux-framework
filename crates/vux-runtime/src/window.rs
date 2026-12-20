@@ -1018,19 +1018,33 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 };
                 if dx.is_finite() && dy.is_finite() {
                     let (cx, cy) = self.cursor_logical;
-                    let scroll_target = self.last_layout.as_ref().and_then(|lay| {
-                        let sid = lay.hit_test_scroll_container(self.handler.tree(), cx, cy)?;
-                        let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
-                        let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
-                        Some((sid, max_x, max_y))
-                    });
-                    if let Some((sid, max_x, max_y)) = scroll_target
-                        && let Some(ev) = self
-                            .handler
-                            .tree_mut()
-                            .apply_scroll_2d(sid, dx, dy, max_x, max_y)
-                    {
-                        self.handler.on_event(ev);
+                    let canvas_target = self
+                        .last_layout
+                        .as_ref()
+                        .and_then(|lay| lay.hit_test_vector_canvas(self.handler.tree(), cx, cy));
+                    if let Some((node_id, rel_x, rel_y)) = canvas_target {
+                        self.handler.on_event(UiEvent::CanvasWheel {
+                            node_id,
+                            rel_x,
+                            rel_y,
+                            delta_x: dx,
+                            delta_y: dy,
+                        });
+                    } else {
+                        let scroll_target = self.last_layout.as_ref().and_then(|lay| {
+                            let sid = lay.hit_test_scroll_container(self.handler.tree(), cx, cy)?;
+                            let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
+                            let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
+                            Some((sid, max_x, max_y))
+                        });
+                        if let Some((sid, max_x, max_y)) = scroll_target
+                            && let Some(ev) = self
+                                .handler
+                                .tree_mut()
+                                .apply_scroll_2d(sid, dx, dy, max_x, max_y)
+                        {
+                            self.handler.on_event(ev);
+                        }
                     }
                 }
                 if let Some(w) = &self.window {
@@ -1341,6 +1355,11 @@ impl<A: VuxApp> VuxAppRunner<A> {
                     let _ = self.proxy.send_event(VuxRuntimeEvent::AppMessage(m));
                 }
                 Command::Window(wc) => self.apply_window_cmd(wc, event_loop),
+                Command::SetFocusKey(key) => {
+                    if let Some(nid) = self.mounted.tree.find_by_key(&key) {
+                        self.mounted.tree.set_focus(nid);
+                    }
+                }
                 Command::ClipboardSet(txt) => {
                     let _ = self.clipboard.set_text(&txt);
                 }
@@ -1608,7 +1627,42 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                 ..
             } => {
                 self.left_pressed = false;
-                self.mounted.tree.active_node = None;
+                if let Some(active) = self.mounted.tree.active_node.take()
+                    && let Some(node) = self.mounted.tree.get(active)
+                    && matches!(node.kind, crate::scene::UiNodeKind::VectorCanvas { .. })
+                {
+                    let (cx, cy) = self.cursor_logical;
+                    let (rel_x, rel_y) = self
+                        .last_layout
+                        .as_ref()
+                        .and_then(|l| l.rects.get(&active))
+                        .map(|r| {
+                            (
+                                if r.w > 1.0 {
+                                    ((cx - r.x) / r.w) as f64
+                                } else {
+                                    0.5
+                                },
+                                if r.h > 1.0 {
+                                    ((cy - r.y) / r.h) as f64
+                                } else {
+                                    0.5
+                                },
+                            )
+                        })
+                        .unwrap_or((0.5, 0.5));
+                    self.dispatch_ui_event(
+                        UiEvent::CanvasPointerUp {
+                            node_id: active,
+                            rel_x,
+                            rel_y,
+                        },
+                        event_loop,
+                    );
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -1637,19 +1691,36 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                 };
                 if dx.is_finite() && dy.is_finite() {
                     let (cx, cy) = self.cursor_logical;
-                    let scroll_target = self.last_layout.as_ref().and_then(|lay| {
-                        let sid = lay.hit_test_scroll_container(&self.mounted.tree, cx, cy)?;
-                        let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
-                        let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
-                        Some((sid, max_x, max_y))
-                    });
-                    if let Some((sid, max_x, max_y)) = scroll_target
-                        && let Some(ev) = self
-                            .mounted
-                            .tree
-                            .apply_scroll_2d(sid, dx, dy, max_x, max_y)
-                    {
-                        self.dispatch_ui_event(ev, event_loop);
+                    let canvas_target = self
+                        .last_layout
+                        .as_ref()
+                        .and_then(|lay| lay.hit_test_vector_canvas(&self.mounted.tree, cx, cy));
+                    if let Some((node_id, rel_x, rel_y)) = canvas_target {
+                        self.dispatch_ui_event(
+                            UiEvent::CanvasWheel {
+                                node_id,
+                                rel_x,
+                                rel_y,
+                                delta_x: dx,
+                                delta_y: dy,
+                            },
+                            event_loop,
+                        );
+                    } else {
+                        let scroll_target = self.last_layout.as_ref().and_then(|lay| {
+                            let sid = lay.hit_test_scroll_container(&self.mounted.tree, cx, cy)?;
+                            let max_x = lay.scroll_max_x.get(&sid).copied().unwrap_or(0.0);
+                            let max_y = lay.scroll_max_y.get(&sid).copied().unwrap_or(0.0);
+                            Some((sid, max_x, max_y))
+                        });
+                        if let Some((sid, max_x, max_y)) = scroll_target
+                            && let Some(ev) = self
+                                .mounted
+                                .tree
+                                .apply_scroll_2d(sid, dx, dy, max_x, max_y)
+                        {
+                            self.dispatch_ui_event(ev, event_loop);
+                        }
                     }
                 }
                 if let Some(w) = &self.window {

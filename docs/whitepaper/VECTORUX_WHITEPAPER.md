@@ -378,15 +378,15 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#2197`, `7d9f0bb53def`)
+### Number One System of Record (SoR) Governance Ledger (seq `#2322`, `1d7d4e8eaf77`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #2197` (`7d9f0bb53def`) |
+| **Governance Stream Watermark** | `seq #2322` (`1d7d4e8eaf77`) |
 | **Active Authoritative Directives (L2)** | `17` |
 | **Active Architectural Decisions (ADRs)** | `34` |
-| **Institutional Lessons Learned** | `40` (`30` verified) |
-| **Unresolved Execution Crashes** | `37` |
+| **Institutional Lessons Learned** | `41` (`31` verified) |
+| **Unresolved Execution Crashes** | `40` |
 | **Bridge Crew KPI Scores** | Eng `22.7/100` · Sec `85/100` · Bridge `40.9/100` |
 
 | Seq | Severity | Active Directive |
@@ -421,7 +421,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#956` | `YES` | **VUX-DSL Adversarial Review: 12 Defects Caught Regression-First** | VUX-DSL Adversarial Review: 12 Defects Caught Regression-First |
 | `#986` | `NO` | **Whole-Repo Adversarial Pass: 53 Defects Hardened Across 9 Crates + WebGL2 Studio IDE** | Enforce regression-first adversarial testing across all 9 crates plus browser E2E for 6 systemic invariant classes: (1) UTF-8 char-boundary truncation & indexing (never slice by byte offset or rfind()+1), (2) IEEE-754 NaN/Inf/overflow/underflow prescaling before clamp or matrix… |
 | `#1102` | `YES` | **Whole-Workspace Adversarial Audit (2026-12-06): VectorUXFramework Rated 2.1/10 Usability — Purge Verification Theatrics & Zero-Dep Dogma Above Kernel** | Whole-Workspace Adversarial Audit (2026-12-06): VectorUXFramework Rated 2.1/10 Usability — Purge Verification Theatrics & Zero-Dep Dogma Above Kernel |
 | `#1393` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: manually filling a slice** | When encountering "error: manually filling a slice" on `cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
@@ -433,6 +432,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#1919` | `YES` | **Resolved failure in `python scripts/build_docs_site.py`: raise RuntimeError("Portal DIR-01/DIR-05 & governance audit FAILED:\\n " + "\\n** | When encountering "raise RuntimeError("Portal DIR-01/DIR-05 & governance audit FAILED:\\n " + "\\n ".join(violations[:40]))" on `python scripts/build_docs_site.py`, inspect recent changes and avoid previously failed approaches. |
 | `#1935` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: using `chunks_exact` with a constant chunk size** | When encountering "error: using `chunks_exact` with a constant chunk size" on `cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 | `#2085` | `YES` | **CodeQL rust/hardcoded-cryptographic-value false positive on password UI flags** | Never name non-secret UI display-masking booleans or setters password; use masked or bullet_masked instead. |
+| `#2275` | `YES` | **Resolved failure in `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: very complex type used. Consider factoring parts into `type` definitions** | When encountering "error: very complex type used. Consider factoring parts into `type` definitions" on `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

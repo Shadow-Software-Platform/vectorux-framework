@@ -6,6 +6,7 @@
 
 mod codec_io;
 mod datasets;
+mod demo_cmd;
 mod dsl_cmd;
 mod dsl_lsp;
 mod elf_audit;
@@ -73,6 +74,7 @@ fn print_usage() {
            vux whitepaper <sync|verify> [--root <dir>]\n\
            vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]\n\
            vux run <app.vuxdsl> [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
+           vux demo <web|viz3d|present3d> [--mode <math|bigdata|telemetry|overview|live3d>] [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
            vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]\n\
            vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]\n\
            vux library <catalog|template> [args]\n\
@@ -101,6 +103,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "sim" => library_cmd::run_sim_cli(&args[1..]),
         "splat" => splat_cmd::run_splat_cli(&args[1..]),
         "run" => run_cmd::run_app_cli(&args[1..]),
+        "demo" => demo_cmd::run_demo_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),
         other => Err(format!("unknown subcommand '{}'", other)),
     }

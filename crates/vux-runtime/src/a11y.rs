@@ -433,6 +433,9 @@ fn build_node(
             ak.set_clips_children();
             ak.add_action(Action::Focus);
         }
+        UiNodeKind::VectorCanvas { .. } => {
+            ak.add_action(Action::Focus);
+        }
         _ => {}
     }
 
@@ -540,5 +543,41 @@ fn project_landmark_bounds(
         y0: by0,
         x1: bx1,
         y1: by1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::TaffyLayoutEngine;
+    use crate::scene::{UiNodeKind, VectorDrawCmd};
+
+    #[test]
+    fn vector_canvas_exposes_canvas_role_and_focus_action() {
+        let mut tree = UiTree::new([14, 19, 30, 255]);
+        let cid = tree.add_node(
+            tree.root,
+            "plot_canvas",
+            UiNodeKind::VectorCanvas {
+                commands: vec![VectorDrawCmd::Line {
+                    x0: 0.0,
+                    y0: 0.0,
+                    x1: 10.0,
+                    y1: 10.0,
+                    color: [255, 255, 255, 255],
+                    width: 1.0,
+                }],
+            },
+        );
+        let mut engine = TaffyLayoutEngine::new();
+        let layout = engine.compute(&tree, 640.0, 480.0);
+        let update = build_accesskit_tree_update(&tree, &layout);
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == node_id_to_accesskit(cid))
+            .expect("VectorCanvas accesskit node");
+        assert_eq!(node.role(), Role::Canvas);
+        assert!(node.supports_action(Action::Focus));
     }
 }

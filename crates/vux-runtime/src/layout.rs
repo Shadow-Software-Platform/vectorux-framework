@@ -591,6 +591,59 @@ impl ComputedLayout {
             .find(|&nid| check(nid))
     }
 
+    /// Returns the topmost visible enabled `VectorCanvas` under `(x, y)` with normalized `(rel_x, rel_y)`.
+    pub fn hit_test_vector_canvas(
+        &self,
+        tree: &UiTree,
+        x: f32,
+        y: f32,
+    ) -> Option<(UiNodeId, f64, f64)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let check = |nid: UiNodeId| -> Option<(UiNodeId, f64, f64)> {
+            let node = tree.get(nid)?;
+            if !node.visible
+                || node.a11y.disabled
+                || !matches!(node.kind, UiNodeKind::VectorCanvas { .. })
+            {
+                return None;
+            }
+            if !tree.is_in_active_scope(nid) {
+                return None;
+            }
+            let rect = self.rects.get(&nid)?;
+            if !rect.contains(x, y) {
+                return None;
+            }
+            if let Some(clip) = self.clip_rects.get(&nid)
+                && !clip.contains(x, y)
+            {
+                return None;
+            }
+            let rel_x = if rect.w > 1.0 {
+                ((x - rect.x) / rect.w) as f64
+            } else {
+                0.5
+            }
+            .clamp(0.0, 1.0);
+            let rel_y = if rect.h > 1.0 {
+                ((y - rect.y) / rect.h) as f64
+            } else {
+                0.5
+            }
+            .clamp(0.0, 1.0);
+            Some((nid, rel_x, rel_y))
+        };
+        if let Some(modal_root) = tree.active_modal_root() {
+            let mut modal_nodes = Vec::new();
+            let mut visited = BTreeSet::new();
+            collect_subtree_same_layer(tree, modal_root, &mut modal_nodes, &mut visited);
+            return modal_nodes.into_iter().rev().find_map(check);
+        }
+        self.normal_paint_order.iter().rev().copied().find_map(check)
+    }
+
     /// Runs honest, real geometric & perceptual UX equation audits on the computed Taffy layout:
     /// - Non-finite geometry/style/viewport detection (`NaN`/`Inf`)
     /// - Sibling AND cross-parent overlap detection across same-layer visible leaf/interactive nodes
@@ -1073,6 +1126,22 @@ fn node_layout_fingerprint(tree: &UiTree, node: &UiNode, in_col_scroll: bool, sp
     }
     for v in [s.flex_grow, s.flex_shrink, s.gap, split_grow.unwrap_or(-1.0)] {
         h = fnv_u64(h, &v.to_bits().to_le_bytes());
+    }
+    h = fnv_u64(h, &[s.grid_col_span.is_some() as u8]);
+    if let Some(sp) = s.grid_col_span {
+        h = fnv_u64(h, &sp.to_le_bytes());
+    }
+    h = fnv_u64(h, &[s.grid_col_start.is_some() as u8]);
+    if let Some(st) = s.grid_col_start {
+        h = fnv_u64(h, &st.to_le_bytes());
+    }
+    h = fnv_u64(h, &[s.row_gap.is_some() as u8]);
+    if let Some(rg) = s.row_gap {
+        h = fnv_u64(h, &rg.to_bits().to_le_bytes());
+    }
+    h = fnv_u64(h, &[s.column_gap.is_some() as u8]);
+    if let Some(cg) = s.column_gap {
+        h = fnv_u64(h, &cg.to_bits().to_le_bytes());
     }
     for v in s.padding.iter().chain(s.margin.iter()) {
         h = fnv_u64(h, &v.to_bits().to_le_bytes());
@@ -1953,8 +2022,24 @@ fn to_taffy_style(node: &UiNode) -> Style {
         flex_grow: sanitize_nonneg(s.flex_grow),
         flex_shrink: sanitize_nonneg(s.flex_shrink),
         gap: Size {
-            width: LengthPercentage::length(sanitize_nonneg(s.gap)),
-            height: LengthPercentage::length(sanitize_nonneg(s.gap)),
+            width: LengthPercentage::length(sanitize_nonneg(s.column_gap.unwrap_or(s.gap))),
+            height: LengthPercentage::length(sanitize_nonneg(s.row_gap.unwrap_or(s.gap))),
+        },
+        grid_column: if s.grid_col_start.is_some() || s.grid_col_span.is_some() {
+            let start = match s.grid_col_start {
+                Some(st) => line(st.clamp(1, 64) as i16),
+                None => GridPlacement::Auto,
+            };
+            let end = match s.grid_col_span {
+                Some(sp) => span(sp.clamp(1, 64)),
+                None => GridPlacement::Auto,
+            };
+            taffy::Line { start, end }
+        } else {
+            taffy::Line {
+                start: GridPlacement::Auto,
+                end: GridPlacement::Auto,
+            }
         },
         padding: Rect {
             top: LengthPercentage::length(sanitize_nonneg(s.padding[0]) + extra_top_pad),
@@ -2609,6 +2694,8 @@ fn node_has_finite_style(n: &UiNode) -> bool {
         && n.layout.flex_grow.is_finite()
         && n.layout.flex_shrink.is_finite()
         && n.layout.gap.is_finite()
+        && n.layout.row_gap.is_none_or(|v| v.is_finite())
+        && n.layout.column_gap.is_none_or(|v| v.is_finite())
         && n.layout.padding.iter().all(|v| v.is_finite())
         && n.layout.margin.iter().all(|v| v.is_finite())
         && n.paint.opacity.is_finite()

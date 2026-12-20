@@ -141,6 +141,15 @@ impl Tier0VectorScene {
                         "  <circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{r:.2}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw:.2}\"/>\n"
                     ));
                 }
+                PrimitiveGeom::QuadPanel { corners, .. } => {
+                    let (x0, y0) = to_px(corners[0]);
+                    let (x1, y1) = to_px(corners[1]);
+                    let (x2, y2) = to_px(corners[2]);
+                    let (x3, y3) = to_px(corners[3]);
+                    svg.push_str(&format!(
+                        "  <path d=\"M{x0:.2} {y0:.2} L{x1:.2} {y1:.2} L{x2:.2} {y2:.2} L{x3:.2} {y3:.2} Z\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw:.2}\"/>\n"
+                    ));
+                }
                 _ => {}
             }
         }
@@ -373,6 +382,152 @@ impl Tier0Lowerer {
         });
         self.next_pid = self.next_pid.saturating_add(1);
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_quad_panel(
+        &mut self,
+        dom_id: u32,
+        pts: [[f64; 2]; 4],
+        fill: Option<[u8; 4]>,
+        stroke: Option<[u8; 4]>,
+        sw: f32,
+        z: f64,
+    ) {
+        let c = [
+            self.map_pt(pts[0][0], pts[0][1], z),
+            self.map_pt(pts[1][0], pts[1][1], z),
+            self.map_pt(pts[2][0], pts[2][1], z),
+            self.map_pt(pts[3][0], pts[3][1], z),
+        ];
+        let min = c[0].min(c[1]).min(c[2]).min(c[3]);
+        let max = c[0].max(c[1]).max(c[2]).max(c[3]);
+        self.prims.push(RenderPrimitive {
+            id: self.next_pid,
+            dom_node_id: dom_id,
+            geom: PrimitiveGeom::QuadPanel {
+                corners: c,
+                corner_radius: 0.0,
+                thickness: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: safe_aabb(min, max),
+            material: MaterialStyle {
+                fill: fill.map_or_else(transparent_paint, |col| PaintStyle::Solid(srgb_to_ok(col))),
+                stroke: stroke
+                    .map_or_else(transparent_paint, |col| PaintStyle::Solid(srgb_to_ok(col))),
+                stroke_width: sw.max(0.0) as f64,
+                bevel_radius: 0.0,
+                sdf_feather: 0.0,
+                clip_id: None,
+                mask_id: None,
+                opaque: fill.is_some_and(|col| col[3] == 255),
+                zero_thickness_cull: false,
+            },
+            portal_id: 0,
+        });
+        self.next_pid = self.next_pid.saturating_add(1);
+    }
+}
+
+/// Liang-Barsky exact 2D segment clipping against `[x_min, x_max] x [y_min, y_max]`.
+#[allow(clippy::too_many_arguments)]
+fn clip_segment_rect(
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    x_min: f64,
+    y_min: f64,
+    x_max: f64,
+    y_max: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+    let checks = [
+        (-dx, x0 - x_min),
+        (dx, x_max - x0),
+        (-dy, y0 - y_min),
+        (dy, y_max - y0),
+    ];
+    for (p, q) in checks {
+        if p.abs() <= 1.0e-12 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    Some((x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy))
+}
+
+/// Sutherland-Hodgman 2D polygon clipping against `[x_min, x_max] x [y_min, y_max]`.
+fn clip_polygon_rect(
+    poly: &[[f64; 2]],
+    x_min: f64,
+    y_min: f64,
+    x_max: f64,
+    y_max: f64,
+) -> Vec<[f64; 2]> {
+    let mut cur = poly.to_vec();
+    let clip_edge = |pts: &[[f64; 2]],
+                     inside: fn([f64; 2], f64) -> bool,
+                     intersect: fn([f64; 2], [f64; 2], f64) -> [f64; 2],
+                     bound: f64|
+     -> Vec<[f64; 2]> {
+        if pts.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(pts.len() + 2);
+        let mut prev = pts[pts.len() - 1];
+        let mut prev_in = inside(prev, bound);
+        for &curr in pts {
+            let curr_in = inside(curr, bound);
+            if curr_in {
+                if !prev_in {
+                    out.push(intersect(prev, curr, bound));
+                }
+                out.push(curr);
+            } else if prev_in {
+                out.push(intersect(prev, curr, bound));
+            }
+            prev = curr;
+            prev_in = curr_in;
+        }
+        out
+    };
+    fn ix(a: [f64; 2], b: [f64; 2], bx: f64) -> [f64; 2] {
+        let d = b[0] - a[0];
+        let t = if d.abs() > 1.0e-12 { (bx - a[0]) / d } else { 0.0 };
+        [bx, a[1] + t * (b[1] - a[1])]
+    }
+    fn iy(a: [f64; 2], b: [f64; 2], by: f64) -> [f64; 2] {
+        let d = b[1] - a[1];
+        let t = if d.abs() > 1.0e-12 { (by - a[1]) / d } else { 0.0 };
+        [a[0] + t * (b[0] - a[0]), by]
+    }
+    cur = clip_edge(&cur, |p, b| p[0] >= b, ix, x_min);
+    cur = clip_edge(&cur, |p, b| p[0] <= b, ix, x_max);
+    cur = clip_edge(&cur, |p, b| p[1] >= b, iy, y_min);
+    cur = clip_edge(&cur, |p, b| p[1] <= b, iy, y_max);
+    cur
 }
 
 /// Lowers any laid-out [`UiTree`] into a pure Tier-0 [`Tier0VectorScene`] (`0 B` Z-buffer).
@@ -532,6 +687,13 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                 }
             }
             UiNodeKind::VectorCanvas { commands } => {
+                let cx0 = rect.x as f64 + 1.0;
+                let cy0 = rect.y as f64 + 1.0;
+                let cx1 = (rect.x + rect.w) as f64 - 1.0;
+                let cy1 = (rect.y + rect.h) as f64 - 1.0;
+                if cx1 <= cx0 || cy1 <= cy0 {
+                    continue;
+                }
                 for cmd in commands {
                     match cmd {
                         VectorDrawCmd::Line {
@@ -542,16 +704,18 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                             color,
                             width,
                         } => {
-                            b.push_line(
-                                dom,
+                            if let Some((ax, ay, bx, by)) = clip_segment_rect(
                                 rect.x as f64 + *x0 as f64,
                                 rect.y as f64 + *y0 as f64,
                                 rect.x as f64 + *x1 as f64,
                                 rect.y as f64 + *y1 as f64,
-                                *color,
-                                *width,
-                                z + 2.0e-5,
-                            );
+                                cx0,
+                                cy0,
+                                cx1,
+                                cy1,
+                            ) {
+                                b.push_line(dom, ax, ay, bx, by, *color, *width, z + 2.0e-5);
+                            }
                         }
                         VectorDrawCmd::Rect {
                             x,
@@ -563,20 +727,26 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                             stroke,
                             stroke_width,
                         } => {
-                            b.push_rect(
-                                dom,
-                                LayoutRect {
-                                    x: rect.x + *x,
-                                    y: rect.y + *y,
-                                    w: *w,
-                                    h: *h,
-                                },
-                                *radius,
-                                *fill,
-                                *stroke,
-                                *stroke_width,
-                                z + 2.0e-5,
-                            );
+                            let rx0 = (rect.x as f64 + *x as f64).max(cx0);
+                            let ry0 = (rect.y as f64 + *y as f64).max(cy0);
+                            let rx1 = (rect.x as f64 + (*x + *w) as f64).min(cx1);
+                            let ry1 = (rect.y as f64 + (*y + *h) as f64).min(cy1);
+                            if rx1 > rx0 + 0.25 && ry1 > ry0 + 0.25 {
+                                b.push_rect(
+                                    dom,
+                                    LayoutRect {
+                                        x: rx0 as f32,
+                                        y: ry0 as f32,
+                                        w: (rx1 - rx0) as f32,
+                                        h: (ry1 - ry0) as f32,
+                                    },
+                                    *radius,
+                                    *fill,
+                                    *stroke,
+                                    *stroke_width,
+                                    z + 2.0e-5,
+                                );
+                            }
                         }
                         VectorDrawCmd::Circle {
                             cx,
@@ -586,16 +756,28 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                             stroke,
                             stroke_width,
                         } => {
-                            b.push_circle(
-                                dom,
-                                rect.x as f64 + *cx as f64,
-                                rect.y as f64 + *cy as f64,
-                                *r as f64,
-                                *fill,
-                                *stroke,
-                                *stroke_width,
-                                z + 2.0e-5,
-                            );
+                            let px = rect.x as f64 + *cx as f64;
+                            let py = rect.y as f64 + *cy as f64;
+                            let rad = (*r as f64).max(0.5);
+                            if px + rad >= cx0 && px - rad <= cx1 && py + rad >= cy0 && py - rad <= cy1 {
+                                let clamped_r = rad
+                                    .min((px - cx0).max(0.5))
+                                    .min((cx1 - px).max(0.5))
+                                    .min((py - cy0).max(0.5))
+                                    .min((cy1 - py).max(0.5));
+                                if px >= cx0 && px <= cx1 && py >= cy0 && py <= cy1 {
+                                    b.push_circle(
+                                        dom,
+                                        px,
+                                        py,
+                                        clamped_r,
+                                        *fill,
+                                        *stroke,
+                                        *stroke_width,
+                                        z + 2.0e-5,
+                                    );
+                                }
+                            }
                         }
                         VectorDrawCmd::Polyline {
                             points,
@@ -604,30 +786,34 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                             closed,
                         } if points.len() >= 2 => {
                             for wpair in points.windows(2) {
-                                b.push_line(
-                                    dom,
+                                if let Some((ax, ay, bx, by)) = clip_segment_rect(
                                     rect.x as f64 + wpair[0][0] as f64,
                                     rect.y as f64 + wpair[0][1] as f64,
                                     rect.x as f64 + wpair[1][0] as f64,
                                     rect.y as f64 + wpair[1][1] as f64,
-                                    *color,
-                                    *width,
-                                    z + 2.0e-5,
-                                );
+                                    cx0,
+                                    cy0,
+                                    cx1,
+                                    cy1,
+                                ) {
+                                    b.push_line(dom, ax, ay, bx, by, *color, *width, z + 2.0e-5);
+                                }
                             }
                             if *closed {
                                 let a = points[points.len() - 1];
                                 let c = points[0];
-                                b.push_line(
-                                    dom,
+                                if let Some((ax, ay, bx, by)) = clip_segment_rect(
                                     rect.x as f64 + a[0] as f64,
                                     rect.y as f64 + a[1] as f64,
                                     rect.x as f64 + c[0] as f64,
                                     rect.y as f64 + c[1] as f64,
-                                    *color,
-                                    *width,
-                                    z + 2.0e-5,
-                                );
+                                    cx0,
+                                    cy0,
+                                    cx1,
+                                    cy1,
+                                ) {
+                                    b.push_line(dom, ax, ay, bx, by, *color, *width, z + 2.0e-5);
+                                }
                             }
                         }
                         VectorDrawCmd::CubicBezier {
@@ -638,11 +824,100 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                             color,
                             width,
                         } => {
-                            let c0 = b.map_pt(rect.x as f64 + p0[0] as f64, rect.y as f64 + p0[1] as f64, z + 2.0e-5);
-                            let c1 = b.map_pt(rect.x as f64 + p1[0] as f64, rect.y as f64 + p1[1] as f64, z + 2.0e-5);
-                            let c2 = b.map_pt(rect.x as f64 + p2[0] as f64, rect.y as f64 + p2[1] as f64, z + 2.0e-5);
-                            let c3 = b.map_pt(rect.x as f64 + p3[0] as f64, rect.y as f64 + p3[1] as f64, z + 2.0e-5);
+                            let c0 = b.map_pt(
+                                (rect.x as f64 + p0[0] as f64).clamp(cx0, cx1),
+                                (rect.y as f64 + p0[1] as f64).clamp(cy0, cy1),
+                                z + 2.0e-5,
+                            );
+                            let c1 = b.map_pt(
+                                (rect.x as f64 + p1[0] as f64).clamp(cx0, cx1),
+                                (rect.y as f64 + p1[1] as f64).clamp(cy0, cy1),
+                                z + 2.0e-5,
+                            );
+                            let c2 = b.map_pt(
+                                (rect.x as f64 + p2[0] as f64).clamp(cx0, cx1),
+                                (rect.y as f64 + p2[1] as f64).clamp(cy0, cy1),
+                                z + 2.0e-5,
+                            );
+                            let c3 = b.map_pt(
+                                (rect.x as f64 + p3[0] as f64).clamp(cx0, cx1),
+                                (rect.y as f64 + p3[1] as f64).clamp(cy0, cy1),
+                                z + 2.0e-5,
+                            );
                             b.push_cubic(dom, c0, c1, c2, c3, *color, *width);
+                        }
+                        VectorDrawCmd::Polygon {
+                            points,
+                            fill,
+                            stroke,
+                            stroke_width,
+                        } if points.len() >= 3 => {
+                            let abs_pts: Vec<[f64; 2]> = points
+                                .iter()
+                                .filter(|p| p[0].is_finite() && p[1].is_finite())
+                                .map(|p| [rect.x as f64 + p[0] as f64, rect.y as f64 + p[1] as f64])
+                                .collect();
+                            let clipped = clip_polygon_rect(&abs_pts, cx0, cy0, cx1, cy1);
+                            if clipped.len() >= 3 {
+                                if fill.is_some() {
+                                    if clipped.len() == 4 {
+                                        b.push_quad_panel(
+                                            dom,
+                                            [clipped[0], clipped[1], clipped[2], clipped[3]],
+                                            *fill,
+                                            None,
+                                            0.0,
+                                            z + 1.8e-5,
+                                        );
+                                    } else {
+                                        for i in 1..(clipped.len() - 1) {
+                                            b.push_quad_panel(
+                                                dom,
+                                                [clipped[0], clipped[i], clipped[i + 1], clipped[i + 1]],
+                                                *fill,
+                                                None,
+                                                0.0,
+                                                z + 1.8e-5,
+                                            );
+                                        }
+                                    }
+                                }
+                                if let Some(sc) = stroke {
+                                    for i in 0..clipped.len() {
+                                        let a = clipped[i];
+                                        let c = clipped[(i + 1) % clipped.len()];
+                                        b.push_line(
+                                            dom,
+                                            a[0],
+                                            a[1],
+                                            c[0],
+                                            c[1],
+                                            *sc,
+                                            *stroke_width,
+                                            z + 2.2e-5,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        VectorDrawCmd::Text {
+                            x,
+                            y,
+                            text,
+                            font_size,
+                            color,
+                            align_center,
+                        } if !text.is_empty() => {
+                            // Pure-vector glyph bar underline/indicator in Tier-0 (`0 <text>` per DIR-01).
+                            let est_w = (text.chars().count() as f64) * (*font_size as f64 * 0.52);
+                            let px0 = rect.x as f64 + *x as f64
+                                - if *align_center { est_w * 0.5 } else { 0.0 };
+                            let py = rect.y as f64 + *y as f64 + *font_size as f64 * 0.55;
+                            if let Some((ax, ay, bx, by)) =
+                                clip_segment_rect(px0, py, px0 + est_w, py, cx0, cy0, cx1, cy1)
+                            {
+                                b.push_line(dom, ax, ay, bx, by, *color, 1.2, z + 2.4e-5);
+                            }
                         }
                         _ => {}
                     }

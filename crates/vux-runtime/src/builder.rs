@@ -108,6 +108,22 @@ impl Element {
         self
     }
 
+    pub fn col_span(mut self, span: u16) -> Self {
+        self.layout.grid_col_span = Some(span.clamp(1, 64));
+        self
+    }
+
+    pub fn col_start(mut self, start: u16) -> Self {
+        self.layout.grid_col_start = Some(start.clamp(1, 64));
+        self
+    }
+
+    pub fn gaps(mut self, col_gap: f32, row_gap: f32) -> Self {
+        self.layout.column_gap = Some(col_gap);
+        self.layout.row_gap = Some(row_gap);
+        self
+    }
+
     pub fn pad(mut self, all: f32) -> Self {
         self.layout.padding = [all, all, all, all];
         self

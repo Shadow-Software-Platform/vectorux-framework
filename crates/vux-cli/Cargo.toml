@@ -25,3 +25,7 @@ vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
 vux-splat = { version = "0.2.0", path = "../vux-splat" }
 vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
 vux-genui = { version = "0.2.0", path = "../vux-genui" }
+vux-semantic = { version = "0.2.0", path = "../vux-semantic" }
+vux-web = { version = "0.2.0", path = "../vux-web" }
+vux-viz3d = { version = "0.2.0", path = "../vux-viz3d" }
+vux-present3d = { version = "0.2.0", path = "../vux-present3d" }

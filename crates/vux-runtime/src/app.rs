@@ -71,6 +71,8 @@ pub enum Command<M: Send + 'static> {
     None,
     Message(M),
     Window(WindowCommand),
+    /// Moves keyboard focus to the interactive node with the given stable developer key.
+    SetFocusKey(String),
     ClipboardSet(String),
     ClipboardGet(Box<dyn FnOnce(Result<String, String>) -> M + Send>),
     TimerOnce {
@@ -127,6 +129,11 @@ impl<M: Send + 'static> CommandQueue<M> {
 
     pub fn set_wireframe(&mut self, enabled: bool) {
         self.window(WindowCommand::SetWireframe(enabled));
+    }
+
+    /// Requests keyboard focus restoration to the node identified by `key` after view refresh.
+    pub fn set_focus_key(&mut self, key: impl Into<String>) {
+        self.items.push(Command::SetFocusKey(key.into()));
     }
 
     pub fn set_clipboard(&mut self, text: impl Into<String>) {
@@ -221,6 +228,16 @@ pub trait VuxApp: 'static {
     /// Maps low-level [`UiEvent`]s directly into application messages or commands.
     fn on_ui_event(&mut self, _event: UiEvent, _cmds: &mut CommandQueue<Self::Message>) {}
 
+    /// Maps low-level [`UiEvent`]s with read-only access to the live [`UiTree`] (e.g. `tree.key_of(node_id)`).
+    fn on_ui_event_with_tree(
+        &mut self,
+        event: UiEvent,
+        _tree: &UiTree,
+        cmds: &mut CommandQueue<Self::Message>,
+    ) {
+        self.on_ui_event(event, cmds);
+    }
+
     fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
         Vec::new()
     }
@@ -301,7 +318,7 @@ impl<A: VuxApp> MountedApp<A> {
             self.viewport_w = width.max(1) as f32;
             self.viewport_h = height.max(1) as f32;
         }
-        self.app.on_ui_event(ev, cmds);
+        self.app.on_ui_event_with_tree(ev, &self.tree, cmds);
         self.refresh_view();
     }
 }

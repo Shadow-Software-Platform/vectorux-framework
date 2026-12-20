@@ -1,0 +1,18 @@
+[package]
+name = "vux-semantic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX R2 Domain-Agnostic Reusable Semantic Abstraction Layers (layout, forms, dataviz, spatial navigation, cinematics, pre-render verification gate)"
+
+[dependencies]
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
+vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
+vux-runtime = { version = "0.2.0", path = "../vux-runtime" }

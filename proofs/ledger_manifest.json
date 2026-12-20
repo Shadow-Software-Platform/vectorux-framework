@@ -1,7 +1,7 @@
 {
   "schema_version": "vux-ledger-v1",
   "total_files_sealed": 74,
-  "deterministic_ledger_root_sha256": "9c9524cd67a0187d73dfdee108c34af9f2ba0929b04666f398722c10c1422cb5",
+  "deterministic_ledger_root_sha256": "7e153b30704c0060c59c601cb6f050481d93b1230d73ee3e7c99000ebf6d6cee",
   "files": [
     {
       "path": "README.md",
@@ -40,8 +40,8 @@
     },
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "bytes": 106806,
-      "sha256": "72dc419b34cf2b026b63a72c4bc57f33f3e17b25388ac3ba7a063413fcb005db"
+      "bytes": 107085,
+      "sha256": "3bba718737e1bd2e1c2bcf2751ba20c2ef5af466fb9e171ec22b7cbca9cb8fb4"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",

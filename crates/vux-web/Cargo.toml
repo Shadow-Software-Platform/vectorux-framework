@@ -1,0 +1,17 @@
+[package]
+name = "vux-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX Domain 1: Native Web Replacement (8-column responsive grid, constraint forms, multi-step wizard, command palette) built atop vux-semantic"
+
+[dependencies]
+vux-semantic = { version = "0.2.0", path = "../vux-semantic" }
+vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }

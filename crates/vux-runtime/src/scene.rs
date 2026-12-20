@@ -95,6 +95,14 @@ pub struct LayoutStyle {
     pub align_items: AlignMode,
     pub justify_content: JustifyMode,
     pub clip_overflow: bool,
+    #[serde(default)]
+    pub grid_col_span: Option<u16>,
+    #[serde(default)]
+    pub grid_col_start: Option<u16>,
+    #[serde(default)]
+    pub row_gap: Option<f32>,
+    #[serde(default)]
+    pub column_gap: Option<f32>,
 }
 
 impl Default for LayoutStyle {
@@ -116,6 +124,10 @@ impl Default for LayoutStyle {
             align_items: AlignMode::Stretch,
             justify_content: JustifyMode::Start,
             clip_overflow: false,
+            grid_col_span: None,
+            grid_col_start: None,
+            row_gap: None,
+            column_gap: None,
         }
     }
 }
@@ -524,6 +536,22 @@ pub enum VectorDrawCmd {
         p3: [f32; 2],
         color: [u8; 4],
         width: f32,
+    },
+    /// Filled and/or stroked analytical 2D polygon (`points.len() >= 3`).
+    Polygon {
+        points: Vec<[f32; 2]>,
+        fill: Option<[u8; 4]>,
+        stroke: Option<[u8; 4]>,
+        stroke_width: f32,
+    },
+    /// Pure-vector analytical text label rendered inside a [`UiNodeKind::VectorCanvas`].
+    Text {
+        x: f32,
+        y: f32,
+        text: String,
+        font_size: f32,
+        color: [u8; 4],
+        align_center: bool,
     },
 }
 
@@ -1048,6 +1076,7 @@ impl UiNode {
                 | UiNodeKind::ContextMenu { .. }
                 | UiNodeKind::ToastStack { .. }
                 | UiNodeKind::FileBrowser { .. }
+                | UiNodeKind::VectorCanvas { .. }
         )
     }
 
@@ -1176,6 +1205,10 @@ pub enum UiEvent {
     FilesDropped { paths: Vec<String> },
     ThemeChanged { kind: ThemeKind },
     WindowResized { width: u32, height: u32 },
+    CanvasPointerDown { node_id: UiNodeId, rel_x: f64, rel_y: f64 },
+    CanvasPointerDrag { node_id: UiNodeId, rel_x: f64, rel_y: f64 },
+    CanvasPointerUp { node_id: UiNodeId, rel_x: f64, rel_y: f64 },
+    CanvasWheel { node_id: UiNodeId, rel_x: f64, rel_y: f64, delta_x: f32, delta_y: f32 },
 }
 
 /// Retained arena-backed UI tree with deterministic `BTreeMap` indexing and interactive mutations.
@@ -1263,6 +1296,11 @@ impl UiTree {
 
     pub fn get(&self, id: UiNodeId) -> Option<&UiNode> {
         self.nodes.get(&id)
+    }
+
+    /// Returns the stable developer key of `id`, if the node exists in the tree.
+    pub fn key_of(&self, id: UiNodeId) -> Option<&str> {
+        self.nodes.get(&id).map(|n| n.key.as_str())
     }
 
     pub fn get_mut(&mut self, id: UiNodeId) -> Option<&mut UiNode> {
@@ -2106,6 +2144,11 @@ impl UiTree {
                 }
                 None
             }
+            UiNodeKind::VectorCanvas { .. } => Some(UiEvent::CanvasPointerDown {
+                node_id,
+                rel_x: rx,
+                rel_y: ry,
+            }),
             _ => None,
         };
         self.bump_version();
@@ -2207,6 +2250,11 @@ impl UiTree {
                 }
                 None
             }
+            UiNodeKind::VectorCanvas { .. } => Some(UiEvent::CanvasPointerDrag {
+                node_id,
+                rel_x: rx,
+                rel_y: ry,
+            }),
             _ => None,
         };
         self.bump_version();

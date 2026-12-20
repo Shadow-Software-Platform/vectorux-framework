@@ -1,0 +1,21 @@
+[package]
+name = "vux-viz3d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX Domain 2: 3D Mathematical Graphing, High-Volume Big-Data Visualization, and Real-Time Telemetry Cockpit built atop vux-semantic"
+
+[dependencies]
+vux-semantic = { version = "0.2.0", path = "../vux-semantic" }
+vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
+vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
+vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
+
+[dev-dependencies]
+vux-render = { version = "0.2.0", path = "../vux-render", features = ["std"] }

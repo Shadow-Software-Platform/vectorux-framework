@@ -30,8 +30,8 @@ use crate::layout::{
     select_overlay_rect, toast_overlay_rect,
 };
 use crate::scene::{
-    TextAlignMode, ToastLevel, UiNode, UiNodeId, UiNodeKind, UiTree, VectorChartKind,
-    VectorDrawCmd, oklch_to_srgb_u8,
+    SplatCamera, SplatSourceRef, TextAlignMode, ToastLevel, UiNode, UiNodeId, UiNodeKind, UiTree,
+    VectorChartKind, VectorDrawCmd, oklch_to_srgb_u8,
 };
 use crate::text_edit::build_ime_wavy_underline;
 
@@ -554,6 +554,7 @@ impl VelloVectorRenderer {
             return;
         }
 
+        let is_vector_canvas = matches!(node.kind, UiNodeKind::VectorCanvas { .. });
         let pushes_clip = node.layout.clip_overflow
             || matches!(
                 node.kind,
@@ -563,6 +564,7 @@ impl VelloVectorRenderer {
                     | UiNodeKind::FileBrowser { .. }
                     | UiNodeKind::Textarea { .. }
                     | UiNodeKind::VectorCanvas { .. }
+                    | UiNodeKind::SplatViewport { .. }
             );
         // Viewport & scroll-clip culling: O(visible) rendering even for 10,000-node ScrollViews!
         let visible_in_clip = rect.intersects_strict(&active_clip, 0.0);
@@ -590,13 +592,29 @@ impl VelloVectorRenderer {
         }
 
         let next_clip = if pushes_clip {
+            let inset = if is_vector_canvas || is_splat_vp {
+                let bw = if node.paint.border_width.is_finite() {
+                    node.paint.border_width.max(1.0)
+                } else {
+                    1.0
+                };
+                (bw + 0.5).min(rect.w * 0.25).min(rect.h * 0.25).max(0.0)
+            } else {
+                0.0
+            };
+            let clip_r = LayoutRect {
+                x: rect.x + inset,
+                y: rect.y + inset,
+                w: (rect.w - 2.0 * inset).max(0.0),
+                h: (rect.h - 2.0 * inset).max(0.0),
+            };
             ctx.push_clip_rect(&Rect::new(
-                rect.x as f64,
-                rect.y as f64,
-                (rect.x + rect.w) as f64,
-                (rect.y + rect.h) as f64,
+                clip_r.x as f64,
+                clip_r.y as f64,
+                (clip_r.x + clip_r.w) as f64,
+                (clip_r.y + clip_r.h) as f64,
             ));
-            active_clip.intersect(&rect)
+            active_clip.intersect(&clip_r)
         } else {
             active_clip
         };
@@ -659,6 +677,10 @@ impl VelloVectorRenderer {
 
         if pushes_clip {
             ctx.pop_clip();
+            if visible_in_clip && (is_vector_canvas || is_splat_vp) {
+                // Re-stroke container frame on top so inner geometry never overpaints rounded borders.
+                self.draw_node_border_only(ctx, tree, node, rect);
+            }
         }
         if pushed_opacity {
             ctx.pop_layer();
@@ -1874,8 +1896,85 @@ impl VelloVectorRenderer {
                             ctx.set_stroke(Stroke::new((*width).max(0.5) as f64));
                             ctx.stroke_path(&p);
                         }
+                        VectorDrawCmd::Polygon {
+                            points,
+                            fill,
+                            stroke,
+                            stroke_width,
+                        } => {
+                            if points.len() >= 3
+                                && points.iter().all(|pt| pt[0].is_finite() && pt[1].is_finite())
+                            {
+                                let mut p = BezPath::new();
+                                p.move_to((ox + points[0][0] as f64, oy + points[0][1] as f64));
+                                for pt in &points[1..] {
+                                    p.line_to((ox + pt[0] as f64, oy + pt[1] as f64));
+                                }
+                                p.close_path();
+                                if !wf && let Some(fc) = fill {
+                                    ctx.set_paint(rgba_color(*fc));
+                                    ctx.fill_path(&p);
+                                }
+                                if let Some(sc) = stroke {
+                                    ctx.set_paint(rgba_color(if wf {
+                                        [92, 232, 255, 255]
+                                    } else {
+                                        *sc
+                                    }));
+                                    ctx.set_stroke(Stroke::new((*stroke_width).max(0.5) as f64));
+                                    ctx.stroke_path(&p);
+                                } else if wf {
+                                    ctx.set_paint(rgba_color([92, 232, 255, 200]));
+                                    ctx.set_stroke(Stroke::new(1.0));
+                                    ctx.stroke_path(&p);
+                                }
+                            }
+                        }
+                        VectorDrawCmd::Text {
+                            x,
+                            y,
+                            text,
+                            font_size,
+                            color,
+                            align_center,
+                        } => {
+                            if x.is_finite() && y.is_finite() && !text.is_empty() {
+                                let col = if wf { [180, 245, 255, 255] } else { *color };
+                                self.draw_inline_label_aligned(
+                                    ctx,
+                                    text,
+                                    r.x + *x,
+                                    r.y + *y,
+                                    font_size.clamp(8.0, 48.0),
+                                    600.0,
+                                    col,
+                                    None,
+                                    *align_center,
+                                    glyphs_drawn,
+                                );
+                            }
+                        }
                     }
                 }
+            }
+            UiNodeKind::SplatViewport {
+                source,
+                mode,
+                camera,
+                wireframe: vp_wf,
+                wireframe_budget,
+                ..
+            } => {
+                self.draw_splat_viewport_cpu(
+                    ctx,
+                    r,
+                    source,
+                    *mode,
+                    *camera,
+                    wf || *vp_wf,
+                    *wireframe_budget,
+                    glyphs_drawn,
+                );
             }
             UiNodeKind::FileBrowser {
                 current_dir,
@@ -2545,6 +2644,228 @@ impl VelloVectorRenderer {
         if let Some(pl) = self.inline_labels.get(&key).cloned() {
             self.draw_parley_layout(ctx, &pl, x, y, glyphs_drawn);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_inline_label_aligned(
+        &mut self,
+        ctx: &mut RenderContext,
+        text: &str,
+        x: f32,
+        y: f32,
+        font_size: f32,
+        weight: f32,
+        color: [u8; 4],
+        max_w: Option<f32>,
+        align_center: bool,
+        glyphs_drawn: &mut usize,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let key = InlineLabelKey {
+            text: text.to_string(),
+            size_q: (font_size * 10.0).round() as u16,
+            weight_q: weight.round() as u16,
+            color,
+            max_w_q: max_w.filter(|v| v.is_finite()).map(|v| (v * 2.0).round() as u32),
+        };
+        if !self.inline_labels.contains_key(&key) {
+            let mut b = self
+                .inline_layout_cx
+                .ranged_builder(&mut self.inline_font_cx, text, 1.0, true);
+            b.push_default(StyleProperty::FontFamily(FontFamily::from("sans-serif")));
+            b.push_default(StyleProperty::FontSize(font_size.clamp(8.0, 72.0)));
+            b.push_default(StyleProperty::FontWeight(FontWeight::new(
+                weight.clamp(100.0, 900.0),
+            )));
+            b.push_default(StyleProperty::LineHeight(
+                parley::LineHeight::FontSizeRelative(1.25),
+            ));
+            b.push_default(StyleProperty::Brush(color));
+            let mut layout = b.build(text);
+            layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+            layout.break_all_lines(max_w.filter(|v| v.is_finite()));
+            if self.inline_labels.len() >= MAX_INLINE_LABEL_CACHE {
+                self.inline_labels.clear();
+            }
+            self.inline_labels.insert(key.clone(), layout);
+        }
+        if let Some(pl) = self.inline_labels.get(&key).cloned() {
+            let draw_x = if align_center {
+                x - pl.width() * 0.5
+            } else {
+                x
+            };
+            self.draw_parley_layout(ctx, &pl, draw_x, y, glyphs_drawn);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_splat_viewport_cpu(
+        &mut self,
+        ctx: &mut RenderContext,
+        r: LayoutRect,
+        source: &SplatSourceRef,
+        mode: vux_math::SplatRenderMode,
+        camera: SplatCamera,
+        wireframe: bool,
+        wireframe_budget: u32,
+        glyphs_drawn: &mut usize,
+    ) {
+        if !r.is_finite() || r.w <= 4.0 || r.h <= 4.0 {
+            return;
+        }
+        let kr = Rect::new(r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64);
+        if !wireframe {
+            ctx.set_paint(rgba_color([11, 16, 28, 255]));
+            ctx.fill_rect(&kr);
+        }
+        // Subtle analytical coordinate grid inside CPU splat fallback viewport
+        let grid_col = if wireframe {
+            [56, 130, 170, 90]
+        } else {
+            [36, 48, 72, 110]
+        };
+        ctx.set_paint(rgba_color(grid_col));
+        ctx.set_stroke(Stroke::new(0.8));
+        for i in 1..4 {
+            let t = i as f64 / 4.0;
+            let gx = r.x as f64 + r.w as f64 * t;
+            let gy = r.y as f64 + r.h as f64 * t;
+            let mut p = BezPath::new();
+            p.move_to((gx, r.y as f64));
+            p.line_to((gx, (r.y + r.h) as f64));
+            p.move_to((r.x as f64, gy));
+            p.line_to(((r.x + r.w) as f64, gy));
+            ctx.stroke_path(&p);
+        }
+
+        let count_rendered: usize = match source {
+            SplatSourceRef::Procedural(splats) => {
+                let eye = vux_math::Vec3::new(camera.eye[0], camera.eye[1], camera.eye[2]);
+                let target = vux_math::Vec3::new(camera.target[0], camera.target[1], camera.target[2]);
+                let up_hint = vux_math::Vec3::new(camera.up[0], camera.up[1], camera.up[2]);
+                let fwd = (target - eye).normalized_or(vux_math::Vec3::new(0.0, 0.0, -1.0));
+                let right = fwd
+                    .cross(up_hint)
+                    .normalized_or(vux_math::Vec3::new(1.0, 0.0, 0.0));
+                let up = right.cross(fwd).normalized_or(vux_math::Vec3::Y);
+                let half_fov = (camera.fov_y_rad.clamp(0.2, 2.4)) * 0.5;
+                let tan_half = vux_math::det_f64::tan_f64(half_fov).max(0.05);
+                let f = (r.h as f64 * 0.5) / tan_half;
+                let cx = r.x as f64 + r.w as f64 * 0.5;
+                let cy = r.y as f64 + r.h as f64 * 0.5;
+                let z_near = camera.z_near.max(0.05);
+                let z_far = camera.z_far.max(z_near + 1.0);
+
+                // Select nearest splats up to budget first, then draw back-to-front painter order.
+                let cap = (wireframe_budget as usize).clamp(128, 2048);
+                let mut visible: Vec<(f64, f64, f64, f64, [u8; 4])> =
+                    Vec::with_capacity(splats.len().min(cap));
+                for sp in splats {
+                    let rel = sp.center - eye;
+                    let z = rel.dot(fwd);
+                    if z <= z_near || z >= z_far {
+                        continue;
+                    }
+                    let rx = rel.dot(right);
+                    let ry = rel.dot(up);
+                    let (sx, sy, rad) = if camera.orthographic {
+                        let scale = r.h as f64 * 0.14;
+                        let s_avg = (sp.scale.x + sp.scale.y + sp.scale.z) / 3.0;
+                        (cx + rx * scale, cy - ry * scale, (s_avg * scale).clamp(1.6, 26.0))
+                    } else {
+                        let inv_z = 1.0 / z;
+                        let s_avg = (sp.scale.x + sp.scale.y + sp.scale.z) / 3.0;
+                        (
+                            cx + rx * f * inv_z,
+                            cy - ry * f * inv_z,
+                            (s_avg * f * inv_z).clamp(1.8, 28.0),
+                        )
+                    };
+                    if sx + rad < r.x as f64
+                        || sx - rad > (r.x + r.w) as f64
+                        || sy + rad < r.y as f64
+                        || sy - rad > (r.y + r.h) as f64
+                    {
+                        continue;
+                    }
+                    let mut col = oklch_to_srgb_u8(sp.color);
+                    let alpha = (sp.opacity.clamp(0.15, 1.0) * 230.0).round() as u8;
+                    col[3] = alpha;
+                    visible.push((z, sx, sy, rad, col));
+                }
+                // Nearest first -> keep closest `cap` splats
+                visible.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if visible.len() > cap {
+                    visible.truncate(cap);
+                }
+                // Painter order: farthest -> nearest
+                for &(_z, sx, sy, rad, col) in visible.iter().rev() {
+                    if wireframe {
+                        let cp = Circle::new((sx, sy), rad.max(1.5)).to_path(0.15);
+                        ctx.set_paint(rgba_color([110, 240, 210, 220]));
+                        ctx.set_stroke(Stroke::new(0.9));
+                        ctx.stroke_path(&cp);
+                    } else {
+                        // Analytical 2-ring Gaussian kernel approximation (halo + bright core)
+                        let halo_alpha = (col[3] as f32 * 0.28).round().clamp(14.0, 96.0) as u8;
+                        let halo_p = Circle::new((sx, sy), rad * 1.75).to_path(0.18);
+                        ctx.set_paint(rgba_color([col[0], col[1], col[2], halo_alpha]));
+                        ctx.fill_path(&halo_p);
+                        let core_p = Circle::new((sx, sy), (rad * 0.85).max(1.2)).to_path(0.18);
+                        ctx.set_paint(rgba_color(col));
+                        ctx.fill_path(&core_p);
+                    }
+                }
+                visible.len()
+            }
+            SplatSourceRef::Procedural2D(splats) => {
+                let cap = (wireframe_budget as usize).clamp(128, 2048);
+                let mut drawn = 0usize;
+                for sp in splats.iter().take(cap) {
+                    let sx = r.x as f64 + (sp.center.x * 0.5 + 0.5) * r.w as f64;
+                    let sy = r.y as f64 + (0.5 - sp.center.y * 0.5) * r.h as f64;
+                    let rad = (1.0 / sp.inv_cov_upper[0].max(0.01).sqrt() * 14.0).clamp(2.0, 22.0);
+                    let mut col = oklch_to_srgb_u8(sp.color);
+                    col[3] = (sp.opacity.clamp(0.15, 1.0) * 230.0).round() as u8;
+                    let cp = Circle::new((sx, sy), rad).to_path(0.15);
+                    if wireframe {
+                        ctx.set_paint(rgba_color([110, 240, 210, 220]));
+                        ctx.set_stroke(Stroke::new(1.0));
+                        ctx.stroke_path(&cp);
+                    } else {
+                        ctx.set_paint(rgba_color(col));
+                        ctx.fill_path(&cp);
+                    }
+                    drawn += 1;
+                }
+                drawn
+            }
+            SplatSourceRef::AssetUri(_) => 0,
+        };
+
+        let caption = format!(
+            "SplatViewport ({}) · {} analytical splats",
+            mode.as_str(),
+            count_rendered
+        );
+        self.draw_inline_label(
+            ctx,
+            &caption,
+            r.x + 10.0,
+            r.y + 8.0,
+            11.0,
+            600.0,
+            if wireframe {
+                [120, 255, 196, 240]
+            } else {
+                [172, 204, 248, 230]
+            },
+            Some((r.w - 20.0).max(40.0)),
+            glyphs_drawn,
+        );
     }
 
     fn draw_parley_layout(

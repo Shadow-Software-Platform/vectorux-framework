@@ -90,6 +90,14 @@ impl<A: VuxApp> AppTestHarness<A> {
         );
     }
 
+    /// Updates the harness viewport dimensions, rebuilds `view()`, and recomputes layout.
+    pub fn set_viewport(&mut self, width: u32, height: u32) {
+        self.mounted.viewport_w = width.max(1) as f32;
+        self.mounted.viewport_h = height.max(1) as f32;
+        self.mounted.refresh_view();
+        self.recompute_layout();
+    }
+
     pub fn rect_of_key(&self, key: &str) -> Option<LayoutRect> {
         let id = self.mounted.tree.find_by_key(key)?;
         self.last_layout.rects.get(&id).copied()
@@ -262,6 +270,11 @@ impl<A: VuxApp> AppTestHarness<A> {
         let caret = self
             .last_layout
             .resolve_caret_byte_at(&self.mounted.tree, active, x1, y1);
+        let is_vector_canvas = self
+            .mounted
+            .tree
+            .get(active)
+            .is_some_and(|n| matches!(n.kind, crate::scene::UiNodeKind::VectorCanvas { .. }));
         if let Some(ev) = self
             .mounted
             .tree
@@ -270,6 +283,13 @@ impl<A: VuxApp> AppTestHarness<A> {
             self.dispatch_ui_event(ev);
         } else {
             self.recompute_layout();
+        }
+        if is_vector_canvas {
+            self.dispatch_ui_event(UiEvent::CanvasPointerUp {
+                node_id: active,
+                rel_x,
+                rel_y,
+            });
         }
         self.mounted.tree.active_node = None;
         true
@@ -294,9 +314,22 @@ impl<A: VuxApp> AppTestHarness<A> {
         }
     }
 
-    /// Scrolls at `(x, y)` by `(dx, dy)` logical pixels.
+    /// Scrolls at `(x, y)` by `(dx, dy)` logical pixels (emits `CanvasWheel` over `VectorCanvas` before `ScrollView`).
     pub fn scroll_at(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
         self.recompute_layout();
+        if let Some((node_id, rel_x, rel_y)) = self
+            .last_layout
+            .hit_test_vector_canvas(&self.mounted.tree, x, y)
+        {
+            self.dispatch_ui_event(UiEvent::CanvasWheel {
+                node_id,
+                rel_x,
+                rel_y,
+                delta_x: dx,
+                delta_y: dy,
+            });
+            return true;
+        }
         let Some(sid) = self
             .last_layout
             .hit_test_scroll_container(&self.mounted.tree, x, y)
@@ -452,16 +485,27 @@ impl<A: VuxApp> AppTestHarness<A> {
 
     /// Renders a pure-vector wireframe inspection frame (`DIR-05`).
     pub fn render_wireframe(&mut self) -> RenderFrame {
+        let prev_wf = self.mounted.wireframe;
+        if !prev_wf {
+            self.mounted.wireframe = true;
+            self.mounted.refresh_view();
+        }
         self.recompute_layout();
         let w = self.mounted.viewport_w.round().clamp(1.0, 8192.0) as u16;
         let h = self.mounted.viewport_h.round().clamp(1.0, 8192.0) as u16;
-        self.renderer.render_with_mode(
+        let frame = self.renderer.render_with_mode(
             &self.mounted.tree,
             &self.last_layout,
             w,
             h,
             RenderMode::Wireframe,
-        )
+        );
+        if !prev_wf {
+            self.mounted.wireframe = false;
+            self.mounted.refresh_view();
+            self.recompute_layout();
+        }
+        frame
     }
 
     /// Runs mathematical UX equation audit (overlap, WCAG 2.2 AA touch targets, WCAG 2.1 AA contrast, viewport bounds).
@@ -514,6 +558,11 @@ impl<A: VuxApp> AppTestHarness<A> {
                             _ => {}
                         }
                         self.window_commands.push(wc);
+                    }
+                    Command::SetFocusKey(key) => {
+                        if let Some(nid) = self.mounted.tree.find_by_key(&key) {
+                            self.mounted.tree.set_focus(nid);
+                        }
                     }
                     Command::ClipboardSet(txt) => {
                         let _ = self.clipboard.set_text(&txt);

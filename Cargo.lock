@@ -3198,9 +3198,13 @@ dependencies = [
  "vux-genui",
  "vux-html",
  "vux-math",
+ "vux-present3d",
  "vux-render",
  "vux-runtime",
+ "vux-semantic",
  "vux-splat",
+ "vux-viz3d",
+ "vux-web",
 ]
 
 [[package]]
@@ -3262,6 +3266,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vux-present3d"
+version = "0.2.0"
+dependencies = [
+ "vux-bsp",
+ "vux-html",
+ "vux-math",
+ "vux-runtime",
+ "vux-semantic",
+]
+
+[[package]]
 name = "vux-render"
 version = "0.2.0"
 dependencies = [
@@ -3293,11 +3308,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "vux-semantic"
+version = "0.2.0"
+dependencies = [
+ "vux-bsp",
+ "vux-dsl",
+ "vux-math",
+ "vux-runtime",
+]
+
+[[package]]
 name = "vux-splat"
 version = "0.2.0"
 dependencies = [
  "vux-bsp",
  "vux-math",
+]
+
+[[package]]
+name = "vux-viz3d"
+version = "0.2.0"
+dependencies = [
+ "vux-bsp",
+ "vux-math",
+ "vux-render",
+ "vux-runtime",
+ "vux-semantic",
+]
+
+[[package]]
+name = "vux-web"
+version = "0.2.0"
+dependencies = [
+ "vux-math",
+ "vux-runtime",
+ "vux-semantic",
 ]
 
 [[package]]

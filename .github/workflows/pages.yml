@@ -144,6 +144,10 @@ jobs:
           test -f _site/reference/index.html
           test -f _site/api/index.html
           test -f _site/api/vux_math/index.html
+          test -f _site/api/vux_semantic/index.html
+          test -f _site/api/vux_web/index.html
+          test -f _site/api/vux_viz3d/index.html
+          test -f _site/api/vux_present3d/index.html
           test -f _site/whitepaper/index.html
           test -f _site/whitepaper/vectorux_whitepaper.pdf
           test -f _site/splats/index.html

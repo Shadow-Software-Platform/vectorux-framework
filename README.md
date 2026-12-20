@@ -10,25 +10,26 @@
 
 **Author:** Raul Astudillo Markoch
 
-**Deterministic `#![no_std]` Equation Kernel + Native Production UI Runtime (`winit`/`wgpu`/`vello_cpu`/`taffy`/`parley`/`accesskit`) + Verified 2026 GenUI Protocol (`A2UI v1.0`, `AG-UI`, `MCP Apps`) with Pre-Render Equation Verification Gate**
+**Deterministic `#![no_std]` Equation Kernel + Native Production UI Runtime (`winit`/`wgpu`/`vello_cpu`/`taffy`/`parley`/`accesskit`) + Verified 2026 GenUI Protocol (`A2UI v1.0`, `AG-UI`, `MCP Apps`) + Domain-Agnostic Semantic & Multi-Domain UI Layer (`VUX-SPEC-11`: Web Replacement, 3D Visualization, Sequenced 3D Presentations)**
 
 > **Visit the Pure-VectorUX Documentation Portal:**  
 > **[https://shadow-software-platform.github.io/vectorux-framework/](https://shadow-software-platform.github.io/vectorux-framework/)**  
-> 100% WebGL2 pure-vector portal (`0` HTML UI DOM, `0 B` Z-buffer, Lengyel/Slug GPU Bézier typography, 2DGS splat plates, live Atari 520STfm & Flipper Zero emulators, Interactive Training Course, Archify blueprints, and sealed scientific whitepaper).
+> 100% WebGL2 pure-vector portal (`0` HTML UI DOM, `0 B` Z-buffer, Lengyel/Slug GPU Bézier typography, `30` 2DGS splat plates, `15` public zero-unsafe Rust crates, live Atari 520STfm & Flipper Zero emulators, Interactive Training Course, Archify blueprints, and sealed scientific whitepaper).
 
 > **The Vector Law:** *Every UI surface has a deterministic mathematical representation (exact layout geometry, perceptual OKLCH contrast, touch-target bounds, and accessibility semantics) that can be verified BEFORE a single pixel is committed to screen.*
 
 ---
 
-## v2.0 Tiered Architecture (`VUX-SPEC-09`, ADR-19..22)
+## v2.0 Tiered & Multi-Domain Architecture (`VUX-SPEC-09..11`, ADR-19..25)
 
-VectorUX v2.0 enforces a strict **3-tier boundary** (all workspace crates enforce `#![forbid(unsafe_code)]`):
+VectorUX enforces a strict **layered boundary** across **15 public workspace crates** (every workspace crate enforces `#![forbid(unsafe_code)]`):
 
 | Tier | Crates | Dependencies | Role |
 |---|---|---|---|
 | **Tier 0 — Deterministic Kernel** | `vux-math`, `vux-font`, `vux-bsp`, `vux-render`, `vux-html`, `vux-dsl` | **Zero external runtime crates** (`#![no_std]` + `alloc` / `f64`) | Cross-ISA bit-exact math (`Q16`/`det_f64`), OKLCH/WCAG 2.1, SDFs, EWA 3DGS & 2DGS Gaussian splats (`Q16` + `det_f64`), BSP compression (`VUXB` v1.0 + `.vuxs`), 7 zero-Z display backends, reactive VUX-DSL v2 compiler/VM |
-| **Tier 1 — Native Runtime & Codecs** | [`crates/vux-runtime`](crates/vux-runtime), [`crates/vux-splat`](crates/vux-splat) | `winit 0.30`, `wgpu 30`, `vello_cpu 0.4`, `taffy 0.16`, `parley 0.14`, `accesskit 0.25` (`vux-splat`: **0 external deps**) | Real CSS Flexbox & Grid, HarfRust/OpenType shaping, 4-pass `0 B` Z-buffer `wgpu 30` Gaussian Splat + UI compositor, clean-room `.ply`/`.spz` v1–v3/`KHR_gaussian_splatting` `.glb`/RFC 1951–1952 `gzip` codecs & 2DGS image fitter |
-| **Tier 2 — Verified GenUI & DX** | [`crates/vux-genui`](crates/vux-genui), [`crates/vux-cli`](crates/vux-cli), [`extensions/vscode-vux-dsl`](extensions/vscode-vux-dsl) | `serde`, `serde_json`, `vux-runtime` | Google **A2UI v1.0** (`SplatView` + `INV-SPLAT-01..04`), CopilotKit **AG-UI** streaming + RFC 6902 JSON-Patch, **MCP Apps** (`ui://`) + Draft 2020-12 JSON Schema, **Pre-Render Equation Verification Gate**, `vux splat` CLI, zero-dep LSP 3.17 (`vux dsl lsp`) |
+| **Tier 1 — Native Runtime & Codecs** | [`crates/vux-runtime`](crates/vux-runtime), [`crates/vux-splat`](crates/vux-splat) | `winit 0.30`, `wgpu 30`, `vello_cpu 0.4`, `taffy 0.16`, `parley 0.14`, `accesskit 0.25` (`vux-splat`: **0 external deps**) | Real CSS Flexbox & Grid, HarfRust/OpenType shaping, `VectorDrawCmd::{Polygon, Text}` + clipped `VectorCanvas`, 4-pass `0 B` Z-buffer `wgpu 30` + analytical CPU `SplatViewport`, `Command::SetFocusKey` focus traps, clean-room `.ply`/`.spz` v1–v3/`KHR_gaussian_splatting` `.glb`/`gzip` codecs & 2DGS fitter |
+| **Tier 2 — Verified GenUI & DX** | [`crates/vux-genui`](crates/vux-genui), [`crates/vux-cli`](crates/vux-cli), [`extensions/vscode-vux-dsl`](extensions/vscode-vux-dsl) | `serde`, `serde_json`, `vux-runtime` | Google **A2UI v1.0** (`SplatView` + `INV-SPLAT-01..04`), CopilotKit **AG-UI** streaming + RFC 6902 JSON-Patch, **MCP Apps** (`ui://`) + Draft 2020-12 JSON Schema, **Pre-Render Equation Verification Gate**, `vux demo` & `vux splat` CLI (`10` subcommands), zero-dep LSP 3.17 (`vux dsl lsp`) |
+| **Tier 3 — Semantic & Multi-Domain (`VUX-SPEC-11`)** | [`crates/vux-semantic`](crates/vux-semantic), [`crates/vux-web`](crates/vux-web), [`crates/vux-viz3d`](crates/vux-viz3d), [`crates/vux-present3d`](crates/vux-present3d) | **Zero external crates** (`std` + workspace only, `#![forbid(unsafe_code)]`) | Domain-agnostic semantic contracts (responsive 8/12-col grids, constraint `WizardFsm`, `CameraBasis` + near-plane clipping, `SpatialGraph`, `K-P-4` cinematics, pre-render gates) powering **Domain 1** (`vux-web`), **Domain 2** (`vux-viz3d`: math surfaces, 50k `VUXB`+Stiefel big data, live 3D telemetry), and **Domain 3** (`vux-present3d`: 3D slide constellation with diegetic 3D cards, embedded live scenes/widgets & JSON round-trip persistence) |
 | **Target Shims** | `crates/vux-thumb-harness`, `crates/vux-wasm-shim` | `#![no_std]`, zero `unsafe {}` blocks | ARM Cortex-M0+ (`thumbv6m-none-eabi`) ELF audit; zero-import `wasm32-unknown-unknown` with reclaiming free-list allocator (`1,000` buttons, `0 B` frame leak) |
 | **Experimental / Lab Targets** | `crates/vux-desktop`, `distro/`, `ue_editor/`, `flipper/`, `formal/` | Linux framebuffer / UE5 / Flipper / Lean 4 | Experimental showcase & hardware targets (security-hardened; not required for core desktop/GenUI production usage) |
 
@@ -37,20 +38,28 @@ VectorUX v2.0 enforces a strict **3-tier boundary** (all workspace crates enforc
 ## Quickstart & Peer-Reviewer Reproduction (Runs Out-of-the-Box with Cargo)
 
 ```powershell
-# 1. Run full workspace test suite (cap parallel jobs on KAGE; relocate target off V: if needed)
+# 1. Run full workspace test suite (574/574 tests in --release; cap parallel jobs on KAGE)
 $env:CARGO_BUILD_JOBS = "8"
 cargo test --workspace --release
 
-# 2. Gaussian Splat CLI benchmarks & 2DGS image fitting (clean-room, zero external codec crates)
+# 2. Launch Multi-Domain VUX-SPEC-11 Apps (native GPU window, or pass --snapshot / --svg / --wireframe)
+cargo run --release -p vux-cli -- demo web
+cargo run --release -p vux-cli -- demo viz3d --mode math
+cargo run --release -p vux-cli -- demo viz3d --mode bigdata --dataset-size 50000
+cargo run --release -p vux-cli -- demo viz3d --mode telemetry
+cargo run --release -p vux-cli -- demo present3d --mode live3d
+cargo run --release -p vux-cli -- demo present3d --mode overview --wireframe --snapshot present3d_xray.png
+
+# 3. Gaussian Splat CLI benchmarks & 2DGS image fitting (clean-room, zero external codec crates)
 cargo run --release -p vux-cli -- splat bench --splats 1024 --width 320 --height 240
 cargo run --release -p vux-cli -- splat fit2d --synthetic --width 64 --height 64 --max-splats 1024 --iters 90 -o fit2d.vuxb
 
-# 3. Launch native GPU examples (or pass --snapshot / --gpu-snapshot <file.png>)
+# 4. Launch native GPU examples (or pass --snapshot / --gpu-snapshot <file.png>)
 cargo run -p vux-runtime --example counter_todo --release
 cargo run -p vux-genui --example genui_agent_surface --release
 cargo run -p vux-runtime --example live_dashboard_1000 --release
 
-# 4. Regenerate & verify Gaussian Splat ADR receipts (ADR-13 & ADR-14) + full peer-review audit
+# 5. Regenerate & verify Gaussian Splat ADR receipts (ADR-13 & ADR-14) + full peer-review audit
 cargo run --release -p vux-cli -- verify-adrs --out-dir proofs/adr --adr 13,14
 python scripts/audit_workflows.py
 python scripts/verify_gaussian_splats_peer_review.py
@@ -58,20 +67,21 @@ python docs/whitepaper/build_ieee_whitepaper.py --verify
 cargo run --release -p vux-cli -- whitepaper verify
 n1 whitepaper verify --json
 
-# 5. Start the VUX-DSL Language Server (used by extensions/vscode-vux-dsl)
+# 6. Start the VUX-DSL Language Server (used by extensions/vscode-vux-dsl)
 cargo run -p vux-cli --release -- dsl lsp
 
-# 6. Run cross-ISA WASM bit-parity & 1,000-button zero-OOM stress test (Node.js)
+# 7. Run cross-ISA WASM bit-parity & 1,000-button zero-OOM stress test (Node.js)
 node crates/vux-wasm-shim/verify_wasm32_parity.mjs
 node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 ```
 
 ---
 
-## Verified v2.0 & Gaussian Splat Empirical Proofs
+## Verified v2.0, Multi-Domain & Gaussian Splat Empirical Proofs
 
 | Verification Gate | Measured Outcome | Proof Artifact |
 |---|---|---|
+| **Multi-Domain Semantic Architecture (`VUX-SPEC-11`)** | `574/574` unfiltered workspace `--release` tests (`0` warnings, `0` unsafe, `0` new external crates); Domains 1–3 (`vux-web`, `vux-viz3d`, `vux-present3d`) via `vux demo`: `6.53–13.42 ms` CPU frames, `0 B` Z-buffer, `0 <text>` / `0 <image>` Tier-0 SVGs, `ux_audit=true`, SHA-256 JSON deck round-trip parity | [11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md](docs/specs/11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md), [adversarial_probes.rs](crates/vux-cli/tests/adversarial_probes.rs) |
 | **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393 B` (`12/12` KNN, `6.66×` vs linear), `7/7` display classes (`0 B` Z-buf), ARMv6-M core `25,896 B` / linked `q16_splat_summary` `11,440 B` Flash (`0` float/alloc) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
 | **Clean-Room Codecs, 2DGS & `wgpu 30` (`ADR-14`)** | Clean-room `.spz` v2 (`20.83×` vs `.ply` @ `1,024` noisy SH-3 splats), same-image `128×128` `2DGS` `19.81 dB` / `64,780 B` (`> 18.154 dB` BFOS, `20.85 dB` Bayes floor), `wgpu 30` RTX 4080 SUPER `66.19 dB` parity + `O(N)` 4-pass GPU LSD radix sort (`100k` splats / `16` fixed dispatches), 4-pass `0 B` Z-buf compositor, `4/4` `INV-SPLAT` | [adr14_gaussian_splat_runtime_codecs.json](proofs/adr/adr14_gaussian_splat_runtime_codecs.json) |
 | **Tier 1 Multi-Script + GPU Runtime** | Real mixed-case Latin, RTL Arabic, Japanese, Color Emoji, Gaussian shadows, 0/N modal text bleed-through, Windows `wgpu` DX12/Vulkan hardware present | [runtime_multiscript_card.png](proofs/v2/runtime_multiscript_card.png), [example_counter_todo_gpu.png](proofs/v2/example_counter_todo_gpu.png) |
@@ -84,6 +94,8 @@ node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 
 ## Specifications & Documentation
 
+- [VUX-SPEC-11: Joint SOTA Standards & Semantic Multi-Domain Spec (`vux-semantic`, `vux-web`, `vux-viz3d`, `vux-present3d`)](docs/specs/11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md)
+- [VUX-SPEC-10: Practical UI Framework Ergonomics, Widgets & I/O Spec](docs/specs/10_PRACTICAL_UI_FRAMEWORK_ERGONOMICS_WIDGETS_IO_SPEC.md)
 - [VUX-SPEC-09: v2.0 Production Re-Architecture & Verified GenUI Protocol](docs/specs/09_V2_PRODUCTION_REARCHITECTURE_AND_GENUI_SPEC.md)
 - [VUX-SPEC-01..08 Normative Specs](docs/specs/)
 - [Scientific Whitepaper](docs/whitepaper/VECTORUX_WHITEPAPER.md)

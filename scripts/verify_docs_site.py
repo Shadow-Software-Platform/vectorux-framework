@@ -107,6 +107,10 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
         ("api_vux_runtime", f"{base}/api/vux_runtime/index.html"),
         ("api_vux_splat", f"{base}/api/vux_splat/index.html"),
         ("api_vux_genui", f"{base}/api/vux_genui/index.html"),
+        ("api_vux_semantic", f"{base}/api/vux_semantic/index.html"),
+        ("api_vux_web", f"{base}/api/vux_web/index.html"),
+        ("api_vux_viz3d", f"{base}/api/vux_viz3d/index.html"),
+        ("api_vux_present3d", f"{base}/api/vux_present3d/index.html"),
         ("whitepaper", f"{base}/whitepaper/"),
         ("splats", f"{base}/splats/"),
         ("lumina", f"{base}/lumina/"),
@@ -368,7 +372,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             page.wait_for_timeout(250)
                             as1 = page.evaluate("() => window.__VUX_PORTAL__.getApiState()")
                             route_rec["api_state"] = {"initial": as0, "after": as1}
-                            if as0["crateCount"] != 11 or as1["activeCrate"] != "vux_math" or not as1["activeSource"]:
+                            if as0["crateCount"] != 15 or as1["activeCrate"] != "vux_math" or not as1["activeSource"]:
                                 failures.append(f"[api_index] API reader parity failed: {as0} -> {as1}")
                         elif name == "splats":
                             page.evaluate("() => window.__VUX_PORTAL__.clickZone('obs-preset-subduction_slab')")

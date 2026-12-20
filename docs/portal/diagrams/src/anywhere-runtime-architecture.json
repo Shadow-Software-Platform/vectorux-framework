@@ -19,7 +19,7 @@
         "id": "overview",
         "label": "Full Topology",
         "focus": ["vux_math", "vux_font", "vux_bsp", "vux_html", "vux_render", "vux_dsl", "vux_cli", "vux_desktop", "target_embedded", "target_wasm", "target_os", "target_ue5"],
-        "note": "All 10 crates and 4 execution classes operating over one deterministic mathematical core."
+        "note": "All 15 public crates (Tier-0 Kernel, Tier-1 Runtime/Splat, Tier-2 GenUI/CLI, Tier-3 VUX-SPEC-11 Semantic & Domains 1-3) and 4 execution classes over one deterministic mathematical core."
       },
       {
         "id": "tier0",
@@ -102,8 +102,8 @@
       "id": "vux_render",
       "type": "cloud",
       "label": "vux-render",
-      "sublabel": "6 Backends · Screen SoR",
-      "tag": "Class 1-5",
+      "sublabel": "7 Backends · Screen SoR",
+      "tag": "Class 0-3",
       "row": 1,
       "col": 0,
       "size": [188, 72],
@@ -128,7 +128,7 @@
       "id": "vux_cli",
       "type": "backend",
       "label": "vux-cli",
-      "sublabel": "12 Commands · Ledger",
+      "sublabel": "10 Commands · demo · splat",
       "tag": "vux Binary",
       "row": 1,
       "col": 2,
@@ -235,10 +235,10 @@
   "cards": [
     {
       "dot": "cyan",
-      "title": "DIR-02 Zero-Dep Guarantee",
+      "title": "Tier-0 & Tier-3 Zero-Dep Guarantee",
       "items": [
-        "8 workspace crates + 2 cross-ISA shims",
-        "0 third-party Rust dependencies in Cargo.lock",
+        "15 public crates + 2 cross-ISA shims",
+        "0 external deps in Tier-0 kernel, vux-splat & VUX-SPEC-11",
         "0 unsafe blocks across the entire codebase"
       ]
     },

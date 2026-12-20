@@ -56,6 +56,11 @@ SCREENSHOT_SOURCES = [
     ("vbox_v2_multitask", "proofs/distro/vbox_v2_multitask.png", 10500),
     ("vbox_v2_wireframe", "proofs/distro/vbox_v2_wireframe.png", 10000),
     ("openxr_vr_sim", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", 9500),
+    ("domain1_web_workbench", "docs/portal/assets/screenshots/domain1_web_workbench.png", 9500),
+    ("domain2_viz3d_math", "docs/portal/assets/screenshots/domain2_viz3d_math.png", 9500),
+    ("domain2_viz3d_telemetry", "docs/portal/assets/screenshots/domain2_viz3d_telemetry.png", 10000),
+    ("domain3_present3d_stage", "docs/portal/assets/screenshots/domain3_present3d_stage.png", 10000),
+    ("domain3_present3d_overview", "docs/portal/assets/screenshots/domain3_present3d_overview.png", 9500),
 ]
 
 S_MIN = 0.28

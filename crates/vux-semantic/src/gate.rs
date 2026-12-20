@@ -13,7 +13,7 @@ use vux_runtime::layout::TaffyLayoutEngine;
 use vux_runtime::scene::UiTree;
 use vux_runtime::theme::Theme;
 
-/// Single structured violation emitted by [`verify_semantic_*`] checks.
+/// Single structured violation emitted by `verify_semantic_*` checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticGateViolation {
     pub code: SemDiagCode,

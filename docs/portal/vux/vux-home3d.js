@@ -1,7 +1,7 @@
 // VectorUX Pure 0-Byte Z-Buffer WebGL2 6-World 3D Spatial Stage (Home /)
 // Zero Three.js, zero hardware Z-buffer (painter-sorted!), zero CanvasTexture/bitmap-glyph-blit/raster-blit!
 // Renders World 01 Fresnel TorusKnot + Voxels, World 02 7-Target 2DGS Splat Monolith Ring,
-// and World 03 11-Crate Fresnel Constellation with analytical Slug 3D vector labels!
+// and World 03 15-Crate Fresnel Constellation with analytical Slug 3D vector labels!
 
 import { FONT_MONO_BOLD } from './vux-fonts.js';
 
@@ -30,9 +30,13 @@ export const CONSTELLATION_CRATES = [
   { id: 'vux-dsl',     api: 'api/vux_dsl/index.html',     stratum: 1, pos: [-1.7, 0.0, -1.9],color: [0.20, 0.83, 0.60], deps: ['vux-math', 'vux-font', 'vux-render'], role: 'Zero-unsafe VUX-DSL lexer, parser, compiler, fuel-bounded bytecode VM, NavFSM & IDE.' },
   { id: 'vux-runtime', api: 'api/vux_runtime/index.html', stratum: 2, pos: [-2.5, 1.65, 0.7],color: [0.96, 0.62, 0.04], deps: ['vux-math', 'vux-bsp', 'vux-render'], role: 'Native GPU UI runtime (Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splats).' },
   { id: 'vux-splat',   api: 'api/vux_splat/index.html',   stratum: 2, pos: [0.0, 2.2, 1.8],  color: [0.22, 0.74, 0.97], deps: ['vux-math', 'vux-bsp'], role: 'Clean-room .ply/.spz/.glb/gzip codecs & 2DGS analytical image fitter (0 external deps).' },
-  { id: 'vux-genui',   api: 'api/vux_genui/index.html',   stratum: 2, pos: [2.5, 1.65, 0.7], color: [0.96, 0.62, 0.04], deps: ['vux-runtime'], role: 'A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming, MCP Apps & Verification Gate.' },
-  { id: 'vux-cli',     api: 'api/vux/index.html',         stratum: 2, pos: [-1.3, 1.65,-1.6],color: [0.96, 0.62, 0.04], deps: ['vux-render', 'vux-dsl', 'vux-bsp', 'vux-splat'], role: 'Unified vux CLI (9 commands incl. splat), LSP 3.17 server, hardware simulator & dev server.' },
-  { id: 'vux-desktop', api: 'api/vux_desktop/index.html', stratum: 2, pos: [1.3, 1.65, -1.6],color: [0.96, 0.62, 0.04], deps: ['vux-render', 'vux-html', 'vux-font'], role: 'Native desktop & bare-metal Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps.' },
+  { id: 'vux-genui',     api: 'api/vux_genui/index.html',     stratum: 2, pos: [2.5, 1.45, 0.7],  color: [0.96, 0.62, 0.04], deps: ['vux-runtime'], role: 'A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming, MCP Apps & Verification Gate.' },
+  { id: 'vux-semantic',  api: 'api/vux_semantic/index.html',  stratum: 3, pos: [0.0, 2.35, 0.0],  color: [0.20, 0.83, 0.60], deps: ['vux-math', 'vux-bsp', 'vux-runtime'], role: 'Domain-agnostic 8/12-col grids, WizardFsm, CameraBasis, SpatialGraph, K-P-4 cinematics & gates (0 ext deps).' },
+  { id: 'vux-web',       api: 'api/vux_web/index.html',       stratum: 3, pos: [-2.1, 2.75, 1.3], color: [0.22, 0.74, 0.97], deps: ['vux-semantic', 'vux-runtime'], role: 'Domain 1 Web Replacement: Bootstrap-parity 8-col grid + subgrids, wizard forms & focus traps.' },
+  { id: 'vux-viz3d',     api: 'api/vux_viz3d/index.html',     stratum: 3, pos: [2.1, 2.75, 1.3],  color: [0.22, 0.74, 0.97], deps: ['vux-semantic', 'vux-bsp', 'vux-runtime'], role: 'Domain 2 3D Viz: math surfaces, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry.' },
+  { id: 'vux-present3d', api: 'api/vux_present3d/index.html', stratum: 3, pos: [0.0, 2.95, -1.7], color: [0.96, 0.62, 0.04], deps: ['vux-semantic', 'vux-html', 'vux-runtime'], role: 'Domain 3 Sequenced 3D Presentations: diegetic 3D slides, live 3D/widget embeds & JSON persistence.' },
+  { id: 'vux-cli',       api: 'api/vux/index.html',           stratum: 2, pos: [-1.4, 1.45, -1.7],color: [0.96, 0.62, 0.04], deps: ['vux-render', 'vux-dsl', 'vux-bsp', 'vux-splat', 'vux-web', 'vux-viz3d', 'vux-present3d'], role: 'Unified vux CLI (10 commands incl. demo & splat), LSP 3.17 server, hardware simulator & dev server.' },
+  { id: 'vux-desktop',   api: 'api/vux_desktop/index.html',   stratum: 2, pos: [1.4, 1.45, -1.7], color: [0.96, 0.62, 0.04], deps: ['vux-render', 'vux-html', 'vux-font'], role: 'Native desktop & bare-metal Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps.' },
 ];
 
 // Compact 4x4 Column-Major Matrix Math

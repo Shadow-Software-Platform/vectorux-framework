@@ -98,7 +98,11 @@ CRATE_SPECS = [
     ("vux-runtime", "vux_runtime", "Engine", "std · 0 unsafe", "Production native UI runtime combining Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splat/UI compositor"),
     ("vux-splat", "vux_splat", "Engine", "std · 0 external deps · 0 unsafe", "Clean-room .ply, .spz v1–v3, ratified KHR_gaussian_splatting .glb, RFC 1951/1952 gzip & 2DGS image fitter (.vux-gs2d)"),
     ("vux-genui", "vux_genui", "Platform", "std · 0 unsafe", "A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
-    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (9 subcommands incl. splat), LSP 3.17 language server, hardware simulator & dev server"),
+    ("vux-semantic", "vux_semantic", "Semantic", "std · 0 external deps · 0 unsafe", "Domain-agnostic responsive 8/12-col grids, constraint WizardFsm, CameraBasis + 3D projection, SpatialGraph, K-P-4 cinematics & pre-render gates"),
+    ("vux-web", "vux_web", "Domain", "std · 0 external deps · 0 unsafe", "Domain 1 Web Replacement: Bootstrap-parity 8/12-col grid + nested subgrids, accessible wizard forms, real focus traps & CommandPalette"),
+    ("vux-viz3d", "vux_viz3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 2 3D Visualization: Lambertian math surfaces/RK4 fields, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry topology & flame bars"),
+    ("vux-present3d", "vux_present3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 3 Sequenced 3D Presentation: multidimensional 3D slide constellation, diegetic 3D cards, embedded live 3D/widgets, Undo/Redo & JSON persistence"),
+    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (10 subcommands incl. demo & splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]
 
@@ -146,9 +150,15 @@ SCREENSHOT_MANIFEST = [
     ("vbox_v2_multitask.png", "proofs/distro/vbox_v2_multitask.png", "os", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Bare-Metal Linux Desktop", "0 Xorg, 0 Wayland, 0 GTK/Qt, 0 FreeType: 8 pure-vector desktop apps at 13.5 MB RSS."),
     ("vbox_v2_wireframe.png", "proofs/distro/vbox_v2_wireframe.png", "os", "Class 1B · Linux /dev/fb0", "VectorUX OS 2.1 — Global F2 Desktop X-Ray", "Every OS window, glyph, and scroll surface exposed as analytical curves in /dev/fb0."),
     ("openxr_vr_sim.png", "proofs/ue_editor/hardware_matrix/openxr-vr/sim_frame.png", "studio", "Class 3 · Spatial XR", "OpenXR Spatial VR Hardware Profile Simulator", "Analytical spatial viewport rendered deterministically with 0 raster texture atlases."),
+    ("domain1_web_workbench.png", "docs/portal/assets/screenshots/domain1_web_workbench.png", "domains", "Domain 1 · vux-web", "VUX-SPEC-11 Domain 1 — Web Replacement Workbench (8-Col Grid + Wizard)", "Zero-dep Bootstrap-parity 8-column responsive grid, nested subgrid, accessible WizardFsm form validation, CommandPalette & real focus-trap restoration (vux demo web)."),
+    ("domain2_viz3d_math.png", "docs/portal/assets/screenshots/domain2_viz3d_math.png", "domains", "Domain 2 · vux-viz3d", "VUX-SPEC-11 Domain 2 — 3D Analytical Math Surface (0 B Z-Buffer)", "Lambertian-lit back-to-front painter-sorted 3D sinc surface with OKLCH altitude grading, pure-Rust det_f64 math, and live numeric inspector (vux demo viz3d --mode math)."),
+    ("domain2_viz3d_telemetry.png", "docs/portal/assets/screenshots/domain2_viz3d_telemetry.png", "domains", "Domain 2 · vux-viz3d", "VUX-SPEC-11 Domain 2 — Live 3D Application Telemetry & Flame Bars", "6-face Lambertian 3D service mesh with cubic Bezier links, 3D waterfall flame bars, reactive Signal<u64> ingestion & live sparkline/gauge HUD (vux demo viz3d --mode telemetry)."),
+    ("domain3_present3d_stage.png", "docs/portal/assets/screenshots/domain3_present3d_stage.png", "domains", "Domain 3 · vux-present3d", "VUX-SPEC-11 Domain 3 — Sequenced 3D Presentation Stage (Diegetic Cards)", "Glassmorphic 3D slide cards in 6-DOF Catmull-Rom space with native VectorDrawCmd::Text titles/bullets, HUD minimap, and reversible authoring (vux demo present3d)."),
+    ("domain3_present3d_overview.png", "docs/portal/assets/screenshots/domain3_present3d_overview.png", "domains", "Domain 3 · vux-present3d", "VUX-SPEC-11 Domain 3 — Multidimensional 3D Slide Constellation Overview", "Full 3D spatial lattice of 7 interactive narrative, live-3D, and live-widget slides with 0-byte Z-buffer painter sorting and X-Ray cross-bracing (vux demo present3d --mode overview)."),
 ]
 
 CLI_COMMANDS = [
+    ("demo", "vux demo <web|viz3d|present3d> [--mode <math|bigdata|telemetry|overview|live3d>] [--snapshot out.png] [--svg out.svg] [--wireframe]", "Launch native GPU windows or deterministic headless proofs for VUX-SPEC-11 Domains 1–3."),
     ("compile-html", "vux compile-html <in.html> [--out|-o <out.json>] [--aria <aria.json>]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
     ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
     ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
@@ -1663,7 +1673,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                 {
                     "type": "actions",
                     "items": [
-                        {"label": "Inspect All 25 Captures →", "href": "examples/"},
+                        {"label": f"Inspect All {len(SCREENSHOT_MANIFEST)} Captures →", "href": "examples/"},
                         {"label": "Boot Live Atari 520STfm", "href": "atari/", "secondary": True},
                         {"label": "Launch Flipper Zero", "href": "flipper/", "secondary": True},
                     ],
@@ -1679,7 +1689,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
             "id": "w3-crates",
             "top": [
                 {"type": "eyebrow", "left": "WORLD 03", "right": "PURE-VECTOR API & 3D CONSTELLATION"},
-                {"type": "h2", "text": "11 Public Zero-Unsafe Rust Crates in 3D Space"},
+                {"type": "h2", "text": f"{len(crate_apis)} Public Zero-Unsafe Rust Crates in 3D Space"},
                 {"type": "p", "size": 14.8, "runs": md_to_runs("Click any polyhedron in the 3D orbital constellation on the right or filter the live crate ledger below to illuminate dependency paths and jump directly into full pure-VectorUX Rust API documentation and source code.")},
                 {
                     "type": "actions",
@@ -1691,7 +1701,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
             ],
             "bottom": [
                 {"type": "custom", "widgetId": "home:world3-crates", "height": 108},
-                {"type": "input", "inputId": "crateSearch", "placeholder": "Filter 11 public crates (math, font, bsp, html, render, dsl, splat)...", "width": 560},
+                {"type": "input", "inputId": "crateSearch", "placeholder": f"Filter {len(crate_apis)} public crates (math, font, bsp, semantic, web, viz3d, present3d)...", "width": 560},
                 {"type": "table", "filterInputId": "crateSearch", "headers": ["Crate", "Surface", "Responsibility", "API"], "colWeights": [0.16, 0.17, 0.57, 0.10], "rows": crate_rows},
             ],
         },
@@ -1702,7 +1712,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
             "top": [
                 {"type": "eyebrow", "left": "WORLD 04", "right": "ARCHIFY 5-MODE INTERACTIVE BLUEPRINTS"},
                 {"type": "h2", "text": "Interactive Repo-Grounded Architecture"},
-                {"type": "p", "size": 14.8, "runs": md_to_runs("All five Archify showcase blueprints render natively in pure WebGL2 with live pan/zoom, guided layer filters, dark/paper mode toggle, and repo-pinned source citations across all 11 workspace crates.")},
+                {"type": "p", "size": 14.8, "runs": md_to_runs(f"All five Archify showcase blueprints render natively in pure WebGL2 with live pan/zoom, guided layer filters, dark/paper mode toggle, and repo-pinned source citations across all {len(crate_apis)} workspace crates.")},
                 {
                     "type": "actions",
                     "items": [
@@ -1718,7 +1728,7 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                     "widgetId": "home:code-tabs",
                     "height": 204,
                     "snippets": [
-                        {"label": "vux CLI & Native Apps", "code": "# Build, test & launch native GPU apps or multi-backend renderer\ncargo test --workspace --release\ncargo run -p vux-runtime --example counter_todo --release\ncargo run -p vux-cli --release -- render showcase --backend all\ncargo run -p vux-cli --release -- dsl lsp"},
+                        {"label": "vux CLI & Multi-Domain Demos", "code": "# Run 574/574 release tests & launch VUX-SPEC-11 Domain 1–3 apps\ncargo test --workspace --release\ncargo run --release -p vux-cli -- demo web\ncargo run --release -p vux-cli -- demo viz3d --mode telemetry\ncargo run --release -p vux-cli -- demo present3d --mode overview"},
                         {"label": "VUX-DSL Program", "code": "tokens atelier {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  accent: oklch(0.72, 0.16, 220, 1.0)\n}\nscreen telemetry_panel {\n  panel width: 640 height: 360 depth: 12.0 {\n    heading \"ANYWHERE RUNTIME TELEMETRY\"\n    metric label: \"Z-Buffer\" value: \"0 B\"\n  }\n}"},
                         {"label": "ARMv6-M Bare-Metal", "code": "// #![no_std] Q16.16 Flipper Zero / Cortex-M0+ (25,891 B Flash, 1,040 B SRAM)\nuse vux_math::q16::Q16;\nuse vux_render::mono_1bit::Mono1BitFb;\nlet mut fb = Mono1BitFb::<128, 64>::new(); // 1,024 B exact VRAM, 0 B Z-Buf"},
                         {"label": "Two-Tier BSP (vux-bsp)", "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;"},
@@ -1798,6 +1808,7 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         {"id": "designers", "label": "3. For Designers & UX", "sub": False},
         {"id": "display-classes", "label": "5 Display Classes", "sub": True},
         {"id": "developers", "label": "4. For Developers", "sub": False},
+        {"id": "multidomain", "label": "Multi-Domain (SPEC-11)", "sub": True},
         {"id": "html199", "label": "199-Spec HTML Matrix", "sub": True},
         {"id": "embedded", "label": "5. Embedded & Retro", "sub": False},
         {"id": "atari-case", "label": "Atari 520STfm Study", "sub": True},
@@ -1811,7 +1822,7 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         {"type": "actions", "items": [
             {"label": "Boot Live Atari 520STfm →", "href": "atari/"},
             {"label": "Launch Live Flipper Zero →", "href": "flipper/"},
-            {"label": "Inspect 25 Hardware Captures", "href": "examples/", "secondary": True},
+            {"label": f"Inspect {len(SCREENSHOT_MANIFEST)} Hardware & Domain Captures", "href": "examples/", "secondary": True},
         ]},
         {"type": "divider", "id": "why-bsp"},
         {"type": "eyebrow", "left": "ARCHITECTURAL BREAKTHROUGH", "right": "WHY BINARY SPACE PARTITIONING (BSP)?"},
@@ -1845,6 +1856,9 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         },
         {"type": "divider", "id": "developers"},
         {"type": "eyebrow", "left": "TIER 4", "right": "FOR APPLICATION & WEB DEVELOPERS"},
+        {"type": "h2", "id": "multidomain", "text": "Domain-Agnostic Semantic Layer & Three Production UI Domains (VUX-SPEC-11)"},
+        {"type": "p", "runs": md_to_runs("Built with **zero external crates** and `#![forbid(unsafe_code)]`, `vux-semantic` provides reusable mathematical contracts (responsive 8/12-column grids, constraint `WizardFsm`, 3D `CameraBasis` with exact near-plane clipping, `SpatialGraph`, `K-P-4` cinematics, and pre-render gates) powering three cleanly isolated domains launchable directly via `vux demo`: **Domain 1 (`vux-web`)** Bootstrap-parity responsive web replacement, **Domain 2 (`vux-viz3d`)** analytical 3D math, 50k `VUXB`+Stiefel big data & live 3D telemetry, and **Domain 3 (`vux-present3d`)** multidimensional 3D sequenced presentations with diegetic 3D slide cards, embedded live scenes, and reversible JSON-persisted authoring.")},
+        {"type": "code", "copyable": True, "code": "# Launch Domains 1–3 directly with the unified vux binary (or add --snapshot / --svg / --wireframe)\ncargo run --release -p vux-cli -- demo web\ncargo run --release -p vux-cli -- demo viz3d --mode bigdata --dataset-size 50000\ncargo run --release -p vux-cli -- demo viz3d --mode telemetry\ncargo run --release -p vux-cli -- demo present3d --mode live3d"},
         {"type": "h2", "id": "html199", "text": f"Complete 199-Specification Zero-Raster HTML + SVG + MathML Catalog"},
         {"type": "p", "runs": md_to_runs(f"`vux-html` compiles **{len(elements)} WHATWG HTML elements** + **{len(input_types)} `<input>` states** + 7 modern interactive APIs + 26 SVG 2.0 Core + 28 MathML Core elements directly into pure-vector SceneIR with zero OS widgets.")},
         {"type": "input", "inputId": "htmlTagFilter", "placeholder": f"Filter {len(elements)} WHATWG HTML elements (e.g. canvas, dialog, table, input, math)...", "width": 520},
@@ -1884,7 +1898,7 @@ def build_examples_payload() -> dict[str, Any]:
     blocks = [
         {"type": "eyebrow", "left": "EMPIRICAL VISUAL PROOF", "right": f"{len(SCREENSHOT_MANIFEST)} VERIFIED RUNTIME SCREENSHOTS"},
         {"type": "h1", "size": 36, "runs": [{"t": "bold", "v": "Cross-Hardware Capture Inspector"}]},
-        {"type": "p", "runs": md_to_runs("Every capture below is a real output from the target runtime or hardware simulator — Atari 520STfm / 1040ST (Hatari 2.6.1 MC68000 running Shadow Dojo OS v2.5.0), Flipper Zero Q16.16 WASM, WebGL2 Studio, VectorUX Linux `/dev/fb0`, and OpenXR spatial VR — rendered natively as quantized VUXP 2D Gaussian Splats (`0` HTML `<img>` tags).")},
+        {"type": "p", "runs": md_to_runs("Every capture below is a real output from the target runtime or hardware simulator — VUX-SPEC-11 Domains 1–3 (`vux-web`, `vux-viz3d`, `vux-present3d`), Atari 520STfm / 1040ST (Hatari 2.6.1 MC68000 running Shadow Dojo OS v2.5.0), Flipper Zero Q16.16 WASM, WebGL2 Studio, VectorUX Linux `/dev/fb0`, and OpenXR spatial VR — rendered natively as quantized VUXP 2D Gaussian Splats (`0` HTML `<img>` tags).")},
         {"type": "custom", "widgetId": "examples:gallery", "height": 760},
     ]
     return {"fullWidth": True, "blocks": blocks, "galleryItems": gallery_items}
@@ -1918,14 +1932,14 @@ def build_architecture_payload() -> dict[str, Any]:
 def build_reference_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
     toc = [
         {"id": "crates-overview", "label": "Full rustdoc Portal (/api/)", "sub": False},
-        {"id": "crates-list", "label": "11-Crate Symbol Index", "sub": False},
+        {"id": "crates-list", "label": f"{len(crate_apis)}-Crate Symbol Index", "sub": False},
         *[{"id": f"crate-{api['crate_name']}", "label": api["crate_name"], "sub": True} for api in crate_apis],
-        {"id": "cli-reference", "label": "vux CLI (9 Subcommands)", "sub": False},
+        {"id": "cli-reference", "label": f"vux CLI ({len(CLI_COMMANDS)} Subcommands)", "sub": False},
     ]
     blocks: list[dict[str, Any]] = [
-        {"type": "eyebrow", "id": "crates-overview", "left": "DOCUMENT REFERENCE API", "right": "11 PUBLIC CRATES · FULL RUSTDOC"},
+        {"type": "eyebrow", "id": "crates-overview", "left": "DOCUMENT REFERENCE API", "right": f"{len(crate_apis)} PUBLIC CRATES · FULL RUSTDOC"},
         {"type": "h1", "runs": [{"t": "bold", "v": "Complete Crate & "}, {"t": "grad", "v": "CLI Reference"}]},
-        {"type": "p", "runs": md_to_runs("This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the **11 public VectorUX workspace crates** (excluding internal verification harnesses), linked directly to the pure-VectorUX **rustdoc** documentation at `/api/`.")},
+        {"type": "p", "runs": md_to_runs(f"This document reference hub indexes every public module, struct, enum, trait, function, and developer CLI subcommand across the **{len(crate_apis)} public VectorUX workspace crates** (excluding internal verification harnesses), linked directly to the pure-VectorUX **rustdoc** documentation at `/api/`.")},
         {"type": "actions", "id": "crates-list", "items": [
             {"label": "Browse Full Rustdoc Index (/api/) →", "href": "api/"},
             *[{"label": api["crate_name"].upper(), "href": f"api/{api['doc_name']}/index.html", "secondary": True} for api in crate_apis[:7]],
@@ -1958,7 +1972,7 @@ def build_reference_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
         })
 
     blocks.append({"type": "divider", "id": "cli-reference"})
-    blocks.append({"type": "eyebrow", "left": "UNIFIED DEVELOPER CLI", "right": "vux BINARY · 9 SUBCOMMANDS"})
+    blocks.append({"type": "eyebrow", "left": "UNIFIED DEVELOPER CLI", "right": f"vux BINARY · {len(CLI_COMMANDS)} SUBCOMMANDS"})
     blocks.append({"type": "h2", "text": "vux CLI Reference"})
     blocks.append({
         "type": "table",
@@ -2011,10 +2025,10 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Progressive Guide — All Audiences to Bare-Metal (/guide/)", "category": "GUIDE", "url": "guide/", "summary": "The Vector Law, Why BSP?, 5 display classes, 199-spec HTML matrix, Q16.16 vs det_f64.", "featured": True},
         {"title": "Live Atari 520STfm Web Hatari Emulator (/atari/)", "category": "EMULATOR", "url": "atari/", "summary": "Real 8 MHz MC68000 Shadow Dojo OS v2.5.0 running inside WebGL2 CRT phosphor shader.", "featured": True},
         {"title": "Live Flipper Zero Q16.16 Rust WASM Emulator (/flipper/)", "category": "EMULATOR", "url": "flipper/", "summary": "Zero-import #![no_std] Q16.16 Rust showcase on 128x64 ST7567 LCD with 1,024 B hex dump.", "featured": True},
-        {"title": "25 Multi-Runtime Hardware Captures as 2DGS Splats (/examples/)", "category": "EXAMPLES", "url": "examples/", "summary": "All 25 verified captures rendered natively as quantized VUXP 2D Gaussian Splat plates.", "featured": True},
+        {"title": f"{len(SCREENSHOT_MANIFEST)} Multi-Runtime & Domain Captures as 2DGS Splats (/examples/)", "category": "EXAMPLES", "url": "examples/", "summary": f"All {len(SCREENSHOT_MANIFEST)} verified captures rendered natively as quantized VUXP 2D Gaussian Splat plates.", "featured": True},
         {"title": "Archify 5-Mode Pure-Vector Blueprints (/architecture/)", "category": "ARCHITECTURE", "url": "architecture/", "summary": "Interactive WebGL2 blueprints with view tabs and repo source anchors.", "featured": True},
-        {"title": "Document Reference Hub — 11 Crates + 9 CLI (/reference/)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted crate modules, symbols, and unified vux CLI reference.", "featured": True},
-        {"title": "Pure-Vector Rustdoc API & Source Explorer (/api/)", "category": "API", "url": "api/", "summary": "Zero-DOM WebGL2 API documentation and source viewer for all 11 public crates.", "featured": True},
+        {"title": f"Document Reference Hub — {len(crate_apis)} Crates + {len(CLI_COMMANDS)} CLI (/reference/)", "category": "REFERENCE", "url": "reference/", "summary": "Auto-extracted crate modules, symbols, and unified vux CLI reference.", "featured": True},
+        {"title": "Pure-Vector Rustdoc API & Source Explorer (/api/)", "category": "API", "url": "api/", "summary": f"Zero-DOM WebGL2 API documentation and source viewer for all {len(crate_apis)} public crates.", "featured": True},
         {"title": "Scientific Whitepaper + Lean 4 + SHA-256 Ledger (/whitepaper/)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Analytical GPU math, 5 vector figures, IEEEtran PDF, 7 Lean 4 modules, sealed proof ledger.", "featured": True},
         {"title": "4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "SPLATS", "url": "splats/", "summary": "Zero-DOM HDR16F 0-B Z-buf WebGL2 observatory: Light, USGS Seismic, NOAA Oval, Observatories.", "featured": True},
         {"title": "VectorUX Lumina — 44,015 3DGS Optical Lens (/lumina/)", "category": "LUMINA", "url": "lumina/", "summary": "Zero-DOM WebGL2 0-B Z-buf 44,015-splat EWA bokeh optical lens with X-Ray split curtain.", "featured": True},
@@ -2246,7 +2260,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         api_out / "index.html",
         make_vux_shell(
             title="Rustdoc API Reference",
-            description="Pure-VectorUX WebGL2 Rustdoc API and source explorer for all 11 public VectorUX crates.",
+            description=f"Pure-VectorUX WebGL2 Rustdoc API and source explorer for all {len(crate_apis)} public VectorUX crates.",
             route="api",
             root_prefix="../",
             ledger_sha=root_sha,
@@ -2296,9 +2310,9 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         ("course/index.html", "Training Course — Module 1: Atomics", "All-ages interactive VectorUX Training Academy with 10 animated 60 FPS labs (11 modes), 18-term glossary & 8-scenario exam.", "course", "../", "course", None),
         ("atari/index.html", "Live Atari 520STfm Emulator", "Live Web Hatari v2.6.1 MC68000 emulator running Shadow Dojo OS v2.5.0 inside VectorUX WebGL2.", "atari", "../", "atari", None),
         ("flipper/index.html", "Live Flipper Zero Emulator", "Live #![no_std] Q16.16 Rust WASM Flipper Zero emulator rendered through VectorUX ST7567 WebGL2 shader.", "flipper", "../", "flipper", None),
-        ("examples/index.html", "Interactive Examples & 25 Captures", "Live WebAssembly/WebGL2 sandboxes and 25 verified multi-runtime captures rendered as VUXP 2D Gaussian Splats.", "examples", "../", "examples", None),
+        ("examples/index.html", f"Interactive Examples & {len(SCREENSHOT_MANIFEST)} Captures", f"Live WebAssembly/WebGL2 sandboxes and {len(SCREENSHOT_MANIFEST)} verified multi-runtime & domain captures rendered as VUXP 2D Gaussian Splats.", "examples", "../", "examples", None),
         ("architecture/index.html", "Archify 5-Mode Blueprints", "Five repo-grounded interactive pure-VectorUX WebGL2 architecture blueprints.", "architecture", "../", "architecture", None),
-        ("reference/index.html", "Document Reference Hub", "Auto-extracted reference for all 11 public VectorUX crates and 9 CLI subcommands.", "reference", "../", "reference", None),
+        ("reference/index.html", "Document Reference Hub", f"Auto-extracted reference for all {len(crate_apis)} public VectorUX crates and {len(CLI_COMMANDS)} CLI subcommands.", "reference", "../", "reference", None),
         ("whitepaper/index.html", "Scientific Whitepaper & Formal Proofs", "Full VectorUX Scientific Whitepaper with analytical GPU math, 5 vector figures, 7 Lean 4 modules & SHA-256 ledger.", "whitepaper", "../", "whitepaper", None),
         ("splats/index.html", "4-Layer Planetary Gaussian Splat Observatory", "100% Zero-DOM HDR16F 0-B Z-buf WebGL2 planetary observatory fusing Light, USGS Seismic, NOAA Oval & Observatories.", "splats", "../", "", ["./observatory_data.js"]),
         ("lumina/index.html", "Lumina — 44,015 3DGS Optical Lens", "100% Zero-DOM 0-B Z-buf WebGL2 44,015-splat EWA bokeh optical lens with split-curtain ellipsoid X-Ray.", "lumina", "../", "", ["./kyoto_splats.js"]),
@@ -2339,7 +2353,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
     total_mb = sum(p.stat().st_size for p in out_dir.rglob("*") if p.is_file()) / (1024 * 1024)
     print(
         f"PURE-VECTORUX SITE BUILT ({RELEASE_TAG}): {out_dir} | {total_files} files ({total_mb:.2f} MiB) | "
-        f"25 VUXP 2DGS splat plates | 5 SVG figure JSONs | 5 Archify JSONs | "
+        f"{len(SCREENSHOT_MANIFEST)} VUXP 2DGS splat plates | 5 SVG figure JSONs | 5 Archify JSONs | "
         f"{len(crate_apis)} pure-Vector API crates | {len(course_parser.quiz_items)} course quiz items | "
         f"{len(search_items)} search entries | 0 HTML DOM UI | 0 DIR-01/banned violations"
     )

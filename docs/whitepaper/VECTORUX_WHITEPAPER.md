@@ -378,12 +378,12 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#2322`, `1d7d4e8eaf77`)
+### Number One System of Record (SoR) Governance Ledger (seq `#2327`, `f6291c4b25a7`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #2322` (`1d7d4e8eaf77`) |
-| **Active Authoritative Directives (L2)** | `17` |
+| **Governance Stream Watermark** | `seq #2327` (`f6291c4b25a7`) |
+| **Active Authoritative Directives (L2)** | `18` |
 | **Active Architectural Decisions (ADRs)** | `34` |
 | **Institutional Lessons Learned** | `41` (`31` verified) |
 | **Unresolved Execution Crashes** | `40` |
@@ -391,7 +391,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Severity | Active Directive |
 |---:|:---:|---|
-| `#41` | `BLOCKING` | **DIR-05: Pure-Vector Zero-HTML/CSS Screen Invariant, Full UI Wireframe & Tessellation Occlusion** — Nothing shown on screen may be non-vectorized. Rendering visible UI chrome, text, buttons, panels, or controls with HTML/CSS violates this invariant. The entire VectorUX UI and 3D scene MUST support full wireframe visualization, and analytical tessellation (BSP-ordered with 0-by… |
 | `#42` | `MANDATORY` | **DIR-06: Continuous Living Whitepaper Synchronization** — Keep docs/whitepaper/VECTORUX_WHITEPAPER.md continuously synchronized with every new empirical receipt, ADR, milestone, and proof ledger update via automated deterministic binding and drift verification against proofs/. |
 | `#124` | `MANDATORY` | **DIR-07: Dual-Tier Conformance (VectorUX Certified 100% Full Vector vs Opt-In Runtime Compat Mode)** — VectorUX Certified builds MUST remain 100% Full Vector (zero native widgets, zero HTML/CSS UI chrome, zero SVG <text>, zero raster assets per DIR-01/DIR-05). Compat Mode is an explicit opt-in, non-certified host-adapter layer strictly restricted to native runtime capabilities Ve… |
 | `#401` | `MANDATORY` | **[Tenant: shadow-software-platform] Host KAGE Hardware Power/Thermal Concurrency Guard** — On host KAGE (Ryzen 9 7900X3D + RTX 4080 SUPER), prevent recurring Kernel-Power 41 (BugcheckCode=0) instant hardware power-offs: do NOT run unbounded all-core builds (cargo build/test, C++/MSVC, multi-agent test swarms) concurrently with live 3D games (StreetFighter6.exe) or hea… |
@@ -403,6 +402,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#1546` | `ADVISORY` | **Beware V: Drive Free-Space & NVMe Disconnect Guardrail** — Check V: free space before heavy builds, renders, or >5 GB writes (caution <100 GB, hard stop <50 GB free); avoid concurrent heavy write storms on V:; clean up temp/build outputs; verify git fsck --full before committing if active on 2026-12-08; if V: vanishes, halt I/O and requ… |
 | `#1724` | `ADVISORY` | **DIR-AUTHOR: Sole Author Attribution — Raul Astudillo Markoch** — Always attribute all written content, specifications, whitepapers, LaTeX/PDF metadata, and GitHub Pages documentation in VectorUXFramework to "Raul Astudillo Markoch". Never use "VectorUXFramework Research & Systems Engineering Party" (or its &amp;, \\&, or "and" variants). |
 | `#1898` | `BLOCKING` | **Crew Remediation Gate: VUX-SPEC-10: Transitioning VectorUXFramework from a mathematical research engine to a practical pure-vector UI framework (Standard Application Ergonomics, Complete Interactive Pure-Vector Widget Library, Real-World I/O Plumbing) while strictly preserving t…** — HOLD (Avg KPI 49.5/100, 1 blocker(s)): Release blocked on "VUX-SPEC-10: Transitioning VectorUXFramework from a mathematical research engine to a practical pure-vector UI framework (Standard Application Ergonomics, Complete Interactive Pure-Vector Widget Library, Real-World I/O P… |
+| `#2327` | `MANDATORY` | **Mandatory Pre-Push Documentation, README & GitHub Pages Sync** — Before EVERY git push to origin in VectorUXFramework, update all documentation including README.md, extension READMEs, docs/specs, GitHub Pages portal sources (scripts/build_docs_site.py, docs/portal/, Archify blueprints, 2DGS splat plates), verify build_docs_site.py + verify_do… |
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|

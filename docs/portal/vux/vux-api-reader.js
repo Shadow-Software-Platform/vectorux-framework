@@ -103,7 +103,8 @@ export class ApiVectorReader {
       gl.pushBox(sx + 10, cy, sideW - 20, 28, hubAct ? [pal.cyan[0], pal.cyan[1], pal.cyan[2], 0.14] : pal.codeBg, {
         radius: 4, borderW: 1, border: hubAct ? pal.cyan : pal.hairline,
       });
-      gl.pushText('ALL 11 PUBLIC CRATES', sx + 18, cy + 18, 10, FONT_MONO_BOLD, hubAct ? pal.cyan : pal.ink);
+      const totalCrates = (this.manifest.crates || []).length;
+      gl.pushText(`ALL ${totalCrates} PUBLIC CRATES`, sx + 18, cy + 18, 10, FONT_MONO_BOLD, hubAct ? pal.cyan : pal.ink);
       shell.registerHit({
         id: 'api-hub-btn', x: sx + 10, y: cy, w: sideW - 20, h: 28, cursor: 'pointer',
         onClick: () => { this.activeCrate = null; this.activeModule = null; this.activeSource = null; shell.scrollTo(0); },
@@ -195,14 +196,15 @@ export class ApiVectorReader {
 
     const q = this.searchQuery.trim().toLowerCase();
 
-    // VIEW A: API Portal Hub (All 11 Public Crates + Instant Cross-Crate Search!)
+    // VIEW A: API Portal Hub (All Public Crates + Instant Cross-Crate Search!)
     if (!this.activeCrate) {
-      gl.pushText('RUSTDOC API PORTAL // 11 PUBLIC WORKSPACE CRATES · ZERO HTML DOM', mainX, toY(docY + 12), 10.5, FONT_MONO_BOLD, pal.cyan);
+      const totalCrates = (this.manifest.crates || []).length;
+      gl.pushText(`RUSTDOC API PORTAL // ${totalCrates} PUBLIC WORKSPACE CRATES · ZERO HTML DOM`, mainX, toY(docY + 12), 10.5, FONT_MONO_BOLD, pal.cyan);
       docY += 24;
       gl.pushText('VectorUX Rust API Reference', mainX, toY(docY + 34), 34, FONT_DISPLAY, pal.cyan, { colB: pal.amber, gradTri: pal.emerald, gradOriginX: mainX, gradSpanW: 480 });
       docY += 50;
 
-      const introRuns = [{ t: 'txt', v: 'Complete clean-room API documentation & source explorer for all 11 public Rust crates in VectorUXFramework. Rendered 100% natively in WebGL2 with Lengyel/Slug quadratic Bézier typography and 0 bytes of hardware Z-buffer.' }];
+      const introRuns = [{ t: 'txt', v: `Complete clean-room API documentation & source explorer for all ${totalCrates} public Rust crates in VectorUXFramework. Rendered 100% natively in WebGL2 with Lengyel/Slug quadratic Bézier typography and 0 bytes of hardware Z-buffer.` }];
       const introLines = wrapRichRuns(introRuns, mainW, gl.fontBank, 14);
       const introH = introLines.reduce((s, l) => s + l.height, 0);
       if (toY(docY) + introH > -20 && toY(docY) < H + 20) {
@@ -224,7 +226,7 @@ export class ApiVectorReader {
         const cy = toY(docY + row * (cardH + gap));
         if (cy + cardH > -30 && cy < H + 30) {
           gl.pushBox(cx, cy, cardW, cardH, pal.bgElev, { radius: 5, borderW: 1, border: pal.hairline });
-          gl.pushBox(cx, cy, cardW, 2.5, c.stratum === 'Core' ? pal.cyan : c.stratum === 'Engine' ? pal.emerald : pal.amber);
+          gl.pushBox(cx, cy, cardW, 2.5, (c.stratum === 'Core' || c.stratum === 'Domain') ? pal.cyan : (c.stratum === 'Engine' || c.stratum === 'Semantic') ? pal.emerald : pal.amber);
           gl.pushText(c.crate_name, cx + 14, cy + 28, 16, FONT_MONO_BOLD, pal.cyan);
           const meta = `${c.stratum} · ${c.module_count} mods · ${c.item_count} items`;
           const mw = gl.fontBank.measureWidth(meta, FONT_MONO, 9.5);

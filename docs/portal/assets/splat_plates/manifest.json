@@ -1,8 +1,8 @@
 {
   "format": "VUXP-2DGS-v2",
-  "plate_count": 25,
-  "total_bytes_gz": 2165345,
-  "mean_psnr_db": 28.58,
+  "plate_count": 30,
+  "total_bytes_gz": 2647659,
+  "mean_psnr_db": 29.93,
   "plates": [
     {
       "name": "atari_splash_solid",
@@ -253,6 +253,56 @@
       "psnr_db": 34.51,
       "sha256": "5765bf968c3048fa047738ee641870c0090bf8d281958b1f10014dd7246c662e",
       "elapsed_s": 6.52
+    },
+    {
+      "name": "domain1_web_workbench",
+      "width": 512,
+      "height": 320,
+      "splats": 9500,
+      "bytes_gz": 91984,
+      "psnr_db": 38.36,
+      "sha256": "0392dafc01250977e984115c8b121472219c2580b4793d216439ae7b78a3506f",
+      "elapsed_s": 9.28
+    },
+    {
+      "name": "domain2_viz3d_math",
+      "width": 512,
+      "height": 320,
+      "splats": 9500,
+      "bytes_gz": 95995,
+      "psnr_db": 36.16,
+      "sha256": "8a2e33b7cdfe27f03417ec49d38bfccf8ed1cbe8fc7bd1bc9afd98cbc992c6ca",
+      "elapsed_s": 6.59
+    },
+    {
+      "name": "domain2_viz3d_telemetry",
+      "width": 512,
+      "height": 320,
+      "splats": 10000,
+      "bytes_gz": 100976,
+      "psnr_db": 36.22,
+      "sha256": "28822485ca7085e203dd8ff1ddfe5dbdeab174ac95e76aa8c45d3ea11c37b325",
+      "elapsed_s": 6.63
+    },
+    {
+      "name": "domain3_present3d_stage",
+      "width": 512,
+      "height": 320,
+      "splats": 10000,
+      "bytes_gz": 99185,
+      "psnr_db": 36.05,
+      "sha256": "db35c1c78c8105a2dc6608eb459057b68ba4793f26229678f86699f79d602343",
+      "elapsed_s": 6.43
+    },
+    {
+      "name": "domain3_present3d_overview",
+      "width": 512,
+      "height": 320,
+      "splats": 9500,
+      "bytes_gz": 94174,
+      "psnr_db": 36.82,
+      "sha256": "4fd85495f901f17de6fac7ba0e56bff57f2ddcd38889fbf3192e829237220963",
+      "elapsed_s": 6.29
     }
   ]
 }

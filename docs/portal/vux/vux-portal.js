@@ -28,8 +28,8 @@ function readBootConfig() {
     module: ds.module || '',
     diagram: ds.diagram || '',
     ledgerSha: ds.ledgerSha || '00000000000000000000000000000000',
-    version: ds.version || '0.2.0',
-    releaseTag: ds.releaseTag || (`v${ds.version || '0.2.0'}`),
+    version: ds.version || '0.3.0',
+    releaseTag: ds.releaseTag || (`v${ds.version || '0.3.0'}`),
   };
 }
 

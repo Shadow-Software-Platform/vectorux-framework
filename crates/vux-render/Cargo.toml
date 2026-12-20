@@ -25,9 +25,9 @@ font-cjk = ["vux-font/font-cjk"]
 font-mode2 = ["vux-font/font-mode2"]
 
 [dependencies]
-vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
-vux-font = { version = "0.2.0", path = "../vux-font", default-features = false }
-vux-bsp = { version = "0.2.0", path = "../vux-bsp", default-features = false }
+vux-math = { version = "0.3.0", path = "../vux-math", default-features = false }
+vux-font = { version = "0.3.0", path = "../vux-font", default-features = false }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", default-features = false }
 
 [[test]]
 name = "no_std_q16_backends"

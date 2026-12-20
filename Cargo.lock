@@ -3183,14 +3183,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vux-bsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-math",
 ]
 
 [[package]]
 name = "vux-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-dsl",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "vux-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-font",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "vux-dsl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "vux-bsp",
@@ -3232,14 +3232,14 @@ dependencies = [
 
 [[package]]
 name = "vux-font"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-math",
 ]
 
 [[package]]
 name = "vux-genui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "serde",
@@ -3251,7 +3251,7 @@ dependencies = [
 
 [[package]]
 name = "vux-html"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-font",
@@ -3260,14 +3260,14 @@ dependencies = [
 
 [[package]]
 name = "vux-math"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "vux-present3d"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-html",
@@ -3278,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "vux-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-font",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "vux-runtime"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "vux-semantic"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-dsl",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "vux-splat"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-math",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "vux-viz3d"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-math",
@@ -3338,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "vux-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "vux-math",
  "vux-runtime",

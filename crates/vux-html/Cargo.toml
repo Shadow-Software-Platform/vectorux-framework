@@ -18,6 +18,6 @@ alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc"]
 std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std"]
 
 [dependencies]
-vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
-vux-font = { version = "0.2.0", path = "../vux-font", default-features = true }
-vux-bsp = { version = "0.2.0", path = "../vux-bsp", default-features = false }
+vux-math = { version = "0.3.0", path = "../vux-math", default-features = false }
+vux-font = { version = "0.3.0", path = "../vux-font", default-features = true }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", default-features = false }

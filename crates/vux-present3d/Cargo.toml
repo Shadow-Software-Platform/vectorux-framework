@@ -12,8 +12,8 @@ categories.workspace = true
 description = "VectorUX Domain 3: Sequenced 3D Multidimensional Graph Presentation Authoring & Cinematic Playback built atop vux-semantic"
 
 [dependencies]
-vux-semantic = { version = "0.2.0", path = "../vux-semantic" }
-vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
-vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
-vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
-vux-html = { version = "0.2.0", path = "../vux-html", features = ["std"] }
+vux-semantic = { version = "0.3.0", path = "../vux-semantic" }
+vux-runtime = { version = "0.3.0", path = "../vux-runtime" }
+vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["std"] }
+vux-html = { version = "0.3.0", path = "../vux-html", features = ["std"] }

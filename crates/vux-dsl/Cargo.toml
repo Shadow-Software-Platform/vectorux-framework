@@ -18,11 +18,11 @@ alloc = ["vux-math/alloc", "vux-font/alloc", "vux-bsp/alloc", "vux-render/alloc"
 std = ["f64", "alloc", "vux-math/std", "vux-font/std", "vux-bsp/std", "vux-render/std", "vux-html/std"]
 
 [dependencies]
-vux-math = { version = "0.2.0", path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
-vux-font = { version = "0.2.0", path = "../vux-font", default-features = false, features = ["f64", "alloc", "font-tier1-full", "font-mode2"] }
-vux-bsp = { version = "0.2.0", path = "../vux-bsp", default-features = false, features = ["f64", "alloc"] }
-vux-render = { version = "0.2.0", path = "../vux-render", default-features = false, features = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"] }
-vux-html = { version = "0.2.0", path = "../vux-html", default-features = false, features = ["f64", "alloc"] }
+vux-math = { version = "0.3.0", path = "../vux-math", default-features = false, features = ["f64", "alloc"] }
+vux-font = { version = "0.3.0", path = "../vux-font", default-features = false, features = ["f64", "alloc", "font-tier1-full", "font-mode2"] }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", default-features = false, features = ["f64", "alloc"] }
+vux-render = { version = "0.3.0", path = "../vux-render", default-features = false, features = ["f64", "alloc", "font-core-ascii-ui", "font-latin1", "font-rtl", "font-cjk", "font-mode2"] }
+vux-html = { version = "0.3.0", path = "../vux-html", default-features = false, features = ["f64", "alloc"] }
 
 [dev-dependencies]
 proptest = "1.12.0"

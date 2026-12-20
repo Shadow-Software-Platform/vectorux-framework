@@ -168,7 +168,7 @@ impl StdHttpClient {
         let _ = stream.set_write_timeout(Some(timeout));
 
         let mut head = format!(
-            "{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nUser-Agent: VectorUX/0.2.0\r\n",
+            "{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nUser-Agent: VectorUX/0.3.0\r\n",
             req.method.as_str(),
             parsed.path_and_query,
             parsed.host,

@@ -1,4 +1,4 @@
-# VectorUX DSL — VS Code Extension (`v0.2.0`)
+# VectorUX DSL — VS Code Extension (`v0.3.0`)
 
 Zero-dependency VS Code extension for `.vux` / `.vuxdsl` files wired directly to `vux dsl lsp` over JSON-RPC 2.0 stdio.
 
@@ -9,4 +9,4 @@ Zero-dependency VS Code extension for `.vux` / `.vuxdsl` files wired directly to
 
 ## Local Install
 1. Build and place `vux` on `PATH`: `cargo install --path crates/vux-cli`
-2. Symlink or copy `extensions/vscode-vux-dsl` into `~/.vscode/extensions/vscode-vux-dsl-0.2.0` (or launch via `code --extensionDevelopmentPath=extensions/vscode-vux-dsl`).
+2. Symlink or copy `extensions/vscode-vux-dsl` into `~/.vscode/extensions/vscode-vux-dsl-0.3.0` (or launch via `code --extensionDevelopmentPath=extensions/vscode-vux-dsl`).

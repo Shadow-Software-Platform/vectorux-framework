@@ -19,7 +19,7 @@ splat = ["f64", "vux-math/splat"]
 std = ["f64", "alloc", "splat", "vux-math/std"]
 
 [dependencies]
-vux-math = { version = "0.2.0", path = "../vux-math", default-features = false }
+vux-math = { version = "0.3.0", path = "../vux-math", default-features = false }
 
 [[test]]
 name = "bsp_verification"

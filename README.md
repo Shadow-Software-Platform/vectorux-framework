@@ -1,4 +1,4 @@
-# VectorUXFramework (`v0.2.0` — v2.0 Tiered Production Architecture)
+# VectorUXFramework (`v0.3.0` — v2.0 Tiered & Multi-Domain Production Architecture)
 
 [![GitHub Release](https://img.shields.io/github/v/release/Shadow-Software-Platform/vectorux-framework?color=0ea5e9&label=Release)](https://github.com/Shadow-Software-Platform/vectorux-framework/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Shadow-Software-Platform/vectorux-framework/ci.yml?branch=main&label=CI)](https://github.com/Shadow-Software-Platform/vectorux-framework/actions/workflows/ci.yml)

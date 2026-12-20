@@ -12,7 +12,7 @@ categories.workspace = true
 description = "VectorUX R2 Domain-Agnostic Reusable Semantic Abstraction Layers (layout, forms, dataviz, spatial navigation, cinematics, pre-render verification gate)"
 
 [dependencies]
-vux-math = { version = "0.2.0", path = "../vux-math", features = ["std"] }
-vux-bsp = { version = "0.2.0", path = "../vux-bsp", features = ["std"] }
-vux-dsl = { version = "0.2.0", path = "../vux-dsl", features = ["std"] }
-vux-runtime = { version = "0.2.0", path = "../vux-runtime" }
+vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["std"] }
+vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["std"] }
+vux-runtime = { version = "0.3.0", path = "../vux-runtime" }

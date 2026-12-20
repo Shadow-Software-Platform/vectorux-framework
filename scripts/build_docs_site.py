@@ -83,7 +83,7 @@ def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
     except Exception:
         pass
 
-    return "0.2.0", "v0.2.0"
+    return "0.3.0", "v0.3.0"
 
 
 VERSION, RELEASE_TAG = resolve_release_version()

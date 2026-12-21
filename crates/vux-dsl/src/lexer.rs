@@ -108,6 +108,7 @@ pub struct LexOutput {
 
 /// Top-level & structural keywords for highlighting and fuzzy suggestion.
 pub const TOP_KEYWORDS: &[&str] = &[
+    "import",
     "tokens",
     "mode",
     "theme",

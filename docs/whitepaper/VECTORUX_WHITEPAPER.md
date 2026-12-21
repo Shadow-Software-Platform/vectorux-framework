@@ -372,17 +372,17 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | **ADR-14** | `proofs/adr/adr14_gaussian_splat_runtime_codecs.json` | `6 / 6` | `PASS` | **`ACCEPTED`** | `7f31a515c5c07b4f` | `.spz` 1k SH-3 `20.83`× vs `.ply`, same-img `2DGS` `19.81` dB (`> 18.154` BFOS, `64,780` B), `wgpu 30` (`Vulkan`) `66.19` dB & `16`-disp `O(N)` radix (`100,000`), 4-pass `0 B` Z-buf, `4/4` `INV-SPLAT`. |
 | **7 Backends** | `proofs/renders/manifest.json` | `7 / 7` | `PASS` | **`ACCEPTED`** | *(per-artifact SHA)* | All 7 classes (`0`, `1A`, `1B`, `2×3`, `3`) rendered with `0 B` Z-buffer and `js_banlist_clean: true`. |
 | **ARMv6-M** | `proofs/cross_isa/thumbv6m_elf_audit.json` | `15 / 15` | `ACCEPTED` | **`ACCEPTED`** | `da449bcaea5e952d` | All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles). |
-| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `4aa9c314baf06478` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`5,006,456 B`) on all 4 workloads. |
+| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `70b84ec7c37db3f6` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`4,905,821 B`) on all 4 workloads. |
 | **Studio E2E** | `proofs/renders/studio_wasm32_webgl2_e2e.json` | `17 / 17` | `ACCEPTED` | **`ACCEPTED`** | `eba7a6c8a8ec00b7` | `0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+2,386` X-Ray hidden px, `16,242` `vux-font` tris. |
 | **Studio App F** | `proofs/renders/studio_appendix_f_audit.json` | `8 / 8` | `PASS` | **`ACCEPTED (QUALIFIED)`** | `df9970ddaf04fdf1` | `0` native widgets (`DIR-07`), `33/33` unobstructed, `chg=0.5945`, `L1=16.90`, `trackSpread=0.9958`, `24x24` audit `41/41` (`DIR-04` honest). |
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#2493`, `23d18f3f205e`)
+### Number One System of Record (SoR) Governance Ledger (seq `#2503`, `fcb9f9b87349`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #2493` (`23d18f3f205e`) |
+| **Governance Stream Watermark** | `seq #2503` (`fcb9f9b87349`) |
 | **Active Authoritative Directives (L2)** | `18` |
 | **Active Architectural Decisions (ADRs)** | `35` |
 | **Institutional Lessons Learned** | `42` (`32` verified) |

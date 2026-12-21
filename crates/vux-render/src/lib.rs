@@ -120,11 +120,12 @@ pub use rgb_raster::{RgbOutputFormat, RgbRasterBackend};
 pub use screen_sor::{
     KeyframeChannel, KeyframeEasing, KeyframeSample, KeyframeTrack, LayoutRule,
     NodeStateOverride, ProjectionResult, SCREEN_ARIA_SCHEMA_VERSION, SCREEN_SOR_SCHEMA_VERSION,
-    ScreenAriaNode, ScreenAriaTree, ScreenNode, ScreenStateDef, ScreenTextSpec,
-    SnapBlockBinding, SnapBlockOp, SnapBlockPortKind, SpringBinding, StateMachineSpec,
-    StateTransition, TargetDiagnostics, VectorFieldSpec, ViewModelValue, ViewModelVar,
-    VuxScreenGraph, compute_primitive_aabb, preset_app_inspector, preset_cinematic_pulse,
-    preset_gaming_mech_hud, preset_physical_gauge, project_screen,
+    SCREEN_SOR_SCHEMA_VERSION_V1, ScreenAriaNode, ScreenAriaTree, ScreenNode, ScreenStateDef,
+    ScreenTextSpec, SnapBlockBinding, SnapBlockOp, SnapBlockPortKind, SpringBinding,
+    StateMachineSpec, StateTransition, TargetDiagnostics, VectorFieldSpec, ViewModelValue,
+    ViewModelVar, VuxScreenGraph, compute_primitive_aabb, fractional_index_between,
+    fractional_index_for_ordinal, migrate_sor_v1_to_v2, preset_app_inspector,
+    preset_cinematic_pulse, preset_gaming_mech_hud, preset_physical_gauge, project_screen,
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 pub use studio_app::{

@@ -22,9 +22,9 @@ use alloc::vec::Vec;
 
 use vux_font::{FontMode, FontStyle};
 use vux_math::{
-    Camera3D, CubicBezier3, DisplayClass, Line3, MaterialStyle, OklchColor, PaintStyle,
-    PrimitiveGeom, RationalConicArc3, SpringState, Transform3D, Vec2, Vec3, Viewport, VuxError,
-    atan_f64, wcag_contrast_ratio,
+    Camera3D, ConformanceTier, CubicBezier3, DisplayClass, Line3, MaterialStyle, OklchColor,
+    PaintStyle, PrimitiveGeom, RationalConicArc3, SpringState, Transform3D, Vec2, Vec3, Viewport,
+    VuxError, atan_f64, wcag_contrast_ratio,
 };
 
 use crate::screen_sor::{
@@ -1098,6 +1098,8 @@ pub fn build_atomic_node(
         smin_k: None,
         morph_target_center: None,
         visible_in_states: None,
+        source_node_id: None,
+        fractional_order: alloc::string::String::new(),
     }
 }
 
@@ -1160,6 +1162,8 @@ fn make_panel_node(
         smin_k: None,
         morph_target_center: None,
         visible_in_states: None,
+        source_node_id: None,
+        fractional_order: alloc::string::String::new(),
     }
 }
 
@@ -1247,6 +1251,8 @@ pub fn build_artifact_nodes(
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: alloc::string::String::new(),
                 },
             ]
         }
@@ -1292,6 +1298,8 @@ pub fn build_artifact_nodes(
                 smin_k: None,
                 morph_target_center: None,
                 visible_in_states: None,
+                source_node_id: None,
+                fractional_order: alloc::string::String::new(),
             },
         ],
         ArtifactPattern::SearchBar | ArtifactPattern::TabStrip | ArtifactPattern::ToastBanner => vec![
@@ -1606,7 +1614,10 @@ pub fn build_template_graph(template_id: &str) -> Result<VuxScreenGraph, VuxErro
                 },
             ],
         }],
+        conformance_tier: ConformanceTier::Certified,
+        bsp_occlusion_bound: None,
     };
+    graph.assign_default_fractional_orders();
     let _ = graph.compile_snap_blocks();
     graph.validate()?;
     Ok(graph)

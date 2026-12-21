@@ -641,6 +641,8 @@ impl RuntimeWorld {
                 snap_blocks: Vec::new(),
                 state_machine: vux_render::StateMachineSpec::default(),
                 keyframes: Vec::new(),
+                conformance_tier: vux_math::ConformanceTier::Certified,
+                bsp_occlusion_bound: None,
             });
 
         graph.nodes = self
@@ -729,6 +731,8 @@ impl RuntimeWorld {
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: Some(format!("{}:{}", self.active_screen_id, dom)),
+            fractional_order: vux_render::fractional_index_for_ordinal(self.entity_order.len()),
         };
         let mut attrs = BTreeMap::new();
         attrs.insert(String::from("x"), DslValue::Number(norm_zero(aabb.min.x)));

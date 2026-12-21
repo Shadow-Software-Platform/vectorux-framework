@@ -809,6 +809,8 @@ impl ScreenBuilderSession {
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: None,
+            fractional_order: crate::screen_sor::fractional_index_for_ordinal(self.graph.nodes.len()),
         });
         state.selected_node_id = next_id;
         state.builder_active = true;

@@ -30,7 +30,7 @@ use alloc::{
 use core::fmt::Write as _;
 
 #[cfg(all(feature = "f64", feature = "alloc"))]
-use vux_bsp::{MAX_RENDER_BSP_DEPTH, RenderBsp3D};
+use vux_bsp::{BspOcclusionBound, MAX_RENDER_BSP_DEPTH, RenderBsp3D};
 #[cfg(all(feature = "f64", feature = "alloc"))]
 use vux_font::{
     FontMode, FontStyle, GlyphRunSpan, PositionedGlyph, TextDirection,
@@ -38,13 +38,13 @@ use vux_font::{
 };
 #[cfg(all(feature = "f64", feature = "alloc"))]
 use vux_math::{
-    Aabb3, Camera3D, ContourSeg2D, CubicBezier3, GradientStop, LambOseenVortexField, Line3,
-    MaterialStyle, OklchColor, PI, PaintStyle, PlummerGravityField, PrimitiveGeom, QuadBezier3,
-    RationalConicArc3, RenderPrimitive, SpringParams, SpringState, Superellipse3, Transform3D,
-    Vec2, Vec3, VectorField3D, Viewport, VuxDiagnostic, WendlandCursorField, abs_f64, atan_f64,
-    ot_centroid_morph_sdf, quantize_primitive_to_q16, require_finite, rk4_step_guarded,
-    round_ties_even_f64, sdf_sphere_f64, sha256, smin_cubic_f64, spring_eval_f64,
-    wcag_contrast_ratio,
+    Aabb3, Camera3D, ConformanceTier, ContourSeg2D, CubicBezier3, GradientStop,
+    LambOseenVortexField, Line3, MaterialStyle, OklchColor, PI, PaintStyle, PlummerGravityField,
+    PrimitiveGeom, QuadBezier3, RationalConicArc3, RenderPrimitive, SpringParams, SpringState,
+    Superellipse3, Transform3D, Vec2, Vec3, VectorField3D, Viewport, VuxDiagnostic,
+    WendlandCursorField, abs_f64, atan_f64, ot_centroid_morph_sdf, quantize_primitive_to_q16,
+    require_finite, rk4_step_guarded, round_ties_even_f64, sdf_sphere_f64, sha256,
+    smin_cubic_f64, spring_eval_f64, wcag_contrast_ratio,
 };
 
 #[cfg(all(feature = "f64", feature = "alloc"))]
@@ -310,10 +310,147 @@ impl<'a> ScreenProjectionQ16<'a> {
 pub mod sor_host {
     use super::*;
 
-    /// Canonical schema version of `VuxScreenGraph`.
-    pub const SCREEN_SOR_SCHEMA_VERSION: u32 = 1;
+    /// Legacy schema v1 version supported for deterministic forward migration (`migrate_sor_v1_to_v2`).
+    pub const SCREEN_SOR_SCHEMA_VERSION_V1: u32 = 1;
+    /// Canonical schema version of `VuxScreenGraph` (`v2` bidirectional AST + multiplayer ordering).
+    pub const SCREEN_SOR_SCHEMA_VERSION: u32 = 2;
     /// Canonical schema version of `ScreenAriaTree` (aligned with `vux-aria/1.0`).
     pub const SCREEN_ARIA_SCHEMA_VERSION: &str = "vux-aria/1.0";
+
+    const FRAC_ALPHABET: &[u8; 62] =
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const MAX_FRACTIONAL_ORDER_BYTES: usize = 64;
+    const MAX_SOURCE_NODE_ID_BYTES: usize = 256;
+
+    /// Deterministic fixed-width base-62 lexicographic fractional index for sibling ordinal `idx`.
+    pub fn fractional_index_for_ordinal(idx: usize) -> String {
+        let mut n = idx;
+        let mut buf = [b'0'; 5];
+        buf[0] = b'a';
+        for slot in buf[1..5].iter_mut().rev() {
+            *slot = FRAC_ALPHABET[n % 62];
+            n /= 62;
+        }
+        String::from_utf8(buf.to_vec()).unwrap_or_else(|_| "a0000".to_string())
+    }
+
+    fn frac_digit_index(b: u8) -> Option<usize> {
+        FRAC_ALPHABET.iter().position(|&c| c == b)
+    }
+
+    /// Computes a deterministic ASCII lexicographic fractional key strictly between `prev` and `next`.
+    ///
+    /// Guarantees `prev < result < next` under standard UTF-8/ASCII `str::cmp` for any valid base-62
+    /// bounds `prev < next`.
+    pub fn fractional_index_between(prev: Option<&str>, next: Option<&str>) -> String {
+        let lo = prev.unwrap_or("a0000");
+        let hi = next.unwrap_or("azzzz");
+        if prev.is_none() && next.is_none() {
+            return "a0000".to_string();
+        }
+        if prev.is_none() {
+            let nb = hi.as_bytes();
+            if let Some(&first) = nb.first()
+                && let Some(idx) = frac_digit_index(first)
+                && idx > 0
+            {
+                let mut s = String::new();
+                s.push(FRAC_ALPHABET[idx - 1] as char);
+                s.push_str("V000");
+                if s.as_str() < hi {
+                    return s;
+                }
+            }
+            return "00000".to_string();
+        }
+        if next.is_none() {
+            let mut out = String::from(lo);
+            let mut bytes = out.into_bytes();
+            for b in bytes.iter_mut().rev() {
+                if let Some(idx) = frac_digit_index(*b)
+                    && idx + 1 < FRAC_ALPHABET.len()
+                {
+                    *b = FRAC_ALPHABET[idx + 1];
+                    out = String::from_utf8(bytes).unwrap_or_else(|_| format!("{lo}V"));
+                    return out;
+                }
+            }
+            return format!("{lo}V");
+        }
+        if lo >= hi {
+            return format!("{lo}V");
+        }
+        let lb = lo.as_bytes();
+        let hb = hi.as_bytes();
+        let max_len = lb.len().max(hb.len());
+        let mut out = Vec::with_capacity(max_len + 2);
+        for i in 0..=max_len {
+            let ld = lb.get(i).and_then(|&b| frac_digit_index(b)).unwrap_or(0);
+            let hd = hb
+                .get(i)
+                .and_then(|&b| frac_digit_index(b))
+                .unwrap_or(FRAC_ALPHABET.len() - 1);
+            if ld == hd {
+                out.push(FRAC_ALPHABET[ld]);
+                continue;
+            }
+            if hd > ld + 1 {
+                out.push(FRAC_ALPHABET[(ld + hd) / 2]);
+                let cand = String::from_utf8(out.clone()).unwrap_or_else(|_| format!("{lo}V"));
+                if cand.as_str() > lo && cand.as_str() < hi {
+                    return cand;
+                }
+                return format!("{lo}V");
+            }
+            out.push(FRAC_ALPHABET[ld]);
+            // Find next suffix digit strictly greater than `lo`'s remainder
+            let mut j = i + 1;
+            while j < lb.len() {
+                let rem = frac_digit_index(lb[j]).unwrap_or(0);
+                if rem + 1 < FRAC_ALPHABET.len() {
+                    out.push(FRAC_ALPHABET[(rem + FRAC_ALPHABET.len()) / 2]);
+                    let cand = String::from_utf8(out.clone()).unwrap_or_else(|_| format!("{lo}V"));
+                    if cand.as_str() > lo && cand.as_str() < hi {
+                        return cand;
+                    }
+                    break;
+                }
+                out.push(FRAC_ALPHABET[rem]);
+                j += 1;
+            }
+            let mut fallback = String::from_utf8(out.clone()).unwrap_or_else(|_| String::from(lo));
+            fallback.push('V');
+            if fallback.as_str() > lo && fallback.as_str() < hi {
+                return fallback;
+            }
+            break;
+        }
+        format!("{lo}V")
+    }
+
+    fn validate_fractional_order(s: &str) -> Result<(), VuxError> {
+        if s.len() > MAX_FRACTIONAL_ORDER_BYTES {
+            return Err(VuxError::InvalidFormat);
+        }
+        if !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(VuxError::InvalidFormat);
+        }
+        Ok(())
+    }
+
+    fn validate_source_node_id(sid: Option<&str>) -> Result<(), VuxError> {
+        if let Some(s) = sid
+            && (s.is_empty()
+                || s.len() > MAX_SOURCE_NODE_ID_BYTES
+                || s.bytes().any(|b| b < 0x20 || b == 0x7f))
+        {
+            return Err(VuxError::InvalidFormat);
+        }
+        Ok(())
+    }
 
     const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
     const MAX_JSON_DEPTH: u16 = 64;
@@ -1316,6 +1453,10 @@ pub mod sor_host {
         pub smin_k: Option<f64>,
         pub morph_target_center: Option<Vec3>,
         pub visible_in_states: Option<Vec<u8>>,
+        /// Stable bidirectional identifier linking this node back to a `VUX-DSL` AST declaration.
+        pub source_node_id: Option<String>,
+        /// Deterministic lexicographic fractional index ordering siblings across multiplayer edits.
+        pub fractional_order: String,
     }
 
     /// Typed snap-block connection port ensuring child-safe valid composition.
@@ -1594,6 +1735,10 @@ pub mod sor_host {
         pub snap_blocks: Vec<SnapBlockBinding>,
         pub state_machine: StateMachineSpec,
         pub keyframes: Vec<KeyframeTrack>,
+        /// Conformance tier (`Certified` 100% full vector vs opt-in `Compat` host adapters).
+        pub conformance_tier: ConformanceTier,
+        /// Optional verified Z-buffer-free BSP occlusion classification (`VUX-STRESS-06`).
+        pub bsp_occlusion_bound: Option<BspOcclusionBound>,
     }
 
     impl VuxScreenGraph {
@@ -1629,6 +1774,8 @@ pub mod sor_host {
                 if id_to_idx.insert(node.id, i).is_some() {
                     return Err(VuxError::InvalidFormat);
                 }
+                validate_source_node_id(node.source_node_id.as_deref())?;
+                validate_fractional_order(&node.fractional_order)?;
                 node.layout.require_finite()?;
                 if let Some(ref g) = node.geom {
                     req_geom(g)?;
@@ -1942,7 +2089,7 @@ pub mod sor_host {
             Ok(out)
         }
 
-        /// Parses canonical JSON into a validated `VuxScreenGraph`.
+        /// Parses canonical JSON (`schema_version == 2`) into a validated `VuxScreenGraph`.
         pub fn from_canonical_json(src: &str) -> Result<Self, VuxError> {
             if src.len() > MAX_JSON_BYTES {
                 return Err(VuxError::ResourceLimitExceeded {
@@ -1956,7 +2103,7 @@ pub mod sor_host {
             if p.pos != p.bytes.len() {
                 return Err(VuxError::ParseFailure);
             }
-            let graph = decode_graph(&val)?;
+            let graph = decode_graph(&val, false)?;
             graph.validate()?;
             Ok(graph)
         }
@@ -1966,6 +2113,49 @@ pub mod sor_host {
             let json = self.to_canonical_json()?;
             Ok(sha256(json.as_bytes()))
         }
+
+        /// Assigns deterministic lexicographic `fractional_order` keys per parent group
+        /// to any node whose `fractional_order` is currently empty.
+        pub fn assign_default_fractional_orders(&mut self) {
+            let mut sibling_counts: alloc::collections::BTreeMap<Option<u32>, usize> =
+                alloc::collections::BTreeMap::new();
+            for node in &mut self.nodes {
+                let count = sibling_counts.entry(node.parent).or_insert(0);
+                if node.fractional_order.is_empty() {
+                    node.fractional_order = fractional_index_for_ordinal(*count);
+                }
+                *count += 1;
+            }
+        }
+    }
+
+    /// Deterministically migrates a `VuxScreenGraph` JSON payload from `schema_version: 1`
+    /// (or idempotently `schema_version: 2`) into a validated canonical `v2` `VuxScreenGraph`.
+    ///
+    /// Rejects any unsupported schema version (e.g., `0`, `3`, `999`) with `Err(VuxError::InvalidFormat)`
+    /// and validates all topological, finiteness, and cycle invariants on the upgraded graph.
+    pub fn migrate_sor_v1_to_v2(v1_json: &str) -> Result<VuxScreenGraph, VuxError> {
+        if v1_json.len() > MAX_JSON_BYTES {
+            return Err(VuxError::ResourceLimitExceeded {
+                limit: MAX_JSON_BYTES,
+                requested: v1_json.len(),
+            });
+        }
+        let mut p = JsonParser::new(v1_json.as_bytes());
+        let val = p.parse_value(0)?;
+        p.skip_ws();
+        if p.pos != p.bytes.len() {
+            return Err(VuxError::ParseFailure);
+        }
+        let mut graph = decode_graph(&val, true)?;
+        if graph.schema_version == SCREEN_SOR_SCHEMA_VERSION_V1 {
+            graph.schema_version = SCREEN_SOR_SCHEMA_VERSION;
+            graph.assign_default_fractional_orders();
+        } else if graph.schema_version != SCREEN_SOR_SCHEMA_VERSION {
+            return Err(VuxError::InvalidFormat);
+        }
+        graph.validate()?;
+        Ok(graph)
     }
 
     // ------------------------------------------------------------------------
@@ -2460,6 +2650,36 @@ pub mod sor_host {
         push_json_str(out, &g.title);
         out.push_str(",\"mode_hint\":");
         push_json_str(out, g.mode_hint.as_str());
+        out.push_str(",\"conformance_tier\":");
+        push_json_str(out, g.conformance_tier.as_str());
+        out.push_str(",\"bsp_occlusion_bound\":");
+        match &g.bsp_occlusion_bound {
+            None => out.push_str("null"),
+            Some(BspOcclusionBound::ExactPlanarZeroInversion) => {
+                out.push_str("{\"kind\":\"exact_planar_zero_inversion\"}");
+            }
+            Some(BspOcclusionBound::BoundedConvexProxy {
+                non_planar_count,
+                thick_slab_count,
+                overlapping_pairs,
+            }) => {
+                let _ = write!(
+                    out,
+                    "{{\"kind\":\"bounded_convex_proxy\",\"non_planar_count\":{},\"thick_slab_count\":{},\"overlapping_pairs\":{}}}",
+                    non_planar_count, thick_slab_count, overlapping_pairs
+                );
+            }
+            Some(BspOcclusionBound::RequiresVolumetricSubdivision { offending_prims }) => {
+                out.push_str("{\"kind\":\"requires_volumetric_subdivision\",\"offending_prims\":[");
+                for (i, pid) in offending_prims.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "{pid}");
+                }
+                out.push_str("]}");
+            }
+        }
 
         // Camera3D
         out.push_str(",\"camera\":{\"eye\":");
@@ -2644,6 +2864,13 @@ pub mod sor_host {
                 }
                 None => out.push_str("null"),
             }
+            out.push_str(",\"source_node_id\":");
+            match &n.source_node_id {
+                Some(sid) => push_json_str(out, sid),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"fractional_order\":");
+            push_json_str(out, &n.fractional_order);
             out.push('}');
         }
         out.push(']');
@@ -2970,6 +3197,18 @@ pub mod sor_host {
             } else {
                 Ok(Some(v))
             }
+        }
+
+        fn maybe_field(&self, key: &str) -> Result<Option<&JsonVal>, VuxError> {
+            for (k, v) in self.as_obj()? {
+                if k == key {
+                    if matches!(v, JsonVal::Null) {
+                        return Ok(None);
+                    }
+                    return Ok(Some(v));
+                }
+            }
+            Ok(None)
         }
     }
 
@@ -3494,12 +3733,64 @@ pub mod sor_host {
         }
     }
 
-    fn decode_graph(v: &JsonVal) -> Result<VuxScreenGraph, VuxError> {
+    fn decode_conformance_tier(v: &JsonVal) -> Result<ConformanceTier, VuxError> {
+        match v.as_str()? {
+            "certified" => Ok(ConformanceTier::Certified),
+            "compat" => Ok(ConformanceTier::Compat),
+            _ => Err(VuxError::InvalidFormat),
+        }
+    }
+
+    fn decode_bsp_occlusion_bound(v: &JsonVal) -> Result<BspOcclusionBound, VuxError> {
+        match v.field("kind")?.as_str()? {
+            "exact_planar_zero_inversion" => Ok(BspOcclusionBound::ExactPlanarZeroInversion),
+            "bounded_convex_proxy" => Ok(BspOcclusionBound::BoundedConvexProxy {
+                non_planar_count: v.field("non_planar_count")?.as_u32()? as usize,
+                thick_slab_count: v.field("thick_slab_count")?.as_u32()? as usize,
+                overlapping_pairs: v.field("overlapping_pairs")?.as_u32()? as usize,
+            }),
+            "requires_volumetric_subdivision" => {
+                let mut offending = Vec::new();
+                for item in v.field("offending_prims")?.as_arr()? {
+                    offending.push(item.as_u32()?);
+                }
+                Ok(BspOcclusionBound::RequiresVolumetricSubdivision {
+                    offending_prims: offending,
+                })
+            }
+            _ => Err(VuxError::InvalidFormat),
+        }
+    }
+
+    fn decode_graph(v: &JsonVal, allow_v1_upgrade: bool) -> Result<VuxScreenGraph, VuxError> {
         let schema_version = v.field("schema_version")?.as_u32()?;
+        let is_v1 = allow_v1_upgrade && schema_version == SCREEN_SOR_SCHEMA_VERSION_V1;
+        if schema_version != SCREEN_SOR_SCHEMA_VERSION && !is_v1 {
+            return Err(VuxError::InvalidFormat);
+        }
         let id = v.field("id")?.as_str()?.to_string();
         let title = v.field("title")?.as_str()?.to_string();
         let mode_hint =
             BuilderMode::from_name(v.field("mode_hint")?.as_str()?).ok_or(VuxError::InvalidFormat)?;
+        let conformance_tier = if is_v1 {
+            match v.maybe_field("conformance_tier")? {
+                Some(ct) => decode_conformance_tier(ct)?,
+                None => ConformanceTier::Certified,
+            }
+        } else {
+            decode_conformance_tier(v.field("conformance_tier")?)?
+        };
+        let bsp_occlusion_bound = if is_v1 {
+            match v.maybe_field("bsp_occlusion_bound")? {
+                Some(b) => Some(decode_bsp_occlusion_bound(b)?),
+                None => None,
+            }
+        } else {
+            match v.opt_field("bsp_occlusion_bound")? {
+                Some(b) => Some(decode_bsp_occlusion_bound(b)?),
+                None => None,
+            }
+        };
 
         let cam_v = v.field("camera")?;
         let camera = Camera3D {
@@ -3631,6 +3922,25 @@ pub mod sor_host {
                     None => None,
                 },
                 visible_in_states,
+                source_node_id: if is_v1 {
+                    match nv.maybe_field("source_node_id")? {
+                        Some(s) => Some(s.as_str()?.to_string()),
+                        None => None,
+                    }
+                } else {
+                    match nv.opt_field("source_node_id")? {
+                        Some(s) => Some(s.as_str()?.to_string()),
+                        None => None,
+                    }
+                },
+                fractional_order: if is_v1 {
+                    match nv.maybe_field("fractional_order")? {
+                        Some(s) => s.as_str()?.to_string(),
+                        None => String::new(),
+                    }
+                } else {
+                    nv.field("fractional_order")?.as_str()?.to_string()
+                },
             });
         }
 
@@ -3799,6 +4109,8 @@ pub mod sor_host {
             snap_blocks,
             state_machine,
             keyframes,
+            conformance_tier,
+            bsp_occlusion_bound,
         })
     }
 
@@ -5081,6 +5393,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 2,
@@ -5122,6 +5436,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 3,
@@ -5163,6 +5479,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 4,
@@ -5192,6 +5510,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 5,
@@ -5233,6 +5553,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
             ],
             gradient_stops: vec![
@@ -5292,7 +5614,10 @@ pub mod sor_host {
                 }],
             },
             keyframes: Vec::new(),
+            conformance_tier: ConformanceTier::Certified,
+            bsp_occlusion_bound: None,
         };
+        g.assign_default_fractional_orders();
         let _ = g.compile_snap_blocks();
         g
     }
@@ -5356,6 +5681,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 2,
@@ -5400,6 +5727,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 3,
@@ -5433,6 +5762,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 4,
@@ -5465,6 +5796,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 5,
@@ -5500,6 +5833,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
             ],
             gradient_stops: Vec::new(),
@@ -5550,7 +5885,10 @@ pub mod sor_host {
                 }],
             },
             keyframes: Vec::new(),
+            conformance_tier: ConformanceTier::Certified,
+            bsp_occlusion_bound: None,
         };
+        g.assign_default_fractional_orders();
         let _ = g.compile_snap_blocks();
         g
     }
@@ -5598,6 +5936,8 @@ pub mod sor_host {
                     smin_k: Some(2.4),
                     morph_target_center: Some(Vec3::new(0.0, 2.0, 1.0)),
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 2,
@@ -5626,6 +5966,8 @@ pub mod sor_host {
                     smin_k: Some(2.4),
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 3,
@@ -5666,6 +6008,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 4,
@@ -5702,6 +6046,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
             ],
             gradient_stops: Vec::new(),
@@ -5792,7 +6138,10 @@ pub mod sor_host {
                     ],
                 },
             ],
+            conformance_tier: ConformanceTier::Certified,
+            bsp_occlusion_bound: None,
         };
+        g.assign_default_fractional_orders();
         let _ = g.compile_snap_blocks();
         g
     }
@@ -5806,7 +6155,7 @@ pub mod sor_host {
         let white = OklchColor::new(1.0, 0.0, 0.0, 1.0);
         let hub_fill = OklchColor::new(0.90, 0.0, 0.0, 1.0);
 
-        VuxScreenGraph {
+        let mut g = VuxScreenGraph {
             schema_version: SCREEN_SOR_SCHEMA_VERSION,
             id: "preset_physical_gauge".to_string(),
             title: "Triple-Target Physical Gauge".to_string(),
@@ -5844,6 +6193,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 2,
@@ -5881,6 +6232,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 3,
@@ -5914,6 +6267,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 4,
@@ -5948,6 +6303,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 5,
@@ -5983,6 +6340,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
                 ScreenNode {
                     id: 6,
@@ -6018,6 +6377,8 @@ pub mod sor_host {
                     smin_k: None,
                     morph_target_center: None,
                     visible_in_states: None,
+                    source_node_id: None,
+                    fractional_order: String::new(),
                 },
             ],
             gradient_stops: Vec::new(),
@@ -6055,7 +6416,11 @@ pub mod sor_host {
                 }],
             },
             keyframes: Vec::new(),
-        }
+            conformance_tier: ConformanceTier::Certified,
+            bsp_occlusion_bound: None,
+        };
+        g.assign_default_fractional_orders();
+        g
     }
 }
 

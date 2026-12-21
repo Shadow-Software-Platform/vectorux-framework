@@ -435,9 +435,9 @@ pub fn rebase_primitive_to_q16_checked(
             if scale > 1.0e-12 && abs_f64(scale - 1.0) > 1.0e-9 {
                 uniform_factor = scale;
                 let inv_k = 1.0 / scale;
-                for r in 0..3 {
-                    for c in 0..3 {
-                        transform.m[r][c] *= inv_k;
+                for row in transform.m.iter_mut().take(3) {
+                    for cell in row.iter_mut().take(3) {
+                        *cell *= inv_k;
                     }
                 }
             }

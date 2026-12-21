@@ -16,8 +16,8 @@ use vux_render::{
     BrailleTtyBackend, Canvas2dJsBackend, DisplayBackend, Mono1BitBackend, PlotterHpglBackend,
     ProjectionResult, RenderInput, RenderOutput, RgbRasterBackend, RuntimeTarget,
     SCREEN_ARIA_SCHEMA_VERSION, SvgPathBackend, TargetDiagnostics, VuxScreenGraph,
-    Webgl2SdfBackend, audit_js_banlist, preset_app_inspector, preset_cinematic_pulse,
-    preset_gaming_mech_hud, preset_physical_gauge, project_screen,
+    Webgl2SdfBackend, audit_js_banlist, migrate_sor_v1_to_v2, preset_app_inspector,
+    preset_cinematic_pulse, preset_gaming_mech_hud, preset_physical_gauge, project_screen,
 };
 
 use crate::codec_io::{JsonVal, bytes_to_hex};
@@ -362,6 +362,7 @@ fn load_graph_from_file(path_str: &str) -> Result<LoadedSource, String> {
     let raw = fs::read_to_string(path)
         .map_err(|e| format!("failed reading screen file '{}': {}", path_str, e))?;
     let graph = VuxScreenGraph::from_canonical_json(&raw)
+        .or_else(|_| migrate_sor_v1_to_v2(&raw))
         .map_err(|e| format!("invalid VuxScreenGraph in '{}': {:?}", path_str, e))?;
     graph
         .validate()
@@ -625,7 +626,8 @@ fn print_screen_usage() {
            vux screen project <preset_or_file> [--preset <name>] [--file <path>] [--target <t>] [--time <f64>] [--state <u8>] [--aria <path>] [--diagnostics-out <path>] [-o|--out <path>]\n\
            vux screen render <preset_or_file> [--preset <name>] [--file <path>] [--backend|-b <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all>] [--target <t>] [--time <f64>] [--state <u8>] [--width <W>] [--height <H>] [--zoom <Z>] [--tilt <DEG>] [--out-dir <dir>] [-o|--out <path>] [--aria <path>] [--diagnostics-out <path>] [--receipt <path>]\n\
            vux screen export <preset_or_file> [--preset <name>] [--file <path>] [-o|--out <path>]\n\
-           vux screen export-preset <preset_or_file> [--preset <name>] [--file <path>] [-o|--out <path>]"
+           vux screen export-preset <preset_or_file> [--preset <name>] [--file <path>] [-o|--out <path>]\n\
+           vux screen migrate <file> [-o|--out <path>]"
     );
 }
 
@@ -642,8 +644,47 @@ pub fn run_screen_cli(args: &[String]) -> Result<u8, String> {
         "project" => cmd_project(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "export" | "export-preset" => cmd_export(&args[1..]),
+        "migrate" => cmd_migrate(&args[1..]),
         other => Err(format!("unknown screen subcommand '{}'", other)),
     }
+}
+
+fn cmd_migrate(args: &[String]) -> Result<u8, String> {
+    if has_help_flag(args) {
+        println!("usage: vux screen migrate <file> [-o|--out <path>]");
+        return Ok(0);
+    }
+    let mut input: Option<String> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--file" => input = Some(take_flag_val(args, &mut i)?.to_string()),
+            "-o" | "--out" => out_path = Some(PathBuf::from(take_flag_val(args, &mut i)?)),
+            tok if tok.starts_with('-') => return Err(format!("unknown flag '{}'", tok)),
+            tok => {
+                if input.is_some() {
+                    return Err(format!("unexpected positional argument '{}'", tok));
+                }
+                input = Some(tok.to_string());
+            }
+        }
+        i += 1;
+    }
+    let path_str = input.ok_or_else(|| "missing input file for `vux screen migrate`".to_string())?;
+    let raw = fs::read_to_string(&path_str)
+        .map_err(|e| format!("failed reading '{}': {}", path_str, e))?;
+    let migrated = migrate_sor_v1_to_v2(&raw)
+        .map_err(|e| format!("v1->v2 migration failed for '{}': {:?}", path_str, e))?;
+    let json = migrated
+        .to_canonical_json()
+        .map_err(|e| format!("canonical v2 serialization failed: {:?}", e))?;
+    if let Some(p) = out_path {
+        write_text_file(&p, &json)?;
+    } else {
+        println!("{}", json);
+    }
+    Ok(0)
 }
 
 // ============================================================================

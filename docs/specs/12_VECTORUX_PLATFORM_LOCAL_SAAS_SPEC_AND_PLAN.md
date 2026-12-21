@@ -325,7 +325,8 @@ Every phase below defines an acyclic dependency DAG, explicit `[EXISTING]` / `[P
   - Inject an unverified `A2uiSurface` with `12x12 px` button (`< 24x24 px`) and `1.5:1` contrast directly into `AguiStreamSession` -> **must return `Err` / `VerificationGateResult::Rejected` and render `0` frames**.
   - Pass `VUXB` mixed-scale (`1e-6` + `1e6`) dataset -> **must stay within RMSE tolerance (`<= 1e-4` normalized) and reject `NaN`/`Inf`**.
 
-### Phase `P1` — Bidirectional `VUX-DSL` v2 <-> `VuxScreenGraph` AST Bridge & `v2` SoR Schema
+### Phase `P1` — Bidirectional `VUX-DSL` v2 <-> `VuxScreenGraph` AST Bridge & `v2` SoR Schema (`[COMPLETE]`)
+- **Completion Receipt:** `590 passed, 0 failed, 1 ignored` across `96` release test binaries (`vux-render` v2 schema + `fractional_index_for_ordinal`/`fractional_index_between` + `migrate_sor_v1_to_v2`; `vux-dsl` `ast_patch.rs` all 8 `AstEditOp`s + provenance locks + cycle/depth/file-cap `.vuxdsl` imports); `200+`-line incremental edit+recompile `< 2.0 ms` (`x86_64`) and `1.634 ms` (`< 5.0 ms`, `wasm32` O(1) coalescing segregated free-list, `imports=0`); `vux screen migrate` + `validate` verified across all `4` presets (`schema_version: 999` rejected `exit=1`); `verify_wasm32_parity.mjs` `9/9` + `verify_wasm32_stress_1000.mjs` `9/9` + `verify_dsl_cross_isa.mjs` `100%` + `audit_thumbv6m_elf.py` `15/15` (`25,895 B` core, `32,632 B` excl. ROM).
 - **Prerequisites:** `P0` complete.
 - **Exact Targets:**
   - `[EXISTING]` `crates/vux-render/src/screen_sor.rs` (`SCREEN_SOR_SCHEMA_VERSION = 2`, `source_node_id`, `fractional_order`, `conformance_tier`, `bsp_occlusion_bound`, deterministic `migrate_sor_v1_to_v2`).

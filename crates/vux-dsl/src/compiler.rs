@@ -30,20 +30,26 @@ use vux_render::{
     NodeStateOverride, RuntimeTarget, SCREEN_SOR_SCHEMA_VERSION, ScreenNode, ScreenStateDef,
     ScreenTextSpec, SpringBinding, SpringPreset, StateMachineSpec, VectorFieldSpec, VuxScreenGraph,
     build_artifact_nodes, build_atomic_node, build_template_graph, compute_primitive_aabb,
-    find_artifact, find_atomic, find_template, find_theme,
+    find_artifact, find_atomic, find_template, find_theme, fractional_index_for_ordinal,
 };
 
 use crate::ast::{
     ComponentDecl, ContextDecl, ContextMenuItemDef, DslDocument, DslEvalEnv, DslValue,
     EventHandlerDef, Expr, JourneyDecl, NavigationDecl, NodeDecl, PropAssign, SaltCell,
-    ScopeLevel, ScreenDecl, evaluate_dsl_expr, norm_zero,
+    ScopeLevel, ScreenDecl, SourceNodeId, SourceOrigin, UnOp, evaluate_dsl_expr, norm_zero,
 };
-use crate::diagnostics::{DslDiagnostic, DslSeverity, Span, SuggestedFix, suggest_closest};
+use crate::diagnostics::{
+    DslDiagCode, DslDiagnostic, DslSeverity, Span, SuggestedFix, suggest_closest,
+};
 use crate::lexer::{CONSTRUCT_KEYWORDS, HighlightSpan};
-use crate::parser::{is_builtin_construct, parse_dsl};
+use crate::parser::{ParseOutput, is_builtin_construct, parse_dsl};
 
 /// Maximum component expansion depth preventing infinite cyclic recursion (`NFR-DSL-05`).
 pub const MAX_COMPONENT_DEPTH: usize = 16;
+/// Maximum `.vuxdsl` import chain depth (`VUX-SPEC-12` P1.2 / R-04).
+pub const MAX_DSL_IMPORT_DEPTH: usize = 16;
+/// Maximum total `.vuxdsl` files loaded across one import graph (`VUX-SPEC-12` P1.2 / R-04).
+pub const MAX_DSL_IMPORT_FILES: usize = 64;
 
 /// All recognized node property names for validation & typo suggestions.
 pub const KNOWN_NODE_PROPS: &[&str] = &[
@@ -95,6 +101,7 @@ pub const KNOWN_NODE_PROPS: &[&str] = &[
     "align",
     "justify",
     "anchor",
+    "order",
     "snap",
     "overflow",
     "clip",
@@ -187,6 +194,8 @@ impl Default for ResolvedTheme {
 pub struct EntityBlueprint {
     pub node_id: u32,
     pub dom_id: String,
+    pub source_node_id: SourceNodeId,
+    pub source_origin: SourceOrigin,
     pub kind: String,
     pub classes: Vec<String>,
     pub scope_level: ScopeLevel,
@@ -546,9 +555,176 @@ pub fn compile_dsl(source: &str) -> CompiledDslBundle {
     compile_dsl_with_mode(source, None)
 }
 
+/// Normalizes a relative `.vuxdsl` import path against `base_file` using POSIX `/` separators.
+/// Rejects directory traversal escaping the project root, absolute paths, drive prefixes, and control bytes.
+pub fn normalize_import_path(base_file: &str, import_path: &str) -> Result<String, DslDiagCode> {
+    let raw = import_path.trim();
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || raw.contains(':')
+    {
+        return Err(DslDiagCode::ImportPathTraversal);
+    }
+
+    let mut segments: Vec<&str> = Vec::new();
+    let norm_base = base_file.replace('\\', "/");
+    if let Some((dir, _)) = norm_base.rsplit_once('/') {
+        for seg in dir.split('/') {
+            if !seg.is_empty() && seg != "." {
+                if seg == ".." {
+                    if segments.pop().is_none() {
+                        return Err(DslDiagCode::ImportPathTraversal);
+                    }
+                } else {
+                    segments.push(seg);
+                }
+            }
+        }
+    }
+
+    let norm_imp = raw.replace('\\', "/");
+    for seg in norm_imp.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if segments.pop().is_none() {
+                    return Err(DslDiagCode::ImportPathTraversal);
+                }
+            }
+            other => segments.push(other),
+        }
+    }
+
+    if segments.is_empty() {
+        return Err(DslDiagCode::ImportPathTraversal);
+    }
+    Ok(segments.join("/"))
+}
+
+/// Compiles a multi-file `.vuxdsl` workspace rooted at `root_path` / `root_src` with deterministic
+/// cycle detection (`ImportCycleDetected`), nesting depth cap (`MAX_DSL_IMPORT_DEPTH = 16`), and
+/// total file cap (`MAX_DSL_IMPORT_FILES = 64`).
+///
+/// Dependencies are merged in topological post-order before `root_src` so imported `tokens`,
+/// `themes`, `components`, and `screens` are immediately visible to the root module.
+pub fn compile_dsl_with_imports<F>(
+    root_path: &str,
+    root_src: &str,
+    mode: Option<&str>,
+    mut loader: F,
+) -> Result<CompiledDslBundle, DslDiagCode>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let root_norm = normalize_import_path("", root_path)?;
+    let root_parsed = parse_dsl(root_src);
+
+    let mut in_stack: Vec<String> = vec![root_norm.clone()];
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut files_loaded: usize = 1;
+    let mut merged = DslDocument::default();
+    let mut all_diagnostics: Vec<DslDiagnostic> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit_imports<F>(
+        current_path: &str,
+        doc: &DslDocument,
+        depth: usize,
+        in_stack: &mut Vec<String>,
+        visited: &mut BTreeSet<String>,
+        files_loaded: &mut usize,
+        merged: &mut DslDocument,
+        all_diagnostics: &mut Vec<DslDiagnostic>,
+        loader: &mut F,
+    ) -> Result<(), DslDiagCode>
+    where
+        F: FnMut(&str) -> Option<String>,
+    {
+        for imp in &doc.imports {
+            let target = normalize_import_path(current_path, &imp.path)?;
+            if in_stack.iter().any(|s| s == &target) {
+                return Err(DslDiagCode::ImportCycleDetected);
+            }
+            let next_depth = depth + 1;
+            if next_depth > MAX_DSL_IMPORT_DEPTH {
+                return Err(DslDiagCode::ImportDepthExceeded);
+            }
+            if visited.contains(&target) {
+                continue;
+            }
+            if *files_loaded >= MAX_DSL_IMPORT_FILES {
+                return Err(DslDiagCode::ImportLimitExceeded);
+            }
+            let dep_src = loader(&target).ok_or(DslDiagCode::ImportNotFound)?;
+            *files_loaded += 1;
+            let dep_parsed = parse_dsl(&dep_src);
+            in_stack.push(target.clone());
+            visit_imports(
+                &target,
+                &dep_parsed.doc,
+                next_depth,
+                in_stack,
+                visited,
+                files_loaded,
+                merged,
+                all_diagnostics,
+                loader,
+            )?;
+            in_stack.pop();
+            visited.insert(target);
+            all_diagnostics.extend(dep_parsed.diagnostics);
+            merged.tokens.extend(dep_parsed.doc.tokens);
+            merged.themes.extend(dep_parsed.doc.themes);
+            merged.components.extend(dep_parsed.doc.components);
+            merged.screens.extend(dep_parsed.doc.screens);
+            merged.navigations.extend(dep_parsed.doc.navigations);
+            merged.contexts.extend(dep_parsed.doc.contexts);
+            merged.journeys.extend(dep_parsed.doc.journeys);
+        }
+        Ok(())
+    }
+
+    visit_imports(
+        &root_norm,
+        &root_parsed.doc,
+        0,
+        &mut in_stack,
+        &mut visited,
+        &mut files_loaded,
+        &mut merged,
+        &mut all_diagnostics,
+        &mut loader,
+    )?;
+
+    merged.imports = root_parsed.doc.imports;
+    merged.tokens.extend(root_parsed.doc.tokens);
+    merged.themes.extend(root_parsed.doc.themes);
+    merged.components.extend(root_parsed.doc.components);
+    merged.screens.extend(root_parsed.doc.screens);
+    merged.navigations.extend(root_parsed.doc.navigations);
+    merged.contexts.extend(root_parsed.doc.contexts);
+    merged.journeys.extend(root_parsed.doc.journeys);
+    all_diagnostics.extend(root_parsed.diagnostics);
+
+    let combined = ParseOutput {
+        doc: merged,
+        tokens: root_parsed.tokens,
+        highlights: root_parsed.highlights,
+        diagnostics: all_diagnostics,
+    };
+    Ok(compile_parsed_document(combined, mode))
+}
+
 /// Compiles `VUX-DSL` source with an optional Figma Variable/Token mode override (e.g. `"dark"`).
 pub fn compile_dsl_with_mode(source: &str, mode: Option<&str>) -> CompiledDslBundle {
     let parsed = parse_dsl(source);
+    compile_parsed_document(parsed, mode)
+}
+
+fn compile_parsed_document(parsed: ParseOutput, mode: Option<&str>) -> CompiledDslBundle {
     let mut diagnostics = parsed.diagnostics;
 
     // Pass 1: Resolve Tokens & Modes (with 2nd pass so dependent tokens recompute after mode override!)
@@ -771,6 +947,7 @@ impl CompiledDslBundle {
 // ============================================================================
 
 struct ScreenBuilder<'a> {
+    screen_id: &'a str,
     components: &'a BTreeMap<String, &'a ComponentDecl>,
     diagnostics: &'a mut Vec<DslDiagnostic>,
     theme: ResolvedTheme,
@@ -784,6 +961,8 @@ struct ScreenBuilder<'a> {
     keyframes: Vec<KeyframeTrack>,
     states_map: BTreeMap<String, (u8, Vec<NodeStateOverride>)>,
     component_stack: Vec<String>,
+    component_body_depth: usize,
+    salt_depth: usize,
     pending_param_provide_count: usize,
 }
 
@@ -923,6 +1102,7 @@ fn compile_screen(
     }
 
     let mut b = ScreenBuilder {
+        screen_id: &sc.id,
         components,
         diagnostics,
         theme,
@@ -936,6 +1116,8 @@ fn compile_screen(
         keyframes: Vec::new(),
         states_map: BTreeMap::new(),
         component_stack: Vec::new(),
+        component_body_depth: 0,
+        salt_depth: 0,
         pending_param_provide_count: 0,
     };
 
@@ -982,7 +1164,7 @@ fn compile_screen(
         orthographic: matches!(target, RuntimeTarget::AppUi | RuntimeTarget::PhysicalOled | RuntimeTarget::PhysicalBraille | RuntimeTarget::PhysicalPlotter),
     };
 
-    let graph = VuxScreenGraph {
+    let mut graph = VuxScreenGraph {
         schema_version: SCREEN_SOR_SCHEMA_VERSION,
         id: sc.id.clone(),
         title: title.clone(),
@@ -1006,7 +1188,10 @@ fn compile_screen(
             vars: Vec::new(),
         },
         keyframes: b.keyframes,
+        conformance_tier: ConformanceTier::Certified,
+        bsp_occlusion_bound: None,
     };
+    graph.assign_default_fractional_orders();
 
     if let Err(err) = graph.validate() {
         b.diagnostics.push(DslDiagnostic::error(
@@ -1285,6 +1470,7 @@ impl<'a> ScreenBuilder<'a> {
                     cls
                 },
                 label: node.label.clone(),
+                label_span: node.label_span,
                 call_args: Vec::new(),
                 props: merged_props,
                 children: merged_children,
@@ -1294,6 +1480,8 @@ impl<'a> ScreenBuilder<'a> {
                 states: node.states.clone(),
                 animations: node.animations.clone(),
                 salt_rows: Vec::new(),
+                body_open_span: node.body_open_span,
+                body_close_span: node.body_close_span,
                 span: node.span,
             };
             self.component_stack.push(comp.name.clone());
@@ -1892,6 +2080,33 @@ impl<'a> ScreenBuilder<'a> {
                 .push(ov);
         }
 
+        let source_node_id = format!("{}:{}", self.screen_id, dom_id);
+        let source_origin = if self.salt_depth > 0 {
+            SourceOrigin::SaltCellGrid
+        } else if self.component_body_depth > 0 {
+            SourceOrigin::ComponentCallSite
+        } else if node.props.iter().any(|p| {
+            matches!(p.key.as_str(), "x" | "y" | "w" | "h" | "width" | "height")
+                && is_computed_layout_expr(&p.value)
+        }) {
+            SourceOrigin::ComputedExpr
+        } else {
+            SourceOrigin::DirectSpan
+        };
+        let explicit_order = prop_vals
+            .get("order")
+            .and_then(|(v, _)| v.as_str())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+            .map(String::from);
+        let sibling_ord = self.nodes.iter().filter(|n| n.parent == parent_id).count();
+        let fractional_order =
+            explicit_order.unwrap_or_else(|| fractional_index_for_ordinal(sibling_ord));
+
         self.nodes.push(ScreenNode {
             id: node_id,
             name: dom_id.clone(),
@@ -1910,6 +2125,8 @@ impl<'a> ScreenBuilder<'a> {
             smin_k,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: Some(source_node_id.clone()),
+            fractional_order,
         });
 
         // Whenever a node has at least one reactive `provide`, emit ALL of its `provide` entries
@@ -1943,6 +2160,8 @@ impl<'a> ScreenBuilder<'a> {
         self.entities.push(EntityBlueprint {
             node_id,
             dom_id,
+            source_node_id,
+            source_origin,
             kind: node.kind.clone(),
             classes: node.classes.clone(),
             scope_level,
@@ -1960,6 +2179,10 @@ impl<'a> ScreenBuilder<'a> {
         });
 
         // Lower children according to container layout mode (Figma Auto Layout row/col/hpanels/grid)
+        let entered_component_body = !self.component_stack.is_empty();
+        if entered_component_body {
+            self.component_body_depth += 1;
+        }
         let inner_x = x + pad;
         let inner_y = y + pad;
         let inner_w = (w - 2.0 * pad).max(16.0);
@@ -2053,6 +2276,10 @@ impl<'a> ScreenBuilder<'a> {
             }
         }
 
+        if entered_component_body {
+            self.component_body_depth = self.component_body_depth.saturating_sub(1);
+        }
+
         (w, h)
     }
 
@@ -2082,6 +2309,7 @@ impl<'a> ScreenBuilder<'a> {
                 c
             },
             label: None,
+            label_span: None,
             call_args: Vec::new(),
             props: {
                 let mut p = vec![
@@ -2123,6 +2351,7 @@ impl<'a> ScreenBuilder<'a> {
                     id: Some(format!("salt_row_{}_{}", self.next_id, r_idx)),
                     classes: vec![String::from("salt-row")],
                     label: None,
+                    label_span: None,
                     call_args: Vec::new(),
                     props: vec![PropAssign {
                         key: String::from("h"),
@@ -2167,6 +2396,8 @@ impl<'a> ScreenBuilder<'a> {
                     states: Vec::new(),
                     animations: Vec::new(),
                     salt_rows: Vec::new(),
+                    body_open_span: None,
+                    body_close_span: None,
                     span: node.span,
                 })
                 .collect(),
@@ -2176,9 +2407,12 @@ impl<'a> ScreenBuilder<'a> {
             states: Vec::new(),
             animations: Vec::new(),
             salt_rows: Vec::new(),
+            body_open_span: node.body_open_span,
+            body_close_span: node.body_close_span,
             span: node.span,
         };
-        self.lower_node(
+        self.salt_depth += 1;
+        let res = self.lower_node(
             &synth_frame,
             parent_id,
             flow_x,
@@ -2188,7 +2422,9 @@ impl<'a> ScreenBuilder<'a> {
             depth_z,
             parent_bg,
             local_env,
-        )
+        );
+        self.salt_depth = self.salt_depth.saturating_sub(1);
+        res
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2214,13 +2450,17 @@ impl<'a> ScreenBuilder<'a> {
                     let mut sn = build_atomic_node(atom, cat_theme, nid, flow_x, flow_y, depth_z);
                     sn.parent = parent_id;
                     let dom_id = self.reserve_dom_id(node.id.as_deref(), atom.id, node.span);
+                    let source_node_id = format!("{}:{}", self.screen_id, dom_id);
                     sn.name = dom_id.clone();
+                    sn.source_node_id = Some(source_node_id.clone());
                     let w = atom.default_w * 20.0;
                     let h = atom.default_h * 20.0;
                     self.nodes.push(sn);
                     self.entities.push(EntityBlueprint {
                         node_id: nid,
                         dom_id,
+                        source_node_id,
+                        source_origin: SourceOrigin::DirectSpan,
                         kind: String::from("atomic"),
                         classes: vec![String::from(atom.id)],
                         scope_level: ScopeLevel::Element,
@@ -2251,11 +2491,15 @@ impl<'a> ScreenBuilder<'a> {
                         }
                         let nid = sn.id;
                         let dom_id = self.reserve_dom_id(None, &sn.name, node.span);
+                        let source_node_id = format!("{}:{}", self.screen_id, dom_id);
                         sn.name = dom_id.clone();
+                        sn.source_node_id = Some(source_node_id.clone());
                         self.nodes.push(sn);
                         self.entities.push(EntityBlueprint {
                             node_id: nid,
                             dom_id,
+                            source_node_id,
+                            source_origin: SourceOrigin::ComponentCallSite,
                             kind: String::from("artifact"),
                             classes: vec![String::from(art.id)],
                             scope_level: ScopeLevel::Group,
@@ -2286,11 +2530,15 @@ impl<'a> ScreenBuilder<'a> {
                             sn.parent = sn.parent.map(|p| p.saturating_add(offset)).or(parent_id);
                             let nid = sn.id;
                             let dom_id = self.reserve_dom_id(None, &sn.name, node.span);
+                            let source_node_id = format!("{}:{}", self.screen_id, dom_id);
                             sn.name = dom_id.clone();
+                            sn.source_node_id = Some(source_node_id.clone());
                             self.nodes.push(sn);
                             self.entities.push(EntityBlueprint {
                                 node_id: nid,
                                 dom_id,
+                                source_node_id,
+                                source_origin: SourceOrigin::ComponentCallSite,
                                 kind: String::from("template"),
                                 classes: vec![String::from(tpl.id)],
                                 scope_level: ScopeLevel::Group,
@@ -2509,6 +2757,21 @@ impl<'a> ScreenBuilder<'a> {
     }
 }
 
+fn is_computed_layout_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Binary { .. } => true,
+        Expr::Unary { op, expr, .. } => {
+            !(matches!(op, UnOp::Neg)
+                && matches!(expr.as_ref(), Expr::Literal(DslValue::Number(_), _)))
+        }
+        Expr::Call { name, .. } => !matches!(
+            name.as_str(),
+            "oklch" | "rgb" | "rgba" | "vec2" | "vec3"
+        ),
+        _ => false,
+    }
+}
+
 fn synth_leaf(kind: &str, label: &str, span: Span, props: Vec<PropAssign>) -> NodeDecl {
     NodeDecl {
         kind: String::from(kind),
@@ -2520,6 +2783,7 @@ fn synth_leaf(kind: &str, label: &str, span: Span, props: Vec<PropAssign>) -> No
         } else {
             Some(String::from(label))
         },
+        label_span: None,
         call_args: Vec::new(),
         props,
         children: Vec::new(),
@@ -2529,6 +2793,8 @@ fn synth_leaf(kind: &str, label: &str, span: Span, props: Vec<PropAssign>) -> No
         states: Vec::new(),
         animations: Vec::new(),
         salt_rows: Vec::new(),
+        body_open_span: None,
+        body_close_span: None,
         span,
     }
 }

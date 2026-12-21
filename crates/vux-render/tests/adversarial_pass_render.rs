@@ -440,6 +440,8 @@ fn adv2_27_screen_sor_fast_json_parse_and_20k_parent_chain_no_stack_overflow() {
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: None,
+            fractional_order: String::new(),
         });
     }
     let proj = project_screen(&deep, RuntimeTarget::AppUi, 0.0, 0).unwrap();

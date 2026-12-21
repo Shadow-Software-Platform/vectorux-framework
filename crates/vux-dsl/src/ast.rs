@@ -676,9 +676,34 @@ pub fn interpolate_dsl_template(template: &str, env: &DslEvalEnv) -> String {
 // Top-Level AST Structures
 // ============================================================================
 
+/// Stable bidirectional identifier linking a `VUX-DSL` AST node to its compiled `ScreenNode`.
+pub type SourceNodeId = String;
+
+/// Compilation provenance of a lowered `VUX-DSL` entity governing safe visual AST edits (`VUX-SPEC-12` P1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SourceOrigin {
+    /// Declared directly as a `NodeDecl` inside a `screen { ... }` block with exact byte span.
+    DirectSpan,
+    /// Synthesized inside an expanded reusable `component` body (direct child edits locked).
+    ComponentCallSite,
+    /// Synthesized from a PlantUML `salt { ... }` wireframe grid (direct geometry moves locked).
+    SaltCellGrid,
+    /// Geometry or layout property is driven by a non-literal computed DSL expression.
+    ComputedExpr,
+}
+
+/// Top-level module import declaration (`import "tokens/theme.vuxdsl"`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportDecl {
+    pub path: String,
+    pub path_span: Span,
+    pub span: Span,
+}
+
 /// Complete parsed `VUX-DSL` document.
 #[derive(Debug, Clone, Default)]
 pub struct DslDocument {
+    pub imports: Vec<ImportDecl>,
     pub tokens: Vec<TokensDecl>,
     pub themes: Vec<ThemeDecl>,
     pub components: Vec<ComponentDecl>,
@@ -763,6 +788,8 @@ pub struct ScreenDecl {
     pub context_menu: Vec<ContextMenuItemDef>,
     pub provides: Vec<PropAssign>,
     pub states: Vec<StateBlockDef>,
+    pub body_open_span: Option<Span>,
+    pub body_close_span: Option<Span>,
     pub span: Span,
 }
 
@@ -774,6 +801,7 @@ pub struct NodeDecl {
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub label: Option<String>,
+    pub label_span: Option<Span>,
     pub call_args: Vec<Expr>,
     pub props: Vec<PropAssign>,
     pub children: Vec<NodeDecl>,
@@ -783,6 +811,8 @@ pub struct NodeDecl {
     pub states: Vec<StateBlockDef>,
     pub animations: Vec<AnimateTrackDef>,
     pub salt_rows: Vec<Vec<SaltCell>>,
+    pub body_open_span: Option<Span>,
+    pub body_close_span: Option<Span>,
     pub span: Span,
 }
 

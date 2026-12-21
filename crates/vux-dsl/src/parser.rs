@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use crate::ast::{
     ActionStmt, AnimateTrackDef, BinOp, ComponentDecl, ComponentParam, ContextDecl,
-    ContextMenuItemDef, DslDocument, DslValue, EventHandlerDef, Expr, JourneyDecl,
+    ContextMenuItemDef, DslDocument, DslValue, EventHandlerDef, Expr, ImportDecl, JourneyDecl,
     NavTransitionDef, NavigationDecl, NodeDecl, PropAssign, SaltCell, ScopeLevel, ScreenDecl,
     StateBlockDef, TestStep, ThemeDecl, TokenModeDecl, TokensDecl, UnOp, VariantDecl, ViewportDecl,
     parse_hex_color,
@@ -26,6 +26,7 @@ use crate::lexer::{CONSTRUCT_KEYWORDS, HighlightSpan, Token, TokenKind, lex_dsl}
 pub const MAX_PARSE_DEPTH: usize = 64;
 
 const TOP_DECL_NAMES: &[&str] = &[
+    "import",
     "tokens",
     "theme",
     "component",
@@ -104,6 +105,18 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         t
+    }
+
+    #[inline]
+    fn prev_span(&self) -> Span {
+        if self.pos > 0 {
+            self.tokens
+                .get(self.pos - 1)
+                .map(|t| t.span)
+                .unwrap_or_else(|| self.cur().span)
+        } else {
+            self.cur().span
+        }
     }
 
     fn is_ident(&self, kw: &str) -> bool {
@@ -262,6 +275,11 @@ impl<'a> Parser<'a> {
             let start_pos = self.pos;
             if let TokenKind::Ident(kw) = &self.cur().kind {
                 match kw.as_str() {
+                    "import" => {
+                        if let Some(imp) = self.parse_import() {
+                            doc.imports.push(imp);
+                        }
+                    }
                     "tokens" => doc.tokens.push(self.parse_tokens()),
                     "theme" => doc.themes.push(self.parse_theme()),
                     "component" => doc.components.push(self.parse_component()),
@@ -349,6 +367,40 @@ impl<'a> Parser<'a> {
                 _ => {
                     self.bump();
                 }
+            }
+        }
+    }
+
+    fn parse_import(&mut self) -> Option<ImportDecl> {
+        let start = self.bump().span;
+        let path_tok = self.cur();
+        match &path_tok.kind {
+            TokenKind::Str(p) => {
+                let path = p.clone();
+                let path_span = path_tok.span;
+                self.bump();
+                let _ = self.eat_kind(|k| matches!(k, TokenKind::Semicolon));
+                Some(ImportDecl {
+                    path,
+                    path_span,
+                    span: start.merge(self.prev_span()),
+                })
+            }
+            _ => {
+                let sp = path_tok.span;
+                self.diagnostics.push(DslDiagnostic::error(
+                    "VUX-SYN-013",
+                    sp,
+                    format!("Expected quoted module path after `import`, found `{}`.", path_tok.raw),
+                    "Import another `.vuxdsl` file using `import \"components/buttons.vuxdsl\"`.",
+                    Some(SuggestedFix::single(
+                        "Insert module path placeholder",
+                        sp.byte_start,
+                        sp.byte_start,
+                        "\"module.vuxdsl\" ",
+                    )),
+                ));
+                None
             }
         }
     }
@@ -599,8 +651,11 @@ impl<'a> Parser<'a> {
         let mut context_menu = Vec::new();
         let mut provides = Vec::new();
         let mut states = Vec::new();
+        let mut body_open_span = None;
+        let mut body_close_span = None;
 
         if self.expect_lbrace("screen") && self.enter_depth(open) {
+            body_open_span = Some(open);
             while !self.at_eof() && !matches!(self.cur().kind, TokenKind::RBrace) {
                 self.skip_semicolons_and_commas();
                 if matches!(self.cur().kind, TokenKind::RBrace | TokenKind::Eof) {
@@ -629,6 +684,9 @@ impl<'a> Parser<'a> {
                 }
             }
             self.leave_depth();
+            if matches!(self.cur().kind, TokenKind::RBrace) {
+                body_close_span = Some(self.cur().span);
+            }
             self.expect_rbrace(open, "screen");
         }
         ScreenDecl {
@@ -640,7 +698,9 @@ impl<'a> Parser<'a> {
             context_menu,
             provides,
             states,
-            span: start.merge(self.cur().span),
+            body_open_span,
+            body_close_span,
+            span: start.merge(self.prev_span()),
         }
     }
 
@@ -649,6 +709,7 @@ impl<'a> Parser<'a> {
         let mut id = None;
         let mut classes = Vec::new();
         let mut label = None;
+        let mut label_span = None;
         let mut call_args = Vec::new();
         let mut props = Vec::new();
         let mut children = Vec::new();
@@ -658,6 +719,8 @@ impl<'a> Parser<'a> {
         let mut states = Vec::new();
         let mut animations = Vec::new();
         let mut salt_rows = Vec::new();
+        let mut body_open_span = None;
+        let mut body_close_span = None;
 
         // Optional inline header: `#id`, `.class1`, `.class2`, `"label"`, `(args)`, inline `key: val`
         loop {
@@ -672,6 +735,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Str(s) if label.is_none() => {
                     label = Some(s.clone());
+                    label_span = Some(self.cur().span);
                     self.bump();
                 }
                 TokenKind::DollarRef(tok) if label.is_none() => {
@@ -719,6 +783,7 @@ impl<'a> Parser<'a> {
         // Optional `{ ... }` body (or PlantUML `salt { ... }` body)
         if matches!(self.cur().kind, TokenKind::LBrace) {
             let open = self.bump().span;
+            body_open_span = Some(open);
             if self.enter_depth(open) {
                 if kind == "salt" {
                     salt_rows = self.parse_salt_body();
@@ -770,6 +835,9 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.leave_depth();
+                if matches!(self.cur().kind, TokenKind::RBrace) {
+                    body_close_span = Some(self.cur().span);
+                }
                 self.expect_rbrace(open, &kind);
             }
         }
@@ -780,6 +848,7 @@ impl<'a> Parser<'a> {
             id,
             classes,
             label,
+            label_span,
             call_args,
             props,
             children,
@@ -789,7 +858,9 @@ impl<'a> Parser<'a> {
             states,
             animations,
             salt_rows,
-            span: kind_span.merge(self.cur().span),
+            body_open_span,
+            body_close_span,
+            span: kind_span.merge(self.prev_span()),
         }
     }
 

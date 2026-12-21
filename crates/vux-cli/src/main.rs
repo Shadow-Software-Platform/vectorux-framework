@@ -75,7 +75,7 @@ fn print_usage() {
            vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]\n\
            vux run <app.vuxdsl> [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
            vux demo <web|viz3d|present3d> [--mode <math|bigdata|telemetry|overview|live3d>] [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
-           vux screen <list|inspect|validate|hash|project|render|export|export-preset> [args]\n\
+           vux screen <list|inspect|validate|hash|project|render|export|export-preset|migrate> [args]\n\
            vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]\n\
            vux library <catalog|template> [args]\n\
            vux sim <profiles|run|export-flipper> [args]\n\

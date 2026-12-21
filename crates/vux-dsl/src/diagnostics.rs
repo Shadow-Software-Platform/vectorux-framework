@@ -79,6 +79,87 @@ impl Span {
     }
 }
 
+/// Typed machine-checkable diagnostic code for bidirectional AST patching and multi-file imports (`VUX-SPEC-12` P1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DslDiagCode {
+    /// Attempted to overwrite a `$token`-bound property without explicit `detach_token: true`.
+    TokenBindingProtected,
+    /// Attempted direct geometry move/resize on a node synthesized from a PlantUML `salt { ... }` grid.
+    SaltGridLayoutLocked,
+    /// Attempted direct edit on an internal node expanded from a reusable `component` template.
+    ComponentCallSiteLocked,
+    /// Attempted direct scalar edit on a property driven by a computed expression (e.g. `$x + 12`).
+    ComputedExprLocked,
+    /// Target node ID was not found in the compiled AST / screen graph.
+    NodeNotFound,
+    /// Target parent container ID was not found for insertion.
+    ParentNotFound,
+    /// Edit payload contained non-finite coordinates, empty kind/order, or invalid characters.
+    InvalidEditPayload,
+    /// Circular `.vuxdsl` import dependency (`A -> B -> A`).
+    ImportCycleDetected,
+    /// Import graph nesting exceeded `MAX_DSL_IMPORT_DEPTH` (`16`).
+    ImportDepthExceeded,
+    /// Total imported `.vuxdsl` files exceeded `MAX_DSL_IMPORT_FILES` (`64`).
+    ImportLimitExceeded,
+    /// Imported `.vuxdsl` file could not be resolved by the host/project loader.
+    ImportNotFound,
+    /// Imported `.vuxdsl` path attempted directory traversal or invalid control/NUL characters.
+    ImportPathTraversal,
+}
+
+impl DslDiagCode {
+    #[inline]
+    pub const fn as_code(self) -> &'static str {
+        match self {
+            Self::TokenBindingProtected => "VUX-PATCH-001",
+            Self::SaltGridLayoutLocked => "VUX-PATCH-002",
+            Self::ComponentCallSiteLocked => "VUX-PATCH-003",
+            Self::ComputedExprLocked => "VUX-PATCH-004",
+            Self::NodeNotFound => "VUX-PATCH-005",
+            Self::ParentNotFound => "VUX-PATCH-006",
+            Self::InvalidEditPayload => "VUX-PATCH-007",
+            Self::ImportCycleDetected => "VUX-IMP-001",
+            Self::ImportDepthExceeded => "VUX-IMP-002",
+            Self::ImportLimitExceeded => "VUX-IMP-003",
+            Self::ImportNotFound => "VUX-IMP-004",
+            Self::ImportPathTraversal => "VUX-IMP-005",
+        }
+    }
+
+    #[inline]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::TokenBindingProtected => {
+                "Property is bound to a design `$token`; pass `detach_token: true` to explicitly override."
+            }
+            Self::SaltGridLayoutLocked => {
+                "Node layout is synthesized from a `salt { ... }` wireframe grid and cannot be freely moved."
+            }
+            Self::ComponentCallSiteLocked => {
+                "Node originates inside an expanded `component` body; edit the master component or pass props."
+            }
+            Self::ComputedExprLocked => {
+                "Property is driven by a computed DSL expression and cannot be silently overwritten by a scalar."
+            }
+            Self::NodeNotFound => "Target node identifier not found in compiled DSL screen.",
+            Self::ParentNotFound => "Target parent container identifier not found in compiled DSL screen.",
+            Self::InvalidEditPayload => "AST edit payload contains non-finite or malformed values.",
+            Self::ImportCycleDetected => "Circular `.vuxdsl` import dependency detected.",
+            Self::ImportDepthExceeded => "Maximum `.vuxdsl` import depth (16) exceeded.",
+            Self::ImportLimitExceeded => "Maximum imported `.vuxdsl` file count (64) exceeded.",
+            Self::ImportNotFound => "Imported `.vuxdsl` module could not be loaded.",
+            Self::ImportPathTraversal => "Imported `.vuxdsl` path escapes project root or contains invalid characters.",
+        }
+    }
+}
+
+impl core::fmt::Display for DslDiagCode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}: {}", self.as_code(), self.message())
+    }
+}
+
 /// Diagnostic severity aligned with LSP 3.17 (`Error=1, Warning=2, Info=3, Hint=4`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]

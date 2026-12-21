@@ -6,22 +6,22 @@
     "ADR-07",
     "ADR-18"
   ],
-  "wasm_size_bytes": 4403581,
-  "wasm_sha256": "d1392d749d637c57e7720134aab037c81d7cfc613bf5963ccbd76d35e1f9b920",
+  "wasm_size_bytes": 4905821,
+  "wasm_sha256": "5aad394b3a35d343ad64c7c74c793df203bb599fcf70fa87598334070c358929",
   "wasm_import_count": 0,
-  "x86_64_debug_O0_sha256": "af571cfda3b4e9b3f4b24b31ec4824b2a0e2715cb88909224f9bea4b9fa8a510",
-  "x86_64_release_O3_sha256": "af571cfda3b4e9b3f4b24b31ec4824b2a0e2715cb88909224f9bea4b9fa8a510",
-  "wasm32_release_O3_run1_sha256": "af571cfda3b4e9b3f4b24b31ec4824b2a0e2715cb88909224f9bea4b9fa8a510",
-  "wasm32_release_O3_run2_sha256": "af571cfda3b4e9b3f4b24b31ec4824b2a0e2715cb88909224f9bea4b9fa8a510",
+  "x86_64_debug_O0_sha256": "57bb392179cf408d00172cc9f08093b03c11d4872a06b4b2072e59c50facb06b",
+  "x86_64_release_O3_sha256": "57bb392179cf408d00172cc9f08093b03c11d4872a06b4b2072e59c50facb06b",
+  "wasm32_release_O3_run1_sha256": "57bb392179cf408d00172cc9f08093b03c11d4872a06b4b2072e59c50facb06b",
+  "wasm32_release_O3_run2_sha256": "57bb392179cf408d00172cc9f08093b03c11d4872a06b4b2072e59c50facb06b",
   "bit_exact_match": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "93d92e025febe833cf2dad53573ff32ed8e1652209e2ccf325d989de448c657a",
+  "deterministic_payload_sha256": "95627493f0629a705e1b6e32afdf46f751e781c48c017b341416848d4430dff5",
   "toolchain": {
     "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
     "node": "v24.16.0"
   },
   "run_metadata": {
-    "timestamp_utc": "2026-12-06T17:00:03Z",
-    "wall_clock_ms": 30959.19
+    "timestamp_utc": "2026-12-21T20:08:15Z",
+    "wall_clock_ms": 618.86
   }
 }

@@ -17,8 +17,8 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 5006456,
-    "sha256": "764f2a47c57bdff57033960e26d39f0323d72fe0e8750e2d7f6fed15be97301e",
+    "size_bytes": 4905821,
+    "sha256": "5aad394b3a35d343ad64c7c74c793df203bb599fcf70fa87598334070c358929",
     "import_count": 0,
     "exports": [
       "memory:memory",
@@ -75,7 +75,7 @@
       "wasm_studio_vs_ptr:function",
       "wasm_studio_wheel:function"
     ],
-    "arena_peak_bytes": 2522960
+    "arena_peak_bytes": 2514336
   },
   "telemetry": {
     "tier1_glyph_count": 486,
@@ -196,10 +196,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "4aa9c314baf0647870516c2d870586e0f7c76a5be41990b600f5d672ac30c823",
+  "deterministic_payload_sha256": "70b84ec7c37db3f63a355bb216a323e4cfba892a243be0bb2134bcf62fb4b1e4",
   "run_metadata": {
-    "timestamp_utc": "2026-12-21T18:38:28Z",
-    "wasm_run1_ms": 5990.1,
-    "wall_clock_ms": 86965.01
+    "timestamp_utc": "2026-12-21T20:08:11Z",
+    "wasm_run1_ms": 266.74,
+    "wall_clock_ms": 82675.29
   }
 }

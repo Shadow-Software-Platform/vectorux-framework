@@ -480,9 +480,10 @@ fn stack_row_col_preserves_origin_and_propagates_parent_child_offsets() {
 #[test]
 fn canonical_json_rejects_duplicate_object_keys() {
     let valid = preset_app_inspector().to_canonical_json().unwrap();
+    let ver_tok = format!("\"schema_version\":{}", vux_render::SCREEN_SOR_SCHEMA_VERSION);
     let dup_top = valid.replacen(
-        "\"schema_version\":1",
-        "\"schema_version\":1,\"schema_version\":999",
+        &ver_tok,
+        &format!("{ver_tok},\"schema_version\":999"),
         1,
     );
     assert_eq!(
@@ -681,6 +682,8 @@ fn hidden_parent_propagates_to_descendants_across_visible_in_states_and_override
         smin_k: None,
         morph_target_center: None,
         visible_in_states: None,
+        source_node_id: None,
+        fractional_order: String::new(),
     };
     g.nodes.insert(0, grandchild);
 
@@ -760,6 +763,8 @@ fn hidden_parent_propagates_to_descendants_across_visible_in_states_and_override
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: None,
+            fractional_order: String::new(),
         },
         ScreenNode {
             id: 20,
@@ -788,6 +793,8 @@ fn hidden_parent_propagates_to_descendants_across_visible_in_states_and_override
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: None,
+            fractional_order: String::new(),
         },
         ScreenNode {
             id: 10,
@@ -816,6 +823,8 @@ fn hidden_parent_propagates_to_descendants_across_visible_in_states_and_override
             smin_k: None,
             morph_target_center: None,
             visible_in_states: None,
+            source_node_id: None,
+            fractional_order: String::new(),
         },
     ];
     g_ov.snap_blocks.clear();
@@ -1017,4 +1026,121 @@ fn cinematic_out_of_range_time_and_singular_scale() {
     assert_eq!(rgb_be.render(&inp_sing).err(), Some(VuxError::SingularTransform));
     assert_eq!(wgl_be.render(&inp_sing).err(), Some(VuxError::SingularTransform));
 }
+
+fn strip_v2_fields_to_v1_json(v2_json: &str) -> String {
+    // Convert canonical v2 JSON into an authentic legacy v1 JSON payload by downgrading
+    // `schema_version` to 1 and removing v2-only fields (`conformance_tier`,
+    // `bsp_occlusion_bound`, `source_node_id`, `fractional_order`).
+    let mut s = v2_json.replacen("\"schema_version\":2", "\"schema_version\":1", 1);
+    s = s.replace(",\"conformance_tier\":\"certified\"", "");
+    s = s.replace(",\"conformance_tier\":\"compat\"", "");
+    s = s.replace(",\"bsp_occlusion_bound\":null", "");
+    s = s.replace(",\"source_node_id\":null", "");
+    // Strip `,"fractional_order":"..."` occurrences
+    while let Some(pos) = s.find(",\"fractional_order\":\"") {
+        let rest = &s[pos + 21..];
+        if let Some(end_q) = rest.find('"') {
+            s.replace_range(pos..(pos + 21 + end_q + 1), "");
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+#[test]
+fn p1_schema_v2_migration_v1_to_v2_fractional_order_and_negative_controls() {
+    use vux_bsp::BspOcclusionBound;
+    use vux_math::ConformanceTier;
+    use vux_render::{
+        SCREEN_SOR_SCHEMA_VERSION, fractional_index_between, migrate_sor_v1_to_v2,
+    };
+
+    // 1. All 4 presets emit schema v2, migrate deterministically from authentic v1 JSON,
+    //    and match the exact native v2 SHA-256!
+    for preset in all_presets() {
+        assert_eq!(preset.schema_version, SCREEN_SOR_SCHEMA_VERSION);
+        assert_eq!(preset.conformance_tier, ConformanceTier::Certified);
+        let native_sha = preset.sha256().expect("v2 sha256");
+        let v2_json = preset.to_canonical_json().expect("v2 json");
+        let v1_json = strip_v2_fields_to_v1_json(&v2_json);
+        assert!(v1_json.contains("\"schema_version\":1"));
+        assert!(!v1_json.contains("fractional_order"));
+        assert!(!v1_json.contains("conformance_tier"));
+
+        // Strict v2 parser rejects un-migrated v1 JSON cleanly
+        assert_eq!(
+            VuxScreenGraph::from_canonical_json(&v1_json),
+            Err(VuxError::InvalidFormat)
+        );
+
+        // Deterministic v1 -> v2 forward migration matches native v2 hash & idempotency
+        let mig1 = migrate_sor_v1_to_v2(&v1_json).expect("migrate v1 -> v2");
+        let mig2 = migrate_sor_v1_to_v2(&v1_json).expect("migrate v1 -> v2 repeat");
+        assert_eq!(mig1.schema_version, 2);
+        assert_eq!(mig1.validate(), Ok(()));
+        assert_eq!(mig1.sha256().unwrap(), mig2.sha256().unwrap());
+        assert_eq!(mig1.sha256().unwrap(), native_sha);
+
+        // Idempotent migration on already-v2 JSON
+        let mig_idem = migrate_sor_v1_to_v2(&v2_json).expect("idempotent v2 migration");
+        assert_eq!(mig_idem.sha256().unwrap(), native_sha);
+    }
+
+    // 2. BspOcclusionBound v2 field round-trips across all 3 variants
+    for bound in [
+        BspOcclusionBound::ExactPlanarZeroInversion,
+        BspOcclusionBound::BoundedConvexProxy {
+            non_planar_count: 3,
+            thick_slab_count: 1,
+            overlapping_pairs: 0,
+        },
+        BspOcclusionBound::RequiresVolumetricSubdivision {
+            offending_prims: vec![2, 5],
+        },
+    ] {
+        let mut g = preset_app_inspector();
+        g.bsp_occlusion_bound = Some(bound.clone());
+        g.conformance_tier = ConformanceTier::Compat;
+        g.nodes[0].source_node_id = Some("main:header_bar".to_string());
+        let rt = VuxScreenGraph::from_canonical_json(&g.to_canonical_json().unwrap()).unwrap();
+        assert_eq!(rt.bsp_occlusion_bound, Some(bound));
+        assert_eq!(rt.conformance_tier, ConformanceTier::Compat);
+        assert_eq!(rt.nodes[0].source_node_id.as_deref(), Some("main:header_bar"));
+    }
+
+    // 3. Fractional indexing produces strictly ordered midpoints across 200 insertions
+    let mut keys = vec!["a0000".to_string(), "a0001".to_string()];
+    for _ in 0..200 {
+        let mid = fractional_index_between(Some(&keys[0]), Some(&keys[1]));
+        assert!(mid > keys[0] && mid < keys[1], "order violated: {} < {} < {}", keys[0], mid, keys[1]);
+        keys.insert(1, mid);
+    }
+    for w in keys.windows(2) {
+        assert!(w[0] < w[1]);
+    }
+
+    // 4. Mandatory Negative Controls: schema_version 999 & cyclic reparenting A -> B -> A
+    let mut g_bad_ver = preset_app_inspector();
+    g_bad_ver.schema_version = 999;
+    assert_eq!(g_bad_ver.validate(), Err(VuxError::InvalidFormat));
+    let bad_ver_json = preset_app_inspector()
+        .to_canonical_json()
+        .unwrap()
+        .replacen("\"schema_version\":2", "\"schema_version\":999", 1);
+    assert_eq!(
+        VuxScreenGraph::from_canonical_json(&bad_ver_json),
+        Err(VuxError::InvalidFormat)
+    );
+    assert_eq!(
+        migrate_sor_v1_to_v2(&bad_ver_json),
+        Err(VuxError::InvalidFormat)
+    );
+
+    let mut g_cycle = preset_app_inspector();
+    g_cycle.nodes[0].parent = Some(g_cycle.nodes[1].id);
+    g_cycle.nodes[1].parent = Some(g_cycle.nodes[0].id);
+    assert_eq!(g_cycle.validate(), Err(VuxError::CyclicReference));
+}
+
 

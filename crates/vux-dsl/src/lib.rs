@@ -16,6 +16,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod ast;
+pub mod ast_patch;
 pub mod compiler;
 pub mod diagnostics;
 pub mod editor;
@@ -32,18 +33,21 @@ pub mod vm;
 
 pub use ast::{
     ActionStmt, BinOp, ComponentDecl, ContextDecl, ContextMenuItemDef, DslDocument, DslEvalEnv,
-    DslValue, EventHandlerDef, Expr, JourneyDecl, MAX_EXPR_DEPTH, NavTransitionDef,
-    NavigationDecl, NodeDecl, PropAssign, SaltCell, ScopeLevel, ScreenDecl, TestStep, ThemeDecl,
-    TokensDecl, UnOp, ViewportDecl, evaluate_dsl_expr, interpolate_dsl_template, parse_hex_color,
+    DslValue, EventHandlerDef, Expr, ImportDecl, JourneyDecl, MAX_EXPR_DEPTH, NavTransitionDef,
+    NavigationDecl, NodeDecl, PropAssign, SaltCell, ScopeLevel, ScreenDecl, SourceNodeId,
+    SourceOrigin, TestStep, ThemeDecl, TokensDecl, UnOp, ViewportDecl, evaluate_dsl_expr,
+    interpolate_dsl_template, parse_hex_color,
 };
+pub use ast_patch::{AstEditOp, apply_ast_edit, plan_ast_edit, screen_has_ast_node};
 pub use compiler::{
     CompiledDslBundle, CompiledScreen, EntityBlueprint, KNOWN_NODE_PROPS, MAX_COMPONENT_DEPTH,
-    ResolvedTheme, compile_dsl, compile_dsl_with_mode, compute_node_rect_2d, parse_svg_path_d,
+    MAX_DSL_IMPORT_DEPTH, MAX_DSL_IMPORT_FILES, ResolvedTheme, compile_dsl, compile_dsl_with_imports,
+    compile_dsl_with_mode, compute_node_rect_2d, normalize_import_path, parse_svg_path_d,
 };
 pub use diagnostics::{
-    DslDiagnostic, DslSeverity, Span, SuggestedFix, TextEdit, apply_all_suggested_fixes,
-    apply_suggested_fix, byte_offset_to_line_col, levenshtein_ci, line_col_to_byte_offset,
-    push_json_escaped, suggest_closest,
+    DslDiagCode, DslDiagnostic, DslSeverity, Span, SuggestedFix, TextEdit,
+    apply_all_suggested_fixes, apply_suggested_fix, byte_offset_to_line_col, levenshtein_ci,
+    line_col_to_byte_offset, push_json_escaped, suggest_closest,
 };
 pub use editor::{
     DSL_PRESET_COUNT, DslEditorSession, KEY_ARROW_DOWN, KEY_ARROW_LEFT, KEY_ARROW_RIGHT,

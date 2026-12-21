@@ -103,7 +103,7 @@ CRATE_SPECS = [
     ("vux-viz3d", "vux_viz3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 2 3D Visualization: Lambertian math surfaces/RK4 fields, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry topology & flame bars"),
     ("vux-present3d", "vux_present3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 3 Sequenced 3D Presentation: multidimensional 3D slide constellation, diegetic 3D cards, embedded live 3D/widgets, Undo/Redo & JSON persistence"),
     ("vux-studio-core", "vux_studio_core", "Platform", "std · 0 unsafe", "VUX-Studio multi-domain bridge: GenUI A2UI/AG-UI/MCP inspector + one-click repair loop, unified 5-target exporter, 13-HW matrix & R-09 sanitization"),
-    ("vux-platform", "vux_platform", "Platform", "std · 0 external deps · 0 unsafe", "Local & SaaS platform daemon: .vuxproj/ SHA-256 hash-chained WAL + crash recovery, .vuxbundle archive codec, hardened HTTP/1.1 & CSWSH WebSocket sync"),
+    ("vux-platform", "vux_platform", "Platform", "std · 0 unsafe", "Local & SaaS platform daemon: .vuxproj/ SHA-256 WAL + crash recovery, .vuxbundle codec, Ed25519 RFC 8032 auth + 4-role RBAC, multiplayer LWW/WS sync & Edge gateway"),
     ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (12 subcommands incl. platform, bundle, demo export-all, sim --all --json & splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]

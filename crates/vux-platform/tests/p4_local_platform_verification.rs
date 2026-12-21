@@ -234,6 +234,7 @@ fn p4_negative_control_http_host_duplicate_cl_cswsh_and_live_daemon_parity() {
             .join("..")
             .join("..")
             .join("studio"),
+        ..DaemonConfig::default()
     })
     .expect("spawn daemon");
     let addr = handle.addr;

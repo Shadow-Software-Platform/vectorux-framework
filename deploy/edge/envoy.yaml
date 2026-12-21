@@ -1,0 +1,82 @@
+# VectorUX SaaS Edge Gateway — Envoy Reference Configuration (`VUX-SPEC-12` P5.1, `R-01`, `R-02`)
+# Terminates TLS 1.3 (RFC 8446), HTTP/2 (RFC 9113), and high-concurrency WebSocket/SSE fanout
+# in front of stateless `vux-platform` workers. Never rolls custom TLS in Tier-0/1 Rust crates.
+
+static_resources:
+  listeners:
+    - name: vux_saas_edge_tls13
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 443
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_3
+                  tls_maximum_protocol_version: TLSv1_3
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_certificates:
+                  - certificate_chain:
+                      filename: /etc/vux/tls/fullchain.pem
+                    private_key:
+                      filename: /etc/vux/tls/privkey.pem
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: vux_edge_ingress
+                max_request_headers_kb: 8
+                stream_idle_timeout: 300s
+                upgrade_configs:
+                  - upgrade_type: websocket
+                route_config:
+                  name: vux_saas_routes
+                  virtual_hosts:
+                    - name: vux_studio_saas
+                      domains: ["studio.vectorux.example", "api.vectorux.example"]
+                      routes:
+                        - match: { prefix: "/ws/sync" }
+                          route:
+                            cluster: vux_platform_workers
+                            timeout: 0s
+                            upgrade_configs:
+                              - upgrade_type: websocket
+                                enabled: true
+                        - match: { prefix: "/api/genui/stream" }
+                          route:
+                            cluster: vux_platform_workers
+                            timeout: 0s
+                        - match: { prefix: "/" }
+                          route:
+                            cluster: vux_platform_workers
+                            timeout: 15s
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: vux_platform_workers
+      type: STRICT_DNS
+      lb_policy: LEAST_REQUEST
+      connect_timeout: 2s
+      health_checks:
+        - timeout: 2s
+          interval: 5s
+          unhealthy_threshold: 2
+          healthy_threshold: 1
+          http_health_check:
+            path: /api/ready
+      load_assignment:
+        cluster_name: vux_platform_workers
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: vux-platform.internal
+                      port_value: 8787

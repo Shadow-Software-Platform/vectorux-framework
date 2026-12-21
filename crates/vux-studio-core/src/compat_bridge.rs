@@ -113,6 +113,22 @@ pub fn process_compat_delta_json(raw_json: &[u8]) -> CompatDeltaResponse {
             {
                 return rejected("INV-SPLAT-02: maxSplats exceeds MAX_CLASS3_SPLATS (2,000,000)");
             }
+            if let Some(nodes) = val.get("nodes").and_then(Value::as_array) {
+                let mut total_splats: u64 = 0;
+                for node in nodes {
+                    let ns = node
+                        .get("splatCount")
+                        .or_else(|| node.get("maxSplats"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    total_splats = total_splats.saturating_add(ns);
+                    if ns > 2_000_000 || total_splats > 2_000_000 {
+                        return rejected(
+                            "INV-SPLAT-02: node splatCount exceeds MAX_CLASS3_SPLATS (2,000,000)",
+                        );
+                    }
+                }
+            }
             let mut g = preset_app_inspector();
             g.id = sanitize_c_identifier(raw_id);
             g.title = escape_xml_text(raw_title);

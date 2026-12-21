@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "vux-studio-compat-wasm"
+version = "0.3.0"
+edition = "2024"
+authors = ["Raul Astudillo Markoch"]
+license = "MIT OR Apache-2.0"
+description = "Module B std wasm32 CompatMode WebWorker hosting vux-studio-core delta projection (<= 128 MiB, zero unsafe blocks)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vux-studio-core = { path = "../vux-studio-core", default-features = false }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"

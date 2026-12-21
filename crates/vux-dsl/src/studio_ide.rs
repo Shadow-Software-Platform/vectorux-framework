@@ -1690,3 +1690,449 @@ fn clip_text_to_width<'a>(
     }
     &s[..best_end]
 }
+
+// ============================================================================
+// Converged Pure-Vector `VUX-Studio` 7-Pane Workbench Renderer (`VUX-SPEC-12` P3.1)
+// ============================================================================
+
+/// Retained telemetry snapshot rendered by the converged 7-pane `VUX-Studio` workbench
+/// without re-parsing DSL source on incremental input frames (`VUX-SPEC-12` P3.1 / R-03).
+#[derive(Debug, Clone)]
+pub struct WorkbenchRenderInput<'a> {
+    pub width: f64,
+    pub height: f64,
+    pub mode: vux_render::BuilderMode,
+    pub active_pane: vux_render::studio_app::WorkbenchPane,
+    pub render_mode: u32,
+    pub dsl_lines: &'a [&'a str],
+    pub cursor_line: usize,
+    pub cursor_col: usize,
+    pub entity_count: u32,
+    pub diag_count: u32,
+    pub full_reparses: u32,
+    pub incremental_ticks: u32,
+    pub compat_deltas: u32,
+    pub compat_summary: &'a str,
+    pub pointer_x: f32,
+    pub pointer_y: f32,
+}
+
+/// Output produced by [`render_workbench_frame`]: 0-byte Z-buffer WebGL2 triangles, hit zones,
+/// caret pixel rectangle (for zero-pixel `CompatMode` IME), and deterministic frame SHA-256.
+pub struct WorkbenchFrameOutput {
+    pub ui: TriBuffer,
+    pub mvp_ui: [f32; 16],
+    pub hit_zones: Vec<(UiHitZone, String)>,
+    pub caret_rect: [f32; 4],
+    pub frame_sha256: [u8; 32],
+}
+
+/// Deterministic hit-zone IDs for the converged `VUX-Studio` 7-pane workbench (`2000..`).
+pub const WB_HIT_MODE_BASE: u32 = 2000; // 2000..2002 (Play, Craft, Engineer)
+pub const WB_HIT_PANE_BASE: u32 = 2010; // 2010..2016 (Canvas..ProblemsProofs)
+pub const WB_HIT_RENDER_BASE: u32 = 2020; // 2020..2022 (Solid, Wire, X-Ray)
+
+/// Renders the converged 7-pane `VUX-Studio` workbench directly to analytical WebGL2 barycentric
+/// triangles (`0` HTML DOM UI pixels, `0 B` Z-buffer, closed-outline vector typography).
+pub fn render_workbench_frame(inp: &WorkbenchRenderInput<'_>) -> WorkbenchFrameOutput {
+    use vux_render::BuilderMode;
+    use vux_render::studio_app::{WorkbenchLayout, WorkbenchPane};
+
+    let lay = WorkbenchLayout::compute(inp.width, inp.height, inp.mode, inp.active_pane);
+    let mut ui = TriBuffer::with_capacity_tris(12_000);
+    let mut hit_zones: Vec<(UiHitZone, String)> = Vec::with_capacity(24);
+    let mut font = GlyphMeshCache::new(3);
+
+    let bg_dark = oklch_deg_to_lin_f32(0.14, 0.015, 255.0, 1.0);
+    let panel_bg = oklch_deg_to_lin_f32(0.19, 0.018, 255.0, 1.0);
+    let panel_hi = oklch_deg_to_lin_f32(0.24, 0.024, 250.0, 1.0);
+    let border_col = oklch_deg_to_lin_f32(0.36, 0.03, 250.0, 1.0);
+    let accent_cyan = oklch_deg_to_lin_f32(0.76, 0.14, 220.0, 1.0);
+    let accent_amber = oklch_deg_to_lin_f32(0.78, 0.15, 75.0, 1.0);
+    let accent_emerald = oklch_deg_to_lin_f32(0.76, 0.14, 155.0, 1.0);
+    let ink_hi = oklch_deg_to_lin_f32(0.95, 0.01, 250.0, 1.0);
+    let ink_dim = oklch_deg_to_lin_f32(0.72, 0.02, 250.0, 1.0);
+
+    let push_hz = |hz: &mut Vec<(UiHitZone, String)>, id: u32, x: f64, y: f64, w: f64, h: f64, slug: &str| {
+        hz.push((
+            UiHitZone {
+                id,
+                kind: 1,
+                x: x as f32,
+                y: y as f32,
+                w: w as f32,
+                h: h as f32,
+                track_x: 0.0,
+                track_w: 0.0,
+                min_v: 0.0,
+                max_v: 1.0,
+            },
+            String::from(slug),
+        ));
+    };
+
+    // Full backdrop + top bar
+    emit_rounded_rect_bordered_2d(&mut ui, 0.0, 0.0, lay.width, lay.height, 0.0, bg_dark, None, false, LAYER_UI_PANEL, 1);
+    emit_rounded_rect_bordered_2d(
+        &mut ui,
+        lay.topbar.x,
+        lay.topbar.y,
+        lay.topbar.w,
+        lay.topbar.h,
+        0.0,
+        panel_bg,
+        Some(border_col),
+        true,
+        LAYER_UI_PANEL,
+        2,
+    );
+    font.emit_text_2d(&mut ui, "VUX-STUDIO", 12.0, 14.0, 12.0, accent_cyan);
+
+    // BuilderMode pills: PLAY / CRAFT / ENGINEER (>= 24px height WCAG 2.2 SC 2.5.8)
+    let modes = [
+        (BuilderMode::Play, "PLAY"),
+        (BuilderMode::Craft, "CRAFT"),
+        (BuilderMode::Engineer, "ENG"),
+    ];
+    let mut bx = 128.0;
+    for (idx, (m, lbl)) in modes.iter().enumerate() {
+        let bw = 62.0;
+        let bh = 28.0;
+        let by = 8.0;
+        let active = *m == inp.mode;
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            bx,
+            by,
+            bw,
+            bh,
+            6.0,
+            if active { accent_cyan } else { panel_hi },
+            Some(border_col),
+            true,
+            LAYER_UI_WIDGET,
+            3,
+        );
+        font.emit_text_2d(
+            &mut ui,
+            lbl,
+            bx + 10.0,
+            by + 9.0,
+            10.0,
+            if active { bg_dark } else { ink_hi },
+        );
+        push_hz(&mut hit_zones, WB_HIT_MODE_BASE + idx as u32, bx, by, bw, bh, lbl);
+        bx += bw + 6.0;
+    }
+
+    // 7 WorkbenchPane tabs
+    bx += 10.0;
+    for (idx, pane) in WorkbenchPane::ALL.iter().enumerate() {
+        let bw = 76.0;
+        let bh = 28.0;
+        let by = 8.0;
+        if bx + bw > lay.width - 140.0 {
+            break;
+        }
+        let active = *pane == inp.active_pane;
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            bx,
+            by,
+            bw,
+            bh,
+            6.0,
+            if active { accent_amber } else { panel_hi },
+            Some(border_col),
+            true,
+            LAYER_UI_WIDGET,
+            3,
+        );
+        font.emit_text_2d(
+            &mut ui,
+            pane.label(),
+            bx + 8.0,
+            by + 9.0,
+            9.5,
+            if active { bg_dark } else { ink_hi },
+        );
+        push_hz(&mut hit_zones, WB_HIT_PANE_BASE + idx as u32, bx, by, bw, bh, pane.slug());
+        bx += bw + 5.0;
+    }
+
+    // Render mode status badge (right)
+    let mode_lbl = match inp.render_mode % 3 {
+        1 => "WIRE",
+        2 => "XRAY",
+        _ => "SOLID",
+    };
+    let rx = (lay.width - 118.0).max(bx + 6.0);
+    emit_rounded_rect_bordered_2d(
+        &mut ui,
+        rx,
+        8.0,
+        106.0,
+        28.0,
+        6.0,
+        panel_hi,
+        Some(accent_emerald),
+        true,
+        LAYER_UI_WIDGET,
+        3,
+    );
+    font.emit_text_2d(&mut ui, &format!("0B Z | {mode_lbl}"), rx + 8.0, 17.0, 9.0, accent_emerald);
+    push_hz(&mut hit_zones, WB_HIT_RENDER_BASE, rx, 8.0, 106.0, 28.0, "render_mode");
+
+    let mut caret_rect = [
+        (lay.canvas.x + 16.0) as f32,
+        (lay.canvas.y + 36.0) as f32,
+        2.0_f32,
+        16.0_f32,
+    ];
+
+    // Left pane: DSL / GenUI
+    if lay.dsl.visible {
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            lay.dsl.x,
+            lay.dsl.y,
+            lay.dsl.w,
+            lay.dsl.h,
+            8.0,
+            panel_bg,
+            Some(if matches!(inp.active_pane, WorkbenchPane::Dsl | WorkbenchPane::GenUi) {
+                accent_cyan
+            } else {
+                border_col
+            }),
+            true,
+            LAYER_UI_PANEL,
+            3,
+        );
+        let hdr = if inp.active_pane == WorkbenchPane::GenUi {
+            "GENUI A2UI / AG-UI INSPECTOR"
+        } else {
+            "VUX-DSL v2 AST EDITOR"
+        };
+        font.emit_text_2d(&mut ui, hdr, lay.dsl.x + 10.0, lay.dsl.y + 10.0, 9.5, accent_cyan);
+        let max_lines = (((lay.dsl.h - 34.0).max(0.0) / 16.0) as usize).clamp(1, 28);
+        for (li, line) in inp.dsl_lines.iter().take(max_lines).enumerate() {
+            let ly = lay.dsl.y + 30.0 + (li as f64) * 16.0;
+            let clipped = clip_text_to_width(&mut font, line, 9.0, lay.dsl.w - 34.0, lay.dsl.w);
+            font.emit_text_2d(
+                &mut ui,
+                &format!("{:2} {}", li + 1, clipped),
+                lay.dsl.x + 8.0,
+                ly,
+                9.0,
+                if li == inp.cursor_line { ink_hi } else { ink_dim },
+            );
+            if li == inp.cursor_line {
+                let cx = lay.dsl.x + 28.0 + (inp.cursor_col.min(36) as f64) * 5.8;
+                emit_line_2d(&mut ui, cx, ly, cx, ly + 13.0, 2.0, accent_amber, LAYER_UI_WIDGET);
+                caret_rect = [cx as f32, ly as f32, 2.0, 14.0];
+            }
+        }
+    }
+
+    // Center pane: Pure-Vector Analytical Canvas
+    if lay.canvas.visible {
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            lay.canvas.x,
+            lay.canvas.y,
+            lay.canvas.w,
+            lay.canvas.h,
+            8.0,
+            panel_bg,
+            Some(if inp.active_pane == WorkbenchPane::Canvas {
+                accent_cyan
+            } else {
+                border_col
+            }),
+            true,
+            LAYER_UI_PANEL,
+            3,
+        );
+        font.emit_text_2d(
+            &mut ui,
+            &format!(
+                "PURE-VECTOR CANVAS // ENT={} REPARSE={} INCR={}",
+                inp.entity_count, inp.full_reparses, inp.incremental_ticks
+            ),
+            lay.canvas.x + 10.0,
+            lay.canvas.y + 10.0,
+            9.5,
+            accent_emerald,
+        );
+
+        let sx = lay.canvas.x + 18.0;
+        let sy = lay.canvas.y + 34.0;
+        let sw = (lay.canvas.w - 36.0).max(80.0);
+        let sh = (lay.canvas.h - 52.0).max(60.0);
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            sx,
+            sy,
+            sw,
+            sh,
+            10.0,
+            panel_hi,
+            Some(accent_cyan),
+            true,
+            LAYER_SCENE_SOLID,
+            3,
+        );
+        let px = (inp.pointer_x as f64).clamp(sx + 14.0, sx + sw - 14.0);
+        let py = (inp.pointer_y as f64).clamp(sy + 14.0, sy + sh - 14.0);
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            px - 8.0,
+            py - 8.0,
+            16.0,
+            16.0,
+            8.0,
+            accent_amber,
+            None,
+            false,
+            LAYER_BSP_ACCENT,
+            4,
+        );
+        emit_line_2d(&mut ui, sx + 12.0, py, sx + sw - 12.0, py, 1.0, border_col, LAYER_BSP_ACCENT);
+        emit_line_2d(&mut ui, px, sy + 12.0, px, sy + sh - 12.0, 1.0, border_col, LAYER_BSP_ACCENT);
+    }
+
+    // Right pane: Inspector
+    if lay.inspector.visible {
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            lay.inspector.x,
+            lay.inspector.y,
+            lay.inspector.w,
+            lay.inspector.h,
+            8.0,
+            panel_bg,
+            Some(if inp.active_pane == WorkbenchPane::Inspector {
+                accent_cyan
+            } else {
+                border_col
+            }),
+            true,
+            LAYER_UI_PANEL,
+            3,
+        );
+        font.emit_text_2d(
+            &mut ui,
+            "INSPECTOR / COMPAT",
+            lay.inspector.x + 10.0,
+            lay.inspector.y + 10.0,
+            9.5,
+            accent_amber,
+        );
+        let lines = [
+            format!("MODE: {:?}", inp.mode),
+            format!("PANE: {}", inp.active_pane.label()),
+            format!("COMPAT DELTAS: {}", inp.compat_deltas),
+            format!("DIAGS: {}", inp.diag_count),
+            String::from("Z-BUFFER: 0 B"),
+        ];
+        for (i, txt) in lines.iter().enumerate() {
+            font.emit_text_2d(
+                &mut ui,
+                txt,
+                lay.inspector.x + 10.0,
+                lay.inspector.y + 32.0 + (i as f64) * 18.0,
+                9.0,
+                ink_hi,
+            );
+        }
+        if !inp.compat_summary.is_empty() {
+            let clipped = clip_text_to_width(
+                &mut font,
+                inp.compat_summary,
+                8.5,
+                lay.inspector.w - 20.0,
+                lay.inspector.w,
+            );
+            font.emit_text_2d(
+                &mut ui,
+                clipped,
+                lay.inspector.x + 10.0,
+                lay.inspector.y + 132.0,
+                8.5,
+                accent_emerald,
+            );
+        }
+    }
+
+    // Bottom dock: Timeline / Target Matrix / Problems & Proofs
+    if lay.bottom_dock.visible {
+        emit_rounded_rect_bordered_2d(
+            &mut ui,
+            lay.bottom_dock.x,
+            lay.bottom_dock.y,
+            lay.bottom_dock.w,
+            lay.bottom_dock.h,
+            8.0,
+            panel_bg,
+            Some(border_col),
+            true,
+            LAYER_UI_PANEL,
+            3,
+        );
+        let dock_title = match inp.active_pane {
+            WorkbenchPane::Timeline => "TIMELINE // SPRING & CAMERA KEYFRAMES",
+            WorkbenchPane::TargetMatrix => "TARGET MATRIX // WEB + VIZ3D + PRESENT3D + DESKTOP + 13 HW",
+            _ => "PROBLEMS & CRYPTOGRAPHIC PROOFS // 0 DOM UI // 0 B Z-BUF // 0 IMPORTS",
+        };
+        font.emit_text_2d(
+            &mut ui,
+            dock_title,
+            lay.bottom_dock.x + 10.0,
+            lay.bottom_dock.y + 10.0,
+            9.5,
+            accent_cyan,
+        );
+        let summary = format!(
+            "REPARSE={} | INCR={} | DELTAS={} | CURSOR={}:{} | PTR=({:.0},{:.0})",
+            inp.full_reparses,
+            inp.incremental_ticks,
+            inp.compat_deltas,
+            inp.cursor_line + 1,
+            inp.cursor_col + 1,
+            inp.pointer_x,
+            inp.pointer_y,
+        );
+        font.emit_text_2d(
+            &mut ui,
+            &summary,
+            lay.bottom_dock.x + 10.0,
+            lay.bottom_dock.y + 34.0,
+            9.0,
+            ink_dim,
+        );
+    }
+
+    let mvp_ui = mat4_ortho_2d_col_major(lay.width, lay.height);
+    let mut h = Sha256Hasher::new();
+    h.update(&lay.width.to_le_bytes());
+    h.update(&lay.height.to_le_bytes());
+    h.update(&[inp.mode as u8, inp.active_pane as u8]);
+    h.update(&inp.render_mode.to_le_bytes());
+    h.update(&inp.full_reparses.to_le_bytes());
+    h.update(&inp.incremental_ticks.to_le_bytes());
+    h.update(&inp.compat_deltas.to_le_bytes());
+    h.update(&(ui.data.len() as u32).to_le_bytes());
+    for &f in ui.data.iter().take(256) {
+        h.update(&f.to_bits().to_le_bytes());
+    }
+    let frame_sha256 = h.finalize();
+
+    WorkbenchFrameOutput {
+        ui,
+        mvp_ui,
+        hit_zones,
+        caret_rect,
+        frame_sha256,
+    }
+}

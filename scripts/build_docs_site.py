@@ -113,6 +113,7 @@ INTERNAL_CRATE_MODULES: dict[str, set[str]] = {
 INTERNAL_CRATE_TOKENS = (
     "vux-thumb-harness",
     "vux-wasm-shim",
+    "vux-studio-compat-wasm",
     "verify_adrs",
     "elf_audit",
 )

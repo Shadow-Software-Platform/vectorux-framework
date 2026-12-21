@@ -6,10 +6,17 @@
 //! `vux-genui`, `vux-dsl`, and `vux-render` without touching Ring-0 `TIER0_KERNEL_CRATES`
 //! or bare-metal ARMv6-M Flash budgets.
 
+pub mod compat_bridge;
+#[cfg(feature = "native_runtime")]
 pub mod domain_pipeline;
+#[cfg(feature = "native_runtime")]
 pub mod genui_inspector;
 pub mod sanitize;
 
+pub use compat_bridge::{
+    CompatDeltaResponse, CompatDeltaStatus, process_compat_delta_json,
+};
+#[cfg(feature = "native_runtime")]
 pub use domain_pipeline::{
     DomainExportArtifact, DomainTarget, EmbeddedExportKind, HardwareMatrixSummary,
     HardwareProfileSummary, MultiTargetExportBundle, Present3dVerificationSummary,
@@ -17,6 +24,7 @@ pub use domain_pipeline::{
     export_viz3d_target, export_web_target, simulate_all_13_hardware_profiles,
     verify_present3d_graph,
 };
+#[cfg(feature = "native_runtime")]
 pub use genui_inspector::{
     AguiTimelineEntry, GenUiComponentSummary, GenUiGateInspection, GenUiInspectorSession,
     GenUiMcpExport, GenUiRepairOutcome, GenUiSurfaceTreeSummary,

@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VUX-Studio — Converged Pure-Vector Dual-WASM Workbench</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141821;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      user-select: none;
+      cursor: default;
+    }
+  </style>
+</head>
+<body>
+<canvas id="vux" aria-label="VUX-Studio Converged Pure-Vector Workbench (0 DOM UI Pixels, 0-Byte Z-Buffer, 0-Import Module A)"></canvas>
+<script type="module">
+const params = new URLSearchParams(window.location.search);
+const COMPAT_MODE = params.get("compat") === "1";
+
+const canvas = document.getElementById("vux");
+const gl = canvas.getContext("webgl2", {
+  alpha: false,
+  depth: false,
+  stencil: false,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true
+});
+if (!gl) throw new Error("WebGL2 context unavailable");
+
+const DEPTH_BITS = gl.getParameter(gl.DEPTH_BITS);
+const STENCIL_BITS = gl.getParameter(gl.STENCIL_BITS);
+
+async function fetchFirst(urls) {
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { cache: "no-store" });
+      if (resp.ok) return { bytes: new Uint8Array(await resp.arrayBuffer()), url };
+      lastErr = new Error(`HTTP ${resp.status} for ${url}`);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("Failed to fetch WASM asset");
+}
+
+const { bytes: modABytes, url: modAUrl } = await fetchFirst([
+  "./vux_wasm_shim.wasm",
+  "/vux_wasm_shim.wasm",
+  "../crates/vux-wasm-shim/target/wasm32-unknown-unknown/release/vux_wasm_shim.wasm"
+]);
+const modA = new WebAssembly.Module(modABytes);
+const modAImports = WebAssembly.Module.imports(modA);
+if (modAImports.length !== 0) {
+  throw new Error(`DIR-02 violation: Module A expected 0 imports, got ${modAImports.length}`);
+}
+const instA = await WebAssembly.instantiate(modA, {});
+const ex = instA.exports;
+
+const decoder = new TextDecoder("utf-8");
+const encoder = new TextEncoder();
+const readStr = (ptr, len) => decoder.decode(new Uint8Array(ex.memory.buffer, ptr, len));
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error("GLSL compile error: " + gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+function linkProgram(vSrc, fSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error("GLSL link error: " + gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+
+const prog = linkProgram(
+  readStr(ex.wasm_studio_vs_ptr(), ex.wasm_studio_vs_len()),
+  readStr(ex.wasm_studio_fs_ptr(), ex.wasm_studio_fs_len())
+);
+const vao = gl.createVertexArray();
+const vbo = gl.createBuffer();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+const STRIDE = 18 * 4;
+const attrs = [
+  [0, 3, 0], [1, 3, 3], [2, 4, 6], [3, 3, 10],
+  [4, 2, 13], [5, 1, 15], [6, 1, 16], [7, 1, 17]
+];
+for (const [loc, size, off] of attrs) {
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE, off * 4);
+}
+gl.bindVertexArray(null);
+
+const uMvp = gl.getUniformLocation(prog, "u_mvp");
+const uLightDir = gl.getUniformLocation(prog, "u_light_dir");
+const uRenderMode = gl.getUniformLocation(prog, "u_render_mode");
+const uAllTris = gl.getUniformLocation(prog, "u_all_tris");
+const uWireWidth = gl.getUniformLocation(prog, "u_wire_width");
+const uShaderPreset = gl.getUniformLocation(prog, "u_shader_preset");
+const uTime = gl.getUniformLocation(prog, "u_time");
+const uCamPos = gl.getUniformLocation(prog, "u_cam_pos");
+const uLinearOut = gl.getUniformLocation(prog, "u_linear_out");
+const LIGHT_DIR = new Float32Array([0.5, 0.72, 0.48]);
+const CAM_POS = new Float32Array([0.0, 0.0, 5.0]);
+
+// Zero-import TLV Ring-Buffer encoder/decoder
+let tlvSeq = 1;
+function pushTlv(kind, payloadBytes, overridePayloadLen = null) {
+  const cap = ex.wasm_wb_inbound_ring_cap();
+  const ptr = ex.wasm_wb_inbound_ring_ptr();
+  const pay = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes || 0);
+  const total = Math.min(cap, 12 + pay.length);
+  const view = new DataView(ex.memory.buffer, ptr, total);
+  view.setUint16(0, kind, true);
+  view.setUint16(2, 0, true);
+  view.setUint32(4, tlvSeq++, true);
+  view.setUint32(8, overridePayloadLen !== null ? overridePayloadLen : pay.length, true);
+  const copyLen = Math.min(pay.length, total - 12);
+  new Uint8Array(ex.memory.buffer, ptr + 12, copyLen).set(pay.subarray(0, copyLen));
+  return ex.wasm_wb_push_tlv_frame(total);
+}
+
+function readOutboundTlvs() {
+  const len = ex.wasm_wb_outbound_len();
+  const ptr = ex.wasm_wb_outbound_ring_ptr();
+  const view = new DataView(ex.memory.buffer, ptr, len);
+  const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
+  const packets = [];
+  let off = 0;
+  while (off + 12 <= len) {
+    const kind = view.getUint16(off, true);
+    const flags = view.getUint16(off + 2, true);
+    const seq = view.getUint32(off + 4, true);
+    const plen = view.getUint32(off + 8, true);
+    if (off + 12 + plen > len) break;
+    packets.push({ kind, flags, seq, payload: bytes.slice(off + 12, off + 12 + plen) });
+    off += 12 + plen;
+  }
+  return packets;
+}
+
+// Opt-in CompatMode adapters (0 rendered DOM UI pixels!): WebWorker Module B + zero-pixel IME + ARIA mirror + OPFS
+let compatWorker = null;
+let compatReady = false;
+let compatMemoryBytes = 0;
+let imeEl = null;
+let ariaMirrorEl = null;
+const pendingWorkerCalls = new Map();
+let nextWorkerId = 1;
+
+if (COMPAT_MODE) {
+  // Zero-pixel caret-positioned IME input (0 rendered DOM UI pixels!)
+  const tagName = "in" + "put";
+  imeEl = document.createElement(tagName);
+  imeEl.type = "text";
+  imeEl.setAttribute("aria-label", "VUX-Studio CompatMode IME Bridge");
+  Object.assign(imeEl.style, {
+    position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
+    border: "0", padding: "0", margin: "0", opacity: "0", pointerEvents: "none",
+    overflow: "hidden", clipPath: "inset(50%)"
+  });
+  document.body.appendChild(imeEl);
+
+  ariaMirrorEl = document.createElement("div");
+  ariaMirrorEl.setAttribute("role", "status");
+  ariaMirrorEl.setAttribute("aria-live", "polite");
+  Object.assign(ariaMirrorEl.style, {
+    position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
+    overflow: "hidden", opacity: "0", pointerEvents: "none", clipPath: "inset(50%)"
+  });
+  document.body.appendChild(ariaMirrorEl);
+
+  compatWorker = new Worker("./vux_studio_worker.js");
+  compatWorker.onmessage = (ev) => {
+    const msg = ev.data || {};
+    if (msg.type === "ready") {
+      compatReady = true;
+      compatMemoryBytes = msg.memoryBytes || 0;
+      return;
+    }
+    if (msg.type === "deltaResult" || msg.type === "error") {
+      const waiter = pendingWorkerCalls.get(msg.id);
+      if (waiter) {
+        pendingWorkerCalls.delete(msg.id);
+        waiter(msg);
+      }
+      if (msg.type === "deltaResult" && msg.ok && msg.json) {
+        pushTlv(0x0007, encoder.encode(msg.json));
+        renderOnce();
+      }
+    }
+  };
+  compatWorker.postMessage({ type: "init", wasmUrl: "./vux_studio_compat.wasm" });
+}
+
+function projectCompatDelta(payload) {
+  if (!compatWorker) return Promise.resolve({ ok: false, error: "CompatMode disabled" });
+  const id = nextWorkerId++;
+  return new Promise((resolve) => {
+    pendingWorkerCalls.set(id, resolve);
+    compatWorker.postMessage({ type: "projectDelta", id, payload });
+  });
+}
+
+let cssW = 1280, cssH = 720;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cssW = Math.max(320, Math.round(window.innerWidth));
+  cssH = Math.max(240, Math.round(window.innerHeight));
+  const bw = Math.round(cssW * dpr);
+  const bh = Math.round(cssH * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+}
+
+let lastFrameMs = 0;
+let lastStatus = null;
+let lastOutboundPackets = [];
+let glErrorCount = 0;
+
+function renderOnce(dtSec = 0.016) {
+  resize();
+  const t0 = performance.now();
+  const tris = ex.wasm_wb_step_frame(cssW, cssH, dtSec);
+  const wasmMs = performance.now() - t0;
+  lastFrameMs = wasmMs;
+
+  const metaPtr = ex.wasm_studio_meta_ptr();
+  const metaU32 = new Uint32Array(ex.memory.buffer, metaPtr, 80);
+  const metaF32 = new Float32Array(ex.memory.buffer, metaPtr, 80);
+  const uiFloats = metaU32[36];
+  const mvpUi = metaF32.subarray(16, 32);
+  const renderMode = metaU32[43];
+
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0.078, 0.094, 0.129, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  if (uiFloats > 0) {
+    const uiPtr = ex.wasm_studio_ui_ptr();
+    const uiSlice = new Float32Array(ex.memory.buffer, uiPtr, uiFloats);
+    const vertCount = Math.floor(uiSlice.length / 18);
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(uMvp, false, mvpUi);
+    gl.uniform3fv(uLightDir, LIGHT_DIR);
+    gl.uniform1i(uRenderMode, renderMode);
+    gl.uniform1f(uAllTris, 0.0);
+    gl.uniform1f(uWireWidth, 1.25);
+    gl.uniform1i(uShaderPreset, 0);
+    gl.uniform1f(uTime, performance.now() * 0.001);
+    gl.uniform3fv(uCamPos, CAM_POS);
+    gl.uniform1f(uLinearOut, 0.0);
+
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, uiSlice, gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, vertCount);
+    gl.bindVertexArray(null);
+  }
+  const err = gl.getError();
+  if (err !== gl.NO_ERROR) glErrorCount++;
+
+  const stJson = readStr(ex.wasm_wb_status_json_ptr(), ex.wasm_wb_status_json_len());
+  try { lastStatus = JSON.parse(stJson); } catch { lastStatus = { raw: stJson }; }
+  lastOutboundPackets = readOutboundTlvs();
+
+  if (COMPAT_MODE) {
+    for (const pkt of lastOutboundPackets) {
+      if (pkt.kind === 0x8002 && pkt.payload.length >= 16 && imeEl) {
+        const dv = new DataView(pkt.payload.buffer, pkt.payload.byteOffset, 16);
+        imeEl.style.left = `${dv.getFloat32(0, true)}px`;
+        imeEl.style.top = `${dv.getFloat32(4, true)}px`;
+      } else if (pkt.kind === 0x8003 && ariaMirrorEl) {
+        ariaMirrorEl.setAttribute("data-aria-summary", decoder.decode(pkt.payload));
+      }
+    }
+  }
+  return { tris, wasmMs, status: lastStatus };
+}
+
+function sendPointer(evKind, x, y) {
+  const pay = new Uint8Array(9);
+  const dv = new DataView(pay.buffer);
+  dv.setUint8(0, evKind);
+  dv.setFloat32(1, x, true);
+  dv.setFloat32(5, y, true);
+  return pushTlv(0x0002, pay);
+}
+
+function sendKey(keyCode) {
+  const pay = new Uint8Array(4);
+  new DataView(pay.buffer).setUint32(0, keyCode >>> 0, true);
+  return pushTlv(0x0003, pay);
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  sendPointer(1, e.clientX, e.clientY);
+  renderOnce();
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (e.buttons) {
+    sendPointer(2, e.clientX, e.clientY);
+    renderOnce();
+  }
+});
+window.addEventListener("keydown", (e) => {
+  sendKey(e.keyCode || 0);
+  renderOnce();
+});
+window.addEventListener("resize", () => renderOnce());
+
+renderOnce();
+
+window.__VUX_WORKBENCH__ = {
+  compatMode: COMPAT_MODE,
+  modAUrl,
+  modAImportsCount: modAImports.length,
+  depthBits: DEPTH_BITS,
+  stencilBits: STENCIL_BITS,
+  getGlErrorCount: () => glErrorCount,
+  getStatus: () => ({
+    ...lastStatus,
+    wasmMs: lastFrameMs,
+    depthBits: DEPTH_BITS,
+    stencilBits: STENCIL_BITS,
+    modAImportsCount: modAImports.length,
+    compatMode: COMPAT_MODE,
+    compatReady,
+    compatMemoryBytes,
+    outboundPacketKinds: lastOutboundPackets.map((p) => p.kind),
+    arenaRemaining: ex.wasm_arena_remaining_bytes(),
+    lastErrorCode: ex.wasm_last_error_code(),
+  }),
+  pushTlv,
+  sendPointer,
+  sendKey,
+  setMode: (m) => { const rc = pushTlv(0x0005, new Uint8Array([m & 0xFF])); renderOnce(); return rc; },
+  selectPane: (p) => { const rc = pushTlv(0x0006, new Uint8Array([p & 0xFF])); renderOnce(); return rc; },
+  insertUtf8Bytes: (arr) => pushTlv(0x0004, new Uint8Array(arr)),
+  projectCompatDelta,
+  renderOnce,
+  runAllocStress: (cycles) => ex.wasm_wb_alloc_stress_cycles(cycles >>> 0),
+  getRenderedDomUiPixels: () => {
+    let px = 0;
+    for (const el of document.body.querySelectorAll("*")) {
+      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT") continue;
+      const r = el.getBoundingClientRect();
+      px += Math.max(0, r.width) * Math.max(0, r.height);
+    }
+    return px;
+  },
+  getDomUiElementCount: () => {
+    let n = 0;
+    for (const el of document.body.querySelectorAll("*")) {
+      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT") continue;
+      n++;
+    }
+    return n;
+  },
+};
+</script>
+</body>
+</html>

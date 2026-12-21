@@ -281,7 +281,7 @@ def audit_dir02_and_dir05() -> list[str]:
     # Scan ALL Rust sources across crates/ with real lexer stripping:
     # - Workspace crates: ZERO `\bunsafe\b` keywords anywhere (blocks, fn, impl, trait, extern, attrs)
     # - Low-level target shims (vux-wasm-shim, vux-thumb-harness): ZERO `unsafe {` blocks
-    shim_markers = ("vux-wasm-shim", "vux-thumb-harness")
+    shim_markers = ("vux-wasm-shim", "vux-thumb-harness", "vux-studio-compat-wasm")
     any_unsafe_rx = re.compile(r"\bunsafe\b")
     unsafe_block_rx = re.compile(r"\bunsafe\s*\{")
     scan_roots = [ROOT / "crates"]
@@ -301,9 +301,12 @@ def audit_dir02_and_dir05() -> list[str]:
                 if any_unsafe_rx.search(cleaned):
                     errors.append(f"G-03 violation: unsafe keyword detected in {rs.relative_to(ROOT)}")
 
-    # DIR-01 / DIR-05: studio/index.html & studio/dsl_ide.html banlist clean
-    for html_name in ("index.html", "dsl_ide.html"):
-        studio_html = (ROOT / "studio" / html_name).read_text(encoding="utf-8")
+    # DIR-01 / DIR-05: studio/index.html, studio/dsl_ide.html & studio/vux_studio.html banlist clean
+    for html_name in ("index.html", "dsl_ide.html", "vux_studio.html"):
+        studio_path = ROOT / "studio" / html_name
+        if not studio_path.exists():
+            continue
+        studio_html = studio_path.read_text(encoding="utf-8")
         for tok in BANNED_STUDIO_TOKENS:
             if tok in studio_html:
                 errors.append(f"DIR-01/05 violation: banned token '{tok}' found in studio/{html_name}")

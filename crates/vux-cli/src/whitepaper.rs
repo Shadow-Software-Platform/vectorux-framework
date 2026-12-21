@@ -1402,7 +1402,9 @@ fn audit_zero_unsafe_blocks(root: &Path) -> bool {
             return false;
         };
         let norm = f.to_string_lossy().replace('\\', "/");
-        let is_abi_shim = norm.contains("/vux-wasm-shim/") || norm.contains("/vux-thumb-harness/");
+        let is_abi_shim = norm.contains("/vux-wasm-shim/")
+            || norm.contains("/vux-thumb-harness/")
+            || norm.contains("/vux-studio-compat-wasm/");
         let cleaned = strip_rust_comments_and_strings(&src);
         if contains_unsafe_block_or_item(&cleaned, is_abi_shim) {
             return false;

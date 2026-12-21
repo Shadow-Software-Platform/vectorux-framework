@@ -21,6 +21,7 @@ members = [
 exclude = [
     "crates/vux-thumb-harness",
     "crates/vux-wasm-shim",
+    "crates/vux-studio-compat-wasm",
 ]
 
 [workspace.package]

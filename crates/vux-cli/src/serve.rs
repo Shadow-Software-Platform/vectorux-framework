@@ -505,6 +505,48 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "vux_wasm_shim.wasm missing"),
             }
         }
+        ("GET", "/workbench") | ("GET", "/vux_studio.html") | ("GET", "/studio") => {
+            let p = ctx.studio_dir.join("vux_studio.html");
+            match fs::read(&p) {
+                Ok(bytes) => write_http_response(
+                    &mut stream,
+                    200,
+                    "OK",
+                    "text/html; charset=utf-8",
+                    &bytes,
+                    Some("Set-Cookie: vux_live=1; Path=/; SameSite=Strict\r\n"),
+                ),
+                Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/vux_studio.html missing"),
+            }
+        }
+        ("GET", "/vux_studio_worker.js") => {
+            let p = ctx.studio_dir.join("vux_studio_worker.js");
+            match fs::read(&p) {
+                Ok(bytes) => write_http_response(
+                    &mut stream,
+                    200,
+                    "OK",
+                    "application/javascript; charset=utf-8",
+                    &bytes,
+                    None,
+                ),
+                Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/vux_studio_worker.js missing"),
+            }
+        }
+        ("GET", "/vux_studio_compat.wasm") => {
+            let p = ctx.studio_dir.join("vux_studio_compat.wasm");
+            match fs::read(&p) {
+                Ok(bytes) => write_http_response(
+                    &mut stream,
+                    200,
+                    "OK",
+                    "application/wasm",
+                    &bytes,
+                    None,
+                ),
+                Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/vux_studio_compat.wasm missing"),
+            }
+        }
         ("GET", "/api/health") => {
             let mut obj = JsonVal::obj();
             obj.insert("status".into(), JsonVal::str_val("ok"));

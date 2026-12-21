@@ -11,9 +11,9 @@
     720
   ],
   "wasm_artifact": {
-    "size_bytes": 4988357,
+    "size_bytes": 4941262,
     "import_count": 0,
-    "arena_peak_bytes": 16960608,
+    "arena_peak_bytes": 16945616,
     "arena_delta_120_frames_bytes": 0
   },
   "scene1_solid_metrics": {
@@ -179,7 +179,7 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "eba7a6c8a8ec00b72b7035adbbacf1c917ec1d269a47fee51bf7e5e931aedddc",
+  "deterministic_payload_sha256": "6b5da3e1f7b5b28bb069839f72e8591ca1ed83fe1d61655bd7f7820f3b29b98c",
   "screenshots": [
     "proofs/renders/studio_01_solid.png",
     "proofs/renders/studio_02_occluded_wire.png",
@@ -193,18 +193,18 @@
     "proofs/renders/studio_10_lumina_3dgs.png"
   ],
   "run_metadata": {
-    "timestamp_utc": "2026-12-15T00:49:43Z",
-    "wasm_120_frame_median_ms": 3.3,
-    "wasm_120_frame_p99_ms": 3.7,
+    "timestamp_utc": "2026-12-21T20:52:33Z",
+    "wasm_120_frame_median_ms": 3.5,
+    "wasm_120_frame_p99_ms": 4.1,
     "zbuf_comparison": {
       "certified_depth_bits": 0,
-      "certified_median_ms": 3.3,
-      "certified_p99_ms": 3.7,
+      "certified_median_ms": 3.5,
+      "certified_p99_ms": 4.1,
       "zbuf_depth_bits": 24,
       "zbuf_bench_enabled": true,
-      "zbuf_median_ms": 3.3,
-      "zbuf_p99_ms": 3.8
+      "zbuf_median_ms": 3.2,
+      "zbuf_p99_ms": 4.1
     },
-    "wall_clock_ms": 8797.44
+    "wall_clock_ms": 7509.69
   }
 }

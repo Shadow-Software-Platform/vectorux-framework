@@ -22,6 +22,8 @@ extern crate alloc;
 #[cfg(any(test, feature = "host_parity"))]
 extern crate std;
 
+pub mod workbench_abi;
+
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};

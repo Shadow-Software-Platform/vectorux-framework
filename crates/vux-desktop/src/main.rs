@@ -20,7 +20,11 @@ use vux_desktop::{
     render_desktop_braille, render_desktop_png, render_desktop_rgba8, silence_fb_console,
     spawn_linux_input_hub,
 };
-use vux_render::encode_rgba8_png;
+use vux_math::Viewport;
+use vux_render::{
+    DisplayBackend, RgbRasterBackend, RuntimeTarget, VuxScreenGraph, encode_rgba8_png,
+    migrate_sor_v1_to_v2, project_screen,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -41,6 +45,9 @@ fn main() -> ExitCode {
         let width = parse_u32_flag(&args, "--width").unwrap_or(1280);
         let height = parse_u32_flag(&args, "--height").unwrap_or(800);
         let out_path = parse_str_flag(&args, "--out").unwrap_or_else(|| "vux_desktop.png".to_string());
+        if let Some(screen_path) = parse_str_flag(&args, "--screen") {
+            return run_headless_screen(&screen_path, width, height, &out_path);
+        }
         return run_headless(width, height, wireframe, &out_path);
     }
 
@@ -96,6 +103,85 @@ fn run_self_test() -> ExitCode {
         f2.sha256_hex(),
         f1.primitives_drawn,
         f1.glyphs_drawn
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_headless_screen(screen_path: &str, width: u32, height: u32, out_path: &str) -> ExitCode {
+    let raw = match fs::read_to_string(screen_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[VECTORUX-OS] failed to read screen '{screen_path}': {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let raw = raw.trim_start_matches('\u{FEFF}');
+    let graph = if raw.trim_start().starts_with('{') {
+        match VuxScreenGraph::from_canonical_json(raw) {
+            Ok(g) => g,
+            Err(_) => match migrate_sor_v1_to_v2(raw) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("[VECTORUX-OS] invalid .vux SoR '{screen_path}': {e:?}");
+                    return ExitCode::FAILURE;
+                }
+            },
+        }
+    } else {
+        let bundle = vux_dsl::compile_dsl(raw);
+        let errors: Vec<_> = bundle
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == vux_dsl::DslSeverity::Error)
+            .collect();
+        if !errors.is_empty() {
+            for err in &errors {
+                eprintln!("[VECTORUX-OS] DSL error: {}", err.message);
+            }
+            return ExitCode::FAILURE;
+        }
+        let Some(first_screen) = bundle.screens.values().next() else {
+            eprintln!("[VECTORUX-OS] no compiled screen in '{screen_path}'");
+            return ExitCode::FAILURE;
+        };
+        first_screen.graph.clone()
+    };
+
+    let proj = match project_screen(&graph, RuntimeTarget::AppUi, 0.0, 0) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[VECTORUX-OS] screen projection failed: {e:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut inp = proj.as_render_input();
+    inp.viewport = Viewport::new(width.clamp(64, 4096), height.clamp(64, 4096), 1.0, 32);
+    let out = match RgbRasterBackend::png().render(&inp) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("[VECTORUX-OS] screen render failed: {e:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if out.z_buffer_bytes != 0 {
+        eprintln!("[VECTORUX-OS] DIR-01 violation: z_buffer_bytes={}", out.z_buffer_bytes);
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = fs::write(out_path, &out.bytes) {
+        eprintln!("[VECTORUX-OS] failed to write '{out_path}': {e}");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "[VECTORUX-OS] headless screen OK: screen={} path={} {}x{} png_bytes={} sha256={} prims={} glyphs={} z_buf={}B",
+        screen_path,
+        out_path,
+        out.viewport_w,
+        out.viewport_h,
+        out.bytes.len(),
+        out.sha256_hex(),
+        out.primitives_drawn,
+        out.glyphs_drawn,
+        out.z_buffer_bytes
     );
     ExitCode::SUCCESS
 }

@@ -886,7 +886,7 @@ async function boot() {
       // Home Left-Side Vertical Depth Rail + Bottom-Right Emerald Coord Readout (Exact prod_home.png!)
       if (home3d) {
         const worlds = ['w1-hero', 'w2-hardware', 'w3-crates', 'w4-architecture', 'w5-benchmarks', 'w6-getstarted'];
-        const wNames = ['01 · EQUATION', '02 · ANYWHERE', '03 · 16 CRATES', '04 · ARCHIFY', '05 · WHY BSP?', '06 · COURSE'];
+        const wNames = ['01 · EQUATION', '02 · ANYWHERE', '03 · 17 CRATES', '04 · ARCHIFY', '05 · WHY BSP?', '06 · COURSE'];
         if (gl.cssW >= 1040) {
           const rx = 22, ry = Math.round(gl.cssH * 0.5 - 102);
           gl.pushBox(rx, ry, 1, 204, pal.hairline);

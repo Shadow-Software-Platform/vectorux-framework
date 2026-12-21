@@ -11,6 +11,7 @@ mod dsl_cmd;
 mod dsl_lsp;
 mod elf_audit;
 mod library_cmd;
+mod platform_cmd;
 mod run_cmd;
 mod screen_cmd;
 mod serve;
@@ -73,6 +74,8 @@ fn print_usage() {
            vux verify --suite <adr|all> [--adr 01,02,...] [--receipt-dir|--out-dir <dir>]\n\
            vux whitepaper <sync|verify> [--root <dir>]\n\
            vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]\n\
+           vux platform [init|verify-wal] [--project <dir>] [--host 127.0.0.1] [--port 8787] [--studio-dir studio]\n\
+           vux bundle <export|import|diff|push|pull> [args]\n\
            vux run <app.vuxdsl> [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]\n\
            vux demo <web|viz3d|present3d|export-all> [--mode <math|bigdata|telemetry|overview|live3d>] [--width <W>] [--height <H>] [--snapshot <out.png>] [--svg <out.svg>] [--out-dir <dir>] [--wireframe]\n\
            vux screen <list|inspect|validate|hash|project|render|export|export-preset|migrate> [args]\n\
@@ -105,6 +108,8 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "run" => run_cmd::run_app_cli(&args[1..]),
         "demo" => demo_cmd::run_demo_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),
+        "platform" => platform_cmd::run_platform_cli(&args[1..]),
+        "bundle" => platform_cmd::run_bundle_cli(&args[1..]),
         other => Err(format!("unknown subcommand '{}'", other)),
     }
 }

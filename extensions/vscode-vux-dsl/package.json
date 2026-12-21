@@ -43,6 +43,10 @@
       {
         "command": "vuxdsl.restartServer",
         "title": "VectorUX: Restart VUX-DSL Language Server"
+      },
+      {
+        "command": "vuxdsl.syncToStudio",
+        "title": "VectorUX: Live Sync Current File to Local VUX-Studio Platform"
       }
     ],
     "configuration": {
@@ -52,6 +56,11 @@
           "type": "string",
           "default": "vux",
           "description": "Path to the `vux` CLI binary (`vux dsl lsp`)."
+        },
+        "vuxdsl.platformUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8787",
+          "description": "Loopback URL of the local `vux platform` daemon for live VUX-Studio sync."
         }
       }
     }

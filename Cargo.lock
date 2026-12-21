@@ -3198,6 +3198,7 @@ dependencies = [
  "vux-genui",
  "vux-html",
  "vux-math",
+ "vux-platform",
  "vux-present3d",
  "vux-render",
  "vux-runtime",
@@ -3213,6 +3214,7 @@ name = "vux-desktop"
 version = "0.3.0"
 dependencies = [
  "vux-bsp",
+ "vux-dsl",
  "vux-font",
  "vux-html",
  "vux-math",
@@ -3264,6 +3266,17 @@ name = "vux-math"
 version = "0.3.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "vux-platform"
+version = "0.3.0"
+dependencies = [
+ "vux-dsl",
+ "vux-math",
+ "vux-render",
+ "vux-splat",
+ "vux-studio-core",
 ]
 
 [[package]]

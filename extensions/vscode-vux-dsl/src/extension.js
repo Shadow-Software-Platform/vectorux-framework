@@ -7,6 +7,7 @@
  */
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -629,6 +630,21 @@ function activate(context) {
         }
       });
     }),
+    vscode.commands.registerCommand("vuxdsl.syncToStudio", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const doc = editor.document;
+      const cfg = vscode.workspace.getConfiguration("vuxdsl");
+      const baseUrl = String(cfg.get("platformUrl", "http://127.0.0.1:8787") || "http://127.0.0.1:8787");
+      const relName = sanitizeRelFilename(path.basename(doc.fileName || "active.vuxdsl"));
+      try {
+        const res = await syncDocumentToPlatform(baseUrl, relName, doc.getText());
+        outputChannel.appendLine(`[vux-platform] synced ${relName} -> ${res}`);
+        vscode.window.showInformationMessage(`VectorUX Studio synced ${relName}.`);
+      } catch (err) {
+        vscode.window.showErrorMessage(`VUX-Studio sync failed: ${err.message}`);
+      }
+    }),
     {
       dispose: () => {
         if (activeClient === client) activeClient = null;
@@ -636,6 +652,61 @@ function activate(context) {
       },
     }
   );
+}
+
+function sanitizeRelFilename(name) {
+  const clean = String(name || "active.vuxdsl").replace(/[^A-Za-z0-9._-]/g, "_");
+  return clean.replace(/^\.+/, "") || "active.vuxdsl";
+}
+
+function syncDocumentToPlatform(platformBaseUrl, relPath, textContent) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try {
+      u = new URL(platformBaseUrl);
+    } catch (e) {
+      reject(new Error(`invalid platformUrl '${platformBaseUrl}'`));
+      return;
+    }
+    const host = u.hostname;
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+      reject(new Error(`refusing non-loopback platformUrl host '${host}'`));
+      return;
+    }
+    const safeRel = sanitizeRelFilename(relPath);
+    const payload = Buffer.from(String(textContent || ""), "utf8");
+    const req = http.request(
+      {
+        hostname: host,
+        port: Number(u.port || 8787),
+        path: `/api/files/${encodeURIComponent(safeRel)}`,
+        method: "PUT",
+        headers: {
+          Host: `${host}:${Number(u.port || 8787)}`,
+          Origin: `${u.protocol}//${host}:${Number(u.port || 8787)}`,
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Length": payload.length,
+        },
+        timeout: 3000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8");
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(body);
+          } else {
+            reject(new Error(`HTTP ${res.statusCode}: ${body}`));
+          }
+        });
+      }
+    );
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("platform sync timed out")));
+    req.write(payload);
+    req.end();
+  });
 }
 
 function deactivate() {
@@ -647,4 +718,11 @@ function deactivate() {
   return undefined;
 }
 
-module.exports = { activate, deactivate, VuxLspStdioClient, SEMANTIC_TOKEN_TYPES };
+module.exports = {
+  activate,
+  deactivate,
+  VuxLspStdioClient,
+  SEMANTIC_TOKEN_TYPES,
+  sanitizeRelFilename,
+  syncDocumentToPlatform,
+};

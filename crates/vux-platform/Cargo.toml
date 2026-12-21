@@ -1,0 +1,19 @@
+[package]
+name = "vux-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX Local & SaaS Platform Daemon: .vuxproj/ SHA-256 hash-chained WAL, deterministic .vuxbundle codec, hardened HTTP/1.1 + CSWSH WebSocket relay"
+
+[dependencies]
+vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
+vux-splat = { version = "0.3.0", path = "../vux-splat" }
+vux-render = { version = "0.3.0", path = "../vux-render", features = ["std", "splat_q16"] }
+vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["std"] }
+vux-studio-core = { version = "0.3.0", path = "../vux-studio-core", default-features = false }

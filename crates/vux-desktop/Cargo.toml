@@ -21,3 +21,4 @@ vux-font = { version = "0.3.0", path = "../vux-font", features = ["alloc", "f64"
 vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["alloc", "f64"] }
 vux-html = { version = "0.3.0", path = "../vux-html" }
 vux-render = { version = "0.3.0", path = "../vux-render", features = ["alloc", "f64", "font-mode2"] }
+vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["alloc", "f64"] }

@@ -103,7 +103,8 @@ CRATE_SPECS = [
     ("vux-viz3d", "vux_viz3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 2 3D Visualization: Lambertian math surfaces/RK4 fields, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry topology & flame bars"),
     ("vux-present3d", "vux_present3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 3 Sequenced 3D Presentation: multidimensional 3D slide constellation, diegetic 3D cards, embedded live 3D/widgets, Undo/Redo & JSON persistence"),
     ("vux-studio-core", "vux_studio_core", "Platform", "std · 0 unsafe", "VUX-Studio multi-domain bridge: GenUI A2UI/AG-UI/MCP inspector + one-click repair loop, unified 5-target exporter, 13-HW matrix & R-09 sanitization"),
-    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (10 subcommands incl. demo export-all, sim --all --json & splat), LSP 3.17 language server, hardware simulator & dev server"),
+    ("vux-platform", "vux_platform", "Platform", "std · 0 external deps · 0 unsafe", "Local & SaaS platform daemon: .vuxproj/ SHA-256 hash-chained WAL + crash recovery, .vuxbundle archive codec, hardened HTTP/1.1 & CSWSH WebSocket sync"),
+    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (12 subcommands incl. platform, bundle, demo export-all, sim --all --json & splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]
 
@@ -169,7 +170,9 @@ CLI_COMMANDS = [
     ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
     ("sim", "vux sim <profiles|run|export-flipper> [--all --json] [args]", "Simulate single or all 13 hardware profiles (--all --json) with exact display axioms and 0 B Z-buffer."),
     ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
-    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
+    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/workbench, /studio/) and Live VUX-DSL IDE (/ide/)."),
+    ("platform", "vux platform [init|verify-wal] [--project dir] [--host 127.0.0.1] [--port 8787]", "Run local VUX-Studio platform daemon with .vuxproj/ SHA-256 hash-chained WAL, crash recovery & CSWSH WebSocket relay."),
+    ("bundle", "vux bundle <export|import|diff|push|pull> [args]", "Create, verify, diff, push, and pull deterministic bomb-safe/zip-slip-safe .vuxbundle project archives."),
 ]
 
 BANNED_PORTAL_TERMS = (

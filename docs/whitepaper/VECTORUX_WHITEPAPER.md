@@ -378,11 +378,11 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#2561`, `7df93e181a90`)
+### Number One System of Record (SoR) Governance Ledger (seq `#2605`, `f7e7519081ca`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #2561` (`7df93e181a90`) |
+| **Governance Stream Watermark** | `seq #2605` (`f7e7519081ca`) |
 | **Active Authoritative Directives (L2)** | `18` |
 | **Active Architectural Decisions (ADRs)** | `35` |
 | **Institutional Lessons Learned** | `42` (`32` verified) |

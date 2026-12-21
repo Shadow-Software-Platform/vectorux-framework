@@ -1,0 +1,19 @@
+{
+  "schema": "vux-firecracker-rootfs/v1",
+  "rootfs_image": "/var/lib/vux-microvm/vux-export-rootfs-v2.squashfs",
+  "rootfs_format": "squashfs",
+  "rootfs_read_only": true,
+  "rootfs_size_mib": 1228,
+  "toolchain_packages": [
+    "rustc-1.89.0",
+    "target-thumbv6m-none-eabi",
+    "rust-lld",
+    "mesa-lavapipe",
+    "swiftshader-vk"
+  ],
+  "vcpu_count": 2,
+  "mem_size_mib": 512,
+  "network_interfaces": 0,
+  "snapshot_restore_sla_ms": 125,
+  "wall_timeout_ms": 30000
+}

@@ -11,14 +11,19 @@
 //!   and `Origin` CSWSH (`403`) WebSocket (RFC 6455) relay.
 //! - SaaS control plane (`P5`): asymmetric Ed25519 (`RFC 8032`) capability auth (`kid` rotation, `jti` deny-list, `token_epoch` revocation, `±30 s` clock-skew bounds), 4-role RBAC (`Owner`/`Editor`/`Viewer`/`Agent`), convergent multiplayer Property-LWW + fractional indexing + structural tombstones + `is_ancestor` cycle rejection + per-user inverse-delta undo, `v1 -> v2` schema negotiation (`ERR_SCHEMA_MISMATCH`), and `/api/{health,ready,metrics}`.
 
+pub mod asset_fetch;
 pub mod auth;
 pub mod bundle;
 pub mod daemon;
 pub mod health;
 pub mod http_codec;
 pub mod lww_state;
+pub mod microvm_runner;
 pub mod project_store;
+pub mod quota;
 pub mod rbac;
+pub mod sandbox_wasi;
+pub mod worker_pool;
 pub mod ws_sync;
 
 use core::fmt;
@@ -84,6 +89,10 @@ impl fmt::Display for PlatformError {
 
 impl std::error::Error for PlatformError {}
 
+pub use asset_fetch::{
+    AssetFetchPolicy, ValidatedAssetUri, is_forbidden_ipv4, is_forbidden_ipv6, validate_asset_uri,
+    validate_spz_payload_bounded,
+};
 pub use auth::{
     AuthVerifier, Ed25519Issuer, KeyRing, MAX_CLOCK_SKEW_SECS, TokenClaims, hmac_sha256,
     now_epoch_secs,
@@ -103,9 +112,23 @@ pub use http_codec::{
 pub use lww_state::{
     HlcStamp, LwwDocument, LwwNodeRecord, LwwRegister, PropField, PropValue, SyncOp,
 };
+pub use microvm_runner::{
+    DEFAULT_ROOTFS_SIZE_MIB, MicroVmConfig, MicroVmWarmPool, SNAPSHOT_RESTORE_SLA_MS, WarmVmSlot,
+};
 pub use project_store::{
     PROJECT_SCHEMA_VERSION, ProjectManifest, ProjectStore, WAL_GENESIS_PREV_HASH, WalRecord,
     WalRecoveryReport, WalVerificationReport, atomic_write_file, sha256_hex, validate_rel_path,
 };
+pub use quota::{
+    MAX_2DGS_DIM, MAX_2DGS_ITERS, MAX_SAAS_A2UI_SPLATS, MAX_SPLAT_COUNT,
+    MAX_SPZ_UNCOMPRESSED_BYTES, MAX_VIZ3D_DATASET_SIZE, QuotaMeter, TenantQuotaPolicy, TenantUsage,
+};
 pub use rbac::{Permission, Role, authorize, is_permitted};
+pub use sandbox_wasi::{
+    WasiExportRequest, WasiExportResult, WasiExportTarget, WasiSandboxLimits,
+    execute_wasi_sandboxed_export,
+};
+pub use worker_pool::{
+    ExportJob, ExportJobKind, JobState, MAX_JOB_ATTEMPTS, MAX_QUEUE_DEPTH, ReapReport, WorkerPool,
+};
 pub use ws_sync::{SequencedOp, SyncRelayHub, SyncWireMsg};

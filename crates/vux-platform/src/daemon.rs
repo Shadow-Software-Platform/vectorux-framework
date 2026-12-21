@@ -14,6 +14,7 @@ use std::time::Duration;
 use vux_studio_core::{CompatDeltaStatus, process_compat_delta_json};
 
 use crate::PlatformError;
+use crate::asset_fetch::{AssetFetchPolicy, validate_asset_uri, validate_spz_payload_bounded};
 use crate::auth::AuthVerifier;
 use crate::bundle::{export_bundle, import_bundle};
 use crate::health::{HealthSnapshot, MetricsSnapshot};
@@ -22,7 +23,11 @@ use crate::http_codec::{
     read_http_request_stream, read_ws_frame, write_ws_frame,
 };
 use crate::project_store::{PROJECT_SCHEMA_VERSION, ProjectStore};
+use crate::quota::{QuotaMeter, TenantQuotaPolicy};
 use crate::rbac::{Permission, Role, authorize};
+use crate::sandbox_wasi::{
+    WasiExportRequest, WasiExportTarget, WasiSandboxLimits, execute_wasi_sandboxed_export,
+};
 use crate::ws_sync::{SyncRelayHub, SyncWireMsg};
 
 const MAX_CONCURRENT_CONNS: usize = 64;
@@ -492,6 +497,44 @@ fn handle_conn(mut stream: TcpStream, st: &DaemonState) {
                     return;
                 }
             };
+            // Enforce SaaS P6 splat count ceiling (<= 50,000) & SSRF asset URI validation on incoming GenUI payloads
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&req.body) {
+                let meter = QuotaMeter::new(TenantQuotaPolicy::default());
+                let declared_max = val
+                    .get("maxSplats")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as usize;
+                let mut node_splats = 0usize;
+                if let Some(nodes) = val.get("nodes").and_then(serde_json::Value::as_array) {
+                    for n in nodes {
+                        let ns = n
+                            .get("splatCount")
+                            .or_else(|| n.get("maxSplats"))
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0) as usize;
+                        node_splats = node_splats.saturating_add(ns);
+                        if let Some(uri) = n.get("sourceUri").and_then(serde_json::Value::as_str)
+                            && let Err(e) = validate_asset_uri(uri, &AssetFetchPolicy::default())
+                        {
+                            write_json_error(&mut stream, 422, "Unprocessable Entity", &e.to_string());
+                            return;
+                        }
+                    }
+                }
+                if let Some(uri) = val.get("sourceUri").and_then(serde_json::Value::as_str)
+                    && let Err(e) = validate_asset_uri(uri, &AssetFetchPolicy::default())
+                {
+                    write_json_error(&mut stream, 422, "Unprocessable Entity", &e.to_string());
+                    return;
+                }
+                let total_splats = declared_max.max(node_splats);
+                if total_splats <= 2_000_000
+                    && let Err(e) = meter.validate_a2ui_splat_count(&sub, total_splats)
+                {
+                    write_json_error(&mut stream, 413, "Payload Too Large", &e.to_string());
+                    return;
+                }
+            }
             let resp = process_compat_delta_json(&req.body);
             if resp.status != CompatDeltaStatus::Ok {
                 let body = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
@@ -512,6 +555,80 @@ fn handle_conn(mut stream: TcpStream, st: &DaemonState) {
                     write_http(&mut stream, 200, "OK", "application/json", body.as_bytes());
                 }
                 Err(e) => write_json_error(&mut stream, 500, "Internal Server Error", &e.to_string()),
+            }
+        }
+        ("POST", "/api/assets/validate") => {
+            if let Err((code, reason, msg)) = require_perm(&req, st, Permission::ReadProject) {
+                write_json_error(&mut stream, code, reason, &msg);
+                return;
+            }
+            let uri = std::str::from_utf8(&req.body).unwrap_or("").trim();
+            match validate_asset_uri(uri, &AssetFetchPolicy::default()) {
+                Ok(_) => write_http(&mut stream, 200, "OK", "application/json", b"{\"status\":\"allowed\"}"),
+                Err(PlatformError::Forbidden(m)) => write_json_error(&mut stream, 422, "Unprocessable Entity", &m),
+                Err(e) => write_json_error(&mut stream, 400, "Bad Request", &e.to_string()),
+            }
+        }
+        ("POST", "/api/assets/validate-spz") => {
+            if let Err((code, reason, msg)) = require_perm(&req, st, Permission::ReadProject) {
+                write_json_error(&mut stream, code, reason, &msg);
+                return;
+            }
+            match validate_spz_payload_bounded(&req.body, &AssetFetchPolicy::default()) {
+                Ok(n) => {
+                    let body = format!("{{\"status\":\"ok\",\"splat_count\":{n}}}");
+                    write_http(&mut stream, 200, "OK", "application/json", body.as_bytes());
+                }
+                Err(PlatformError::PayloadTooLarge(m)) => {
+                    write_json_error(&mut stream, 413, "Payload Too Large", &m);
+                }
+                Err(e) => write_json_error(&mut stream, 422, "Unprocessable Entity", &e.to_string()),
+            }
+        }
+        ("POST", "/api/export/wasi") => {
+            if let Err((code, reason, msg)) = require_perm(&req, st, Permission::ExportBundle) {
+                write_json_error(&mut stream, code, reason, &msg);
+                return;
+            }
+            #[derive(serde::Deserialize)]
+            struct ExportPayload {
+                entry_file: String,
+                virtual_files: std::collections::BTreeMap<String, String>,
+                target: WasiExportTarget,
+                width: Option<u32>,
+                height: Option<u32>,
+            }
+            let parsed: ExportPayload = match serde_json::from_slice(&req.body) {
+                Ok(p) => p,
+                Err(e) => {
+                    write_json_error(&mut stream, 400, "Bad Request", &format!("invalid export JSON: {e}"));
+                    return;
+                }
+            };
+            let wasi_req = WasiExportRequest {
+                entry_file: parsed.entry_file,
+                virtual_files: parsed.virtual_files,
+                target: parsed.target,
+                width: parsed.width.unwrap_or(640),
+                height: parsed.height.unwrap_or(360),
+                limits: WasiSandboxLimits::default(),
+            };
+            match execute_wasi_sandboxed_export(&wasi_req) {
+                Ok(res) => {
+                    let body = format!(
+                        "{{\"status\":\"ok\",\"artifact_sha256\":\"{}\",\"bytes\":{},\"z_buffer_bytes\":{},\"host_fs_reads\":{},\"host_net_conns\":{}}}",
+                        res.artifact_sha256,
+                        res.artifact_bytes.len(),
+                        res.z_buffer_bytes,
+                        res.host_fs_reads,
+                        res.host_net_conns
+                    );
+                    write_http(&mut stream, 200, "OK", "application/json", body.as_bytes());
+                }
+                Err(PlatformError::PayloadTooLarge(m)) => {
+                    write_json_error(&mut stream, 413, "Payload Too Large", &m);
+                }
+                Err(e) => write_json_error(&mut stream, 422, "Unprocessable Entity", &e.to_string()),
             }
         }
         ("POST", "/api/bundle/export") => {

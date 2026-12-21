@@ -491,10 +491,18 @@ fn decode_huffman_block(
                     requested: new_len,
                 });
             }
-            out.reserve(match_len);
-            for _ in 0..match_len {
-                let b = out[out.len() - dist];
-                out.push(b);
+            if dist == 1 {
+                let b = out[out.len() - 1];
+                out.resize(new_len, b);
+            } else if dist >= match_len {
+                let start = out.len() - dist;
+                out.extend_from_within(start..start + match_len);
+            } else {
+                out.reserve(match_len);
+                for _ in 0..match_len {
+                    let b = out[out.len() - dist];
+                    out.push(b);
+                }
             }
         }
     }

@@ -1160,7 +1160,13 @@ impl A2uiSurface {
                         .collect();
                     SplatSourceRef::Procedural2D(vec2d)
                 } else {
-                    SplatSourceRef::AssetUri(resolved_uri.unwrap_or_default())
+                    let uri = resolved_uri.unwrap_or_default();
+                    if !uri.is_empty()
+                        && let Err(reason) = validate_splat_source_uri(&uri)
+                    {
+                        return Err(self.prop_err(&comp.id, reason));
+                    }
+                    SplatSourceRef::AssetUri(uri)
                 };
 
                 let mode_str = patch_obj
@@ -2142,4 +2148,146 @@ fn interpolate_json_pointers(template: &str, data: &Value) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+/// Strict SSRF & path-traversal validator for A2UI `SplatView.sourceUri` (`VUX-SPEC-12` `R-07`).
+///
+/// Permits only `https://` (public hosts only), `asset://`, and `vuxs://`. Rejects `file://`,
+/// `http://`, `ftp://`, `169.254.169.254`, RFC 1918 private ranges, loopback (`127/8`, `::1`),
+/// link-local (`fe80::/10`), ULA (`fc00::/7`), IPv4-mapped IPv6 (`::ffff:*`), metadata hostnames,
+/// obfuscated numeric IPs, userinfo (`@`), and `..` traversal.
+pub fn validate_splat_source_uri(uri: &str) -> Result<(), String> {
+    let trimmed = uri.trim();
+    if trimmed.len() > 2048 {
+        return Err(String::from("SSRF guard: sourceUri exceeds 2048 bytes"));
+    }
+    if trimmed
+        .bytes()
+        .any(|b| b < 0x20 || b == 0x7f || b == b'\\')
+    {
+        return Err(String::from("SSRF guard: control char or backslash in sourceUri"));
+    }
+    let Some((scheme_raw, rest)) = trimmed.split_once("://") else {
+        return Err(format!(
+            "SSRF guard: sourceUri '{trimmed}' missing permitted scheme (https://, asset://, vuxs://)"
+        ));
+    };
+    let scheme = scheme_raw.to_ascii_lowercase();
+    match scheme.as_str() {
+        "asset" | "vuxs" => {
+            if rest.is_empty() || rest.starts_with('/') || rest.contains("..") || rest.contains('@') {
+                return Err(format!("SSRF guard: unsafe virtual path in sourceUri '{trimmed}'"));
+            }
+            if rest.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+                return Err(format!("SSRF guard: invalid path segment in sourceUri '{trimmed}'"));
+            }
+            Ok(())
+        }
+        "https" => {
+            let (authority, path) = match rest.find(['/', '?', '#']) {
+                Some(idx) => (&rest[..idx], &rest[idx..]),
+                None => (rest, ""),
+            };
+            if authority.is_empty() || authority.contains('@') || authority.contains('%') {
+                return Err(String::from(
+                    "SSRF guard: invalid authority, userinfo, or zone ID in sourceUri",
+                ));
+            }
+            if path.contains("..") {
+                return Err(String::from("SSRF guard: path traversal '..' in sourceUri"));
+            }
+            if let Some(after_open) = authority.strip_prefix('[') {
+                let Some((ip6_s, tail)) = after_open.split_once(']') else {
+                    return Err(String::from("SSRF guard: malformed IPv6 bracket"));
+                };
+                if !tail.is_empty() && !tail.starts_with(':') {
+                    return Err(String::from("SSRF guard: malformed IPv6 port"));
+                }
+                let ip6: std::net::Ipv6Addr = ip6_s
+                    .parse()
+                    .map_err(|_| format!("SSRF guard: invalid IPv6 '{ip6_s}'"))?;
+                if is_private_ipv6(ip6) {
+                    return Err(format!("SSRF guard: private/loopback/metadata IPv6 '{ip6}' blocked"));
+                }
+                return Ok(());
+            }
+            let host_raw = match authority.rsplit_once(':') {
+                Some((h, p)) => {
+                    if p.parse::<u16>().is_err() {
+                        return Err(String::from("SSRF guard: invalid port in sourceUri"));
+                    }
+                    h
+                }
+                None => authority,
+            };
+            let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+            if host.is_empty()
+                || host == "localhost"
+                || host.ends_with(".localhost")
+                || host.ends_with(".local")
+                || host.ends_with(".internal")
+                || host == "metadata"
+                || host == "instance-data"
+            {
+                return Err(format!("SSRF guard: internal/metadata host '{host}' blocked"));
+            }
+            if let Ok(ip4) = host.parse::<std::net::Ipv4Addr>() {
+                if is_private_ipv4(ip4) {
+                    return Err(format!("SSRF guard: private/loopback/metadata IPv4 '{ip4}' blocked"));
+                }
+                return Ok(());
+            }
+            let parts: Vec<&str> = host.split('.').collect();
+            if host.starts_with("0x")
+                || host.chars().all(|c| c.is_ascii_digit())
+                || (parts.len() <= 4
+                    && parts.iter().all(|p| {
+                        !p.is_empty()
+                            && (p.chars().all(|c| c.is_ascii_digit())
+                                || (p.starts_with("0x")
+                                    && p.len() > 2
+                                    && p[2..].chars().all(|c| c.is_ascii_hexdigit())))
+                    }))
+            {
+                return Err(format!("SSRF guard: obfuscated numeric IP '{host}' blocked"));
+            }
+            if !host.contains('.') {
+                return Err(format!("SSRF guard: non-FQDN host '{host}' blocked"));
+            }
+            Ok(())
+        }
+        other => Err(format!(
+            "SSRF guard: forbidden scheme '{other}://' in sourceUri (only https://, asset://, vuxs:// permitted)"
+        )),
+    }
+}
+
+fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    a == 0
+        || a == 10
+        || (a == 100 && (64..=127).contains(&b))
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 168)
+        || (a == 198 && (18..=19).contains(&b))
+        || a >= 224
+}
+
+fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+        return true;
+    }
+    let s = ip.segments();
+    if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 {
+        return true;
+    }
+    if let Some(ip4) = ip.to_ipv4_mapped().or_else(|| ip.to_ipv4()) {
+        return is_private_ipv4(ip4);
+    }
+    (s[0] == 0x0064 && s[1] == 0xff9b)
+        || s[0] == 0x2002
+        || (s[0] == 0x2001 && s[1] == 0x0000)
 }

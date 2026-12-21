@@ -1,12 +1,12 @@
 {
   "schema_version": "vux-ledger-v1",
   "total_files_sealed": 74,
-  "deterministic_ledger_root_sha256": "5b6312a7cc36bda9627a61f07bca8647dbc29a8ebf080210ad725fda53204204",
+  "deterministic_ledger_root_sha256": "84297ec0883aa0656c1cc6d1736a2b5963f6d76fe02773d5d975047459a37544",
   "files": [
     {
       "path": "README.md",
-      "bytes": 12069,
-      "sha256": "7069a3672336b7a1680f824fbac2126da17f9f52d1383b8c6dc70b2433837fec"
+      "bytes": 12365,
+      "sha256": "df323ca80b76e9e4bd8874114f468f41e3850fa6965feb942f824d1776a8c190"
     },
     {
       "path": "docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md",
@@ -41,7 +41,7 @@
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
       "bytes": 107174,
-      "sha256": "b0076a6e531bb1ffcb8cb82a0d80562897db39e2fcdeef70b2ca65ee84fd8112"
+      "sha256": "2951e3fe40855466429cd5250bf12a242e8921f926f2517c7797f48583651ad6"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",
@@ -240,8 +240,8 @@
     },
     {
       "path": "proofs/cross_isa/thumbv6m_elf_audit.json",
-      "bytes": 17255,
-      "sha256": "e9265fe6da8be831997a19a230971df6b613b12aa1193258230565cd36ffcd7f"
+      "bytes": 16623,
+      "sha256": "11a582e71f93c51d5e18a3e47d9e3aacbf249b503f527e1df0731d553e10232d"
     },
     {
       "path": "proofs/cross_isa/wasm32_parity.json",

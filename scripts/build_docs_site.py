@@ -102,7 +102,8 @@ CRATE_SPECS = [
     ("vux-web", "vux_web", "Domain", "std · 0 external deps · 0 unsafe", "Domain 1 Web Replacement: Bootstrap-parity 8/12-col grid + nested subgrids, accessible wizard forms, real focus traps & CommandPalette"),
     ("vux-viz3d", "vux_viz3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 2 3D Visualization: Lambertian math surfaces/RK4 fields, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry topology & flame bars"),
     ("vux-present3d", "vux_present3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 3 Sequenced 3D Presentation: multidimensional 3D slide constellation, diegetic 3D cards, embedded live 3D/widgets, Undo/Redo & JSON persistence"),
-    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (10 subcommands incl. demo & splat), LSP 3.17 language server, hardware simulator & dev server"),
+    ("vux-studio-core", "vux_studio_core", "Platform", "std · 0 unsafe", "VUX-Studio multi-domain bridge: GenUI A2UI/AG-UI/MCP inspector + one-click repair loop, unified 5-target exporter, 13-HW matrix & R-09 sanitization"),
+    ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (10 subcommands incl. demo export-all, sim --all --json & splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
 ]
 
@@ -158,14 +159,14 @@ SCREENSHOT_MANIFEST = [
 ]
 
 CLI_COMMANDS = [
-    ("demo", "vux demo <web|viz3d|present3d> [--mode <math|bigdata|telemetry|overview|live3d>] [--snapshot out.png] [--svg out.svg] [--wireframe]", "Launch native GPU windows or deterministic headless proofs for VUX-SPEC-11 Domains 1–3."),
+    ("demo", "vux demo <web|viz3d|present3d|export-all> [--mode <math|bigdata|telemetry|overview|live3d>] [--snapshot out.png] [--svg out.svg] [--out-dir dir] [--wireframe]", "Launch native GPU windows, deterministic headless proofs, or unified 5-target export bundles for VUX-SPEC-11/12."),
     ("compile-html", "vux compile-html <in.html> [--out|-o <out.json>] [--aria <aria.json>]", "Compile any WHATWG HTML + SVG + MathML document into canonical pure-vector SceneIR / VUXB."),
     ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
     ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
     ("screen", "vux screen <list|inspect|validate|hash|project|render|export|export-preset|migrate> [args]", "Inspect Screen System-of-Record (SoR v2) frame telemetry, migrate v1->v2, and verify geometric invariants."),
     ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]", "Compile, check, autofix, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
     ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
-    ("sim", "vux sim <profiles|run|export-flipper> [args]", "Simulate any of the 13 hardware profiles with exact display axioms and quantization."),
+    ("sim", "vux sim <profiles|run|export-flipper> [--all --json] [args]", "Simulate single or all 13 hardware profiles (--all --json) with exact display axioms and 0 B Z-buffer."),
     ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
     ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/studio/) and Live VUX-DSL IDE (/ide/)."),
 ]

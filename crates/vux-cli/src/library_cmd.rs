@@ -15,6 +15,7 @@ use vux_render::{
     all_templates, all_themes, all_ui_specs, apply_theme_to_graph, build_template_graph,
     export_flipper_c_source, find_template, find_theme, simulate_hardware,
 };
+use vux_studio_core::simulate_all_13_hardware_profiles;
 
 use crate::codec_io::{JsonVal, bytes_to_hex};
 
@@ -313,7 +314,7 @@ pub fn run_sim_cli(args: &[String]) -> Result<u8, String> {
         println!(
             "usage:\n  \
              vux sim profiles [-o|--out <profiles.json>]\n  \
-             vux sim run --hardware <profile> (--file <in.vux> | --template <id>) [--theme <theme_id>] [--state <u8>] [--focus <usize>] [--time <f64>] [--wireframe] [--out-dir <dir>]\n  \
+             vux sim run (--hardware <profile> | --all) [--json] (--file <in.vux> | --template <id>) [--theme <theme_id>] [--state <u8>] [--focus <usize>] [--time <f64>] [--wireframe] [--out-dir <dir>]\n  \
              vux sim export-flipper (--file <in.vux> | --template <id>) [--app <ident>] [-o|--out <app.c>]"
         );
         return Ok(0);
@@ -381,6 +382,8 @@ fn load_sim_graph(
 
 fn cmd_sim_run(args: &[String]) -> Result<u8, String> {
     let mut hw_str = "flipper-zero".to_string();
+    let mut run_all = false;
+    let mut json_mode = false;
     let mut file_path: Option<String> = None;
     let mut template_id: Option<String> = None;
     let mut theme_id: Option<String> = None;
@@ -394,6 +397,8 @@ fn cmd_sim_run(args: &[String]) -> Result<u8, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--hardware" | "--hw" => hw_str = take_val(args, &mut i)?.to_string(),
+            "--all" => run_all = true,
+            "--json" => json_mode = true,
             "--file" => file_path = Some(take_val(args, &mut i)?.to_string()),
             "--template" => template_id = Some(take_val(args, &mut i)?.to_string()),
             "--theme" => theme_id = Some(take_val(args, &mut i)?.to_string()),
@@ -419,8 +424,6 @@ fn cmd_sim_run(args: &[String]) -> Result<u8, String> {
         i += 1;
     }
 
-    let profile_id = HardwareProfileId::parse(&hw_str)
-        .ok_or_else(|| format!("unknown hardware profile '{}'", hw_str))?;
     let graph = load_sim_graph(
         file_path.as_deref(),
         template_id.as_deref(),
@@ -432,6 +435,69 @@ fn cmd_sim_run(args: &[String]) -> Result<u8, String> {
         time_s,
         wireframe,
     };
+
+    if run_all {
+        let matrix = simulate_all_13_hardware_profiles(&graph, sim_in)?;
+        let mut profiles_arr = Vec::with_capacity(matrix.profiles.len());
+        for p in &matrix.profiles {
+            let mut po = JsonVal::obj();
+            po.insert("hardware_id".into(), JsonVal::str_val(&p.hardware_id));
+            po.insert("hardware_name".into(), JsonVal::str_val(&p.hardware_name));
+            po.insert("runtime_target".into(), JsonVal::str_val(&p.runtime_target));
+            po.insert("native_w".into(), JsonVal::Uint(p.native_w as u64));
+            po.insert("native_h".into(), JsonVal::Uint(p.native_h as u64));
+            po.insert("z_buffer_bytes".into(), JsonVal::Uint(p.z_buffer_bytes as u64));
+            po.insert("primitives_drawn".into(), JsonVal::Uint(p.primitives_drawn as u64));
+            po.insert("glyphs_drawn".into(), JsonVal::Uint(p.glyphs_drawn as u64));
+            po.insert("flash_estimate_bytes".into(), JsonVal::Uint(p.flash_estimate_bytes as u64));
+            po.insert("flash_budget_bytes".into(), JsonVal::Uint(p.flash_budget_bytes as u64));
+            po.insert("vram_used_bytes".into(), JsonVal::Uint(p.vram_used_bytes as u64));
+            po.insert("wcag_pass".into(), JsonVal::Bool(p.wcag_pass));
+            po.insert("dq_bounds_ok".into(), JsonVal::Bool(p.dq_bounds_ok));
+            po.insert("sor_sha256".into(), JsonVal::str_val(&p.sor_sha256));
+            po.insert("projection_sha256".into(), JsonVal::str_val(&p.projection_sha256));
+            po.insert("preview_sha256".into(), JsonVal::str_val(&p.preview_sha256));
+            po.insert("native_payload_ext".into(), JsonVal::str_val(&p.native_payload_ext));
+            po.insert("native_payload_bytes".into(), JsonVal::Uint(p.native_payload_bytes as u64));
+            po.insert("native_payload_sha256".into(), JsonVal::str_val(&p.native_payload_sha256));
+            po.insert(
+                "warnings".into(),
+                JsonVal::Arr(p.warnings.iter().map(JsonVal::str_val).collect()),
+            );
+            profiles_arr.push(JsonVal::from_obj(po));
+        }
+        let mut root = JsonVal::obj();
+        root.insert("schema_version".into(), JsonVal::str_val(&matrix.schema_version));
+        root.insert("screen_id".into(), JsonVal::str_val(&matrix.screen_id));
+        root.insert("screen_title".into(), JsonVal::str_val(&matrix.screen_title));
+        root.insert("profile_count".into(), JsonVal::Uint(matrix.profile_count as u64));
+        root.insert("all_z_buffer_zero".into(), JsonVal::Bool(matrix.all_z_buffer_zero));
+        root.insert("all_dq_bounds_ok".into(), JsonVal::Bool(matrix.all_dq_bounds_ok));
+        root.insert("profiles".into(), JsonVal::Arr(profiles_arr));
+        let txt = JsonVal::from_obj(root)
+            .to_pretty_json()
+            .map_err(|e| format!("{:?}", e))?;
+        if let Some(ref dir) = out_dir {
+            for pid in HardwareProfileId::ALL {
+                let res = simulate_hardware(&graph, pid, sim_in)
+                    .map_err(|e| format!("hardware sim failed for '{}': {:?}", pid.as_str(), e))?;
+                let pdir = dir.join(pid.as_str());
+                write_bytes(&pdir.join("sim_frame.png"), &res.preview_png_bytes)?;
+                write_bytes(
+                    &pdir.join(format!("sim_native.{}", res.native_payload_ext)),
+                    &res.native_payload_bytes,
+                )?;
+            }
+            write_text(&dir.join("hardware_matrix.json"), &txt)?;
+        }
+        let _ = json_mode;
+        println!("{}", txt);
+        return Ok(0);
+    }
+
+    let _ = json_mode;
+    let profile_id = HardwareProfileId::parse(&hw_str)
+        .ok_or_else(|| format!("unknown hardware profile '{}'", hw_str))?;
     let res = simulate_hardware(&graph, profile_id, sim_in)
         .map_err(|e| format!("hardware simulation failed: {:?}", e))?;
 

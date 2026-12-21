@@ -14,6 +14,7 @@ members = [
     "crates/vux-viz3d",
     "crates/vux-present3d",
     "crates/vux-genui",
+    "crates/vux-studio-core",
     "crates/vux-cli",
     "crates/vux-desktop",
 ]

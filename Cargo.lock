@@ -3203,6 +3203,7 @@ dependencies = [
  "vux-runtime",
  "vux-semantic",
  "vux-splat",
+ "vux-studio-core",
  "vux-viz3d",
  "vux-web",
 ]
@@ -3323,6 +3324,26 @@ version = "0.3.0"
 dependencies = [
  "vux-bsp",
  "vux-math",
+]
+
+[[package]]
+name = "vux-studio-core"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vux-bsp",
+ "vux-dsl",
+ "vux-font",
+ "vux-genui",
+ "vux-html",
+ "vux-math",
+ "vux-present3d",
+ "vux-render",
+ "vux-runtime",
+ "vux-semantic",
+ "vux-viz3d",
+ "vux-web",
 ]
 
 [[package]]

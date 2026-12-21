@@ -1,0 +1,28 @@
+[package]
+name = "vux-studio-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "VectorUX VUX-Studio multi-domain core bridge: GenUI A2UI/AG-UI/MCP inspector + repair loop, 5-target preview/export pipelines, and R-09 cross-target sanitization"
+
+[dependencies]
+vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
+vux-font = { version = "0.3.0", path = "../vux-font", features = ["std"] }
+vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["std"] }
+vux-render = { version = "0.3.0", path = "../vux-render", features = ["std", "splat_q16"] }
+vux-html = { version = "0.3.0", path = "../vux-html", features = ["std"] }
+vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["std"] }
+vux-runtime = { version = "0.3.0", path = "../vux-runtime" }
+vux-genui = { version = "0.3.0", path = "../vux-genui" }
+vux-semantic = { version = "0.3.0", path = "../vux-semantic" }
+vux-web = { version = "0.3.0", path = "../vux-web" }
+vux-viz3d = { version = "0.3.0", path = "../vux-viz3d" }
+vux-present3d = { version = "0.3.0", path = "../vux-present3d" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

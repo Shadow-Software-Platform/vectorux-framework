@@ -520,7 +520,7 @@ def main() -> int:
     }
 
     RECEIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RECEIPT_PATH.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    RECEIPT_PATH.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(f"Flash ratio (softfloat_f64 / q16_math_kernel): {ratio_math_vs_sf}x")
     print(f"Soft-float runtime in baseline: {total_sf_float_syms} symbols ({total_sf_float_bytes} B)")

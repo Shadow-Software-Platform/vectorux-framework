@@ -5,16 +5,20 @@ use std::fs;
 use std::path::PathBuf;
 
 use vux_present3d::{Present3dApp, Present3dMsg};
+use vux_render::{VuxScreenGraph, preset_app_inspector};
 use vux_runtime::{AppTestHarness, VuxApp, WindowConfig, run_vux_app};
+use vux_studio_core::export_all_5_targets;
 use vux_viz3d::{Viz3dApp, Viz3dMode, Viz3dMsg};
 use vux_web::WebReplacementApp;
+
+use crate::codec_io::JsonVal;
 
 pub fn run_demo_cli(args: &[String]) -> Result<u8, String> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         println!(
-            "usage: vux demo <web|viz3d|present3d> [--mode <math|bigdata|telemetry|overview|live3d>] \
+            "usage: vux demo <web|viz3d|present3d|export-all> [--mode <math|bigdata|telemetry|overview|live3d>] \
              [--width <W>] [--height <H>] [--dataset-size <N>] \
-             [--snapshot <out.png>] [--svg <out.svg>] [--wireframe]"
+             [--snapshot <out.png>] [--svg <out.svg>] [--out-dir <dir>] [--file <screen.vux>] [--app <ident>] [--wireframe]"
         );
         return Ok(0);
     }
@@ -153,8 +157,60 @@ pub fn run_demo_cli(args: &[String]) -> Result<u8, String> {
                 Ok(0)
             }
         }
+        "export-all" => {
+            let out_dir = find_flag(args, "--out-dir").map(PathBuf::from);
+            let app_ident = find_flag(args, "--app").unwrap_or("vux_studio_export");
+            let graph = if let Some(path) = find_flag(args, "--file") {
+                let raw = fs::read_to_string(path)
+                    .map_err(|e| format!("failed to read '{path}': {e}"))?;
+                VuxScreenGraph::from_canonical_json(&raw)
+                    .map_err(|e| format!("invalid .vux SoR '{path}': {e:?}"))?
+            } else {
+                preset_app_inspector()
+            };
+            let bundle = export_all_5_targets(&graph, app_ident, width, height, wireframe)?;
+            let mut arts_arr = Vec::with_capacity(bundle.artifacts.len());
+            if let Some(ref dir) = out_dir {
+                fs::create_dir_all(dir).map_err(|e| format!("mkdir failed: {e}"))?;
+            }
+            for a in &bundle.artifacts {
+                if let Some(ref dir) = out_dir {
+                    fs::write(dir.join(&a.filename), &a.bytes)
+                        .map_err(|e| format!("write '{}' failed: {e}", a.filename))?;
+                }
+                let mut ao = JsonVal::obj();
+                ao.insert("target".into(), JsonVal::str_val(format!("{:?}", a.target)));
+                ao.insert("format".into(), JsonVal::str_val(&a.format));
+                ao.insert("filename".into(), JsonVal::str_val(&a.filename));
+                ao.insert("payload_sha256".into(), JsonVal::str_val(&a.payload_sha256));
+                ao.insert("byte_len".into(), JsonVal::Uint(a.byte_len as u64));
+                ao.insert("z_buffer_bytes".into(), JsonVal::Uint(a.z_buffer_bytes));
+                ao.insert("text_tags".into(), JsonVal::Uint(a.text_tags as u64));
+                ao.insert("image_tags".into(), JsonVal::Uint(a.image_tags as u64));
+                ao.insert("ux_audit_passed".into(), JsonVal::Bool(a.ux_audit_passed));
+                arts_arr.push(JsonVal::from_obj(ao));
+            }
+            let mut root = JsonVal::obj();
+            root.insert("schema_version".into(), JsonVal::str_val(&bundle.schema_version));
+            root.insert("screen_id".into(), JsonVal::str_val(&bundle.screen_id));
+            root.insert("screen_title".into(), JsonVal::str_val(&bundle.screen_title));
+            root.insert("wireframe".into(), JsonVal::Bool(bundle.wireframe));
+            root.insert("all_z_buffer_zero".into(), JsonVal::Bool(bundle.all_z_buffer_zero));
+            root.insert("bundle_sha256".into(), JsonVal::str_val(&bundle.bundle_sha256));
+            root.insert("artifact_count".into(), JsonVal::Uint(bundle.artifacts.len() as u64));
+            root.insert("artifacts".into(), JsonVal::Arr(arts_arr));
+            let manifest_json = JsonVal::from_obj(root)
+                .to_pretty_json()
+                .map_err(|e| format!("json serialize failed: {e:?}"))?;
+            if let Some(ref dir) = out_dir {
+                fs::write(dir.join("export_manifest.json"), &manifest_json)
+                    .map_err(|e| format!("write manifest failed: {e}"))?;
+            }
+            println!("{manifest_json}");
+            Ok(0)
+        }
         other => Err(format!(
-            "unknown demo domain '{other}'; expected one of: web, viz3d, present3d"
+            "unknown demo domain '{other}'; expected one of: web, viz3d, present3d, export-all"
         )),
     }
 }

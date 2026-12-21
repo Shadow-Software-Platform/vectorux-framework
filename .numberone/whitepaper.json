@@ -22,7 +22,9 @@
     "wasm32": "proofs/cross_isa/wasm32_parity.json",
     "studio_e2e": "proofs/renders/studio_wasm32_webgl2_e2e.json",
     "studio_appf": "proofs/renders/studio_appendix_f_audit.json",
-    "whitepaper_pdf": "proofs/whitepaper_pdf_build.json"
+    "whitepaper_pdf": "proofs/whitepaper_pdf_build.json",
+    "platform_e2e": "proofs/platform/platform_e2e_parity.json",
+    "platform_security": "proofs/platform/adversarial_security_receipt.json"
   },
   "computed": {
     "adr_pass": {
@@ -377,6 +379,7 @@
       "formal/lean/SVGUIFormal",
       "proofs/adr",
       "proofs/cross_isa",
+      "proofs/platform",
       "proofs/renders"
     ],
     "recursiveDirs": false,
@@ -550,6 +553,27 @@
       "source": "adr14.metrics.genui_splat_invariants_verified",
       "op": "eq",
       "expected": 4
+    },
+    {
+      "id": "p7-platform-e2e-zero-zbuf",
+      "description": "VUX-SPEC-12 P7: Local<->SaaS<->VS Code<->5-target E2E parity passes with 0 B Z-buffer",
+      "source": "platform_e2e.z_buffer_bytes",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "p7-platform-e2e-all-passed",
+      "description": "VUX-SPEC-12 P7: Platform E2E parity receipt passes 100% of checks",
+      "source": "platform_e2e.failed_count",
+      "op": "eq",
+      "expected": 0
+    },
+    {
+      "id": "p7-platform-security-100pct-blocked",
+      "description": "VUX-SPEC-12 P6/P7: 100% of adversarial exploits blocked deterministically (<100 ms, 0 leak)",
+      "source": "platform_security.failed_count",
+      "op": "eq",
+      "expected": 0
     }
   ]
 }

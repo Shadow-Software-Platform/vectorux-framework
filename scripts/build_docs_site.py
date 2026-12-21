@@ -171,7 +171,7 @@ CLI_COMMANDS = [
     ("sim", "vux sim <profiles|run|export-flipper> [--all --json] [args]", "Simulate single or all 13 hardware profiles (--all --json) with exact display axioms and 0 B Z-buffer."),
     ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
     ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/workbench, /studio/) and Live VUX-DSL IDE (/ide/)."),
-    ("platform", "vux platform [init|verify-wal] [--project dir] [--host 127.0.0.1] [--port 8787]", "Run local VUX-Studio platform daemon with .vuxproj/ SHA-256 hash-chained WAL, crash recovery & CSWSH WebSocket relay."),
+    ("platform", "vux platform [init|verify-wal|verify-e2e] [--project dir] [--host 127.0.0.1] [--port 8787]", "Run local/SaaS VUX-Studio platform daemon (.vuxproj/ WAL, Ed25519/RBAC, LWW/WS sync, WASI/Firecracker sandboxes) or generate sealed E2E parity receipts."),
     ("bundle", "vux bundle <export|import|diff|push|pull> [args]", "Create, verify, diff, push, and pull deterministic bomb-safe/zip-slip-safe .vuxbundle project archives."),
 ]
 

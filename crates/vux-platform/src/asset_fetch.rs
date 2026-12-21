@@ -245,7 +245,7 @@ fn looks_like_obfuscated_ip(host: &str) -> bool {
         return true;
     }
     let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() <= 4
+    parts.len() <= 4
         && parts.iter().all(|p| {
             !p.is_empty()
                 && (p.starts_with("0x")
@@ -253,10 +253,6 @@ fn looks_like_obfuscated_ip(host: &str) -> bool {
                     && p[2..].chars().all(|c| c.is_ascii_hexdigit())
                     || p.chars().all(|c| c.is_ascii_digit()))
         })
-    {
-        return true;
-    }
-    false
 }
 
 /// Returns `true` for any non-public IPv4 address (loopback, RFC 1918, cloud metadata `169.254/16`, CGNAT, multicast, reserved).
@@ -289,13 +285,9 @@ pub fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         return is_forbidden_ipv4(ip4);
     }
     // NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo 2001::/32
-    if (segs[0] == 0x0064 && segs[1] == 0xff9b)
+    (segs[0] == 0x0064 && segs[1] == 0xff9b)
         || segs[0] == 0x2002
         || (segs[0] == 0x2001 && segs[1] == 0x0000)
-    {
-        return true;
-    }
-    false
 }
 
 /// Validates and parses an untrusted `.spz` gzip stream under strict `R-04` bounds

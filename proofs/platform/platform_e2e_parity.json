@@ -1,0 +1,25 @@
+{
+  "schema": "vux-platform-e2e-parity/v1",
+  "spec": "VUX-SPEC-12",
+  "status": "PASS",
+  "passed_count": 9,
+  "failed_count": 0,
+  "z_buffer_bytes": 0,
+  "unified_target_artifacts": 14,
+  "hardware_profiles_verified": 13,
+  "bundle_root_sha256": "50e53591421700a66a6659cebfcec0f84091de1eda718d0e1e35db02b48a428b",
+  "lww_500op_graph_sha256": "d0e55ad0d83c5f81291890e8ea4d8679dde178ad73d7194507932bc6203a5aec",
+  "wasi_svg_sha256": "5ce1d4ee3b7895f1f8c8ec54cef7dda8f2027189f82700bcb1274e048c14bf5d",
+  "deterministic_payload_sha256": "e9b91af9b1faf8c73ccee112b6db87622aee8cc1955369e2a78ac65550a6b0aa",
+  "checks": {
+    "local_daemon_health_200": true,
+    "vscode_wire_put_200": true,
+    "vuxbundle_100pct_sha256_roundtrip": true,
+    "wal_crash_recovery_under_50ms": true,
+    "saas_lww_500op_chaos_convergence_under_100ms": true,
+    "schema_v1_hello_err_schema_mismatch": true,
+    "unified_5_target_14_artifacts_zero_zbuf": true,
+    "hardware_matrix_13_profiles_zero_zbuf": true,
+    "wasi_zero_cap_export_zero_zbuf": true
+  }
+}

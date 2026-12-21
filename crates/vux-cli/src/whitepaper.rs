@@ -933,6 +933,7 @@ fn collect_sealed_files(root: &Path) -> Result<Vec<String>, String> {
         "formal/lean/SVGUIFormal",
         "proofs/adr",
         "proofs/cross_isa",
+        "proofs/platform",
         "proofs/renders",
     ];
     for d in dirs {

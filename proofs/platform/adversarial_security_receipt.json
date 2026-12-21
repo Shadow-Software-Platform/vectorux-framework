@@ -1,0 +1,25 @@
+{
+  "schema": "vux-platform-adversarial-security/v1",
+  "spec": "VUX-SPEC-12",
+  "status": "PASS",
+  "passed_count": 12,
+  "failed_count": 0,
+  "exploits_blocked_pct": 100,
+  "orphaned_sandboxes": 0,
+  "z_buffer_bytes": 0,
+  "deterministic_payload_sha256": "8fb63410316410d3f929c67744832e075a007ebd329ef85c9053580dde662190",
+  "checks": {
+    "rbac_viewer_delete_403": true,
+    "rbac_agent_raw_surface_403": true,
+    "cswsh_mismatched_origin_403": true,
+    "ed25519_revoked_jti_ws_401": true,
+    "ws_zero_unauthorized_sessions": true,
+    "spz_72mib_bomb_blocked_under_100ms": true,
+    "cyclic_vuxdsl_import_blocked": true,
+    "a2ui_50001_splat_cap_blocked": true,
+    "ssrf_file_and_metadata_blocked_platform_and_a2ui": true,
+    "worker_pool_lease_reaper_deadletter_zero_orphans": true,
+    "firecracker_immutable_squashfs_zero_nic": true,
+    "bundle_v2_to_v1_downgrade_blocked": true
+  }
+}

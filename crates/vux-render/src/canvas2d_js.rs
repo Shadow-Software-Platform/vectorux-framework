@@ -196,7 +196,7 @@ fn emit_primitive_canvas_path(
             let steps = 16usize;
             let mut first = true;
             for i in 0..=steps {
-                let wp = xf.transform_point(arc.eval((i as f64) / (steps as f64))?);
+                let wp = xf.transform_point(arc.evaluate((i as f64) / (steps as f64))?);
                 if let Some((sp, _)) = rig.project_world(wp) {
                     grow(sp);
                     if first {

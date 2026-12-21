@@ -4499,7 +4499,7 @@ fn sample_svg_path_polyline(d: &str, xf: Affine2D) -> Vec<Vec2> {
                         continue;
                     }
                     let t = (i as f64) / (steps as f64);
-                    if let Ok(p) = q.eval(t) {
+                    if let Ok(p) = q.evaluate(t) {
                         pts.push(xf.transform_point(Vec2::new(p.x, p.y)));
                     }
                 }
@@ -4517,7 +4517,7 @@ fn sample_svg_path_polyline(d: &str, xf: Affine2D) -> Vec<Vec2> {
                         continue;
                     }
                     let t = (i as f64) / (steps as f64);
-                    if let Ok(p) = c.eval(t) {
+                    if let Ok(p) = c.evaluate(t) {
                         pts.push(xf.transform_point(Vec2::new(p.x, p.y)));
                     }
                 }
@@ -4537,7 +4537,7 @@ fn sample_svg_path_polyline(d: &str, xf: Affine2D) -> Vec<Vec2> {
                         continue;
                     }
                     let t = (i as f64) / (steps as f64);
-                    if let Ok(p) = arc.eval(t) {
+                    if let Ok(p) = arc.evaluate(t) {
                         pts.push(xf.transform_point(Vec2::new(p.x, p.y)));
                     }
                 }

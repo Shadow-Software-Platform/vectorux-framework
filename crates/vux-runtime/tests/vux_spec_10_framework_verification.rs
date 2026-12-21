@@ -858,3 +858,151 @@ fn perf_stress_03_warm_frame_1000_node_scroll_and_10000_row_virtual_table() {
         "VUX-STRESS-03 warm frame median {median_ms:.2} ms exceeded budget {budget_ms:.2} ms (samples={samples_ms:?})"
     );
 }
+
+#[test]
+fn p0_stress02_and_04_aria_live_dsl_bridge_parity_and_bounded_bridge() {
+    use vux_runtime::{AriaLive, build_accesskit_tree_update};
+
+    // 1. VUX-STRESS-02: ARIA live region lowers cleanly to accesskit::Live::Polite / Assertive
+    let mut tree = UiTree::new([12, 16, 24, 255]);
+    let status_id = tree.add_node(
+        tree.root,
+        "status_region",
+        UiNodeKind::Text {
+            content: String::from("Sync complete"),
+        },
+    );
+    tree.get_mut(status_id).unwrap().a11y.live = AriaLive::Polite;
+    let mut layout_eng = TaffyLayoutEngine::new();
+    let layout = layout_eng.compute(&tree, 640.0, 400.0);
+    let update = build_accesskit_tree_update(&tree, &layout);
+    let ak_status = update
+        .nodes
+        .iter()
+        .find(|(id, _)| id.0 == status_id)
+        .map(|(_, n)| n)
+        .expect("status_region in accesskit");
+    assert_eq!(ak_status.live(), Some(accesskit::Live::Polite));
+
+    // 2. VUX-STRESS-04: from_dsl_world_with_diagnostics preserves layout, modal children,
+    //    context menus, and emits explicit diagnostics for Tier-0 3D primitives & fields!
+    let dsl_src = r#"
+screen main {
+    col #root_box {
+        card #panel_a {
+            width: 320
+            height: 120
+            button #run_btn {
+                text: "Run"
+                on_click: "exec.run"
+                width: 110
+                height: 36
+            }
+        }
+        modal #confirm_dialog {
+            text: "Confirm Action"
+            button #confirm_ok {
+                text: "Approve"
+                on_click: "confirm.ok"
+            }
+        }
+    }
+}
+"#;
+    let bundle = vux_dsl::compile_dsl(dsl_src);
+    let mut world = vux_dsl::RuntimeWorld::from_bundle(bundle.clone());
+    // Attach a Tier-0 3D sphere + VectorFieldSpec to panel_a and open modal + context menu
+    let panel_eid = *world
+        .dom_index
+        .get("panel_a")
+        .unwrap_or_else(|| {
+            panic!(
+                "panel_a missing; dom_index={:?}; diags={:?}",
+                world.dom_index, bundle.diagnostics
+            )
+        });
+    if let Some(ent) = world.entities.get_mut(&panel_eid) {
+        ent.node.geom = Some(vux_math::PrimitiveGeom::Sphere {
+            center: vux_math::Vec3::ZERO,
+            radius: 1.0,
+        });
+        ent.node.field = Some(vux_render::VectorFieldSpec::PlummerGravity {
+            center: vux_math::Vec3::ZERO,
+            strength: 1.0,
+            softening_r0: 0.2,
+        });
+    }
+    world.push_modal("confirm_dialog");
+    world.last_context_menu.push(vux_dsl::ResolvedContextMenuItem {
+        id: String::from("ctx_inspect"),
+        label: String::from("Inspect"),
+        icon: None,
+        shortcut: Some(String::from("Ctrl+I")),
+        origin_scope: vux_dsl::ScopeLevel::Element,
+        origin_id: String::from("panel_a"),
+        action: None,
+    });
+    world.active_context_menu_pos = Some((120.0, 80.0));
+
+    let (bridged, diags) = UiTree::from_dsl_world_with_diagnostics(&world);
+    let panel_node = bridged
+        .find_by_key("panel_a")
+        .and_then(|id| bridged.get(id))
+        .expect("panel_a in UiTree");
+    assert_eq!(panel_node.layout.width, SizeLength::Px(320.0));
+    assert_eq!(panel_node.layout.height, SizeLength::Px(120.0));
+
+    let btn_node = bridged
+        .find_by_key("run_btn")
+        .and_then(|id| bridged.get(id))
+        .expect("run_btn in UiTree");
+    assert!(matches!(
+        &btn_node.kind,
+        UiNodeKind::Button { action_id, .. } if action_id == "exec.run"
+    ));
+
+    // Real DSL modal children preserved without duplicate empty modal!
+    let modal_id = bridged
+        .find_by_key("confirm_dialog")
+        .expect("declared confirm_dialog modal preserved");
+    let modal_node = bridged.get(modal_id).unwrap();
+    assert!(matches!(modal_node.kind, UiNodeKind::Modal { open: true, .. }));
+    assert!(
+        bridged.find_by_key("confirm_ok").is_some(),
+        "Modal child button confirm_ok must be preserved"
+    );
+    assert!(
+        bridged.find_by_key("modal_confirm_dialog").is_none(),
+        "Must NOT create duplicate synthetic modal when DSL modal entity exists"
+    );
+
+    // ContextMenu lowered cleanly!
+    let cm = bridged
+        .find_by_key("dsl_context_menu")
+        .and_then(|id| bridged.get(id))
+        .expect("ContextMenu lowered from RuntimeWorld");
+    assert!(matches!(
+        &cm.kind,
+        UiNodeKind::ContextMenu { items, open: true, .. } if items.len() == 1 && items[0].id == "ctx_inspect"
+    ));
+
+    // Explicit diagnostics emitted for 3D primitive & vector field!
+    assert!(diags.iter().any(|d| d.code == "VUX-BRIDGE-3D-PRIM" && d.dom_id == "panel_a"));
+    assert!(diags.iter().any(|d| d.code == "VUX-BRIDGE-FIELD" && d.dom_id == "panel_a"));
+
+    // 3. VUX-STRESS-04: LegacyBlockingBridge bounded memory backpressure
+    let mut bridge = vux_dsl::LegacyBlockingBridge::new();
+    for tick in 0..(vux_dsl::events::MAX_CORRELATION_ENVELOPES as u64 + 64) {
+        let _ = bridge.open_envelope("rpc.ping", tick, 50);
+    }
+    assert_eq!(
+        bridge.retained_count(),
+        vux_dsl::events::MAX_CORRELATION_ENVELOPES
+    );
+    assert_eq!(bridge.evicted_envelopes, 64);
+    assert!(
+        bridge.try_open_envelope("rpc.strict", 9999, 50).is_none(),
+        "try_open_envelope must reject overflow when all slots are Pending"
+    );
+    assert_eq!(bridge.rejected_overflow, 1);
+}

@@ -35,7 +35,7 @@
     },
     {
       "deterministic": true,
-      "measured": 25896,
+      "measured": 25895,
       "name": "core_thumbv6m_no_splat_regression_bytes",
       "passed": true,
       "threshold": "<= 25896",
@@ -51,7 +51,7 @@
     }
   ],
   "conditional_reasons": [],
-  "deterministic_payload_sha256": "e40950d2213fd15e5e5317533073525285d6f591a9f8c81cc33e51ac6fe619e6",
+  "deterministic_payload_sha256": "62ddbaba4e02c31d59d5fee22cf336ee11196624a3adc33e977c4cee93bb52ec",
   "failed_count": 0,
   "gate_id": "ADR-13",
   "metrics": {
@@ -60,7 +60,7 @@
     "gpu_splat_packed_bytes": 64,
     "q16_alpha_max_err_lsb": 2.2858857211176655,
     "stiefel_ortho_err": 0.0000000000000005221618517732213,
-    "thumbv6m_flash_bytes": 25896,
+    "thumbv6m_flash_bytes": 25895,
     "thumbv6m_splat_summary_flash_bytes": 11440,
     "thumbv6m_splat_summary_sram_bytes": 1040,
     "vuxs_bytes": 170393,
@@ -72,15 +72,15 @@
   },
   "passed_count": 6,
   "run_metadata": {
-    "timestamp_utc": "2026-12-14T17:30:34Z",
-    "wall_clock_ms": 358.717
+    "timestamp_utc": "2026-12-21T18:56:21Z",
+    "wall_clock_ms": 399.114
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "linear_10k_knn_us": 2579.478,
-    "vuxs_10k_knn_speedup_vs_linear": 6.656,
-    "vuxs_10k_knn_us": 387.547
+    "linear_10k_knn_us": 3149.416,
+    "vuxs_10k_knn_speedup_vs_linear": 7.575,
+    "vuxs_10k_knn_us": 415.738
   },
   "toolchain": {
     "host_arch": "x86_64",

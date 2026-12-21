@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::a2ui::{
-    A2uiEnvelope, A2uiError, A2uiMessage, A2uiSurfaceRegistry, check_json_value_budget,
+    A2uiEnvelope, A2uiError, A2uiMessage, A2uiSurface, A2uiSurfaceRegistry, check_json_value_budget,
     parse_rfc6901_array_index, parse_rfc6901_pointer, resolve_json_segments,
+};
+use crate::gate::{
+    GenUiVerificationGate, VerificationGateFailure, VerifiedSurfaceReceipt, VerifiedUiSurface,
 };
 pub use crate::a2ui::{MAX_JSON_VALUE_BYTES, MAX_JSON_VALUE_DEPTH, MAX_JSON_VALUE_NODES};
 
@@ -573,22 +576,250 @@ pub struct TrackedToolCall {
     pub finished: bool,
 }
 
+/// Errors emitted by transactional verified AG-UI session commits.
+#[derive(Debug, Clone)]
+pub enum AguiTransactionError {
+    Agui(AguiError),
+    GateRejected {
+        surface_id: String,
+        failure: VerificationGateFailure,
+    },
+}
+
+impl core::fmt::Display for AguiTransactionError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Agui(e) => write!(f, "{e}"),
+            Self::GateRejected { surface_id, failure } => {
+                write!(f, "transaction rolled back: surface '{surface_id}' failed gate: {failure}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AguiTransactionError {}
+
+impl From<AguiError> for AguiTransactionError {
+    fn from(e: AguiError) -> Self {
+        Self::Agui(e)
+    }
+}
+
+/// Atomic staging transaction over [`AguiStreamSession`] (`VUX-SPEC-12` P0.2 / `VUX-STRESS-01`).
+///
+/// Stages all `shared_state` and `A2uiSurfaceRegistry` updates off the live session; commits ONLY
+/// after every touched live surface passes [`GenUiVerificationGate::verify_and_seal`].
+pub struct AguiSessionTransaction {
+    staged_shared_state: Value,
+    staged_registry: A2uiSurfaceRegistry,
+    staged_detached: BTreeSet<String>,
+    staged_deleted: BTreeSet<String>,
+    touched_surfaces: BTreeSet<String>,
+    events_applied: usize,
+    stale_deltas_ignored: usize,
+}
+
+impl AguiSessionTransaction {
+    /// Stages an [`AguiEvent`] inside this isolated transaction without mutating the live session.
+    pub fn apply_event(&mut self, event: AguiEvent) -> Result<(), AguiError> {
+        match event {
+            AguiEvent::StateSnapshot {
+                surface_id,
+                snapshot,
+            } => {
+                agui_check_budget(
+                    &snapshot,
+                    0,
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                if let Some(sid) = surface_id.as_deref() {
+                    if self.staged_deleted.contains(sid)
+                        && !self.staged_registry.surfaces.contains_key(sid)
+                    {
+                        self.stale_deltas_ignored += 1;
+                        return Ok(());
+                    }
+                    let surf = self
+                        .staged_registry
+                        .surfaces
+                        .get_mut(sid)
+                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
+                    surf.data_model = snapshot;
+                    surf.revision = surf.revision.saturating_add(1);
+                    self.staged_detached.insert(sid.to_string());
+                    self.touched_surfaces.insert(sid.to_string());
+                } else {
+                    self.staged_shared_state = snapshot.clone();
+                    for (sid, surf) in &mut self.staged_registry.surfaces {
+                        if !self.staged_detached.contains(sid) {
+                            surf.data_model = snapshot.clone();
+                            surf.revision = surf.revision.saturating_add(1);
+                            self.touched_surfaces.insert(sid.clone());
+                        }
+                    }
+                }
+            }
+            AguiEvent::StateDelta { surface_id, delta } => {
+                if let Some(sid) = surface_id.as_deref() {
+                    if self.staged_deleted.contains(sid)
+                        && !self.staged_registry.surfaces.contains_key(sid)
+                    {
+                        self.stale_deltas_ignored += 1;
+                        return Ok(());
+                    }
+                    let surf = self
+                        .staged_registry
+                        .surfaces
+                        .get_mut(sid)
+                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
+                    apply_json_patch(&mut surf.data_model, &delta)?;
+                    surf.revision = surf.revision.saturating_add(1);
+                    self.staged_detached.insert(sid.to_string());
+                    self.touched_surfaces.insert(sid.to_string());
+                } else {
+                    let mut next_shared = self.staged_shared_state.clone();
+                    apply_json_patch(&mut next_shared, &delta)?;
+                    let mut next_reg = self.staged_registry.clone();
+                    let mut touched = Vec::new();
+                    for (sid, surf) in &mut next_reg.surfaces {
+                        if !self.staged_detached.contains(sid)
+                            && apply_json_patch(&mut surf.data_model, &delta).is_ok()
+                        {
+                            surf.revision = surf.revision.saturating_add(1);
+                            touched.push(sid.clone());
+                        }
+                    }
+                    self.staged_shared_state = next_shared;
+                    self.staged_registry = next_reg;
+                    self.touched_surfaces.extend(touched);
+                }
+            }
+            AguiEvent::Custom { name, value } if name.eq_ignore_ascii_case("a2ui") => {
+                let messages = parse_custom_a2ui_messages(value)?;
+                for msg in messages {
+                    self.apply_a2ui_message(msg)?;
+                }
+            }
+            _ => {}
+        }
+        self.events_applied += 1;
+        Ok(())
+    }
+
+    /// Stages a direct [`A2uiMessage`] inside this transaction.
+    pub fn apply_a2ui_message(&mut self, msg: A2uiMessage) -> Result<Option<String>, AguiError> {
+        let is_create = matches!(msg, A2uiMessage::CreateSurface { .. });
+        let is_update_dm = matches!(msg, A2uiMessage::UpdateDataModel { .. });
+        let is_delete = matches!(msg, A2uiMessage::DeleteSurface { .. });
+        let has_shared = !self.staged_shared_state.is_null()
+            && self.staged_shared_state != Value::Object(serde_json::Map::new());
+        let sid_opt = self.staged_registry.apply_message(msg)?;
+        if let Some(ref sid) = sid_opt {
+            if is_create {
+                self.staged_detached.remove(sid);
+                self.staged_deleted.remove(sid);
+                if has_shared && let Some(surf) = self.staged_registry.surfaces.get_mut(sid) {
+                    surf.data_model = self.staged_shared_state.clone();
+                }
+                self.touched_surfaces.insert(sid.clone());
+            } else if is_update_dm {
+                self.staged_detached.insert(sid.clone());
+                self.touched_surfaces.insert(sid.clone());
+            } else if is_delete {
+                self.staged_detached.remove(sid);
+                self.staged_deleted.insert(sid.clone());
+                self.touched_surfaces.remove(sid);
+            } else {
+                self.touched_surfaces.insert(sid.clone());
+            }
+        }
+        Ok(sid_opt)
+    }
+
+    /// Runs [`GenUiVerificationGate::verify_and_seal`] on EVERY touched live surface and commits
+    /// the transaction atomically to `session` ONLY if all touched surfaces are approved.
+    /// On any failure, `session` remains 100% untouched (zero partial mutations, zero rendered frames).
+    pub fn verify_and_commit(
+        self,
+        session: &mut AguiStreamSession,
+        gate: &mut GenUiVerificationGate,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Result<Vec<VerifiedSurfaceReceipt>, AguiTransactionError> {
+        let mut newly_verified: BTreeMap<String, VerifiedUiSurface> = BTreeMap::new();
+        let mut receipts = Vec::new();
+        for sid in &self.touched_surfaces {
+            let Some(surf) = self.staged_registry.surfaces.get(sid) else {
+                continue;
+            };
+            let sealed = gate
+                .verify_and_seal(surf, viewport_w, viewport_h)
+                .map_err(|failure| AguiTransactionError::GateRejected {
+                    surface_id: sid.clone(),
+                    failure,
+                })?;
+            receipts.push(sealed.receipt().clone());
+            newly_verified.insert(sid.clone(), sealed);
+        }
+
+        // All touched surfaces passed gate verification -> commit atomically!
+        session.shared_state = self.staged_shared_state;
+        session.registry = self.staged_registry;
+        session.detached_surfaces = self.staged_detached;
+        session.deleted_surfaces = self.staged_deleted;
+        session.events_processed += self.events_applied;
+        session.stale_deltas_ignored += self.stale_deltas_ignored;
+        for sid in &session.deleted_surfaces {
+            session.verified_surfaces.remove(sid);
+        }
+        for (sid, sealed) in newly_verified {
+            session.verified_surfaces.insert(sid, sealed);
+        }
+        Ok(receipts)
+    }
+}
+
+fn parse_custom_a2ui_messages(value: Value) -> Result<Vec<A2uiMessage>, AguiError> {
+    if let Ok(msg) = serde_json::from_value::<A2uiMessage>(value.clone()) {
+        Ok(vec![msg])
+    } else if let Ok(env) = serde_json::from_value::<A2uiEnvelope>(value) {
+        if env.version != "1.0" || env.messages.is_empty() {
+            return Err(AguiError::A2ui(A2uiError::InvalidProtocolMessage(
+                String::from("invalid A2UI envelope in CUSTOM event"),
+            )));
+        }
+        Ok(env.messages)
+    } else {
+        Err(AguiError::InvalidEventPayload(String::from(
+            "CUSTOM a2ui value is neither an A2uiMessage nor an A2uiEnvelope",
+        )))
+    }
+}
+
 /// Streaming AG-UI + A2UI session with **WHATWG SSE + NDJSON partial-stream tolerance**:
 /// incomplete/truncated SSE (`data: ...\n\n`) or NDJSON chunks (including raw UTF-8 byte streams
 /// split mid-character) remain safely buffered without panicking, OOMing, or corrupting valid state!
-#[derive(Debug, Clone, Default)]
+///
+/// The internal `registry` is encapsulated (`VUX-STRESS-01`) so external callers cannot induce
+/// split-brain state or bypass [`VerifiedUiSurface`] invalidation.
+#[derive(Default)]
 pub struct AguiStreamSession {
     pub active_run_id: Option<String>,
     pub active_thread_id: Option<String>,
     pub running: bool,
     pub last_error: Option<(Option<String>, String)>,
     pub shared_state: Value,
-    pub registry: A2uiSurfaceRegistry,
+    registry: A2uiSurfaceRegistry,
+    verified_surfaces: BTreeMap<String, VerifiedUiSurface>,
     pub transcript: String,
     pub transcript_truncated: bool,
     pub tool_calls: BTreeMap<String, TrackedToolCall>,
     pub events_processed: usize,
     pub ignored_incomplete_chunks: usize,
+    pub stale_deltas_ignored: usize,
+    pub unknown_event_types_ignored: usize,
     pending_utf8: Vec<u8>,
     pending_line_buf: String,
     sse_data_lines: Vec<String>,
@@ -597,6 +828,8 @@ pub struct AguiStreamSession {
     seen_first_chunk: bool,
     /// Surfaces whose `data_model` was mutated independently (via surface-scoped snapshot/delta or `updateDataModel`).
     detached_surfaces: BTreeSet<String>,
+    /// Recently deleted surface IDs so stale post-`DeleteSurface` `STATE_DELTA`s skip without halting SSE streams.
+    deleted_surfaces: BTreeSet<String>,
 }
 
 impl AguiStreamSession {
@@ -605,6 +838,109 @@ impl AguiStreamSession {
             shared_state: Value::Object(serde_json::Map::new()),
             ..Self::default()
         }
+    }
+
+    /// Read-only view of the encapsulated A2UI surface registry (prevents external split-brain!).
+    pub fn registry(&self) -> &A2uiSurfaceRegistry {
+        &self.registry
+    }
+
+    /// Read-only lookup of a single surface by ID.
+    pub fn surface(&self, surface_id: &str) -> Option<&A2uiSurface> {
+        self.registry.surface(surface_id)
+    }
+
+    /// Applies an [`A2uiMessage`] through the session boundary, keeping `detached_surfaces`,
+    /// `deleted_surfaces`, and [`VerifiedUiSurface`] invalidation 100% consistent.
+    pub fn apply_a2ui_message(&mut self, msg: A2uiMessage) -> Result<Option<String>, AguiError> {
+        let is_create = matches!(msg, A2uiMessage::CreateSurface { .. });
+        let is_update_dm = matches!(msg, A2uiMessage::UpdateDataModel { .. });
+        let is_delete = matches!(msg, A2uiMessage::DeleteSurface { .. });
+        let has_shared = !self.shared_state.is_null()
+            && self.shared_state != Value::Object(serde_json::Map::new());
+        let sid_opt = self.registry.apply_message(msg)?;
+        if let Some(ref sid) = sid_opt {
+            self.verified_surfaces.remove(sid);
+            if is_create {
+                self.detached_surfaces.remove(sid);
+                self.deleted_surfaces.remove(sid);
+                if has_shared && let Some(surf) = self.registry.surfaces.get_mut(sid) {
+                    surf.data_model = self.shared_state.clone();
+                }
+            } else if is_update_dm {
+                self.detached_surfaces.insert(sid.clone());
+            } else if is_delete {
+                self.detached_surfaces.remove(sid);
+                self.deleted_surfaces.insert(sid.clone());
+            }
+        }
+        Ok(sid_opt)
+    }
+
+    /// Returns the currently sealed [`VerifiedUiSurface`] for `surface_id` iff it is still valid
+    /// for the live surface's current revision and requested `(viewport_w, viewport_h)`.
+    pub fn verified_surface(
+        &self,
+        surface_id: &str,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Option<&VerifiedUiSurface> {
+        let surf = self.registry.surface(surface_id)?;
+        let verified = self.verified_surfaces.get(surface_id)?;
+        verified
+            .is_valid_for(surf, viewport_w, viewport_h)
+            .then_some(verified)
+    }
+
+    /// Runs [`GenUiVerificationGate::verify_and_seal`] on `surface_id` and stores the sealed handle.
+    /// Rejects without storing anything if the surface violates any equation gate invariant!
+    pub fn verify_surface(
+        &mut self,
+        surface_id: &str,
+        gate: &mut GenUiVerificationGate,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Result<&VerifiedUiSurface, AguiTransactionError> {
+        let surf = self
+            .registry
+            .surface(surface_id)
+            .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(surface_id.to_string())))?;
+        let sealed = gate
+            .verify_and_seal(surf, viewport_w, viewport_h)
+            .map_err(|failure| AguiTransactionError::GateRejected {
+                surface_id: surface_id.to_string(),
+                failure,
+            })?;
+        self.verified_surfaces
+            .insert(surface_id.to_string(), sealed);
+        Ok(self.verified_surfaces.get(surface_id).expect("inserted"))
+    }
+
+    /// Begins an atomic [`AguiSessionTransaction`] cloned from the current committed state.
+    pub fn begin_transaction(&self) -> AguiSessionTransaction {
+        AguiSessionTransaction {
+            staged_shared_state: self.shared_state.clone(),
+            staged_registry: self.registry.clone(),
+            staged_detached: self.detached_surfaces.clone(),
+            staged_deleted: self.deleted_surfaces.clone(),
+            touched_surfaces: BTreeSet::new(),
+            events_applied: 0,
+            stale_deltas_ignored: 0,
+        }
+    }
+
+    /// Convenience wrapper executing a single [`AguiEvent`] inside an atomic [`AguiSessionTransaction`],
+    /// rolling back completely if either JSON-Patch or [`GenUiVerificationGate`] fails.
+    pub fn apply_verified_event(
+        &mut self,
+        event: AguiEvent,
+        gate: &mut GenUiVerificationGate,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Result<Vec<VerifiedSurfaceReceipt>, AguiTransactionError> {
+        let mut tx = self.begin_transaction();
+        tx.apply_event(event)?;
+        tx.verify_and_commit(self, gate, viewport_w, viewport_h)
     }
 
     /// Feeds raw transport bytes (e.g. HTTP chunked / TCP frames possibly split mid-UTF-8 codepoint!)
@@ -935,6 +1271,14 @@ impl AguiStreamSession {
                 Ok(1)
             }
             Err(_) => {
+                // Distinguish complete JSON objects with an unrecognized AG-UI `"type"` variant
+                // from truncated / malformed partial frames (`VUX-STRESS-01`).
+                if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(payload)
+                    && map.get("type").and_then(Value::as_str).is_some()
+                {
+                    self.unknown_event_types_ignored += 1;
+                    return Ok(0);
+                }
                 // Partial / corrupted line frame: do NOT crash or wipe last valid surface!
                 self.ignored_incomplete_chunks += 1;
                 Ok(0)
@@ -975,34 +1319,46 @@ impl AguiStreamSession {
                     MAX_JSON_VALUE_DEPTH,
                 )?;
                 if let Some(sid) = surface_id.as_deref() {
-                    let surf = self
-                        .registry
-                        .surfaces
-                        .get_mut(sid)
-                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
-                    surf.data_model = snapshot;
-                    surf.revision = surf.revision.saturating_add(1);
-                    self.detached_surfaces.insert(sid.to_string());
+                    if self.deleted_surfaces.contains(sid)
+                        && !self.registry.surfaces.contains_key(sid)
+                    {
+                        self.stale_deltas_ignored += 1;
+                    } else {
+                        let surf = self.registry.surfaces.get_mut(sid).ok_or_else(|| {
+                            AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string()))
+                        })?;
+                        surf.data_model = snapshot;
+                        surf.revision = surf.revision.saturating_add(1);
+                        self.detached_surfaces.insert(sid.to_string());
+                        self.verified_surfaces.remove(sid);
+                    }
                 } else {
                     self.shared_state = snapshot.clone();
                     for (sid, surf) in &mut self.registry.surfaces {
                         if !self.detached_surfaces.contains(sid) {
                             surf.data_model = snapshot.clone();
                             surf.revision = surf.revision.saturating_add(1);
+                            self.verified_surfaces.remove(sid);
                         }
                     }
                 }
             }
             AguiEvent::StateDelta { surface_id, delta } => {
                 if let Some(sid) = surface_id.as_deref() {
-                    let surf = self
-                        .registry
-                        .surfaces
-                        .get_mut(sid)
-                        .ok_or_else(|| AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string())))?;
-                    apply_json_patch(&mut surf.data_model, &delta)?;
-                    surf.revision = surf.revision.saturating_add(1);
-                    self.detached_surfaces.insert(sid.to_string());
+                    if self.deleted_surfaces.contains(sid)
+                        && !self.registry.surfaces.contains_key(sid)
+                    {
+                        // Stale post-deleteSurface STATE_DELTA: skip safely without halting trailing SSE frames!
+                        self.stale_deltas_ignored += 1;
+                    } else {
+                        let surf = self.registry.surfaces.get_mut(sid).ok_or_else(|| {
+                            AguiError::A2ui(A2uiError::UnknownSurface(sid.to_string()))
+                        })?;
+                        apply_json_patch(&mut surf.data_model, &delta)?;
+                        surf.revision = surf.revision.saturating_add(1);
+                        self.detached_surfaces.insert(sid.to_string());
+                        self.verified_surfaces.remove(sid);
+                    }
                 } else {
                     apply_json_patch(&mut self.shared_state, &delta)?;
                     // Patch non-detached surfaces atomically via RFC 6902 instead of blindly overwriting!
@@ -1011,6 +1367,7 @@ impl AguiStreamSession {
                             && apply_json_patch(&mut surf.data_model, &delta).is_ok()
                         {
                             surf.revision = surf.revision.saturating_add(1);
+                            self.verified_surfaces.remove(sid);
                         }
                     }
                 }
@@ -1072,26 +1429,14 @@ impl AguiStreamSession {
             }
             AguiEvent::Custom { name, value } => {
                 if name.eq_ignore_ascii_case("a2ui") {
-                    let messages: Vec<A2uiMessage> =
-                        if let Ok(msg) = serde_json::from_value::<A2uiMessage>(value.clone()) {
-                            vec![msg]
-                        } else if let Ok(env) = serde_json::from_value::<A2uiEnvelope>(value) {
-                            if env.version != "1.0" || env.messages.is_empty() {
-                                return Err(AguiError::A2ui(A2uiError::InvalidProtocolMessage(
-                                    String::from("invalid A2UI envelope in CUSTOM event"),
-                                )));
-                            }
-                            env.messages
-                        } else {
-                            return Err(AguiError::InvalidEventPayload(String::from(
-                                "CUSTOM a2ui value is neither an A2uiMessage nor an A2uiEnvelope",
-                            )));
-                        };
+                    let messages = parse_custom_a2ui_messages(value)?;
 
-                    // Apply atomically onto staged registry + detached set, hydrating from shared_state
-                    // strictly AT `CreateSurface` BEFORE subsequent envelope messages (e.g. `UpdateDataModel`)!
+                    // Apply atomically onto staged registry + detached/deleted sets, hydrating from
+                    // shared_state strictly AT `CreateSurface` BEFORE subsequent envelope messages!
                     let mut staged_reg = self.registry.clone();
                     let mut staged_detached = self.detached_surfaces.clone();
+                    let mut staged_deleted = self.deleted_surfaces.clone();
+                    let mut invalidated: Vec<String> = Vec::new();
                     let has_shared = !self.shared_state.is_null()
                         && self.shared_state != Value::Object(serde_json::Map::new());
                     for msg in messages {
@@ -1099,8 +1444,10 @@ impl AguiStreamSession {
                         let is_update_dm = matches!(msg, A2uiMessage::UpdateDataModel { .. });
                         let is_delete = matches!(msg, A2uiMessage::DeleteSurface { .. });
                         if let Some(sid) = staged_reg.apply_message(msg)? {
+                            invalidated.push(sid.clone());
                             if is_create {
                                 staged_detached.remove(&sid);
+                                staged_deleted.remove(&sid);
                                 if has_shared
                                     && let Some(surf) = staged_reg.surfaces.get_mut(&sid)
                                 {
@@ -1110,11 +1457,16 @@ impl AguiStreamSession {
                                 staged_detached.insert(sid);
                             } else if is_delete {
                                 staged_detached.remove(&sid);
+                                staged_deleted.insert(sid);
                             }
                         }
                     }
                     self.registry = staged_reg;
                     self.detached_surfaces = staged_detached;
+                    self.deleted_surfaces = staged_deleted;
+                    for sid in invalidated {
+                        self.verified_surfaces.remove(&sid);
+                    }
                 }
             }
         }

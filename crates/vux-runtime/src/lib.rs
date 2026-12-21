@@ -68,11 +68,11 @@ pub use renderer::{
     CompositorLayersFrame, RenderFrame, RenderMode, SplatViewportRect, VelloVectorRenderer,
 };
 pub use scene::{
-    A11yProps, AlignMode, Direction, FileBrowserEntry, GradientPaint, JustifyMode, LayoutStyle,
-    MenuItemSpec, MenuSpec, PaintSpec, SizeLength, SplatAccessibilitySummary, SplatCamera,
-    SplatClusterLandmark, SplatSourceRef, TableColumn, TextAlignMode, TextStyle, ToastItem,
-    ToastLevel, TreeItem, UiEvent, UiNode, UiNodeId, UiNodeKind, UiTree, VectorChartKind,
-    VectorDrawCmd, oklch_to_srgb_u8,
+    A11yProps, AlignMode, AriaLive, Direction, DslBridgeDiagnostic, FileBrowserEntry,
+    GradientPaint, JustifyMode, LayoutStyle, MenuItemSpec, MenuSpec, PaintSpec, SizeLength,
+    SplatAccessibilitySummary, SplatCamera, SplatClusterLandmark, SplatSourceRef, TableColumn,
+    TextAlignMode, TextStyle, ToastItem, ToastLevel, TreeItem, UiEvent, UiNode, UiNodeId,
+    UiNodeKind, UiTree, VectorChartKind, VectorDrawCmd, oklch_to_srgb_u8,
 };
 #[cfg(feature = "native-window")]
 pub use splat_gpu::{
@@ -88,7 +88,9 @@ pub use text_edit::{
 };
 pub use theme::{Theme, ThemeKind};
 #[cfg(feature = "native-window")]
-pub use window::{NativeAppHandler, WindowConfig, run_native_window, run_vux_app};
+pub use window::{
+    HeadlessGpuPresenter, NativeAppHandler, WindowConfig, run_native_window, run_vux_app,
+};
 
 /// Ergonomic single-import prelude for building pure-vector VectorUX applications in minimal LOC.
 pub mod prelude {

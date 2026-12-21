@@ -1189,7 +1189,7 @@ pub fn export_flipper_c_source(graph: &VuxScreenGraph, app_ident: &str) -> Resul
     );
     let _ = writeln!(
         out,
-        "static void vux_input_cb(InputEvent* ev, void* ctx) {{\n    furi_message_queue_put((FuriMessageQueue*)ctx, ev, FuriWaitForever);\n}}\n"
+        "static void vux_input_cb(InputEvent* ev, void* ctx) {{\n    furi_message_queue_put((FuriMessageQueue*)ctx, ev, 0);\n}}\n"
     );
     let _ = writeln!(
         out,
@@ -1198,4 +1198,24 @@ pub fn export_flipper_c_source(graph: &VuxScreenGraph, app_ident: &str) -> Resul
     );
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod p0_flipper_tests {
+    use super::*;
+    use crate::studio_app::ScreenBuilderSession;
+
+    #[test]
+    fn p0_stress07_flipper_c_export_uses_nonblocking_queue_put_zero_wait() {
+        let graph = ScreenBuilderSession::from_preset(0).graph;
+        let c_src = export_flipper_c_source(&graph, "vux_test").expect("export flipper C");
+        assert!(
+            c_src.contains("furi_message_queue_put((FuriMessageQueue*)ctx, ev, 0);"),
+            "Flipper input callback MUST use bounded timeout 0"
+        );
+        assert!(
+            !c_src.contains("FuriWaitForever"),
+            "Flipper input callback MUST NOT block with FuriWaitForever"
+        );
+    }
 }

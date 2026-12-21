@@ -364,13 +364,65 @@ fn resolve_pack_idx(glyph_idx: u16) -> (&'static Mode1Pack, usize) {
     (p0, p0.codepoints.len() - 1)
 }
 
+/// Maps Arabic Presentation Forms-B (`U+FE80..=U+FEFC`) cleanly to their canonical Mode 1
+/// base Arabic codepoints (`U+0621..=U+064A`) with zero additional ROM table bytes (`VUX-STRESS-07`).
+#[inline]
+pub const fn normalize_arabic_presentation_form(cp: u32) -> u32 {
+    match cp {
+        0xFE80 => 0x0621,          // HAMZA
+        0xFE81..=0xFE82 => 0x0622, // ALEF WITH MADDA ABOVE
+        0xFE83..=0xFE84 => 0x0623, // ALEF WITH HAMZA ABOVE
+        0xFE85..=0xFE86 => 0x0624, // WAW WITH HAMZA ABOVE
+        0xFE87..=0xFE88 => 0x0625, // ALEF WITH HAMZA BELOW
+        0xFE89..=0xFE8C => 0x0626, // YEH WITH HAMZA ABOVE
+        0xFE8D..=0xFE8E => 0x0627, // ALEF
+        0xFE8F..=0xFE92 => 0x0628, // BEH
+        0xFE93..=0xFE94 => 0x0629, // TEH MARBUTA
+        0xFE95..=0xFE98 => 0x062A, // TEH
+        0xFE99..=0xFE9C => 0x062B, // THEH
+        0xFE9D..=0xFEA0 => 0x062C, // JEEM
+        0xFEA1..=0xFEA4 => 0x062D, // HAH
+        0xFEA5..=0xFEA8 => 0x062E, // KHAH
+        0xFEA9..=0xFEAA => 0x062F, // DAL
+        0xFEAB..=0xFEAC => 0x0630, // THAL
+        0xFEAD..=0xFEAE => 0x0631, // REH
+        0xFEAF..=0xFEB0 => 0x0632, // ZAIN
+        0xFEB1..=0xFEB4 => 0x0633, // SEEN
+        0xFEB5..=0xFEB8 => 0x0634, // SHEEN
+        0xFEB9..=0xFEBC => 0x0635, // SAD
+        0xFEBD..=0xFEC0 => 0x0636, // DAD
+        0xFEC1..=0xFEC4 => 0x0637, // TAH
+        0xFEC5..=0xFEC8 => 0x0638, // ZAH
+        0xFEC9..=0xFECC => 0x0639, // AIN
+        0xFECD..=0xFED0 => 0x063A, // GHAIN
+        0xFED1..=0xFED4 => 0x0641, // FEH
+        0xFED5..=0xFED8 => 0x0642, // QAF
+        0xFED9..=0xFEDC => 0x0643, // KAF
+        0xFEDD..=0xFEE0 => 0x0644, // LAM
+        0xFEE1..=0xFEE4 => 0x0645, // MEEM
+        0xFEE5..=0xFEE8 => 0x0646, // NOON
+        0xFEE9..=0xFEEC => 0x0647, // HEH
+        0xFEED..=0xFEEE => 0x0648, // WAW
+        0xFEEF..=0xFEF0 => 0x0649, // ALEF MAKSURA
+        0xFEF1..=0xFEF4 => 0x064A, // YEH
+        0xFEF5..=0xFEFC => 0x0644, // LAM-ALEF ligatures -> LAM base
+        _ => cp,
+    }
+}
+
 /// Looks up a Unicode scalar value in the compiled Mode 1 ROM (`VUX-SPEC-03` §3.2.2).
 ///
 /// Astral codepoints (`> 0xFFFF`) map directly to `.notdef` in `O(1)` without searching.
+/// When `font-rtl` is enabled, Arabic Presentation Forms-B (`U+FE80..=U+FEFC`) normalize cleanly
+/// onto their Mode 1 analytical base Arabic strokes without adding ROM bytes.
 /// BMP codepoints execute sorted `u16` binary search over enabled feature packs.
 pub fn lookup_glyph_mode1(codepoint: u32) -> (u16, GlyphMetaCompact, GlyphBands) {
-    if codepoint <= 0xFFFF {
-        let cp = codepoint as u16;
+    #[cfg(feature = "font-rtl")]
+    let norm_cp = normalize_arabic_presentation_form(codepoint);
+    #[cfg(not(feature = "font-rtl"))]
+    let norm_cp = codepoint;
+    if norm_cp <= 0xFFFF {
+        let cp = norm_cp as u16;
         let packs = active_packs();
         let mut base = 0u16;
         let mut i = 0usize;

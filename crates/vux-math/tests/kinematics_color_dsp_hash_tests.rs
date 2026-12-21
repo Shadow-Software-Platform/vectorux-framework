@@ -159,7 +159,7 @@ fn spring_damper_v11_continuity_overflow_and_cyclic_q30() {
 
     // Bounded PeriodicOscillator
     let osc = PeriodicOscillator::new(0.5, 0.5, TAU, 0.0).unwrap();
-    let (p_osc, v_osc) = osc.eval(0.25).unwrap();
+    let (p_osc, v_osc) = osc.evaluate(0.25).unwrap();
     assert!((p_osc - 0.5).abs() <= 1e-14);
     assert!((v_osc - (-0.5 * TAU)).abs() <= 1e-13);
 }
@@ -214,8 +214,8 @@ fn vector_fields_and_rk4_stagnation_and_order4_v12() {
 
     // 3. Wendland C2 compact support
     let wend = WendlandCursorField::new(Vec3::ZERO, 2.0, 1.0).unwrap();
-    assert_eq!(wend.eval(Vec3::new(2.5, 0.0, 0.0)).unwrap(), Vec3::ZERO);
-    assert!(wend.eval(Vec3::new(1.0, 0.0, 0.0)).unwrap().x < 0.0);
+    assert_eq!(wend.evaluate(Vec3::new(2.5, 0.0, 0.0)).unwrap(), Vec3::ZERO);
+    assert!(wend.evaluate(Vec3::new(1.0, 0.0, 0.0)).unwrap().x < 0.0);
 }
 
 #[test]
@@ -548,22 +548,22 @@ fn regression_def_w0_04_spring_extreme_and_q30_overflow() {
 fn regression_def_w0_07_plummer_tiny_softening_and_wendland_c2() {
     // 1. PlummerGravityField with softening_r0 = 1e-200 at origin -> exact Vec3::ZERO (no NaN!).
     let plummer_tiny = PlummerGravityField::new(Vec3::ZERO, 1.0, 1.0e-200).unwrap();
-    assert_eq!(plummer_tiny.eval(Vec3::ZERO).unwrap(), Vec3::ZERO);
+    assert_eq!(plummer_tiny.evaluate(Vec3::ZERO).unwrap(), Vec3::ZERO);
     // Scaled finite evaluation at r = (1e-100, 0, 0), r0 = 1e-100 (r0^2 alone would underflow at 1e-200).
     let plummer_100 = PlummerGravityField::new(Vec3::ZERO, 1.0, 1.0e-100).unwrap();
-    let f_100 = plummer_100.eval(Vec3::new(1.0e-100, 0.0, 0.0)).unwrap();
+    let f_100 = plummer_100.evaluate(Vec3::new(1.0e-100, 0.0, 0.0)).unwrap();
     let expected_x = -1.0 / (2.0 * sqrt_f64(2.0) * 1.0e-200);
     assert!(f_100.is_finite());
     assert!(((f_100.x - expected_x) / expected_x).abs() <= 1e-14);
     // Lamb-Oseen tiny core_r0 at origin -> exact Vec3::ZERO (no NaN!).
     let vortex_tiny = LambOseenVortexField::new(Vec3::ZERO, Vec3::Z, 1.0, 1.0e-200).unwrap();
-    assert_eq!(vortex_tiny.eval(Vec3::ZERO).unwrap(), Vec3::ZERO);
+    assert_eq!(vortex_tiny.evaluate(Vec3::ZERO).unwrap(), Vec3::ZERO);
 
     // 2. WendlandCursorField genuinely C^2 across origin AND compact support boundary!
     let wend = WendlandCursorField::new(Vec3::ZERO, 2.0, 1.0).unwrap();
-    let f_pos = wend.eval(Vec3::new(1.0e-14, 0.0, 0.0)).unwrap();
-    let f_zero = wend.eval(Vec3::ZERO).unwrap();
-    let f_neg = wend.eval(Vec3::new(-1.0e-14, 0.0, 0.0)).unwrap();
+    let f_pos = wend.evaluate(Vec3::new(1.0e-14, 0.0, 0.0)).unwrap();
+    let f_zero = wend.evaluate(Vec3::ZERO).unwrap();
+    let f_neg = wend.evaluate(Vec3::new(-1.0e-14, 0.0, 0.0)).unwrap();
     // C^0 continuity across origin (no jump of 2.0!)
     assert_eq!(f_zero, Vec3::ZERO);
     assert!((f_pos - Vec3::new(-0.5e-14, 0.0, 0.0)).length() <= 1e-25);
@@ -574,7 +574,7 @@ fn regression_def_w0_07_plummer_tiny_softening_and_wendland_c2() {
     // F_x(x) = -strength * (x/R) * (1 - |x|/R)^4 * (4*|x|/R + 1)
     // => F_x'(0) = -strength / R = -0.5, F_x''(0) = 0.0 from both sides!
     let h = 1.0e-5;
-    let fx = |x: f64| wend.eval(Vec3::new(x, 0.0, 0.0)).unwrap().x;
+    let fx = |x: f64| wend.evaluate(Vec3::new(x, 0.0, 0.0)).unwrap().x;
     let d1_right = (fx(h) - fx(0.0)) / h;
     let d1_left = (fx(0.0) - fx(-h)) / h;
     assert!((d1_right - (-0.5)).abs() <= 1e-8, "right deriv {d1_right}");
@@ -849,22 +849,22 @@ fn t2_f1_04_challenger_overflow_and_nan_immunity() {
 
     // PeriodicOscillator hardening
     let osc1 = PeriodicOscillator::new(0.0, 1.0, 1.0e200, 0.0).unwrap();
-    assert_eq!(osc1.eval(1.0e200), Err(VuxError::DomainOverflow));
+    assert_eq!(osc1.evaluate(1.0e200), Err(VuxError::DomainOverflow));
     let osc2 = PeriodicOscillator::new(0.0, 1.0e200, 1.0e200, 0.0).unwrap();
-    assert_eq!(osc2.eval(0.0), Ok((1.0e200, 0.0)));
-    assert_eq!(osc2.eval(0.1), Err(VuxError::DomainOverflow));
+    assert_eq!(osc2.evaluate(0.0), Ok((1.0e200, 0.0)));
+    assert_eq!(osc2.evaluate(0.1), Err(VuxError::DomainOverflow));
     let osc3 = PeriodicOscillator::new(1.5e308, 1.5e308, 1.0, 0.0).unwrap();
-    assert_eq!(osc3.eval(0.0), Err(VuxError::DomainOverflow));
+    assert_eq!(osc3.evaluate(0.0), Err(VuxError::DomainOverflow));
 
     // PlummerGravityField hardening
     let pf_far = PlummerGravityField::new(Vec3::new(-1.0e308, 0.0, 0.0), 1.0, 1.0).unwrap();
-    let f_far = pf_far.eval(Vec3::new(1.0e308, 0.0, 0.0)).unwrap();
+    let f_far = pf_far.evaluate(Vec3::new(1.0e308, 0.0, 0.0)).unwrap();
     assert!(f_far.is_finite() && f_far.x <= 0.0);
     let pf_far_pos = PlummerGravityField::new(Vec3::new(-1.0e100, 0.0, 0.0), 1.0e308, 1.0).unwrap();
-    let f_far_pos = pf_far_pos.eval(Vec3::new(1.0e100, 0.0, 0.0)).unwrap();
+    let f_far_pos = pf_far_pos.evaluate(Vec3::new(1.0e100, 0.0, 0.0)).unwrap();
     assert!(f_far_pos.is_finite() && f_far_pos.x < 0.0);
     let pf_ov = PlummerGravityField::new(Vec3::ZERO, 1.0, 1.0e-200).unwrap();
-    assert_eq!(pf_ov.eval(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
+    assert_eq!(pf_ov.evaluate(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
 
     // LambOseenVortexField hardening
     let vf_far = LambOseenVortexField::new(
@@ -874,15 +874,15 @@ fn t2_f1_04_challenger_overflow_and_nan_immunity() {
         1.0,
     )
     .unwrap();
-    let v_far = vf_far.eval(Vec3::new(1.0e308, 1.0e308, 1.0e308)).unwrap();
+    let v_far = vf_far.evaluate(Vec3::new(1.0e308, 1.0e308, 1.0e308)).unwrap();
     assert!(v_far.is_finite());
     let vf_ov = LambOseenVortexField::new(Vec3::ZERO, Vec3::Z, 1.0e200, 1.0e-200).unwrap();
-    assert_eq!(vf_ov.eval(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
+    assert_eq!(vf_ov.evaluate(Vec3::new(1.0e-200, 0.0, 0.0)), Err(VuxError::DomainOverflow));
 
     // fd_divergence_f64 / fd_curl_f64 overflow guard
     struct HugeSignField;
     impl VectorField3D for HugeSignField {
-        fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+        fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError> {
             let s = |v: f64| if v >= 0.0 { 1.0e308 } else { -1.0e308 };
             Ok(Vec3::new(s(p.x) + s(p.y), s(p.y) + s(p.z), s(p.z) + s(p.x)))
         }

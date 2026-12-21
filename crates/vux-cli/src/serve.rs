@@ -836,6 +836,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadEr
     let mut header_end: Option<usize> = None;
     let mut content_len: usize = 0;
     let mut saw_content_len = false;
+    let mut is_chunked = false;
     let mut origin: Option<String> = None;
     let mut host_hdr: Option<String> = None;
     let mut scan_from: usize = 0;
@@ -887,10 +888,17 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadEr
                     }
                     let key = k;
                     if key.eq_ignore_ascii_case("transfer-encoding") {
-                        // Reject Transfer-Encoding to eliminate CL/TE request smuggling
-                        return Err(HttpReadError::BadRequest(
-                            "Transfer-Encoding is not supported",
-                        ));
+                        if is_chunked {
+                            return Err(HttpReadError::BadRequest(
+                                "duplicate Transfer-Encoding header rejected",
+                            ));
+                        }
+                        if !v.trim().eq_ignore_ascii_case("chunked") {
+                            return Err(HttpReadError::BadRequest(
+                                "unsupported Transfer-Encoding value",
+                            ));
+                        }
+                        is_chunked = true;
                     }
                     if key.eq_ignore_ascii_case("content-length") {
                         let cl_raw = v.trim();
@@ -928,6 +936,12 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadEr
                         host_hdr = Some(v.trim().to_string());
                     }
                 }
+                if is_chunked && saw_content_len {
+                    // RFC 9112 §6.3: reject dual Content-Length + Transfer-Encoding to eliminate smuggling!
+                    return Err(HttpReadError::BadRequest(
+                        "CL/TE request smuggling rejected",
+                    ));
+                }
             } else {
                 if buf.len() > MAX_HEADER_BYTES {
                     return Err(HttpReadError::BadRequest("HTTP headers exceed 16 KiB cap"));
@@ -935,10 +949,14 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadEr
                 scan_from = buf.len();
             }
         }
-        if let Some(hend) = header_end
-            && buf.len() >= hend.saturating_add(content_len)
-        {
-            break;
+        if let Some(hend) = header_end {
+            if is_chunked {
+                if decode_chunked_complete(&buf[hend..], MAX_LIVE_HTML_BYTES)?.is_some() {
+                    break;
+                }
+            } else if buf.len() >= hend.saturating_add(content_len) {
+                break;
+            }
         }
     }
 
@@ -958,11 +976,64 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, HttpReadEr
         .next()
         .ok_or(HttpReadError::BadRequest("missing HTTP URI"))?
         .to_string();
-    if buf.len() < hend.saturating_add(content_len) {
-        return Err(HttpReadError::BadRequest("truncated HTTP body"));
-    }
-    let body = buf[hend..hend + content_len].to_vec();
+    let body = if is_chunked {
+        decode_chunked_complete(&buf[hend..], MAX_LIVE_HTML_BYTES)?
+            .ok_or(HttpReadError::BadRequest("truncated chunked HTTP body"))?
+    } else {
+        if buf.len() < hend.saturating_add(content_len) {
+            return Err(HttpReadError::BadRequest("truncated HTTP body"));
+        }
+        buf[hend..hend + content_len].to_vec()
+    };
     Ok((method, uri, body, origin, host_hdr))
+}
+
+/// Strictly decodes an RFC 9112 `Transfer-Encoding: chunked` request body buffer up to `max_bytes`.
+/// Returns `Ok(None)` if more bytes are still needed, `Ok(Some(body))` once terminated cleanly,
+/// or `Err(PayloadTooLarge | BadRequest)` on overflow/malformed framing.
+fn decode_chunked_complete(raw: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, HttpReadError> {
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    loop {
+        let Some(rel_crlf) = find_subslice(&raw[pos..], b"\r\n") else {
+            return Ok(None);
+        };
+        let line_bytes = &raw[pos..pos + rel_crlf];
+        if line_bytes.len() > 256 || line_bytes.contains(&b'\n') || line_bytes.contains(&b'\r') {
+            return Err(HttpReadError::BadRequest("malformed chunk size line"));
+        }
+        let line_str = std::str::from_utf8(line_bytes)
+            .map_err(|_| HttpReadError::BadRequest("non-UTF8 chunk size line"))?;
+        let hex_str = line_str.split(';').next().unwrap_or("").trim();
+        if hex_str.is_empty() || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(HttpReadError::BadRequest("invalid chunk size hex"));
+        }
+        let chunk_len = usize::from_str_radix(hex_str, 16)
+            .map_err(|_| HttpReadError::BadRequest("chunk size overflow"))?;
+        pos += rel_crlf + 2;
+        if chunk_len == 0 {
+            // Require terminating CRLF (or empty trailer ending in CRLF)
+            if pos + 2 <= raw.len() && &raw[pos..pos + 2] == b"\r\n" {
+                return Ok(Some(out));
+            }
+            if find_subslice(&raw[pos..], b"\r\n\r\n").is_some() {
+                return Ok(Some(out));
+            }
+            return Ok(None);
+        }
+        if out.len().saturating_add(chunk_len) > max_bytes {
+            return Err(HttpReadError::PayloadTooLarge);
+        }
+        if pos.saturating_add(chunk_len).saturating_add(2) > raw.len() {
+            return Ok(None);
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len;
+        if &raw[pos..pos + 2] != b"\r\n" {
+            return Err(HttpReadError::BadRequest("missing chunk CRLF terminator"));
+        }
+        pos += 2;
+    }
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1213,6 +1284,50 @@ mod tests {
             cors_get.contains("Access-Control-Allow-Origin: http://localhost:3000")
                 && cors_get.contains("Vary: Origin"),
             "GET /api/health must emit CORS headers for loopback Origin: {cors_get}"
+        );
+
+        // 5. P0 / VUX-STRESS-04: Bounded chunked POST /api/compile succeeds, while CL+TE smuggling rejects 400!
+        let chunk_a = "<div style=\"width:80px;height:40px\">";
+        let chunk_b = "Chunked OK</div>";
+        let chunked_req = format!(
+            "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            chunk_a.len(),
+            chunk_a,
+            chunk_b.len(),
+            chunk_b
+        );
+        let chunked_resp = http_raw(handle.addr, &chunked_req);
+        assert!(
+            chunked_resp.starts_with("HTTP/1.1 200 OK"),
+            "Valid bounded chunked POST /api/compile must return 200 OK: {chunked_resp}"
+        );
+        assert!(
+            chunked_resp.contains("\"z_buffer_bytes\":0") && chunked_resp.contains("Chunked OK"),
+            "Chunked POST /api/compile must return compiled payload with reconstructed body: {chunked_resp}"
+        );
+
+        let bad_hex_req = "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nabc\r\n0\r\n\r\n";
+        let bad_hex_resp = http_raw(handle.addr, bad_hex_req);
+        assert!(
+            bad_hex_resp.starts_with("HTTP/1.1 400 Bad Request"),
+            "Invalid chunk hex size must be rejected with 400: {bad_hex_resp}"
+        );
+
+        let oversized_chunk_req = format!(
+            "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n0\r\n\r\n",
+            MAX_LIVE_HTML_BYTES + 64
+        );
+        let oversized_chunk_resp = http_raw(handle.addr, &oversized_chunk_req);
+        assert!(
+            oversized_chunk_resp.starts_with("HTTP/1.1 413 Payload Too Large"),
+            "Oversized chunked POST must be rejected with 413: {oversized_chunk_resp}"
+        );
+
+        let smuggle_req = "POST /api/compile HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        let smuggle_resp = http_raw(handle.addr, smuggle_req);
+        assert!(
+            smuggle_resp.starts_with("HTTP/1.1 400 Bad Request"),
+            "Dual CL+TE smuggling must be rejected with 400: {smuggle_resp}"
         );
 
         handle.stop();

@@ -58,12 +58,13 @@ pub use rom_mode1::{
     GLYPH_FLAG_COMBINING, GLYPH_FLAG_NOTDEF, GLYPH_FLAG_RTL_MIRROR, GlyphBands, GlyphMetaCompact,
     Mode1Pack, StrokeSegmentQ16, flatten_glyph_mode1_q16, for_each_stroke_q16, glyph_commands,
     glyph_count, i8_q6_to_q16, lookup_glyph_by_idx, lookup_glyph_mode1, mode1_rom_bytes,
-    notdef_glyph_idx,
+    normalize_arabic_presentation_form, notdef_glyph_idx,
 };
 pub use shaper::{
-    BidiClass, GraphemeCluster, GraphemeClusterIter, MAX_BIDI_DEPTH, MAX_COMBINING_MARKS,
-    classify_bidi, grapheme_clusters, is_bidi_control, is_combining_mark, mirror_rtl_char,
-    resolve_paragraph_level, shape_text_run_q16,
+    ArabicJoiningForm, ArabicJoiningType, BidiClass, GraphemeCluster, GraphemeClusterIter,
+    MAX_BIDI_DEPTH, MAX_COMBINING_MARKS, arabic_contextual_form, arabic_joining_type,
+    classify_bidi, grapheme_clusters, is_bidi_control, is_combining_mark, is_emoji_modifier,
+    mirror_rtl_char, resolve_paragraph_level, shape_text_run_q16,
 };
 
 // Host `f64` typography metrics, kerning, and Mode 1 SDF APIs.
@@ -1809,6 +1810,93 @@ mod tests {
             assert!(out_d[..nd_fsi].iter().any(|d| {
                 d.code == VuxWarningCode::BidiDepthClamped && d.metric_a.0 >= Q16::from_int(5000).0
             }));
+        }
+
+        #[test]
+        fn p0_stress07_mode1_fitzpatrick_clustering_and_arabic_presentation_forms() {
+            // 1. Fitzpatrick skin-tone modifiers (`U+1F3FB..=U+1F3FF`) attach to emoji base
+            //    without emitting stray `.notdef` boxes or breaking emoji ZWJ sequences!
+            assert!(is_emoji_modifier('\u{1F3FD}'));
+            let thumbs: Vec<_> = grapheme_clusters("👍🏽").collect();
+            assert_eq!(thumbs.len(), 1, "emoji + Fitzpatrick modifier must form 1 cluster");
+            assert_eq!(thumbs[0].slice, "👍🏽");
+
+            let scientist: Vec<_> = grapheme_clusters("👩🏽‍🔬").collect();
+            assert_eq!(
+                scientist.len(),
+                1,
+                "emoji + Fitzpatrick modifier + ZWJ + emoji must form 1 cluster"
+            );
+            assert_eq!(scientist[0].slice, "👩🏽‍🔬");
+
+            // Shaping via both f64 and Q16 produces exactly 1 positioned glyph per modified emoji cluster
+            let style = FontStyle::default();
+            let mut glyphs = Vec::new();
+            let mut diags = Vec::new();
+            let (_, n_f64) = shape_text_run("A👍🏽B👩🏽‍🔬C", &style, &mut glyphs, &mut diags).unwrap();
+            assert_eq!(n_f64, 5, "A + 👍🏽 + B + 👩🏽‍🔬 + C must emit exactly 5 clusters (zero stray modifiers)");
+
+            let mut out_g = [PositionedGlyphQ16 {
+                glyph_idx: 0,
+                pen_x: Q16_ZERO,
+                pen_y: Q16_ZERO,
+                scale_q16: Q16_ONE,
+                weight: 400,
+                flags: 0,
+            }; 16];
+            let mut out_d = [VuxDiagnosticQ16 {
+                code: VuxWarningCode::DepthCapExceeded,
+                node_id: 0,
+                metric_a: Q16_ZERO,
+                metric_b: Q16_ZERO,
+            }; 8];
+            let (n_q16, _, _) = shape_text_run_q16(
+                "A👍🏽B👩🏽‍🔬C",
+                Q16_ONE,
+                400,
+                Q16_ZERO,
+                TextDirection::Ltr,
+                &mut out_g,
+                &mut out_d,
+            )
+            .unwrap();
+            assert_eq!(n_q16, 5);
+
+            // 2. Arabic Presentation Forms-B resolve to exact Mode 1 analytical base strokes (not .notdef!)
+            let (beh_base_idx, beh_base_meta, _) = lookup_glyph_mode1(0x0628);
+            let (beh_init_idx, beh_init_meta, _) = lookup_glyph_mode1(0xFE91);
+            let (beh_med_idx, _, _) = lookup_glyph_mode1(0xFE92);
+            assert!(!beh_base_meta.is_notdef(), "Arabic Beh must exist in Mode 1 ROM");
+            assert_eq!(beh_init_idx, beh_base_idx, "U+FE91 Beh Initial must map to Mode 1 Beh");
+            assert_eq!(beh_med_idx, beh_base_idx, "U+FE92 Beh Medial must map to Mode 1 Beh");
+            assert!(!beh_init_meta.is_notdef());
+
+            let (meem_base_idx, _, _) = lookup_glyph_mode1(0x0645);
+            let (meem_init_idx, meem_init_meta, _) = lookup_glyph_mode1(0xFEE3);
+            assert_eq!(meem_init_idx, meem_base_idx);
+            assert!(!meem_init_meta.is_notdef());
+
+            // 3. Deterministic Arabic contextual joining forms for "مرحبا" (Meem-Reh-Hah-Beh-Alef)
+            assert_eq!(
+                arabic_contextual_form(None, 'م', Some('ر')),
+                ArabicJoiningForm::Initial
+            );
+            assert_eq!(
+                arabic_contextual_form(Some('م'), 'ر', Some('ح')),
+                ArabicJoiningForm::Final
+            );
+            assert_eq!(
+                arabic_contextual_form(Some('ر'), 'ح', Some('ب')),
+                ArabicJoiningForm::Initial
+            );
+            assert_eq!(
+                arabic_contextual_form(Some('ح'), 'ب', Some('ا')),
+                ArabicJoiningForm::Medial
+            );
+            assert_eq!(
+                arabic_contextual_form(Some('ب'), 'ا', None),
+                ArabicJoiningForm::Final
+            );
         }
     }
 }

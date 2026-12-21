@@ -252,7 +252,7 @@ fn build_primitive_svg_path(
             let mut first = true;
             for i in 0..=steps {
                 let t = (i as f64) / (steps as f64);
-                let wp = xf.transform_point(arc.eval(t)?);
+                let wp = xf.transform_point(arc.evaluate(t)?);
                 if let Some((sp, _)) = rig.project_world(wp) {
                     d.push(if first { 'M' } else { 'L' });
                     push_pt(&mut d, sp, decimals);

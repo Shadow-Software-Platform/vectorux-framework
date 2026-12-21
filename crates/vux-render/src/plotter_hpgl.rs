@@ -877,9 +877,9 @@ fn extract_primitive_strokes_and_occluders(
         }
         PrimitiveGeom::RationalArc(arc) => {
             let steps = 20usize;
-            let mut prev = xf.transform_point(arc.eval(0.0)?);
+            let mut prev = xf.transform_point(arc.evaluate(0.0)?);
             for i in 1..=steps {
-                let curr = xf.transform_point(arc.eval((i as f64) / (steps as f64))?);
+                let curr = xf.transform_point(arc.evaluate((i as f64) / (steps as f64))?);
                 if let Some((sa, sb, da, db)) = rig.clip_and_project_segment_with_depth(prev, curr) {
                     segs.push(DepthSegment2D::new(sa, sb, da, db));
                 }

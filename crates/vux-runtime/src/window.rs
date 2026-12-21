@@ -1945,3 +1945,258 @@ pub fn run_vux_app<A: VuxApp>(config: WindowConfig, app: A) -> Result<(), String
     }
     Ok(())
 }
+
+/// Zero-Z-buffer headless `wgpu 30` offscreen frame presenter (`VUX-SPEC-12` P0.3 / `VUX-STRESS-03`).
+///
+/// Uploads rendered RGBA8 pure-vector layers to GPU texture memory and executes a hardware
+/// full-screen compositing pass with `depth_stencil: None` (`z_buffer_bytes == 0`), proving real
+/// GPU submission latency without requiring a visible OS window.
+pub struct HeadlessGpuPresenter {
+    adapter_name: String,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    max_tex_dim: u32,
+    upload: Option<(u32, u32, wgpu::Texture, wgpu::BindGroup)>,
+    target: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
+}
+
+impl HeadlessGpuPresenter {
+    pub fn new() -> Result<Self, String> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .or_else(|_| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+                ..Default::default()
+            }))
+        })
+        .map_err(|e| format!("wgpu headless request_adapter failed: {e}"))?;
+        let adapter_name = adapter.get_info().name;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("vux-headless-gpu-bench-device"),
+            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|e| format!("wgpu headless request_device failed: {e}"))?;
+
+        let max_tex_dim = device
+            .limits()
+            .max_texture_dimension_2d
+            .min(MAX_RENDER_DIM as u32)
+            .max(1);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vux-headless-blit-shader"),
+            source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vux-headless-blit-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vux-headless-blit-pl"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vux-headless-blit-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        Ok(Self {
+            adapter_name,
+            device,
+            queue,
+            pipeline,
+            bind_group_layout,
+            sampler,
+            max_tex_dim,
+            upload: None,
+            target: None,
+        })
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    /// Always `0` — VectorUX hardware compositing never allocates a depth/stencil attachment.
+    pub fn z_buffer_bytes(&self) -> usize {
+        0
+    }
+
+    /// Uploads `rgba8` (`width * height * 4` bytes) and executes one `0 B` Z-buffer GPU compositing pass.
+    /// Returns GPU upload + render-pass + completion wall-clock time in milliseconds.
+    pub fn composite_rgba8(&mut self, width: u32, height: u32, rgba8: &[u8]) -> Result<f64, String> {
+        let w = width.clamp(1, self.max_tex_dim);
+        let h = height.clamp(1, self.max_tex_dim);
+        let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if rgba8.len() < expected {
+            return Err(format!(
+                "rgba8 buffer too small ({} < {expected} for {w}x{h})",
+                rgba8.len()
+            ));
+        }
+
+        let need_up = self.upload.as_ref().is_none_or(|(uw, uh, _, _)| *uw != w || *uh != h);
+        if need_up {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("vux-headless-up"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vux-headless-bg"),
+                layout: &self.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            self.upload = Some((w, h, tex, bg));
+        }
+
+        let need_tgt = self.target.as_ref().is_none_or(|(tw, th, _, _)| *tw != w || *th != h);
+        if need_tgt {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("vux-headless-rt"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.target = Some((w, h, tex, view));
+        }
+
+        let t0 = Instant::now();
+        let (_, _, up_tex, up_bg) = self.upload.as_ref().expect("upload initialized");
+        let (_, _, _, rt_view) = self.target.as_ref().expect("target initialized");
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: up_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba8[..expected],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vux-headless-blit-enc"),
+            });
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("vux-headless-blit-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: rt_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            rpass.set_pipeline(&self.pipeline);
+            rpass.set_bind_group(0, up_bg, &[]);
+            rpass.draw(0..3, 0..1);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("wgpu headless poll failed: {e:?}"))?;
+        Ok(t0.elapsed().as_secs_f64() * 1000.0)
+    }
+}

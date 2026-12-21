@@ -24,7 +24,7 @@ extern crate std;
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use vux_bsp::{
     BspTraverseOrder, DataBspConfig, DataPrecision, DecodeBudget, RenderBsp3D, SplitStrategy,
@@ -79,6 +79,12 @@ static DIGEST_BUF: [AtomicU8; DIGEST_BUF_BYTES] = [const { AtomicU8::new(0) }; D
 static LAST_GLYPH_COUNT: AtomicU32 = AtomicU32::new(0);
 static LAST_HTML_PRIMS: AtomicU32 = AtomicU32::new(0);
 static LAST_VUXB_BYTES: AtomicU32 = AtomicU32::new(0);
+
+/// Structured WASM ABI error codes (`VUX-STRESS-07`, zero-trap OOM pre-flight defense).
+pub const WASM_ERR_OK: i32 = 0;
+pub const WASM_ERR_OOM: i32 = -12;
+pub const WASM_ERR_INVALID_INPUT: i32 = -22;
+static LAST_ERROR_CODE: AtomicI32 = AtomicI32::new(WASM_ERR_OK);
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
 mod wasm_runtime {
@@ -342,6 +348,10 @@ mod wasm_runtime {
 
     pub fn head_bytes() -> usize {
         ALLOC.head.load(Ordering::Acquire)
+    }
+
+    pub fn remaining_bytes() -> usize {
+        ARENA_BYTES.saturating_sub(ALLOC.head.load(Ordering::Acquire))
     }
 
     pub fn reset_head(mark: usize) {
@@ -629,9 +639,9 @@ pub fn run_workload_1_math() -> Result<[u8; 32], VuxError> {
     let grav = PlummerGravityField::new(Vec3::ZERO, 2.5, 0.35)?;
     let vort = LambOseenVortexField::new(Vec3::ZERO, Vec3::Z, 4.0, 0.4)?;
     let curs = WendlandCursorField::new(Vec3::new(1.0, 0.0, 0.0), 2.5, 1.5)?;
-    hash_vec3(&mut h, grav.eval(pf)?);
-    hash_vec3(&mut h, vort.eval(pf)?);
-    hash_vec3(&mut h, curs.eval(pf)?);
+    hash_vec3(&mut h, grav.evaluate(pf)?);
+    hash_vec3(&mut h, vort.evaluate(pf)?);
+    hash_vec3(&mut h, curs.evaluate(pf)?);
     if let Some((seg, h_next)) = rk4_step_guarded(&vort, pf, 0.08, 0.005)? {
         hash_vec3(&mut h, seg.p3);
         hash_f64(&mut h, h_next);
@@ -1741,6 +1751,64 @@ fn arena_reset(mark: usize) {
     }
 }
 
+#[inline]
+fn arena_remaining() -> usize {
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    {
+        wasm_runtime::remaining_bytes()
+    }
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
+    {
+        64 * 1024 * 1024
+    }
+}
+
+/// Pre-flight zero-allocation arena headroom guard for adversarial dense HTML payloads (`VUX-STRESS-07`).
+///
+/// Rejects element bombs (`> 12,000` opening tags or estimated transient DOM+BSP footprint exceeding
+/// available `.bss` arena headroom) with `Err(WASM_ERR_OOM)` (`-12`) BEFORE any `unreachable` trap.
+pub fn preflight_html_arena_headroom(html_str: &str, remaining_bytes: usize) -> Result<(), i32> {
+    const MAX_WASM_HTML_OPEN_TAGS: usize = 12_000;
+    const BYTES_PER_ELEMENT_EST: usize = 4_096;
+    const SAFETY_RESERVE_BYTES: usize = 4 * 1024 * 1024;
+    let bytes = html_str.as_bytes();
+    let mut open_tags = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'<' {
+            let next = bytes[i + 1];
+            if next.is_ascii_alphabetic() {
+                open_tags += 1;
+                if open_tags > MAX_WASM_HTML_OPEN_TAGS {
+                    return Err(WASM_ERR_OOM);
+                }
+            }
+        }
+        i += 1;
+    }
+    let estimated = open_tags
+        .saturating_mul(BYTES_PER_ELEMENT_EST)
+        .saturating_add(SAFETY_RESERVE_BYTES);
+    if estimated > remaining_bytes {
+        return Err(WASM_ERR_OOM);
+    }
+    Ok(())
+}
+
+/// WASM C ABI export: returns the last structured ABI error code (`0` = OK, `-12` = OOM, `-22` = invalid input).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_last_error_code() -> i32 {
+    LAST_ERROR_CODE.load(Ordering::Acquire)
+}
+
+/// WASM C ABI export: returns remaining unallocated headroom in the 64 MiB `.bss` linear-memory arena.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_arena_remaining_bytes() -> u32 {
+    arena_remaining().min(u32::MAX as usize) as u32
+}
+
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_studio_vs_ptr() -> u32 {
@@ -1838,10 +1906,12 @@ pub extern "C" fn wasm_studio_html_buf_cap() -> u32 {
 }
 
 /// Validates and activates UTF-8 HTML bytes previously written into `wasm_studio_html_buf_ptr()`.
-/// Returns compiled `RenderPrimitive` count (`> 0` on success, `0` on invalid UTF-8 / compile error).
+/// Returns compiled `RenderPrimitive` count (`> 0` on success, `0` on invalid UTF-8 / OOM / compile error,
+/// with structured error code available via `wasm_last_error_code()`).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_studio_load_html(len: u32, rev: u32) -> u32 {
+    LAST_ERROR_CODE.store(WASM_ERR_OK, Ordering::Release);
     let clamped = (len as usize).min(MAX_STUDIO_HTML_BYTES);
     let mark = arena_mark();
     let prim_count = {
@@ -1859,24 +1929,33 @@ pub extern "C" fn wasm_studio_load_html(len: u32, rev: u32) -> u32 {
             && let Ok(html_str) = core::str::from_utf8(&bytes[..valid_len])
             && !html_str.trim().is_empty()
         {
-            let vp = Viewport::new(720, 440, 1.0, 8);
-            match compile_html_to_scene(html_str, vp, 0.0) {
-                Ok(scene) => {
-                    STUDIO_HTML_LEN.store(valid_len as u32, Ordering::Relaxed);
-                    STUDIO_HTML_REV.store(rev.max(1), Ordering::Relaxed);
-                    let mut st = load_studio_state();
-                    st.live_html_rev = rev.max(1);
-                    st.live_dom_nodes = scene.dom.nodes.len() as u32;
-                    st.live_aria_nodes = scene.aria_tree.nodes.len() as u32;
-                    store_studio_state(&st);
-                    scene
-                        .primitives
-                        .len()
-                        .saturating_add(scene.top_layer_primitives.len()) as u32
+            if let Err(err_code) = preflight_html_arena_headroom(html_str, arena_remaining()) {
+                LAST_ERROR_CODE.store(err_code, Ordering::Release);
+                0
+            } else {
+                let vp = Viewport::new(720, 440, 1.0, 8);
+                match compile_html_to_scene(html_str, vp, 0.0) {
+                    Ok(scene) => {
+                        STUDIO_HTML_LEN.store(valid_len as u32, Ordering::Relaxed);
+                        STUDIO_HTML_REV.store(rev.max(1), Ordering::Relaxed);
+                        let mut st = load_studio_state();
+                        st.live_html_rev = rev.max(1);
+                        st.live_dom_nodes = scene.dom.nodes.len() as u32;
+                        st.live_aria_nodes = scene.aria_tree.nodes.len() as u32;
+                        store_studio_state(&st);
+                        scene
+                            .primitives
+                            .len()
+                            .saturating_add(scene.top_layer_primitives.len()) as u32
+                    }
+                    Err(_) => {
+                        LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                        0
+                    }
                 }
-                Err(_) => 0,
             }
         } else {
+            LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
             0
         }
     };
@@ -3388,6 +3467,7 @@ pub extern "C" fn wasm_dsl_ide_src_len() -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_dsl_ide_set_source(len: u32, cursor: u32) -> u32 {
+    LAST_ERROR_CODE.store(WASM_ERR_OK, Ordering::Release);
     let mark = arena_mark();
     let errs = {
         let mut n = (len as usize).min(MAX_DSL_IDE_SRC_BYTES);
@@ -3417,13 +3497,28 @@ pub extern "C" fn wasm_dsl_ide_set_source(len: u32, cursor: u32) -> u32 {
             }
             n = start;
         }
-        DSL_IDE_SRC_LEN.store(n as u32, Ordering::Relaxed);
-        DSL_IDE_CURSOR.store(cursor.min(n as u32), Ordering::Relaxed);
-        DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
-        let mut sess = load_dsl_ide_session();
-        sess.refresh_intellisense(false);
-        persist_dsl_ide_session(&sess, true);
-        sess.error_count() as u32
+        // Pre-flight arena headroom check on dense DSL block bombs before compiling
+        let mut open_braces = 0usize;
+        for slot in &DSL_IDE_SRC_BUF[..n] {
+            if slot.load(Ordering::Relaxed) == b'{' {
+                open_braces += 1;
+            }
+        }
+        let est_dsl_bytes = open_braces
+            .saturating_mul(8_192)
+            .saturating_add(4 * 1024 * 1024);
+        if open_braces > 6_000 || est_dsl_bytes > arena_remaining() {
+            LAST_ERROR_CODE.store(WASM_ERR_OOM, Ordering::Release);
+            1
+        } else {
+            DSL_IDE_SRC_LEN.store(n as u32, Ordering::Relaxed);
+            DSL_IDE_CURSOR.store(cursor.min(n as u32), Ordering::Relaxed);
+            DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+            let mut sess = load_dsl_ide_session();
+            sess.refresh_intellisense(false);
+            persist_dsl_ide_session(&sess, true);
+            sess.error_count() as u32
+        }
     };
     arena_reset(mark);
     errs

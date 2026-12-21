@@ -258,9 +258,9 @@ fn select_zoom_focal_target(
                 let dir = ortho.normalized_or(Vec3::X);
                 Some(prim.transform.transform_point(center + dir * (major_r + minor_r)))
             }
-            PrimitiveGeom::QuadBezier(q) => q.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
-            PrimitiveGeom::CubicBezier(c) => c.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
-            PrimitiveGeom::RationalArc(a) => a.eval(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::QuadBezier(q) => q.evaluate(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::CubicBezier(c) => c.evaluate(0.5).ok().map(|p| prim.transform.transform_point(p)),
+            PrimitiveGeom::RationalArc(a) => a.evaluate(0.5).ok().map(|p| prim.transform.transform_point(p)),
             PrimitiveGeom::Superellipse(s) => s.eval_bounded(0.25).ok().map(|p| prim.transform.transform_point(p)),
             PrimitiveGeom::Line(l) => Some(prim.transform.transform_point((l.p0 + l.p1) * 0.5)),
             PrimitiveGeom::Capsule { a, b, .. } => Some(prim.transform.transform_point((a + b) * 0.5)),

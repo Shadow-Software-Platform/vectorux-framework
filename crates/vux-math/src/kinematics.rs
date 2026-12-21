@@ -656,7 +656,7 @@ impl PeriodicOscillator {
 
     /// Evaluates `(position, velocity)` at time `t` with guaranteed bounded excursion
     /// `|pos - center| <= amplitude`.
-    pub fn eval(&self, t: f64) -> Result<(f64, f64), VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<(f64, f64), VuxError> {
         require_finite(t)?;
         let phase = self.omega * t + self.phase0;
         if !phase.is_finite() {
@@ -681,7 +681,7 @@ impl PeriodicOscillator {
 
 /// Continuous 3D vector field interface.
 pub trait VectorField3D {
-    fn eval(&self, p: Vec3) -> Result<Vec3, VuxError>;
+    fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError>;
 }
 
 /// Plummer regularized spatial gravity well: `F(p) = -g * r / (||r||^2 + r0^2)^(3/2)`.
@@ -709,7 +709,7 @@ impl PlummerGravityField {
 }
 
 impl VectorField3D for PlummerGravityField {
-    fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+    fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError> {
         p.require_finite()?;
         if self.strength == 0.0 {
             return Ok(Vec3::ZERO);
@@ -793,7 +793,7 @@ impl LambOseenVortexField {
 }
 
 impl VectorField3D for LambOseenVortexField {
-    fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+    fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError> {
         p.require_finite()?;
         if self.circulation == 0.0 {
             return Ok(Vec3::ZERO);
@@ -891,7 +891,7 @@ impl WendlandCursorField {
 }
 
 impl VectorField3D for WendlandCursorField {
-    fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+    fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError> {
         p.require_finite()?;
         let r = p - self.center;
         let dist = r.length();
@@ -916,9 +916,9 @@ pub fn fd_divergence_f64<F: VectorField3D>(field: &F, p: Vec3) -> Result<f64, Vu
     p.require_finite()?;
     let h = optimal_fd_step_f64(p);
     let inv_2h = 0.5 / h;
-    let dx = (field.eval(p + Vec3::X * h)?.x - field.eval(p - Vec3::X * h)?.x) * inv_2h;
-    let dy = (field.eval(p + Vec3::Y * h)?.y - field.eval(p - Vec3::Y * h)?.y) * inv_2h;
-    let dz = (field.eval(p + Vec3::Z * h)?.z - field.eval(p - Vec3::Z * h)?.z) * inv_2h;
+    let dx = (field.evaluate(p + Vec3::X * h)?.x - field.evaluate(p - Vec3::X * h)?.x) * inv_2h;
+    let dy = (field.evaluate(p + Vec3::Y * h)?.y - field.evaluate(p - Vec3::Y * h)?.y) * inv_2h;
+    let dz = (field.evaluate(p + Vec3::Z * h)?.z - field.evaluate(p - Vec3::Z * h)?.z) * inv_2h;
     let res = dx + dy + dz;
     if !res.is_finite() {
         return Err(VuxError::DomainOverflow);
@@ -931,12 +931,12 @@ pub fn fd_curl_f64<F: VectorField3D>(field: &F, p: Vec3) -> Result<Vec3, VuxErro
     p.require_finite()?;
     let h = optimal_fd_step_f64(p);
     let inv_2h = 0.5 / h;
-    let fx_p = field.eval(p + Vec3::X * h)?;
-    let fx_m = field.eval(p - Vec3::X * h)?;
-    let fy_p = field.eval(p + Vec3::Y * h)?;
-    let fy_m = field.eval(p - Vec3::Y * h)?;
-    let fz_p = field.eval(p + Vec3::Z * h)?;
-    let fz_m = field.eval(p - Vec3::Z * h)?;
+    let fx_p = field.evaluate(p + Vec3::X * h)?;
+    let fx_m = field.evaluate(p - Vec3::X * h)?;
+    let fy_p = field.evaluate(p + Vec3::Y * h)?;
+    let fy_m = field.evaluate(p - Vec3::Y * h)?;
+    let fz_p = field.evaluate(p + Vec3::Z * h)?;
+    let fz_m = field.evaluate(p - Vec3::Z * h)?;
 
     let dfz_dy = (fy_p.z - fy_m.z) * inv_2h;
     let dfy_dz = (fz_p.y - fz_m.y) * inv_2h;
@@ -955,7 +955,7 @@ pub fn fd_curl_f64<F: VectorField3D>(field: &F, p: Vec3) -> Result<Vec3, VuxErro
 #[inline]
 fn safe_unit_tangent<F: VectorField3D>(field: &F, q: Vec3) -> Result<Option<Vec3>, VuxError> {
     const EPS_F: f64 = 1.0e-12;
-    let f = field.eval(q)?;
+    let f = field.evaluate(q)?;
     f.require_finite()?;
     let norm = f.length();
     if norm < EPS_F {

@@ -17,11 +17,12 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 4988357,
-    "sha256": "4c5e2a20835e7263a626c256e483eb31e821c3187129af0a2759d47d87c62099",
+    "size_bytes": 5006456,
+    "sha256": "764f2a47c57bdff57033960e26d39f0323d72fe0e8750e2d7f6fed15be97301e",
     "import_count": 0,
     "exports": [
       "memory:memory",
+      "wasm_arena_remaining_bytes:function",
       "wasm_digest_byte:function",
       "wasm_dsl_digest_byte:function",
       "wasm_dsl_ide_init:function",
@@ -36,6 +37,7 @@
       "wasm_dsl_ide_status_json_len:function",
       "wasm_dsl_ide_status_json_ptr:function",
       "wasm_hci_ptc_digest_byte:function",
+      "wasm_last_error_code:function",
       "wasm_metric:function",
       "wasm_nre_parity_digest_byte:function",
       "wasm_perceptual_digest_byte:function",
@@ -113,9 +115,9 @@
     },
     {
       "workload": "html_render",
-      "x86_64_debug_O0_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
-      "x86_64_release_O3_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
-      "wasm32_release_O3_sha256": "47aaf12dc59b44288f46faae1e836f6078f9c7fe9b7d023ca9d7b629be7214fe",
+      "x86_64_debug_O0_sha256": "ddd183f876d4863a38bf12050e6fa104d900d0a94b08c70bf4bcbc6b9e58ce83",
+      "x86_64_release_O3_sha256": "ddd183f876d4863a38bf12050e6fa104d900d0a94b08c70bf4bcbc6b9e58ce83",
+      "wasm32_release_O3_sha256": "ddd183f876d4863a38bf12050e6fa104d900d0a94b08c70bf4bcbc6b9e58ce83",
       "bit_exact_match": true
     }
   ],
@@ -194,10 +196,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "817e8aa199f2434b4df3903a6f2e6a03e9a9f939a09e0264b4ca3f297050458a",
+  "deterministic_payload_sha256": "4aa9c314baf0647870516c2d870586e0f7c76a5be41990b600f5d672ac30c823",
   "run_metadata": {
-    "timestamp_utc": "2026-12-15T00:51:24Z",
-    "wasm_run1_ms": 5360.28,
-    "wall_clock_ms": 85039.04
+    "timestamp_utc": "2026-12-21T18:38:28Z",
+    "wasm_run1_ms": 5990.1,
+    "wall_clock_ms": 86965.01
   }
 }

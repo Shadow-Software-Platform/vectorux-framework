@@ -118,10 +118,12 @@ struct InlineLabelKey {
 
 const MAX_INLINE_LABEL_CACHE: usize = 2048;
 
-/// Reusable `vello_cpu` SIMD + multithreaded pure-vector renderer with inline Parley label cache.
+/// Reusable `vello_cpu` SIMD + multithreaded pure-vector renderer with inline Parley label cache
+/// and persistent framebuffer reuse (`VUX-STRESS-03` zero-allocation hot frames).
 pub struct VelloVectorRenderer {
     resources: Resources,
     cached_ctx: Option<(u16, u16, RenderContext)>,
+    cached_pixmap: Option<(u16, u16, Pixmap)>,
     render_mode: RenderMode,
     inline_font_cx: FontContext,
     inline_layout_cx: LayoutContext<[u8; 4]>,
@@ -139,6 +141,7 @@ impl VelloVectorRenderer {
         Self {
             resources: Resources::new(),
             cached_ctx: None,
+            cached_pixmap: None,
             render_mode: RenderMode::Solid,
             inline_font_cx: FontContext::new(),
             inline_layout_cx: LayoutContext::new(),
@@ -301,7 +304,11 @@ impl VelloVectorRenderer {
         ctx.render(&mut pixmap, &mut self.resources);
         self.cached_ctx = Some((w, h, ctx));
 
-        let rgba8 = premul_pixmap_to_straight_rgba8(&pixmap);
+        let rgba8 = if bg[3] == 255 {
+            pixmap.data_as_u8_slice().to_vec()
+        } else {
+            premul_pixmap_to_straight_rgba8(&pixmap)
+        };
 
         RenderFrame {
             width: w,
@@ -312,6 +319,154 @@ impl VelloVectorRenderer {
             nodes_drawn,
             glyphs_drawn,
         }
+    }
+
+    /// Zero-allocation hot-path renderer reusing both `RenderContext` and `Pixmap` across frames
+    /// and writing straight RGBA8 pixels directly into caller-owned `out_rgba8` (`VUX-STRESS-03`).
+    /// Returns `(nodes_drawn, glyphs_drawn, render_time_ms)`.
+    pub fn render_rgba8_into(
+        &mut self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        width: u16,
+        height: u16,
+        scale_factor: f32,
+        out_rgba8: &mut Vec<u8>,
+    ) -> (usize, usize, f64) {
+        let t0 = Instant::now();
+        let w = width.clamp(1, MAX_RENDER_DIM);
+        let h = height.clamp(1, MAX_RENDER_DIM);
+        let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+            (scale_factor as f64).clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+        let logical_w = (w as f64) / sf;
+        let logical_h = (h as f64) / sf;
+        let vp_clip = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            w: logical_w as f32,
+            h: logical_h as f32,
+        };
+
+        let mut ctx = match self.cached_ctx.take() {
+            Some((cw, ch, mut c)) if cw == w && ch == h => {
+                c.reset();
+                c
+            }
+            _ => RenderContext::new(w, h),
+        };
+
+        let mut nodes_drawn = 0usize;
+        let mut glyphs_drawn = 0usize;
+
+        ctx.set_transform(Affine::IDENTITY);
+        let bg = if self.render_mode == RenderMode::Wireframe {
+            [8, 12, 20, 255]
+        } else {
+            tree.background
+        };
+        ctx.set_paint(rgba_color(bg));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
+        ctx.set_transform(Affine::scale(sf));
+
+        let mut visited = BTreeSet::new();
+        self.render_subtree(
+            &mut ctx,
+            tree,
+            computed,
+            tree.root,
+            false,
+            false,
+            vp_clip,
+            &mut visited,
+            &mut nodes_drawn,
+            &mut glyphs_drawn,
+        );
+
+        self.draw_floating_overlays(
+            &mut ctx,
+            tree,
+            computed,
+            logical_w as f32,
+            logical_h as f32,
+            &mut nodes_drawn,
+            &mut glyphs_drawn,
+        );
+
+        let live_modals: BTreeSet<UiNodeId> = tree.open_modal_roots().into_iter().collect();
+        for &modal_id in &computed.modal_roots {
+            if !live_modals.contains(&modal_id)
+                || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
+            {
+                continue;
+            }
+            if let Some(m) = tree.get(modal_id)
+                && m.visible
+                && let UiNodeKind::Modal {
+                    open: true,
+                    scrim_color,
+                    ..
+                } = m.kind
+            {
+                if self.render_mode == RenderMode::Wireframe {
+                    ctx.set_paint(rgba_color([8, 12, 20, 180]));
+                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                } else {
+                    ctx.set_paint(rgba_color(scrim_color));
+                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                }
+                let mut m_visited = BTreeSet::new();
+                self.render_subtree(
+                    &mut ctx,
+                    tree,
+                    computed,
+                    modal_id,
+                    true,
+                    false,
+                    vp_clip,
+                    &mut m_visited,
+                    &mut nodes_drawn,
+                    &mut glyphs_drawn,
+                );
+            }
+        }
+
+        ctx.flush();
+        let mut pixmap = match self.cached_pixmap.take() {
+            Some((pw, ph, p)) if pw == w && ph == h => p,
+            _ => Pixmap::new(w, h),
+        };
+        ctx.render(&mut pixmap, &mut self.resources);
+        self.cached_ctx = Some((w, h, ctx));
+
+        let src = pixmap.data_as_u8_slice();
+        out_rgba8.resize(src.len(), 0);
+        if bg[3] == 255 {
+            out_rgba8.copy_from_slice(src);
+        } else {
+            let (src_chunks, _) = src.as_chunks::<4>();
+            let (dst_chunks, _) = out_rgba8.as_chunks_mut::<4>();
+            for (d, p) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                let a = p[3];
+                if a == 255 {
+                    *d = *p;
+                } else if a == 0 {
+                    *d = [0, 0, 0, 0];
+                } else {
+                    let inv = 255.0 / (a as f32);
+                    *d = [
+                        ((p[0] as f32 * inv + 0.5) as u32).min(255) as u8,
+                        ((p[1] as f32 * inv + 0.5) as u32).min(255) as u8,
+                        ((p[2] as f32 * inv + 0.5) as u32).min(255) as u8,
+                        a,
+                    ];
+                }
+            }
+        }
+        self.cached_pixmap = Some((w, h, pixmap));
+        (nodes_drawn, glyphs_drawn, t0.elapsed().as_secs_f64() * 1000.0)
     }
 
     /// Renders `tree` into separate compositor layers for the `wgpu 30` 4-pass compositor
@@ -567,6 +722,10 @@ impl VelloVectorRenderer {
                     | UiNodeKind::SplatViewport { .. }
             );
         // Viewport & scroll-clip culling: O(visible) rendering even for 10,000-node ScrollViews!
+        let sub_bounds = computed.subtree_bounds.get(&node_id).copied().unwrap_or(rect);
+        if !sub_bounds.intersects_strict(&active_clip, 0.0) {
+            return;
+        }
         let visible_in_clip = rect.intersects_strict(&active_clip, 0.0);
         if !visible_in_clip && (node.children.is_empty() || pushes_clip) {
             return;

@@ -1105,6 +1105,8 @@ fn summarize_node(
     records: &[f64],
     indices: Vec<usize>,
     global: &DatasetGlobalStats,
+    col_inv_s: &[f64],
+    is_mixed_scale: bool,
     cfg: &DataBspConfig,
     row_id_bit_width: u8,
 ) -> DataBspNode {
@@ -1157,19 +1159,23 @@ fn summarize_node(
         };
     }
 
-    // Overflow/underflow-safe scaled L2^2 distortion D_scaled(v) = sum ||x*2^-exp - mu_hat*2^-exp||^2.
-    let inv_s = scalbn_f64(1.0, -global.dist_scale_exp);
+    // Overflow/underflow-safe scaled (or per-column standardized on mixed-scale lossy datasets)
+    // L2^2 distortion D_scaled(v) = sum ||(x - mu_hat) * col_inv_s||^2.
     let mut dist_scaled = 0.0f64;
     let mut max_linf = 0.0f64;
     for &idx in &indices {
         let row = &records[idx * dims..(idx + 1) * dims];
         for j in 0..dims {
-            let diff = row[j] - recon_mu[j];
-            let ad = abs_f64(diff);
-            if ad > max_linf {
-                max_linf = ad;
+            let s_j = col_inv_s[j];
+            let sd = row[j] * s_j - recon_mu[j] * s_j;
+            let err_linf = if is_mixed_scale {
+                abs_f64(sd)
+            } else {
+                abs_f64(row[j] - recon_mu[j])
+            };
+            if err_linf > max_linf {
+                max_linf = err_linf;
             }
-            let sd = row[j] * inv_s - recon_mu[j] * inv_s;
             dist_scaled += sd * sd;
         }
     }
@@ -1212,7 +1218,7 @@ fn principal_eigenvector_cov(
     indices: &[usize],
     dims: usize,
     centroid: &[f64],
-    inv_s: f64,
+    col_inv_s: &[f64],
 ) -> Vec<f64> {
     let m = indices.len();
     // Seed deterministically from the highest-variance axis + tiny deterministic perturbation.
@@ -1220,7 +1226,8 @@ fn principal_eigenvector_cov(
     for &idx in indices {
         let row = &records[idx * dims..(idx + 1) * dims];
         for j in 0..dims {
-            let d = row[j] * inv_s - centroid[j] * inv_s;
+            let s_j = col_inv_s[j];
+            let d = row[j] * s_j - centroid[j] * s_j;
             axis_var[j] += d * d;
         }
     }
@@ -1256,10 +1263,12 @@ fn principal_eigenvector_cov(
             let row = &records[idx * dims..(idx + 1) * dims];
             let mut dot = 0.0;
             for j in 0..dims {
-                dot += (row[j] * inv_s - centroid[j] * inv_s) * w[j];
+                let s_j = col_inv_s[j];
+                dot += (row[j] * s_j - centroid[j] * s_j) * w[j];
             }
             for j in 0..dims {
-                next[j] += dot * (row[j] * inv_s - centroid[j] * inv_s);
+                let s_j = col_inv_s[j];
+                next[j] += dot * (row[j] * s_j - centroid[j] * s_j);
             }
         }
         for v in &mut next {
@@ -1304,7 +1313,7 @@ fn second_eigenvector_cov(
     indices: &[usize],
     dims: usize,
     centroid: &[f64],
-    inv_s: f64,
+    col_inv_s: &[f64],
     pc1: &[f64],
 ) -> Option<Vec<f64>> {
     if dims < 2 {
@@ -1350,10 +1359,12 @@ fn second_eigenvector_cov(
             let row = &records[idx * dims..(idx + 1) * dims];
             let mut dot = 0.0;
             for j in 0..dims {
-                dot += (row[j] * inv_s - centroid[j] * inv_s) * w[j];
+                let s_j = col_inv_s[j];
+                dot += (row[j] * s_j - centroid[j] * s_j) * w[j];
             }
             for j in 0..dims {
-                next[j] += dot * (row[j] * inv_s - centroid[j] * inv_s);
+                let s_j = col_inv_s[j];
+                next[j] += dot * (row[j] * s_j - centroid[j] * s_j);
             }
         }
         for v in &mut next {
@@ -1611,7 +1622,7 @@ fn evaluate_nd_ward_split(
     records: &[f64],
     indices: &[usize],
     dims: usize,
-    inv_s: f64,
+    col_inv_s: &[f64],
     projections: &[f64],
     alpha_balance: f64,
     precision: DataPrecision,
@@ -1659,7 +1670,7 @@ fn evaluate_nd_ward_split(
         let row = &records[indices[k] * dims..(indices[k] + 1) * dims];
         let b_off = b * dims;
         for j in 0..dims {
-            let v = row[j] * inv_s;
+            let v = row[j] * col_inv_s[j];
             bin_sum[b_off + j] += v;
             tot_sum[j] += v;
         }
@@ -1722,7 +1733,7 @@ fn refine_oblique_voronoi_dir(
     records: &[f64],
     indices: &[usize],
     dims: usize,
-    inv_s: f64,
+    col_inv_s: &[f64],
     w_seed: &[f64],
     alpha_balance: f64,
     precision: DataPrecision,
@@ -1747,7 +1758,7 @@ fn refine_oblique_voronoi_dir(
         let row = &records[idx * dims..(idx + 1) * dims];
         let mut dot = 0.0;
         for j in 0..dims {
-            dot += w_seed[j] * (row[j] * inv_s);
+            dot += w_seed[j] * (row[j] * col_inv_s[j]);
         }
         proj.push(dot);
     }
@@ -1756,7 +1767,7 @@ fn refine_oblique_voronoi_dir(
         records,
         &sub_indices,
         dims,
-        inv_s,
+        col_inv_s,
         &proj,
         alpha_balance,
         precision,
@@ -1773,13 +1784,13 @@ fn refine_oblique_voronoi_dir(
         for &idx in &left {
             let row = &records[idx * dims..(idx + 1) * dims];
             for j in 0..dims {
-                mu_l[j] += row[j] * inv_s;
+                mu_l[j] += row[j] * col_inv_s[j];
             }
         }
         for &idx in &right {
             let row = &records[idx * dims..(idx + 1) * dims];
             for j in 0..dims {
-                mu_r[j] += row[j] * inv_s;
+                mu_r[j] += row[j] * col_inv_s[j];
             }
         }
         let inv_l = 1.0 / (left.len() as f64);
@@ -1819,7 +1830,7 @@ fn refine_oblique_voronoi_dir(
             let row = &records[idx * dims..(idx + 1) * dims];
             let mut dot = 0.0;
             for j in 0..dims {
-                dot += nw[j] * (row[j] * inv_s);
+                dot += nw[j] * (row[j] * col_inv_s[j]);
             }
             if dot < thr {
                 new_left.push(idx);
@@ -1848,7 +1859,7 @@ fn partition_distortion_scaled(
     left: &[usize],
     right: &[usize],
     dims: usize,
-    inv_s: f64,
+    col_inv_s: &[f64],
 ) -> f64 {
     let subset_dist = |sub: &[usize]| -> f64 {
         if sub.len() <= 1 {
@@ -1859,7 +1870,7 @@ fn partition_distortion_scaled(
         for &idx in sub {
             let row = &records[idx * dims..(idx + 1) * dims];
             for j in 0..dims {
-                mean[j] += row[j] * inv_s;
+                mean[j] += row[j] * col_inv_s[j];
             }
         }
         for v in &mut mean {
@@ -1869,7 +1880,7 @@ fn partition_distortion_scaled(
         for &idx in sub {
             let row = &records[idx * dims..(idx + 1) * dims];
             for j in 0..dims {
-                let diff = row[j] * inv_s - mean[j];
+                let diff = row[j] * col_inv_s[j] - mean[j];
                 d += diff * diff;
             }
         }
@@ -1881,7 +1892,8 @@ fn partition_distortion_scaled(
 struct SplitEvalCtx<'a> {
     records: &'a [f64],
     dims: usize,
-    inv_s: f64,
+    col_inv_s: &'a [f64],
+    is_mixed_scale: bool,
     cfg: &'a DataBspConfig,
     p_bytes: usize,
     q16: bool,
@@ -1894,12 +1906,13 @@ fn try_axis_candidate(
     centroid: &[f64],
 ) -> Option<CandidateSplit> {
     let dims = ctx.dims;
-    // Evaluate top-3 highest-variance axes.
+    // Evaluate top highest-variance axes (up to 6 on mixed-scale datasets so all active scales split).
     let mut axis_var: Vec<(f64, usize)> = Vec::with_capacity(dims);
     for (j, &cj) in centroid.iter().enumerate().take(dims) {
+        let s_j = ctx.col_inv_s[j];
         let mut v = 0.0;
         for &idx in indices {
-            let d = ctx.records[idx * dims + j] * ctx.inv_s - cj * ctx.inv_s;
+            let d = ctx.records[idx * dims + j] * s_j - cj * s_j;
             v += d * d;
         }
         axis_var.push((v, j));
@@ -1908,8 +1921,9 @@ fn try_axis_candidate(
 
     let mut best: Option<CandidateSplit> = None;
     let mut proj = vec![0.0; indices.len()];
+    let top_axes = if ctx.is_mixed_scale { dims.min(6) } else { 3 };
 
-    for &(var_j, axis) in axis_var.iter().take(3) {
+    for &(var_j, axis) in axis_var.iter().take(top_axes) {
         if var_j <= 0.0 {
             continue;
         }
@@ -1925,7 +1939,7 @@ fn try_axis_candidate(
             ctx.cfg.precision,
         ) {
             let mut d_part =
-                partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.inv_s);
+                partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.col_inv_s);
             if !ctx.cfg.lossless {
                 refine_closed_loop_midpoint(
                     ctx,
@@ -1981,7 +1995,12 @@ fn try_sparse_k_candidate(
 
     let mut sparse_vec = vec![0.0; k];
     for (si, &ax) in axes.iter().enumerate() {
-        sparse_vec[si] = pc1[ax as usize];
+        let ax_u = ax as usize;
+        sparse_vec[si] = if ctx.is_mixed_scale {
+            pc1[ax_u] * ctx.col_inv_s[ax_u]
+        } else {
+            pc1[ax_u]
+        };
     }
     let nrm = normalize_vec_in_place(&mut sparse_vec, 0);
     if nrm <= 1.0e-12 {
@@ -2016,13 +2035,13 @@ fn try_sparse_k_candidate(
             ctx.records,
             indices,
             dims,
-            ctx.inv_s,
+            ctx.col_inv_s,
             &proj,
             ctx.cfg.alpha_balance,
             ctx.cfg.precision,
         )?
     };
-    let mut d_part = partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.inv_s);
+    let mut d_part = partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.col_inv_s);
     if !ctx.cfg.lossless {
         refine_closed_loop_midpoint(
             ctx,
@@ -2095,7 +2114,7 @@ fn refine_closed_loop_midpoint(
         if l2.len() < min_side || r2.len() < min_side {
             break;
         }
-        let d2 = partition_distortion_scaled(ctx.records, &l2, &r2, ctx.dims, ctx.inv_s);
+        let d2 = partition_distortion_scaled(ctx.records, &l2, &r2, ctx.dims, ctx.col_inv_s);
         if d2 < *d_part {
             *thresh = d_mid;
             *left = l2;
@@ -2116,7 +2135,19 @@ fn try_oblique_candidate(
     if dims < 2 {
         return None;
     }
-    let (q_components, last_sign) = quantize_normal(pc1, ctx.q16);
+    let mut raw_dir = vec![0.0f64; dims];
+    let dir_slice: &[f64] = if ctx.is_mixed_scale {
+        for j in 0..dims {
+            raw_dir[j] = pc1[j] * ctx.col_inv_s[j];
+        }
+        if normalize_vec_in_place(&mut raw_dir, 0) <= 1.0e-12 {
+            return None;
+        }
+        &raw_dir
+    } else {
+        pc1
+    };
+    let (q_components, last_sign) = quantize_normal(dir_slice, ctx.q16);
     // Closed-loop exact decoder reconstruction via shared canonical helper!
     let n_hat = dequantize_unit_normal(&q_components, last_sign, ctx.q16);
 
@@ -2144,13 +2175,13 @@ fn try_oblique_candidate(
             ctx.records,
             indices,
             dims,
-            ctx.inv_s,
+            ctx.col_inv_s,
             &proj,
             ctx.cfg.alpha_balance,
             ctx.cfg.precision,
         )?
     };
-    let mut d_part = partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.inv_s);
+    let mut d_part = partition_distortion_scaled(ctx.records, &left, &right, dims, ctx.col_inv_s);
 
     // In lossy mode, also evaluate exact closed-loop Voronoi midpoint threshold of (left, right)!
     if !ctx.cfg.lossless {
@@ -2182,13 +2213,13 @@ fn try_oblique_candidate(
     })
 }
 
-/// Deterministic farthest-pair seed direction (`x_b - x_a` unit-normalized) in `inv_s` space.
+/// Deterministic farthest-pair seed direction (`x_b - x_a` unit-normalized) in `col_inv_s` space.
 fn farthest_pair_direction(
     records: &[f64],
     indices: &[usize],
     dims: usize,
     centroid: &[f64],
-    inv_s: f64,
+    col_inv_s: &[f64],
 ) -> Option<Vec<f64>> {
     if indices.len() < 4 || dims < 2 {
         return None;
@@ -2200,7 +2231,8 @@ fn farthest_pair_direction(
         let row = &records[idx * dims..(idx + 1) * dims];
         let mut d2 = 0.0f64;
         for j in 0..dims {
-            let diff = row[j] * inv_s - centroid[j] * inv_s;
+            let s_j = col_inv_s[j];
+            let diff = row[j] * s_j - centroid[j] * s_j;
             d2 += diff * diff;
         }
         if d2 > best_da {
@@ -2215,7 +2247,8 @@ fn farthest_pair_direction(
         let row = &records[idx * dims..(idx + 1) * dims];
         let mut d2 = 0.0f64;
         for j in 0..dims {
-            let diff = row[j] * inv_s - row_a[j] * inv_s;
+            let s_j = col_inv_s[j];
+            let diff = row[j] * s_j - row_a[j] * s_j;
             d2 += diff * diff;
         }
         if d2 > best_db {
@@ -2229,7 +2262,8 @@ fn farthest_pair_direction(
     let row_b = &records[best_b * dims..(best_b + 1) * dims];
     let mut w = vec![0.0; dims];
     for j in 0..dims {
-        w[j] = row_b[j] * inv_s - row_a[j] * inv_s;
+        let s_j = col_inv_s[j];
+        w[j] = row_b[j] * s_j - row_a[j] * s_j;
     }
     if normalize_vec_in_place(&mut w, 0) <= 1.0e-12 {
         return None;
@@ -2272,11 +2306,11 @@ fn build_pca_4_directions(
     indices: &[usize],
     dims: usize,
     centroid: &[f64],
-    inv_s: f64,
+    col_inv_s: &[f64],
 ) -> Vec<Vec<f64>> {
-    let pc1 = principal_eigenvector_cov(records, indices, dims, centroid, inv_s);
+    let pc1 = principal_eigenvector_cov(records, indices, dims, centroid, col_inv_s);
     let mut dirs = Vec::with_capacity(4);
-    if let Some(pc2) = second_eigenvector_cov(records, indices, dims, centroid, inv_s, &pc1) {
+    if let Some(pc2) = second_eigenvector_cov(records, indices, dims, centroid, col_inv_s, &pc1) {
         let mut p_plus = vec![0.0; dims];
         let mut p_minus = vec![0.0; dims];
         for j in 0..dims {
@@ -2362,10 +2396,47 @@ pub(crate) fn build_data_bsp(
     };
 
     let inv_s = scalbn_f64(1.0, -global.dist_scale_exp);
+    // Per-column standardization in lossy mode when active columns span >= 100x different scales
+    // (VUX-STRESS-06: prevents 1e+6 columns from drowning out 1e-6 columns during splits & BFOS).
+    let mut max_half_sp = 0.0f64;
+    let mut min_pos_half_sp = f64::INFINITY;
+    for j in 0..dims {
+        let half_sp = 0.5 * global.max[j] - 0.5 * global.min[j];
+        if half_sp > 0.0 && half_sp.is_finite() {
+            if half_sp > max_half_sp {
+                max_half_sp = half_sp;
+            }
+            if half_sp < min_pos_half_sp {
+                min_pos_half_sp = half_sp;
+            }
+        }
+    }
+    let is_mixed_scale = !cfg.lossless
+        && dims >= 2
+        && min_pos_half_sp.is_finite()
+        && min_pos_half_sp > 0.0
+        && max_half_sp > min_pos_half_sp * 100.0;
+    let col_inv_s: Vec<f64> = if is_mixed_scale {
+        (0..dims)
+            .map(|j| {
+                let half_sp = 0.5 * global.max[j] - 0.5 * global.min[j];
+                if half_sp > 0.0 && half_sp.is_finite() {
+                    0.5 / half_sp
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    } else {
+        vec![inv_s; dims]
+    };
+
     // Scale lambda consistently with `D_scaled = D * 2^(-2*dist_scale_exp)` while preventing
     // overflow (at extreme tiny scales like 1e-160) and underflow-to-zero (at 1e+166).
     let (bfos_d_shift, lambda_scaled): (i32, f64) = if cfg.lambda <= 0.0 {
         (0, 0.0)
+    } else if is_mixed_scale {
+        (0, cfg.lambda)
     } else {
         let bits = cfg.lambda.to_bits();
         let biased = ((bits >> 52) & 0x7FF) as i32;
@@ -2408,7 +2479,15 @@ pub(crate) fn build_data_bsp(
 
     // Build initial unpruned tree T_0 iteratively (hard depth <= MAX_DATA_BSP_DEPTH = 64).
     let root_indices: Vec<usize> = (0..record_count).collect();
-    let root_node = summarize_node(&records, root_indices, &global, cfg, row_id_bit_width);
+    let root_node = summarize_node(
+        &records,
+        root_indices,
+        &global,
+        &col_inv_s,
+        is_mixed_scale,
+        cfg,
+        row_id_bit_width,
+    );
     let mut nodes = Vec::with_capacity(max_leaves_cap * 2);
     nodes.push(root_node);
 
@@ -2444,7 +2523,8 @@ pub(crate) fn build_data_bsp(
         let eval_ctx = SplitEvalCtx {
             records: &records,
             dims,
-            inv_s,
+            col_inv_s: &col_inv_s,
+            is_mixed_scale,
             cfg,
             p_bytes,
             q16: normal_q16,
@@ -2465,7 +2545,7 @@ pub(crate) fn build_data_bsp(
                         &nodes[u].indices,
                         dims,
                         &nodes[u].centroid_exact,
-                        inv_s,
+                        &col_inv_s,
                     );
                     try_sparse_k_candidate(&eval_ctx, &nodes[u].indices, &pc1, max_k as usize)
                         .or_else(|| {
@@ -2487,7 +2567,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                         )
                     } else {
                         let pc1 = principal_eigenvector_cov(
@@ -2495,7 +2575,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                         );
                         let mut s = Vec::with_capacity(2);
                         if let Some(pc2) = second_eigenvector_cov(
@@ -2503,7 +2583,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                             &pc1,
                         ) {
                             s.push(pc1);
@@ -2519,7 +2599,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                         )
                     {
                         push_unique_dir(&mut seeds, w_far);
@@ -2532,7 +2612,7 @@ pub(crate) fn build_data_bsp(
                                 &records,
                                 &nodes[u].indices,
                                 dims,
-                                inv_s,
+                                &col_inv_s,
                                 dir,
                                 cfg.alpha_balance,
                                 cfg.precision,
@@ -2559,7 +2639,7 @@ pub(crate) fn build_data_bsp(
                         &nodes[u].indices,
                         dims,
                         &nodes[u].centroid_exact,
-                        inv_s,
+                        &col_inv_s,
                     );
                     try_oblique_candidate(&eval_ctx, &nodes[u].indices, &pc1).or_else(|| {
                         try_axis_candidate(&eval_ctx, &nodes[u].indices, &nodes[u].centroid_exact)
@@ -2580,7 +2660,7 @@ pub(crate) fn build_data_bsp(
                                 &nodes[u].indices,
                                 dims,
                                 &nodes[u].centroid_exact,
-                                inv_s,
+                                &col_inv_s,
                             )
                         } else {
                             let pc1 = principal_eigenvector_cov(
@@ -2588,7 +2668,7 @@ pub(crate) fn build_data_bsp(
                                 &nodes[u].indices,
                                 dims,
                                 &nodes[u].centroid_exact,
-                                inv_s,
+                                &col_inv_s,
                             );
                             let mut s = Vec::with_capacity(2);
                             if let Some(pc2) = second_eigenvector_cov(
@@ -2596,7 +2676,7 @@ pub(crate) fn build_data_bsp(
                                 &nodes[u].indices,
                                 dims,
                                 &nodes[u].centroid_exact,
-                                inv_s,
+                                &col_inv_s,
                                 &pc1,
                             ) {
                                 s.push(pc1);
@@ -2644,7 +2724,7 @@ pub(crate) fn build_data_bsp(
                                 &nodes[u].indices,
                                 dims,
                                 &nodes[u].centroid_exact,
-                                inv_s,
+                                &col_inv_s,
                             )
                         {
                             push_unique_dir(&mut seeds, w_far);
@@ -2657,7 +2737,7 @@ pub(crate) fn build_data_bsp(
                                     &records,
                                     &nodes[u].indices,
                                     dims,
-                                    inv_s,
+                                    &col_inv_s,
                                     dir,
                                     cfg.alpha_balance,
                                     cfg.precision,
@@ -2680,7 +2760,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                         );
                         if dims >= 3 {
                             for &k_cand in &[2usize, 4usize] {
@@ -2708,7 +2788,7 @@ pub(crate) fn build_data_bsp(
                             &nodes[u].indices,
                             dims,
                             &nodes[u].centroid_exact,
-                            inv_s,
+                            &col_inv_s,
                             &pc1,
                         ) {
                             if dims >= 3
@@ -2739,8 +2819,24 @@ pub(crate) fn build_data_bsp(
             continue;
         };
 
-        let left_node = summarize_node(&records, cand.left, &global, cfg, row_id_bit_width);
-        let right_node = summarize_node(&records, cand.right, &global, cfg, row_id_bit_width);
+        let left_node = summarize_node(
+            &records,
+            cand.left,
+            &global,
+            &col_inv_s,
+            is_mixed_scale,
+            cfg,
+            row_id_bit_width,
+        );
+        let right_node = summarize_node(
+            &records,
+            cand.right,
+            &global,
+            &col_inv_s,
+            is_mixed_scale,
+            cfg,
+            row_id_bit_width,
+        );
         let left_idx = nodes.len();
         let right_idx = left_idx + 1;
         let hdr_bytes =
@@ -2949,7 +3045,11 @@ pub(crate) fn build_data_bsp(
         // while strictly preserving hard `max_linf_tol` (`forbid_prune`) constraints!
         let inputs = make_bfos_inputs(true, 0);
         let mn = (record_count * dims) as f64;
-        let target_d_scaled = mn * (target_rmse * inv_s) * (target_rmse * inv_s);
+        let target_d_scaled = if is_mixed_scale {
+            mn * target_rmse * target_rmse
+        } else {
+            mn * (target_rmse * inv_s) * (target_rmse * inv_s)
+        };
 
         let full_res = bfos_prune_dp(&inputs, 0, 0.0)?;
         let rate_only_inputs = make_bfos_inputs(false, 0);

@@ -367,6 +367,18 @@ pub enum A2uiCatalogKind {
         justify: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         align: Option<String>,
+        #[serde(default)]
+        wrap: bool,
+    },
+    ScrollView {
+        #[serde(default)]
+        children: Vec<String>,
+        #[serde(default = "default_gap")]
+        gap: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        padding: Option<f32>,
     },
     Grid {
         #[serde(default)]
@@ -411,6 +423,18 @@ pub enum A2uiCatalogKind {
         height: Option<f32>,
     },
     CheckBox {
+        label: A2uiTextValue,
+        #[serde(default)]
+        checked: bool,
+        #[serde(
+            default,
+            rename = "checkedPath",
+            alias = "checked_path",
+            skip_serializing_if = "Option::is_none"
+        )]
+        checked_path: Option<String>,
+    },
+    Switch {
         label: A2uiTextValue,
         #[serde(default)]
         checked: bool,
@@ -693,6 +717,7 @@ impl A2uiSurface {
                 gap,
                 justify,
                 align,
+                wrap,
             } => {
                 let g = self.check_nonneg_f32(&comp.id, "gap", *gap)?;
                 child_ids = children;
@@ -700,6 +725,7 @@ impl A2uiSurface {
                 if let Some(n) = tree.get_mut(id) {
                     n.layout.direction = Direction::Row;
                     n.layout.gap = g;
+                    n.layout.wrap = *wrap;
                     n.layout.justify_content = match justify.as_deref() {
                         Some("spaceBetween") | Some("space-between") => JustifyMode::SpaceBetween,
                         Some("center") => JustifyMode::Center,
@@ -713,6 +739,36 @@ impl A2uiSurface {
                         Some("end") => AlignMode::End,
                         _ => AlignMode::Stretch,
                     };
+                }
+                id
+            }
+            A2uiCatalogKind::ScrollView {
+                children,
+                gap,
+                height,
+                padding,
+            } => {
+                let g = self.check_nonneg_f32(&comp.id, "gap", *gap)?;
+                let h = match height {
+                    Some(v) => Some(self.check_pos_f32(&comp.id, "height", *v)?),
+                    None => None,
+                };
+                let p = match padding {
+                    Some(v) => Some(self.check_nonneg_f32(&comp.id, "padding", *v)?),
+                    None => None,
+                };
+                child_ids = children;
+                let id = tree.add_node(parent, &comp.id, UiNodeKind::ScrollView { scroll_y: 0.0 });
+                if let Some(n) = tree.get_mut(id) {
+                    n.layout.direction = Direction::Column;
+                    n.layout.gap = g;
+                    n.layout.clip_overflow = true;
+                    if let Some(hv) = h {
+                        n.layout.height = SizeLength::Px(hv);
+                    }
+                    if let Some(pv) = p {
+                        n.layout.padding = [pv; 4];
+                    }
                 }
                 id
             }
@@ -889,13 +945,37 @@ impl A2uiSurface {
                 }
                 id
             }
+            A2uiCatalogKind::Switch {
+                label,
+                checked,
+                checked_path,
+            } => {
+                let resolved_label = label.resolve(&self.data_model);
+                let is_checked = checked_path
+                    .as_deref()
+                    .and_then(|p| resolve_json_pointer(&self.data_model, p))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(*checked);
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::Switch {
+                        label: resolved_label,
+                        checked: is_checked,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.text_style.color = self.theme.text;
+                }
+                id
+            }
             A2uiCatalogKind::TextField { value, placeholder } => {
                 let val_str = value
                     .as_ref()
                     .map(|v| v.resolve(&self.data_model))
                     .unwrap_or_default();
                 let caret = val_str.chars().count();
-                tree.add_node(
+                let id = tree.add_node(
                     parent,
                     &comp.id,
                     UiNodeKind::Input {
@@ -904,7 +984,12 @@ impl A2uiSurface {
                         caret,
                         focused: false,
                     },
-                )
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                }
+                id
             }
             A2uiCatalogKind::Slider {
                 label,
@@ -967,14 +1052,19 @@ impl A2uiSurface {
                         ),
                     ));
                 }
-                tree.add_node(
+                let id = tree.add_node(
                     parent,
                     &comp.id,
                     UiNodeKind::Progress {
                         value: live_val.clamp(0.0, *max),
                         max: *max,
                     },
-                )
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.0;
+                }
+                id
             }
             A2uiCatalogKind::Divider => tree.add_node(parent, &comp.id, UiNodeKind::Divider),
             A2uiCatalogKind::Modal {

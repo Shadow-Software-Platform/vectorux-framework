@@ -1,12 +1,12 @@
 {
   "schema_version": "vux-ledger-v1",
   "total_files_sealed": 74,
-  "deterministic_ledger_root_sha256": "2dcd716100cc9ab611e21d82bcd2ad3f25bfa4196d9e81361c08c46e4a7c7931",
+  "deterministic_ledger_root_sha256": "544358d73cf20e6d55553ac2d1d155e3d659f22bd41d765040efbe8f991dd3f8",
   "files": [
     {
       "path": "README.md",
-      "bytes": 11519,
-      "sha256": "9b23cf56be71ee0f3074b9d34cf53c2c017c172667d3dd692f712593d34fd2ef"
+      "bytes": 11800,
+      "sha256": "014837476814680f3accdaa421a6d393f9b0e791849f893e00744061bdcbb24b"
     },
     {
       "path": "docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md",
@@ -40,8 +40,8 @@
     },
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
-      "bytes": 107054,
-      "sha256": "4ed52c33483fee39fd97bf55072a8f4cf5c69450036c9263b3f39232351cf510"
+      "bytes": 107174,
+      "sha256": "6c2f6990319b5957712da0cc05045362d4b7ef5f61dcfac40102e8ccdd78f936"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",
@@ -231,22 +231,22 @@
     {
       "path": "proofs/adr/adr13_gaussian_splat_kernel.json",
       "bytes": 2480,
-      "sha256": "eedfe0a2369c32e60fe5d298ab7be5612c947f802502c28ee698324df044253d"
+      "sha256": "3f5eacaba828665dfb34b823fb515496446608cc4a806d6582610795240e7972"
     },
     {
       "path": "proofs/adr/adr14_gaussian_splat_runtime_codecs.json",
       "bytes": 2895,
-      "sha256": "0f9a9b831b3a2e594e5811ffff4fd4ff5ab8528c15f48cf127c64705a75d82d5"
+      "sha256": "daf364e8b4997de59ff62fc1ea996aa030e2d9c593a97276151a326ff5491a11"
     },
     {
       "path": "proofs/cross_isa/thumbv6m_elf_audit.json",
-      "bytes": 16622,
-      "sha256": "a590e022b07ce2af13e5400928a0802e3221c83c6d50285cd3f567257270f5d1"
+      "bytes": 17256,
+      "sha256": "505506ae279d8caa12d2f971dffc99c09d23d8bde2f50f8e2cf4dbf417a21a41"
     },
     {
       "path": "proofs/cross_isa/wasm32_parity.json",
-      "bytes": 6811,
-      "sha256": "59ce2ae7e2610e0ebdb0f32faaa60b3f7497b7ed2781229c7a10d6eefef40cff"
+      "bytes": 6894,
+      "sha256": "a27666417dafcc3fd0677055b8444cfdb2953380b62e211f1123213871b677d1"
     },
     {
       "path": "proofs/junit.xml",

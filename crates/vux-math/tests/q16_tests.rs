@@ -618,3 +618,104 @@ fn q16_rebase_transform_deep_world_1e6_and_ultra_deep_zoom_005() {
         panic!("expected Sphere");
     }
 }
+
+#[test]
+fn p0_stress05_q16_rigidity_uniform_scale_factoring_and_contour_diagnostics() {
+    let mat = MaterialStyle {
+        fill: PaintStyle::Solid(OklchColor::new(0.7, 0.1, 2.0, 1.0)),
+        stroke: PaintStyle::Solid(OklchColor::new(0.1, 0.0, 0.0, 0.0)),
+        stroke_width: 0.25,
+        bevel_radius: 0.0,
+        sdf_feather: 0.1,
+        clip_id: None,
+        mask_id: None,
+        opaque: true,
+        zero_thickness_cull: false,
+    };
+
+    // 1. Uniformly scaled rigid rotation (3.5x > Q30 max 2.0): factored cleanly into geometry so Q16/Q30 succeeds!
+    let rot_m = Mat3::from_axis_angle(Vec3::Z, 0.7).unwrap();
+    let scaled_xf = Transform3D::from_rows([
+        [rot_m.m[0][0] * 3.5, rot_m.m[0][1] * 3.5, rot_m.m[0][2] * 3.5, 10.0],
+        [rot_m.m[1][0] * 3.5, rot_m.m[1][1] * 3.5, rot_m.m[1][2] * 3.5, -6.0],
+        [rot_m.m[2][0] * 3.5, rot_m.m[2][1] * 3.5, rot_m.m[2][2] * 3.5, 2.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    assert!(matches!(
+        classify_linear_3x3_rigidity(&scaled_xf),
+        Linear3x3Rigidity::UniformScaleOrthonormal { scale } if (scale - 3.5).abs() < 1.0e-9
+    ));
+    let sph = RenderPrimitive {
+        id: 101,
+        dom_node_id: 101,
+        geom: PrimitiveGeom::Sphere {
+            center: Vec3::new(1.0, 0.0, 0.0),
+            radius: 2.0,
+        },
+        transform: scaled_xf,
+        aabb: Aabb3::new(Vec3::new(0.0, -15.0, -8.0), Vec3::new(20.0, 5.0, 12.0)).unwrap(),
+        material: mat,
+        portal_id: 0,
+    };
+    let (rebased_sph, diag_sph) =
+        rebase_primitive_to_q16_checked(&sph, &Q16RebaseTransform::IDENTITY).unwrap();
+    assert!(diag_sph.is_none(), "uniform rigid scale must factor cleanly without warning");
+    assert!(matches!(
+        classify_linear_3x3_rigidity(&rebased_sph.transform),
+        Linear3x3Rigidity::Orthonormal
+    ));
+    let q_sph = quantize_primitive_to_q16(&rebased_sph).expect("factored uniform scale must quantize into Q16/Q30");
+    if let PrimitiveGeomQ16::Sphere { radius, .. } = q_sph.geom {
+        assert!((q16_to_f64(radius) - 7.0).abs() <= 1.0e-4, "radius must absorb uniform scale 2.0 * 3.5 = 7.0");
+    } else {
+        panic!("expected SphereQ16");
+    }
+
+    // 2. Non-rigid sheared/anisotropic 3x3 transform emits explicit NonRigidQ16Transform diagnostic
+    let shear_xf = Transform3D::from_rows([
+        [1.5, 0.6, 0.0, 0.0],
+        [0.0, 0.5, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    assert!(matches!(
+        classify_linear_3x3_rigidity(&shear_xf),
+        Linear3x3Rigidity::NonRigid { .. }
+    ));
+    let sheared_prim = RenderPrimitive {
+        id: 102,
+        transform: shear_xf,
+        ..sph
+    };
+    let (_, diag_shear) =
+        rebase_primitive_to_q16_checked(&sheared_prim, &Q16RebaseTransform::IDENTITY).unwrap();
+    assert_eq!(
+        diag_shear.map(|d| d.code),
+        Some(VuxWarningCode::NonRigidQ16Transform),
+        "sheared/anisotropic 3x3 transform must emit NonRigidQ16Transform"
+    );
+
+    // 3. ClosedContour2D rebased with non-identity transform emits ClosedContourRebaseApproximated
+    let contour_prim = RenderPrimitive {
+        id: 103,
+        dom_node_id: 103,
+        geom: PrimitiveGeom::ClosedContour2D {
+            seg_offset: 0,
+            seg_len: 12,
+            z_center: 0.0,
+            half_depth_z: 0.0,
+            fill_rule_evenodd: false,
+        },
+        transform: Transform3D::IDENTITY,
+        aabb: Aabb3::new(Vec3::new(1000.0, 1000.0, -1.0), Vec3::new(1020.0, 1020.0, 1.0)).unwrap(),
+        material: mat,
+        portal_id: 0,
+    };
+    let xf_far = Q16RebaseTransform::from_bounds(contour_prim.aabb, Vec3::new(1010.0, 1010.0, 50.0)).unwrap();
+    let (_, diag_contour) = rebase_primitive_to_q16_checked(&contour_prim, &xf_far).unwrap();
+    assert_eq!(
+        diag_contour.map(|d| d.code),
+        Some(VuxWarningCode::ClosedContourRebaseApproximated),
+        "ClosedContour2D under non-identity rebase must emit ClosedContourRebaseApproximated"
+    );
+}

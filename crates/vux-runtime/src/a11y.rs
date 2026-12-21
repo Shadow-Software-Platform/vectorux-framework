@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{Action, Affine, Live, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 use vux_math::Vec3;
 
 use crate::layout::{ComputedLayout, LayoutRect};
-use crate::scene::{SplatCamera, SplatClusterLandmark, UiNode, UiNodeId, UiNodeKind, UiTree};
+use crate::scene::{AriaLive, SplatCamera, SplatClusterLandmark, UiNode, UiNodeId, UiNodeKind, UiTree};
 
 /// Converts a `UiNodeId` into an authoritative `accesskit::NodeId`.
 #[inline]
@@ -227,6 +227,15 @@ fn build_node(
     }
     if ui_node.a11y.disabled {
         ak.set_disabled();
+    }
+    match ui_node.a11y.live {
+        AriaLive::Polite => ak.set_live(Live::Polite),
+        AriaLive::Assertive => ak.set_live(Live::Assertive),
+        AriaLive::Off => {
+            if matches!(ui_node.kind, UiNodeKind::ToastStack { .. }) {
+                ak.set_live(Live::Assertive);
+            }
+        }
     }
 
     match &ui_node.kind {

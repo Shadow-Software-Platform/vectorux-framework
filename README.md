@@ -38,7 +38,7 @@ VectorUX enforces a strict **layered boundary** across **15 public workspace cra
 ## Quickstart & Peer-Reviewer Reproduction (Runs Out-of-the-Box with Cargo)
 
 ```powershell
-# 1. Run full workspace test suite (574/574 tests in --release; cap parallel jobs on KAGE)
+# 1. Run full workspace test suite (584/584 tests in --release; cap parallel jobs on KAGE)
 $env:CARGO_BUILD_JOBS = "8"
 cargo test --workspace --release
 
@@ -81,14 +81,14 @@ node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 
 | Verification Gate | Measured Outcome | Proof Artifact |
 |---|---|---|
-| **Multi-Domain Semantic Architecture (`VUX-SPEC-11`)** | `574/574` unfiltered workspace `--release` tests (`0` warnings, `0` unsafe, `0` new external crates); Domains 1–3 (`vux-web`, `vux-viz3d`, `vux-present3d`) via `vux demo`: `6.53–13.42 ms` CPU frames, `0 B` Z-buffer, `0 <text>` / `0 <image>` Tier-0 SVGs, `ux_audit=true`, SHA-256 JSON deck round-trip parity | [11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md](docs/specs/11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md), [adversarial_probes.rs](crates/vux-cli/tests/adversarial_probes.rs) |
-| **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393 B` (`12/12` KNN, `6.66×` vs linear), `7/7` display classes (`0 B` Z-buf), ARMv6-M core `25,896 B` / linked `q16_splat_summary` `11,440 B` Flash (`0` float/alloc) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
+| **Phase P0 Foundation & Multi-Domain (`VUX-SPEC-11..12`)** | `584/584` unfiltered workspace `--release` tests (`0` warnings, `0` unsafe, `0` `\beval(` hits, `VUX-STRESS-01..06` resolved); `vux-web`/`vux-viz3d`/`vux-present3d`, `CONTRA-04` `sdf_feather`, `VUXB` mixed-scale `<= 1e-4` norm RMSE, `BspOcclusionBound`, `0 B` Z-buffer | [12_VECTORUX_PLATFORM_LOCAL_SAAS_SPEC_AND_PLAN.md](docs/specs/12_VECTORUX_PLATFORM_LOCAL_SAAS_SPEC_AND_PLAN.md), [11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md](docs/specs/11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md) |
+| **Gaussian Splat Kernel & 7 Backends (`ADR-13`)** | Tier 0 EWA/2DGS/`Q16` (`2.286 LSB <= 2.5`), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393 B` (`12/12` KNN, `7.58×` vs linear), `7/7` display classes (`0 B` Z-buf), ARMv6-M core `25,895 B` / linked `q16_splat_summary` `11,440 B` Flash (`0` float/alloc) | [adr13_gaussian_splat_kernel.json](proofs/adr/adr13_gaussian_splat_kernel.json) |
 | **Clean-Room Codecs, 2DGS & `wgpu 30` (`ADR-14`)** | Clean-room `.spz` v2 (`20.83×` vs `.ply` @ `1,024` noisy SH-3 splats), same-image `128×128` `2DGS` `19.81 dB` / `64,780 B` (`> 18.154 dB` BFOS, `20.85 dB` Bayes floor), `wgpu 30` RTX 4080 SUPER `66.19 dB` parity + `O(N)` 4-pass GPU LSD radix sort (`100k` splats / `16` fixed dispatches), 4-pass `0 B` Z-buf compositor, `4/4` `INV-SPLAT` | [adr14_gaussian_splat_runtime_codecs.json](proofs/adr/adr14_gaussian_splat_runtime_codecs.json) |
-| **Tier 1 Multi-Script + GPU Runtime** | Real mixed-case Latin, RTL Arabic, Japanese, Color Emoji, Gaussian shadows, 0/N modal text bleed-through, Windows `wgpu` DX12/Vulkan hardware present | [runtime_multiscript_card.png](proofs/v2/runtime_multiscript_card.png), [example_counter_todo_gpu.png](proofs/v2/example_counter_todo_gpu.png) |
-| **1,000-Widget Live CSS Grid** | `3,005` live nodes (1,000 cards + 1,000 OpenType labels + 1,000 progress bars): **`28.61 ms`** layout, **`16.27 ms`** SIMD render | [example_dashboard_1000.png](proofs/v2/example_dashboard_1000.png) |
-| **Verified GenUI (A2UI + AG-UI + Gate)** | Streams partial SSE chunks + RFC 6902 JSON-Patch; rejects low-contrast / `14×14px` / overlapping / unsafe `SplatView` LLM UIs with machine-readable repair prompts and approves healed surfaces | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |
-| **Cross-ISA `wasm32` Parity & 1k Stress** | `100.0%` identical SHA-256 (`x86_64 -O0/-O3 == wasm32`), `0` WASM imports, `1,000` buttons across 20 frames with **`0 B`** memory leak | [wasm32_parity.json](proofs/cross_isa/wasm32_parity.json) |
-| **Bare-Metal ARM Cortex-M0+ (`thumbv6m`)** | `q16_class1a_core` **`25,896 B`** Flash, **`1,040 B`** SRAM, `0` `__aeabi_d*`, `0` alloc | [thumbv6m_elf_audit.json](proofs/cross_isa/thumbv6m_elf_audit.json) |
+| **Tier 1 Multi-Script + GPU Runtime** | Real mixed-case Latin, RTL Arabic, Japanese, Color Emoji, Gaussian shadows, 0/N modal text bleed-through, `AriaLive` -> `accesskit::Live`, Windows `wgpu` DX12/Vulkan hardware present | [runtime_multiscript_card.png](proofs/v2/runtime_multiscript_card.png), [example_counter_todo_gpu.png](proofs/v2/example_counter_todo_gpu.png) |
+| **1,000-Widget Live CSS Grid (`--bench-frames 60`)** | `3,005` live nodes (`277` visible culled): **`gpu_p95 = 7.62 ms`** (`< 8.33 ms`, `120+ FPS`), **`cpu_p95 = 6.88 ms`** (`< 16.67 ms`), **`z_buffer_bytes = 0`** | [example_dashboard_1000.png](proofs/v2/example_dashboard_1000.png) |
+| **Verified GenUI (A2UI + AG-UI + Sealed Gate)** | Incremental chunked SSE + RFC 6902 JSON-Patch; sealed `VerifiedUiSurface` + atomic `AguiSessionTransaction`; rejects `12×12 px` / `1.5:1` / overlapping / WCAG 1.4.11 `< 3:1` / unsafe `SplatView` surfaces (`0` frames rendered) | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |
+| **Cross-ISA `wasm32` Parity & OOM/1k Stress** | `100.0%` identical SHA-256 (`x86_64 -O0/-O3 == wasm32`), `0` WASM imports, `1,000` buttons across 20 frames (`0 B` leak), `18,000`-`<div>` bomb rejected with `WASM_ERR_OOM (-12)` (`9/9` + `9/9`) | [wasm32_parity.json](proofs/cross_isa/wasm32_parity.json) |
+| **Bare-Metal ARM Cortex-M0+ (`thumbv6m`)** | `15/15` ELF32 checks: `q16_class1a_core` **`25,895 B`** Flash, `with_font` excl. ROM **`32,632 B`**, Mode 1 ROM **`6,088 B`**, **`1,040 B`** SRAM, `0` `__aeabi_d*`, `0` alloc | [thumbv6m_elf_audit.json](proofs/cross_isa/thumbv6m_elf_audit.json) |
 
 ---
 

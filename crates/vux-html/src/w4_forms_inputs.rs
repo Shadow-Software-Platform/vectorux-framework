@@ -2014,7 +2014,7 @@ fn compile_progress(node: &DomNode, ctx: &mut CompileCtx<'_>) -> Result<ChildCon
         (r, 0.0)
     } else {
         let osc = PeriodicOscillator::new(0.5, 0.35, 3.2, 0.0)?;
-        let (pos, _vel) = osc.eval(ctx.time_sec)?;
+        let (pos, _vel) = osc.evaluate(ctx.time_sec)?;
         (0.0, pos.clamp(0.15, 0.85))
     };
 

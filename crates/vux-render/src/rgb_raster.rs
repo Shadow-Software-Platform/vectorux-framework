@@ -89,7 +89,7 @@ impl CachedPaint {
     }
 
     #[inline]
-    fn eval(&self, uv: Vec2, input: &RenderInput<'_>) -> Result<LinearRgba, VuxError> {
+    fn evaluate(&self, uv: Vec2, input: &RenderInput<'_>) -> Result<LinearRgba, VuxError> {
         if let Some(c) = self.solid {
             Ok(c)
         } else {
@@ -107,18 +107,44 @@ struct RaymarchBounds {
 
 impl RaymarchBounds {
     #[inline]
-    fn new(aabb: Aabb3D) -> Self {
+    fn new_with_feather(aabb: Aabb3D, feather: f64) -> Self {
         let diag = (aabb.max - aabb.min).length().max(1.0e-6);
-        let pad = Vec3::new(diag * 0.05, diag * 0.05, diag * 0.05);
+        let f = feather.max(0.0);
+        let pad_scalar = diag * 0.05 + f;
+        let pad = Vec3::new(pad_scalar, pad_scalar, pad_scalar);
         Self {
             expanded: Aabb3D {
                 min: aabb.min - pad,
                 max: aabb.max + pad,
             },
             hit_eps: (diag * 1.0e-4).clamp(1.0e-9, 1.0e-3),
-            miss_thresh: diag * 0.08,
+            miss_thresh: diag * 0.08 + f,
         }
     }
+}
+
+/// Analytical Beer-Lambert / C1 smoothstep SDF edge feather coverage (`CONTRA-04`).
+/// Bit-identical to `screen_gradient_aa(d, 1.0, delta_d)` when `feather <= 0.0`.
+#[inline]
+fn sdf_feather_aa(d: f64, delta_d: f64, feather: f64) -> f64 {
+    if feather <= 0.0 {
+        return screen_gradient_aa(d, 1.0, delta_d);
+    }
+    let eff_w = sqrt_f64(delta_d * delta_d + feather * feather).max(1.0e-9);
+    let u = (0.5 - d / (2.0 * eff_w)).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Analytical C1 smoothstep silhouette halo coverage for 3D raymarched SDF misses (`min_d > 0`).
+/// Continuous (`1.0` at `min_d == 0`) with solid raymarch hits when `feather > 0.0`.
+#[inline]
+fn sdf_feather_halo_aa(min_d: f64, delta_d: f64, feather: f64) -> f64 {
+    if feather <= 0.0 {
+        return screen_gradient_aa(min_d, 1.0, delta_d);
+    }
+    let eff_w = sqrt_f64(delta_d * delta_d + feather * feather).max(1.0e-9);
+    let u = (1.0 - min_d / eff_w).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +169,7 @@ enum PreparedPrimKind {
     Empty,
     CurveSegs {
         hw: f64,
+        feather: f64,
         col: LinearRgba,
         clip_id: Option<u32>,
         segs: Vec<ProjectedScreenSeg>,
@@ -1074,7 +1101,8 @@ impl RgbRasterBackend {
             input.pattern_prims,
         )?;
         let hw = (prim.material.stroke_width * 0.5).max(0.75);
-        let pad = ceil_f64(hw + 1.5) as i32;
+        let feather = prim.material.sdf_feather.max(0.0);
+        let pad = ceil_f64(hw + feather + 1.5) as i32;
         let wm = (w as i32) - 1;
         let hm = (h as i32) - 1;
         let mut segs = Vec::with_capacity(local_pts.len().saturating_sub(1));
@@ -1105,6 +1133,7 @@ impl RgbRasterBackend {
         } else {
             Ok(PreparedPrimKind::CurveSegs {
                 hw,
+                feather,
                 col,
                 clip_id: prim.material.clip_id,
                 segs,
@@ -1125,6 +1154,8 @@ impl RgbRasterBackend {
         } else {
             Some(inv_xf.transform_point(rig.eye))
         };
+        let feather = prim.material.sdf_feather.max(0.0);
+        let feather_vec = Vec3::new(feather, feather, feather);
         match prim.geom {
             PrimitiveGeom::Line(line) => {
                 let p0 = prim.transform.transform_point(line.p0);
@@ -1141,7 +1172,7 @@ impl RgbRasterBackend {
                         input.pattern_prims,
                     )?;
                     let hw = (prim.material.stroke_width * 0.5).max(0.75);
-                    let pad = ceil_f64(hw + 1.5) as i32;
+                    let pad = ceil_f64(hw + feather + 1.5) as i32;
                     let wm = (w as i32) - 1;
                     let hm = (h as i32) - 1;
                     let x0 = (floor_f64(sa.x.min(sb.x)) as i32).saturating_sub(pad);
@@ -1151,6 +1182,7 @@ impl RgbRasterBackend {
                     if x1 >= 0 && y1 >= 0 && x0 <= wm && y0 <= hm {
                         return Ok(PreparedPrimKind::CurveSegs {
                             hw,
+                            feather,
                             col: stroke_col,
                             clip_id: prim.material.clip_id,
                             segs: vec![ProjectedScreenSeg {
@@ -1193,7 +1225,7 @@ impl RgbRasterBackend {
                 let mut pts = Vec::with_capacity(steps + 1);
                 for i in 0..=steps {
                     let t = (i as f64) / (steps as f64);
-                    pts.push(arc.eval(t)?);
+                    pts.push(arc.evaluate(t)?);
                 }
                 Self::prepare_curve_segments(w, h, rig, prim, &pts, input)
             }
@@ -1210,8 +1242,9 @@ impl RgbRasterBackend {
                 if radius <= 0.0 {
                     return Err(VuxError::InvalidDimension);
                 }
-                let local_min = Vec3::new(center.x - radius, center.y - radius, center.z - radius);
-                let local_max = Vec3::new(center.x + radius, center.y + radius, center.z + radius);
+                let r_ext = radius + feather;
+                let local_min = Vec3::new(center.x - r_ext, center.y - r_ext, center.z - r_ext);
+                let local_max = Vec3::new(center.x + r_ext, center.y + r_ext, center.z + r_ext);
                 let Some((x0, y0, x1, y1)) =
                     rig.project_aabb_screen_bounds(local_min, local_max, &prim.transform, 2)
                 else {
@@ -1235,9 +1268,12 @@ impl RgbRasterBackend {
                 radius,
             } => {
                 let local_aabb = Aabb3D::new(center - half_extents, center + half_extents)?;
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
-                else {
+                let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
+                    local_aabb.min - feather_vec,
+                    local_aabb.max + feather_vec,
+                    &prim.transform,
+                    2,
+                ) else {
                     return Ok(PreparedPrimKind::Empty);
                 };
                 Ok(PreparedPrimKind::Boxed {
@@ -1253,7 +1289,7 @@ impl RgbRasterBackend {
                         center,
                         half_extents,
                         radius,
-                        rm: RaymarchBounds::new(local_aabb),
+                        rm: RaymarchBounds::new_with_feather(local_aabb, feather),
                     },
                 })
             }
@@ -1273,8 +1309,8 @@ impl RgbRasterBackend {
                 )?;
                 let pad_px = (ceil_f64(prim.material.stroke_width) as i32).max(2);
                 let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
-                    local_aabb.min,
-                    local_aabb.max,
+                    local_aabb.min - feather_vec,
+                    local_aabb.max + feather_vec,
                     &prim.transform,
                     pad_px,
                 ) else {
@@ -1299,7 +1335,7 @@ impl RgbRasterBackend {
                         bx,
                         by,
                         half_depth_z,
-                        rm: RaymarchBounds::new(local_aabb),
+                        rm: RaymarchBounds::new_with_feather(local_aabb, feather),
                         is_thin,
                         clamped_r,
                         clamped_bevel,
@@ -1324,8 +1360,8 @@ impl RgbRasterBackend {
                 let (c_min, c_max) = contour_bounds_2d(segs);
                 let hz = half_depth_z.max(0.0);
                 let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
-                    Vec3::new(c_min.x, c_min.y, z_center - hz),
-                    Vec3::new(c_max.x, c_max.y, z_center + hz),
+                    Vec3::new(c_min.x - feather, c_min.y - feather, z_center - hz - feather),
+                    Vec3::new(c_max.x + feather, c_max.y + feather, z_center + hz + feather),
                     &prim.transform,
                     2,
                 ) else {
@@ -1368,9 +1404,12 @@ impl RgbRasterBackend {
                     l_min = l_min.min(c);
                     l_max = l_max.max(c);
                 }
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(l_min, l_max, &prim.transform, 2)
-                else {
+                let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
+                    l_min - feather_vec,
+                    l_max + feather_vec,
+                    &prim.transform,
+                    2,
+                ) else {
                     return Ok(PreparedPrimKind::Empty);
                 };
                 let center = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
@@ -1414,9 +1453,12 @@ impl RgbRasterBackend {
             PrimitiveGeom::Capsule { a, b, radius } => {
                 let r_pad = Vec3::new(radius, radius, radius);
                 let local_aabb = Aabb3D::new(a.min(b) - r_pad, a.max(b) + r_pad)?;
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
-                else {
+                let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
+                    local_aabb.min - feather_vec,
+                    local_aabb.max + feather_vec,
+                    &prim.transform,
+                    2,
+                ) else {
                     return Ok(PreparedPrimKind::Empty);
                 };
                 Ok(PreparedPrimKind::Boxed {
@@ -1432,7 +1474,7 @@ impl RgbRasterBackend {
                         a,
                         b,
                         radius,
-                        rm: RaymarchBounds::new(local_aabb),
+                        rm: RaymarchBounds::new_with_feather(local_aabb, feather),
                     },
                 })
             }
@@ -1447,9 +1489,12 @@ impl RgbRasterBackend {
                     Vec3::new(center.x - ext, center.y - ext, center.z - ext),
                     Vec3::new(center.x + ext, center.y + ext, center.z + ext),
                 )?;
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
-                else {
+                let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
+                    local_aabb.min - feather_vec,
+                    local_aabb.max + feather_vec,
+                    &prim.transform,
+                    2,
+                ) else {
                     return Ok(PreparedPrimKind::Empty);
                 };
                 let axis = normal.normalized_or(Vec3::Z);
@@ -1472,7 +1517,7 @@ impl RgbRasterBackend {
                         axis,
                         u_ax,
                         v_ax,
-                        rm: RaymarchBounds::new(local_aabb),
+                        rm: RaymarchBounds::new_with_feather(local_aabb, feather),
                     },
                 })
             }
@@ -1484,9 +1529,12 @@ impl RgbRasterBackend {
                 ..
             } => {
                 let local_aabb = Aabb3D::new(center - semi_axes, center + semi_axes)?;
-                let Some((x0, y0, x1, y1)) =
-                    rig.project_aabb_screen_bounds(local_aabb.min, local_aabb.max, &prim.transform, 2)
-                else {
+                let Some((x0, y0, x1, y1)) = rig.project_aabb_screen_bounds(
+                    local_aabb.min - feather_vec,
+                    local_aabb.max + feather_vec,
+                    &prim.transform,
+                    2,
+                ) else {
                     return Ok(PreparedPrimKind::Empty);
                 };
                 Ok(PreparedPrimKind::Boxed {
@@ -1503,7 +1551,7 @@ impl RgbRasterBackend {
                         semi_axes,
                         eps1,
                         eps2,
-                        rm: RaymarchBounds::new(local_aabb),
+                        rm: RaymarchBounds::new_with_feather(local_aabb, feather),
                     },
                 })
             }
@@ -1732,6 +1780,7 @@ impl RgbRasterBackend {
             PreparedPrimKind::Empty => Ok(()),
             PreparedPrimKind::CurveSegs {
                 hw,
+                feather,
                 col,
                 clip_id,
                 segs,
@@ -1754,7 +1803,7 @@ impl RgbRasterBackend {
                                 ((p - seg.sa).dot(ba) / lsq).clamp(0.0, 1.0)
                             };
                             let d = (p - seg.sa - ba * h_param).length() - *hw;
-                            let mut cov = screen_gradient_aa(d, 1.0, 1.0);
+                            let mut cov = sdf_feather_aa(d, 1.0, *feather);
                             if cov > 0.0 {
                                 if let Some(cid) = clip_id {
                                     let w_pt = seg.wa.lerp(seg.wb, h_param);
@@ -1787,6 +1836,7 @@ impl RgbRasterBackend {
                 if py_lo > py_hi {
                     return Ok(());
                 }
+                let feather = prim.material.sdf_feather.max(0.0);
                 match extra {
                     &GeomExtra::Sphere { center, radius } => {
                         for py in py_lo..=py_hi {
@@ -1815,9 +1865,9 @@ impl RgbRasterBackend {
                                     if t <= 0.0 {
                                         continue;
                                     }
-                                    screen_gradient_aa(d_perp, 1.0, delta_d)
+                                    sdf_feather_aa(d_perp, delta_d, feather)
                                 } else {
-                                    screen_gradient_aa(d_perp, 1.0, delta_d)
+                                    sdf_feather_aa(d_perp, delta_d, feather)
                                 };
                                 if cov <= 0.0 {
                                     continue;
@@ -1839,7 +1889,7 @@ impl RgbRasterBackend {
                                 if clip_cov <= 0.0 {
                                     continue;
                                 }
-                                let base = fill_paint.eval(uv, input)?;
+                                let base = fill_paint.evaluate(uv, input)?;
                                 let lit = self.shade_phong(base, n_world, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
                             }
@@ -1872,7 +1922,7 @@ impl RgbRasterBackend {
                                 let cov = if t_hit.is_some() {
                                     1.0
                                 } else {
-                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                    sdf_feather_halo_aa(min_d, delta_d, feather)
                                 };
                                 if cov <= 0.0 {
                                     continue;
@@ -1890,7 +1940,7 @@ impl RgbRasterBackend {
                                     0.5 + (hit_local.x - center.x) / (2.0 * half_extents.x.max(1.0e-6)),
                                     0.5 + (hit_local.y - center.y) / (2.0 * half_extents.y.max(1.0e-6)),
                                 );
-                                let base = fill_paint.eval(uv, input)?;
+                                let base = fill_paint.evaluate(uv, input)?;
                                 let lit = self.shade_phong(base, n_world, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
                             }
@@ -1935,7 +1985,7 @@ impl RgbRasterBackend {
                                         let hw_p = prim.transform.transform_point(p);
                                         let dc = (hw_p - rig.eye).dot(rig.forward).max(rig.z_near);
                                         let dd = rig.pixel_footprint_at(dc);
-                                        (p, hw_p, dc, dd, screen_gradient_aa(d2, 1.0, dd), world_n_flat, Some(d2))
+                                        (p, hw_p, dc, dd, sdf_feather_aa(d2, dd, feather), world_n_flat, Some(d2))
                                     } else {
                                         let flat_front_hit = if half_depth_z - clamped_bevel > 0.02
                                             && lro.z > z_front
@@ -1997,7 +2047,7 @@ impl RgbRasterBackend {
                                             let fcov = if t_hit.is_some() {
                                                 1.0
                                             } else {
-                                                screen_gradient_aa(min_d, 1.0, dd)
+                                                sdf_feather_halo_aa(min_d, dd, feather)
                                             };
                                             (p, hw_p, dc, dd, fcov, nw, None)
                                         }
@@ -2016,7 +2066,7 @@ impl RgbRasterBackend {
 
                                 let fill_cov = fill_cov_raw * clip_cov;
                                 if fill_cov > 0.0 {
-                                    let base = fill_paint.eval(uv, input)?;
+                                    let base = fill_paint.evaluate(uv, input)?;
                                     let lit = if is_thin {
                                         self.shade_panel(base, n_world, -rd_w, light)
                                     } else {
@@ -2037,7 +2087,7 @@ impl RgbRasterBackend {
                                     let d_stroke = abs_f64(d_2d) - stroke_hw * delta_d;
                                     let s_cov = screen_gradient_aa(d_stroke, 1.0, delta_d) * clip_cov;
                                     if s_cov > 0.0 {
-                                        let sc = stroke_paint.eval(uv, input)?;
+                                        let sc = stroke_paint.evaluate(uv, input)?;
                                         blend_over(&mut band_fb[row_off + (px as usize)], sc, s_cov);
                                     }
                                 }
@@ -2083,12 +2133,12 @@ impl RgbRasterBackend {
                                     .max(rig.z_near);
                                 let delta_d = rig.pixel_footprint_at(depth_cam);
                                 let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                                let cov = screen_gradient_aa(d_contour, 1.0, delta_d) * clip_cov;
+                                let cov = sdf_feather_aa(d_contour, delta_d, feather) * clip_cov;
                                 if cov <= 0.0 {
                                     continue;
                                 }
                                 let uv = Vec2::new((p2.x - c_min.x) / *span_x, (p2.y - c_min.y) / *span_y);
-                                let base = fill_paint.eval(uv, input)?;
+                                let base = fill_paint.evaluate(uv, input)?;
                                 let lit = self.shade_panel(base, *n_world, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov);
                             }
@@ -2131,12 +2181,12 @@ impl RgbRasterBackend {
                                     .max(rig.z_near);
                                 let delta_d = rig.pixel_footprint_at(depth_cam);
                                 let clip_cov = eval_clip_coverage(prim.material.clip_id, hit_world.xy(), delta_d, input)?;
-                                let cov = screen_gradient_aa(d2, 1.0, delta_d) * clip_cov;
+                                let cov = sdf_feather_aa(d2, delta_d, feather) * clip_cov;
                                 if cov <= 0.0 {
                                     continue;
                                 }
                                 let uv = Vec2::new(0.5 + lx / w_panel, 0.5 + ly / h_panel);
-                                let base = fill_paint.eval(uv, input)?;
+                                let base = fill_paint.evaluate(uv, input)?;
                                 let lit = self.shade_panel(base, n_world, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov);
                             }
@@ -2167,7 +2217,7 @@ impl RgbRasterBackend {
                                 let cov = if t_hit.is_some() {
                                     1.0
                                 } else {
-                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                    sdf_feather_halo_aa(min_d, delta_d, feather)
                                 };
                                 if cov <= 0.0 {
                                     continue;
@@ -2179,7 +2229,7 @@ impl RgbRasterBackend {
                                 let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
                                 let nl = sdf_normal(hit, eps, Vec3::Z, |q| sdf_capsule_f64(q, a, b, radius))?;
                                 let nw = transform_normal_inv_transpose(inv_xf, nl);
-                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let base = fill_paint.evaluate(Vec2::new(0.5, 0.5), input)?;
                                 let lit = self.shade_phong(base, nw, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
                             }
@@ -2218,7 +2268,7 @@ impl RgbRasterBackend {
                                 let cov = if t_hit.is_some() {
                                     1.0
                                 } else {
-                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                    sdf_feather_halo_aa(min_d, delta_d, feather)
                                 };
                                 if cov <= 0.0 {
                                     continue;
@@ -2230,7 +2280,7 @@ impl RgbRasterBackend {
                                 let eps = (delta_d * 0.25).clamp(1.0e-9, 1.0e-2);
                                 let nl = sdf_normal(hit, eps, axis, torus_sdf)?;
                                 let nw = transform_normal_inv_transpose(inv_xf, nl);
-                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let base = fill_paint.evaluate(Vec2::new(0.5, 0.5), input)?;
                                 let lit = self.shade_phong(base, nw, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
                             }
@@ -2264,7 +2314,7 @@ impl RgbRasterBackend {
                                 let cov = if t_hit.is_some() {
                                     1.0
                                 } else {
-                                    screen_gradient_aa(min_d, 1.0, delta_d)
+                                    sdf_feather_halo_aa(min_d, delta_d, feather)
                                 };
                                 if cov <= 0.0 {
                                     continue;
@@ -2276,7 +2326,7 @@ impl RgbRasterBackend {
                                 let (_, grad) = sdf_superquadric_f64(hit - center, semi_axes, eps1, eps2)?;
                                 let nl = regularized_normal(grad, Vec3::Z);
                                 let nw = transform_normal_inv_transpose(inv_xf, nl);
-                                let base = fill_paint.eval(Vec2::new(0.5, 0.5), input)?;
+                                let base = fill_paint.evaluate(Vec2::new(0.5, 0.5), input)?;
                                 let lit = self.shade_phong(base, nw, -rd_w, light);
                                 blend_over(&mut band_fb[row_off + (px as usize)], lit, cov * clip_cov);
                             }
@@ -3430,5 +3480,88 @@ mod round2_bsp_glyph_order_tests {
             thin_leaked, 0,
             "Glyph at z=-1.92 strictly behind thin modal [-1.91..-1.89] must be occluded (leaked={thin_leaked})"
         );
+    }
+
+    #[test]
+    fn p0_stress05_contra04_sdf_feather_rgb_raster_and_webgl2_parity() {
+        use crate::webgl2_sdf::Webgl2SdfBackend;
+        use vux_math::{Camera3D, MaterialStyle, OklchColor, PaintStyle, Viewport};
+
+        let make_card = |feather: f64| RenderPrimitive {
+            id: 77,
+            dom_node_id: 77,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, 0.0),
+                half_extents_xy: [0.45, 0.35],
+                corner_radius: 0.08,
+                half_depth_z: 0.0,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-0.45, -0.35, -0.01), Vec3::new(0.45, 0.35, 0.01))
+                .expect("aabb"),
+            material: MaterialStyle {
+                fill: PaintStyle::Solid(OklchColor::new(0.95, 0.0, 0.0, 1.0)),
+                stroke: PaintStyle::Solid(OklchColor::new(0.0, 0.0, 0.0, 0.0)),
+                stroke_width: 0.0,
+                bevel_radius: 0.0,
+                sdf_feather: feather,
+                clip_id: None,
+                mask_id: None,
+                opaque: feather <= 0.0,
+                zero_thickness_cull: false,
+            },
+            portal_id: 0,
+        };
+
+        let camera = Camera3D {
+            eye: Vec3::new(0.0, 0.0, 2.5),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fov_y_rad: core::f64::consts::FRAC_PI_3,
+            z_near: 0.1,
+            z_far: 20.0,
+            zoom: 1.0,
+            orthographic: true,
+        };
+        let vp = Viewport::new(96, 96, 1.0, 8);
+        let backend = RgbRasterBackend::raw_rgba8();
+
+        let sharp_prims = [make_card(0.0)];
+        let mut sharp_in = RenderInput::new(&sharp_prims, &[], &[], camera, vp);
+        sharp_in.background = OklchColor::new(0.0, 0.0, 0.0, 1.0);
+        let (sharp_rgba, _, _, _) = backend.render_rgba8(&sharp_in).expect("sharp render");
+
+        let soft_prims = [make_card(0.18)];
+        let mut soft_in = RenderInput::new(&soft_prims, &[], &[], camera, vp);
+        soft_in.background = OklchColor::new(0.0, 0.0, 0.0, 1.0);
+        let (soft_rgba, _, _, _) = backend.render_rgba8(&soft_in).expect("soft render");
+
+        // Count intermediate smoothstep pixels (12 < r < 220) — feathered SDF must have wide smooth halo!
+        let count_mid = |buf: &[u8]| -> usize {
+            buf.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[0] > 12 && px[0] < 220)
+                .count()
+        };
+        let sharp_mid = count_mid(&sharp_rgba);
+        let soft_mid = count_mid(&soft_rgba);
+        assert!(
+            soft_mid > sharp_mid + 200,
+            "CONTRA-04 sdf_feather=0.18 must produce smooth blurred halo pixels (soft_mid={soft_mid} vs sharp_mid={sharp_mid})"
+        );
+        assert_ne!(sharp_rgba, soft_rgba, "sdf_feather must visually alter rendered RGBA8 buffer");
+
+        // Verify WebGL2 SDF backend packs sdf_feather into payload, JSON, texel buffer, and GLSL 300 es shader
+        let webgl = Webgl2SdfBackend::js_module();
+        let payload = webgl.build_rebased_payload(&soft_in).expect("webgl payload");
+        assert_eq!(payload.primitives_btf.len(), 1);
+        assert!((payload.primitives_btf[0].sdf_feather - 0.18f32).abs() < 1e-5);
+        let js_out = webgl.render(&soft_in).expect("webgl js render");
+        let js_src = core::str::from_utf8(&js_out.bytes).expect("utf8 js");
+        assert!(js_src.contains("\"sdf_feather\":0.18"), "JSON must serialize sdf_feather");
+        assert!(js_src.contains("p.sdf_feather || 0.0"), "JS packer must pack sdf_feather into texel base+5.w");
+        assert!(js_src.contains("sdfFeatherCov("), "GLSL 300 es fragment shader must evaluate sdfFeatherCov");
     }
 }

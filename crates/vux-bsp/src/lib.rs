@@ -82,7 +82,7 @@ pub use data_bsp::{
     welford_column_stats,
 };
 #[cfg(all(feature = "alloc", feature = "f64"))]
-pub use render_bsp::RenderBsp3D;
+pub use render_bsp::{BspOcclusionBound, RenderBsp3D};
 #[cfg(all(feature = "alloc", feature = "f64"))]
 pub use stiefel::{ProjectedLeafVisual, StiefelFrame, trustworthiness_tk};
 #[cfg(all(feature = "alloc", feature = "splat"))]

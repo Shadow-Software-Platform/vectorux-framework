@@ -76,7 +76,7 @@ fn m2_math_accuracy_and_singularity_safety() {
     assert_eq!(points.len(), 65);
     for (i, &p) in points.iter().enumerate() {
         let t = (i as f64) / 64.0;
-        let gt = helix.eval(t).unwrap();
+        let gt = helix.evaluate(t).unwrap();
         assert!((p - gt).length() <= 1e-12);
     }
 
@@ -108,7 +108,7 @@ fn m2_math_accuracy_and_singularity_safety() {
         .expect("helix projected polyline");
     for (i, proj_px) in helix_poly.iter().enumerate() {
         let t = (i as f64) / 48.0;
-        let gt = exact_pinhole_project(&cam, helix.eval(t).unwrap(), 800.0, 600.0);
+        let gt = exact_pinhole_project(&cam, helix.evaluate(t).unwrap(), 800.0, 600.0);
         let err = ((proj_px[0] - gt[0]).powi(2) + (proj_px[1] - gt[1]).powi(2)).sqrt();
         assert!(err <= 1e-4, "Projected pixel error {err} > 1e-4 at i={i}");
     }
@@ -116,11 +116,11 @@ fn m2_math_accuracy_and_singularity_safety() {
     // NURBS & CatmullRom sanity against canonical constructors.
     let (ctrl, w, k) = nurbs_canonical_ctrl();
     let nurbs = vux_math::NurbsCurve3::new(&ctrl, &w, &k, 3);
-    assert!((nurbs.eval(0.0).unwrap() - ctrl[0]).length() <= 1e-12);
-    assert!((nurbs.eval(1.0).unwrap() - ctrl[4]).length() <= 1e-12);
+    assert!((nurbs.evaluate(0.0).unwrap() - ctrl[0]).length() <= 1e-12);
+    assert!((nurbs.evaluate(1.0).unwrap() - ctrl[4]).length() <= 1e-12);
     let cr = catmull_rom_canonical();
-    assert!((cr.eval(0.0).unwrap() - cr.p1).length() <= 1e-12);
-    assert!((cr.eval(1.0).unwrap() - cr.p2).length() <= 1e-12);
+    assert!((cr.evaluate(0.0).unwrap() - cr.p1).length() <= 1e-12);
+    assert!((cr.evaluate(1.0).unwrap() - cr.p2).length() <= 1e-12);
 
     // 3. Implicit SDF contours (Torus + Superquadric + smin_cubic_f64).
     let sdf_series = build_implicit_sdf_contours(0.0, 20, 2.5).unwrap();

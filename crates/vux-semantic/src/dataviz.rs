@@ -1107,7 +1107,7 @@ fn emit_primitive_cmds(
             let mut pts = Vec::with_capacity(17);
             for i in 0..=16 {
                 let t = (i as f64) / 16.0;
-                if let Ok(wp) = q.eval(t)
+                if let Ok(wp) = q.evaluate(t)
                     && let Some((x, y, _)) = basis.project(xf(wp))
                 {
                     pts.push([x, y]);

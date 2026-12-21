@@ -130,9 +130,10 @@ pub use perceptual::{
 };
 #[cfg(feature = "f64")]
 pub use scene_prim::{
-    Camera3D, ContourSeg2D, GlyphRunSpan, GradientStop, MaterialStyle, PaintStyle, PositionedGlyph,
-    PrimitiveGeom, Q16RebaseTransform, RenderPrimitive, q16_from_f64_checked, q16_to_f64,
-    q30_from_f64_checked, quantize_primitive_to_q16, rebase_camera_to_q16_domain,
+    Camera3D, ContourSeg2D, GlyphRunSpan, GradientStop, Linear3x3Rigidity, MaterialStyle,
+    PaintStyle, PositionedGlyph, PrimitiveGeom, Q16RebaseTransform, RenderPrimitive,
+    classify_linear_3x3_rigidity, q16_from_f64_checked, q16_to_f64, q30_from_f64_checked,
+    quantize_primitive_to_q16, rebase_camera_to_q16_domain, rebase_primitive_to_q16_checked,
     rebase_primitive_to_q16_domain, vec3_to_q16_checked,
 };
 #[cfg(feature = "f64")]

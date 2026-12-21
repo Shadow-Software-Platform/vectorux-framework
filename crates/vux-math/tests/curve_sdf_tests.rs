@@ -48,12 +48,12 @@ fn nurbs_partition_of_unity_and_invalid_knot_rejection() {
         let (_s, b) = eval_nurbs_basis(ctrl.len(), &knots2, 3, u).unwrap();
         let s: f64 = b[0] + b[1] + b[2] + b[3];
         max_pou_err = max_pou_err.max((s - 1.0).abs());
-        let p = nurbs.eval(u).unwrap();
+        let p = nurbs.evaluate(u).unwrap();
         assert!(p.is_finite());
     }
     assert!(max_pou_err <= f64::EPSILON, "multi-span PoU err {max_pou_err}");
-    assert!((nurbs.eval(0.0).unwrap() - ctrl[0]).length() <= 1e-15);
-    assert!((nurbs.eval(1.0).unwrap() - ctrl[6]).length() <= 1e-15);
+    assert!((nurbs.evaluate(0.0).unwrap() - ctrl[0]).length() <= 1e-15);
+    assert!((nurbs.evaluate(1.0).unwrap() - ctrl[6]).length() <= 1e-15);
 
     // Malformed interior multiplicity > degree rejected
     let bad_knots = [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0];
@@ -73,11 +73,11 @@ fn nurbs_partition_of_unity_and_invalid_knot_rejection() {
 fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
     // 1. Line3 & degenerate line
     let l = Line3::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 3.0));
-    assert_eq!(l.eval(0.5).unwrap(), Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(l.evaluate(0.5).unwrap(), Vec3::new(1.0, 2.0, 3.0));
 
     // 2. QuadBezier3 & 3. CubicBezier3 & 4. RationalConicArc3
     let q = QuadBezier3::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
-    assert_eq!(q.eval(0.5).unwrap(), Vec3::new(1.0, 1.0, 0.0));
+    assert_eq!(q.evaluate(0.5).unwrap(), Vec3::new(1.0, 1.0, 0.0));
     let arc = RationalConicArc3::new(
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::new(1.0, 1.0, 0.0),
@@ -88,7 +88,7 @@ fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
     );
     // Exact circular quarter-arc: ||R(t)|| == 1.0 for all t!
     for i in 0..=20 {
-        let p = arc.eval(i as f64 / 20.0).unwrap();
+        let p = arc.evaluate(i as f64 / 20.0).unwrap();
         assert!((p.length() - 1.0).abs() <= 1e-14);
     }
     assert!(arc.conic_invariant().unwrap() < 1.0);
@@ -135,7 +135,7 @@ fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
         h0: 0.0,
         pitch: 3.0,
     };
-    assert!(helix.eval(0.5).unwrap().is_finite());
+    assert!(helix.evaluate(0.5).unwrap().is_finite());
     assert!(helix.second_deriv_bound().unwrap() > 0.0);
 
     // 8. Centripetal Catmull-Rom coincident guards (V-05)
@@ -143,7 +143,7 @@ fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
     let c_dup = catmull_rom_centripetal(p_dup, p_dup, p_dup, Vec3::new(2.0, 1.0, 0.0)).unwrap();
     assert!(c_dup.p0.is_finite() && c_dup.p1.is_finite() && c_dup.p2.is_finite() && c_dup.p3.is_finite());
     let c_dup_start = catmull_rom_centripetal(p_dup, p_dup, Vec3::new(2.0, 2.0, 0.0), Vec3::new(3.0, 1.0, 0.0)).unwrap();
-    assert!(c_dup_start.eval(0.5).unwrap().is_finite());
+    assert!(c_dup_start.evaluate(0.5).unwrap().is_finite());
 
     // V-06: Perspective positive-weight frustum clipping on z_ctrl = [1.0, -0.5, 1.0, 1.0], z_near = 0.25
     let persp_c = CubicBezier3::new(
@@ -193,7 +193,7 @@ fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
         }
         prev_end = Some(b);
         let t_mid = (0.5 * (a.x + b.x) / 10.0).clamp(0.0, 1.0);
-        let p_mid = chunk_c.eval(t_mid).unwrap();
+        let p_mid = chunk_c.evaluate(t_mid).unwrap();
         let ab = b - a;
         let len_sq = ab.length_sq();
         let proj = if len_sq > 0.0 {
@@ -235,7 +235,7 @@ fn all_eight_curves_superellipse_catmull_positive_clip_and_wang_chunking() {
         }
         q_prev = Some(b);
         let t_mid = (0.5 * (a.x + b.x) / 10.0).clamp(0.0, 1.0);
-        let p_mid = chunk_q.eval(t_mid).unwrap();
+        let p_mid = chunk_q.evaluate(t_mid).unwrap();
         let ab = b - a;
         let len_sq = ab.length_sq();
         let proj = if len_sq > 0.0 {

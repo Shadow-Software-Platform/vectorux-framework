@@ -96,7 +96,7 @@ pub fn mcp_resource_for_surface(namespace: &str, surface: &A2uiSurface) -> McpAp
 }
 
 /// Exports a complete, strict **JSON Schema Draft 2020-12** for the VectorUX A2UI v1.0 catalog
-/// covering ALL 6 `A2uiMessage` types and ALL 14 `A2uiCatalogKind` component variants with
+/// covering ALL 6 `A2uiMessage` types and ALL 16 `A2uiCatalogKind` component variants with
 /// `additionalProperties: false` per branch so constrained-decoding LLMs cannot hallucinate fields.
 pub fn export_a2ui_json_schema() -> Value {
     let message_variants = vec![
@@ -197,6 +197,22 @@ pub fn export_a2ui_json_schema() -> Value {
                 "gap": { "type": "number", "minimum": 0, "maximum": 100000 },
                 "justify": { "enum": ["start", "center", "end", "spaceBetween", "space-between", "spaceAround", "space-around"] },
                 "align": { "enum": ["stretch", "start", "center", "end"] },
+                "wrap": { "type": "boolean" },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "ScrollView" },
+                "children": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "gap": { "type": "number", "minimum": 0, "maximum": 100000 },
+                "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+                "padding": { "type": "number", "minimum": 0, "maximum": 100000 },
                 "visible": { "type": "boolean" },
                 "layout": { "$ref": "#/$defs/layoutOverride" }
             }
@@ -281,6 +297,20 @@ pub fn export_a2ui_json_schema() -> Value {
             "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "component": { "const": "CheckBox" },
+                "label": { "$ref": "#/$defs/textValue" },
+                "checked": { "type": "boolean" },
+                "checkedPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "label"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "Switch" },
                 "label": { "$ref": "#/$defs/textValue" },
                 "checked": { "type": "boolean" },
                 "checkedPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
@@ -509,8 +539,8 @@ pub fn export_a2ui_json_schema() -> Value {
                     "id": { "type": "string", "minLength": 1 },
                     "component": {
                         "enum": [
-                            "Column", "Row", "Grid", "Card", "Text", "Badge",
-                            "Button", "CheckBox", "TextField", "Slider",
+                            "Column", "Row", "ScrollView", "Grid", "Card", "Text", "Badge",
+                            "Button", "CheckBox", "Switch", "TextField", "Slider",
                             "Progress", "Divider", "Modal", "SplatView"
                         ]
                     },

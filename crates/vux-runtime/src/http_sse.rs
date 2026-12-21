@@ -216,17 +216,7 @@ impl StdHttpClient {
         let mut parser = SseParser::new();
 
         if chunked {
-            let body = read_chunked_body(&mut reader, MAX_HTTP_BODY_BYTES)?;
-            for ev in parser.push_bytes(&body) {
-                if !on_event(ev) {
-                    return Ok(status);
-                }
-            }
-            for ev in parser.finish() {
-                if !on_event(ev) {
-                    break;
-                }
-            }
+            stream_chunked_sse(&mut reader, MAX_HTTP_BODY_BYTES, &mut parser, &mut on_event)?;
             return Ok(status);
         }
 
@@ -352,9 +342,14 @@ fn read_chunked_body<R: BufRead>(reader: &mut R, max_bytes: usize) -> Result<Vec
         let chunk_len = usize::from_str_radix(hex_str, 16)
             .map_err(|_| format!("invalid chunk size '{hex_str}'"))?;
         if chunk_len == 0 {
-            // Drain trailing CRLF
-            let mut tail = String::new();
-            let _ = reader.read_line(&mut tail);
+            // Drain trailing CRLF / optional trailers
+            loop {
+                let mut tail = String::new();
+                let m = reader.read_line(&mut tail).unwrap_or(0);
+                if m == 0 || tail.trim_end_matches(['\r', '\n']).is_empty() {
+                    break;
+                }
+            }
             break;
         }
         if out.len().saturating_add(chunk_len) > max_bytes {
@@ -371,6 +366,79 @@ fn read_chunked_body<R: BufRead>(reader: &mut R, max_bytes: usize) -> Result<Vec
             .map_err(|e| format!("chunk terminator read failed: {e}"))?;
     }
     Ok(out)
+}
+
+/// Streams RFC 9112 chunked transfer-encoding incrementally into [`SseParser`],
+/// delivering each completed `\n\n` SSE event immediately without waiting for EOF.
+fn stream_chunked_sse<R: BufRead, F: FnMut(SseEvent) -> bool>(
+    reader: &mut R,
+    max_bytes: usize,
+    parser: &mut SseParser,
+    on_event: &mut F,
+) -> Result<(), String> {
+    let mut total = 0usize;
+    let mut buf = [0u8; 4096];
+    loop {
+        let mut size_line = String::new();
+        let n = reader
+            .read_line(&mut size_line)
+            .map_err(|e| format!("SSE chunk size read failed: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if size_line.len() > 1024 {
+            return Err(String::from("SSE chunk header line exceeded 1 KiB cap"));
+        }
+        let hex_str = size_line.split(';').next().unwrap_or("").trim();
+        if hex_str.is_empty() {
+            continue;
+        }
+        let mut remaining = usize::from_str_radix(hex_str, 16)
+            .map_err(|_| format!("invalid SSE chunk size '{hex_str}'"))?;
+        if remaining == 0 {
+            loop {
+                let mut tail = String::new();
+                let m = reader.read_line(&mut tail).unwrap_or(0);
+                if m == 0 || tail.trim_end_matches(['\r', '\n']).is_empty() {
+                    break;
+                }
+            }
+            break;
+        }
+        if total.saturating_add(remaining) > max_bytes {
+            return Err(String::from("chunked SSE stream exceeded max body cap"));
+        }
+        while remaining > 0 {
+            let want = remaining.min(buf.len());
+            match reader.read(&mut buf[..want]) {
+                Ok(0) => return Err(String::from("unexpected EOF inside SSE chunk body")),
+                Ok(k) => {
+                    remaining -= k;
+                    total += k;
+                    for ev in parser.push_bytes(&buf[..k]) {
+                        if !on_event(ev) {
+                            return Ok(());
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("SSE chunk body read error: {e}")),
+            }
+        }
+        let mut crlf = [0u8; 2];
+        reader
+            .read_exact(&mut crlf)
+            .map_err(|e| format!("SSE chunk terminator read failed: {e}"))?;
+        if crlf != *b"\r\n" {
+            return Err(String::from("malformed SSE chunk CRLF terminator"));
+        }
+    }
+    for ev in parser.finish() {
+        if !on_event(ev) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Deterministic mock HTTP transport for zero-network headless app testing.
@@ -580,6 +648,92 @@ mod tests {
         assert!(events[1].data.contains("STATE_DELTA"));
 
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn chunked_sse_yields_events_incrementally_before_eof() {
+        use std::sync::mpsc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let (tx_seen_first, rx_seen_first) = mpsc::channel::<()>();
+
+        let srv = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 1024];
+            let _ = sock.read(&mut req_buf).unwrap();
+
+            // Write headers + chunk 1 ONLY, flush, and BLOCK until client callback proves it
+            // received event #1 BEFORE chunk 2 or the `0\r\n\r\n` terminator is sent!
+            let c1 = "event: agui\ndata: {\"step\":1}\n\n";
+            let head_and_c1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n",
+                c1.len(),
+                c1
+            );
+            sock.write_all(head_and_c1.as_bytes()).unwrap();
+            sock.flush().unwrap();
+
+            rx_seen_first
+                .recv_timeout(Duration::from_secs(3))
+                .expect("client must yield chunk 1 SSE event BEFORE EOF");
+
+            let c2 = "event: agui\ndata: {\"step\":2}\n\n";
+            let tail = format!("{:x}\r\n{}\r\n0\r\n\r\n", c2.len(), c2);
+            sock.write_all(tail.as_bytes()).unwrap();
+            sock.flush().unwrap();
+        });
+
+        let client = StdHttpClient;
+        let mut events = Vec::new();
+        let status = client
+            .stream_sse(
+                &HttpRequest::get(format!("http://127.0.0.1:{port}/live"))
+                    .timeout(Duration::from_secs(4)),
+                |ev| {
+                    if events.is_empty() {
+                        let _ = tx_seen_first.send(());
+                    }
+                    events.push(ev);
+                    true
+                },
+            )
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].data, "{\"step\":1}");
+        assert_eq!(events[1].data, "{\"step\":2}");
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn chunked_sse_early_cancel_and_oversized_cap_are_enforced() {
+        let mut parser = SseParser::new();
+        let oversized = format!("{:x}\r\n", MAX_HTTP_BODY_BYTES + 1);
+        let mut cursor = std::io::Cursor::new(oversized.into_bytes());
+        let err = stream_chunked_sse(&mut cursor, MAX_HTTP_BODY_BYTES, &mut parser, &mut |_| true)
+            .expect_err("oversized chunk must be rejected before allocation");
+        assert!(err.contains("exceeded max body cap"));
+
+        // Early stop after first event without reading trailing bytes
+        let c1 = "data: {\"n\":1}\n\n";
+        let c2 = "data: {\"n\":2}\n\n";
+        let wire = format!(
+            "{:x}\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            c1.len(),
+            c1,
+            c2.len(),
+            c2
+        );
+        let mut cursor2 = std::io::Cursor::new(wire.into_bytes());
+        let mut parser2 = SseParser::new();
+        let mut seen = Vec::new();
+        stream_chunked_sse(&mut cursor2, MAX_HTTP_BODY_BYTES, &mut parser2, &mut |ev| {
+            seen.push(ev.data);
+            false
+        })
+        .unwrap();
+        assert_eq!(seen, vec![String::from("{\"n\":1}")]);
     }
 
     #[test]

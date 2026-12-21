@@ -95,7 +95,7 @@ fn main() {
         session.push_chunk(&line).expect("AG-UI event");
     }
 
-    let surf = session.registry.surface("slo-cockpit").expect("surface");
+    let surf = session.registry().surface("slo-cockpit").expect("surface");
     let mcp = mcp_resource_for_surface("vectorux", surf);
     let mut gate = GenUiVerificationGate::new();
     let (tree, layout, receipt) = match gate.verify_surface(surf, 860.0, 440.0) {

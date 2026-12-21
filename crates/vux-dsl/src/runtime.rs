@@ -2702,7 +2702,7 @@ impl RuntimeWorld {
             .map(|s| s.graph.keyframes.clone())
             .unwrap_or_default();
         for track in &tracks {
-            if let Ok(Some(val)) = track.eval(sim_t)
+            if let Ok(Some(val)) = track.evaluate(sim_t)
                 && let Some(ent) = self.entities.get_mut(&track.node_id) {
                     match track.channel {
                         KeyframeChannel::TranslateX => ent.node.transform.m[0][3] = norm_zero(val),

@@ -94,6 +94,8 @@ pub enum VuxWarningCode {
     BidiDepthClamped,
     AnalyticalFilterApproximation,
     HostCapabilityRequired,
+    NonRigidQ16Transform,
+    ClosedContourRebaseApproximated,
 }
 
 /// Zero-float Class 0/1A diagnostic struct (unconditionally compiled without `f64`).

@@ -1394,7 +1394,7 @@ pub fn run_adr02(out_dir: &Path) -> Result<AdrSummary, VuxError> {
             let mut max_err_px = 0.0f64;
             for s in 0..=128 {
                 let t = (s as f64) / 128.0;
-                let pt = test_curve.eval(t)?;
+                let pt = test_curve.evaluate(t)?;
                 if let Some((sp, _)) = rig.project_world(pt) {
                     let mut best = f64::INFINITY;
                     for &(a, b) in &segs {

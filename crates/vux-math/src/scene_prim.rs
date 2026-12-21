@@ -7,8 +7,8 @@
 pub use crate::error::{Viewport, ViewportSpec};
 use crate::color::{OklchColor, relative_luminance};
 use crate::curve::{CubicBezier3, Line3, QuadBezier3, RationalConicArc3, Superellipse3};
-use crate::det_f64::{require_finite, round_ties_even_f64};
-use crate::error::VuxError;
+use crate::det_f64::{abs_f64, require_finite, round_ties_even_f64, sqrt_f64};
+use crate::error::{VuxDiagnostic, VuxError, VuxWarningCode};
 use crate::fixed::{Mat3Q30, Q16, Q30, Transform3DQ30, Vec3Q16};
 use crate::scene_prim_q16::{MaterialStyleQ16, PrimitiveGeomQ16, RenderPrimitiveQ16};
 use crate::vec::{Aabb3, Transform3D, Vec2, Vec3};
@@ -337,29 +337,154 @@ fn paint_to_luma_u16(paint: PaintStyle) -> Result<u16, VuxError> {
     Ok(q.clamp(0.0, 65_535.0) as u16)
 }
 
-/// Rebases a full-precision host `RenderPrimitive` into `D_Q = [-128, +128]` using `xf`.
-///
-/// Shifts translations relative to `xf.origin`, scales extents/radii/coordinates by `xf.inv_scale`,
-/// and preserves the dimensionless 3x3 rotation matrix identically.
-pub fn rebase_primitive_to_q16_domain(
+/// Classification of the 3x3 linear submatrix of a `Transform3D` for Q16/Q30 domain rebasing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Linear3x3Rigidity {
+    /// Orthonormal rigid rotation/reflection (`A^T A == I`, exact in `Q30` without rescaling).
+    Orthonormal,
+    /// Uniformly scaled orthonormal matrix (`A^T A == scale^2 * I`, exact after factoring `scale` into geometry).
+    UniformScaleOrthonormal { scale: f64 },
+    /// Anisotropic scaling or shear (`A^T A != scale^2 * I`) that cannot preserve exact rigid Q30 SDF distances.
+    NonRigid {
+        max_col_norm: f64,
+        anisotropy_ratio: f64,
+    },
+}
+
+/// Classifies whether `xf`'s upper-left 3x3 linear matrix is orthonormal, uniformly scaled orthonormal,
+/// or non-rigid (sheared / anisotropically scaled).
+pub fn classify_linear_3x3_rigidity(xf: &Transform3D) -> Linear3x3Rigidity {
+    let m = &xf.m;
+    let c0 = Vec3::new(m[0][0], m[1][0], m[2][0]);
+    let c1 = Vec3::new(m[0][1], m[1][1], m[2][1]);
+    let c2 = Vec3::new(m[0][2], m[1][2], m[2][2]);
+
+    let n0 = c0.length_sq();
+    let n1 = c1.length_sq();
+    let n2 = c2.length_sq();
+    let max_sq = n0.max(n1).max(n2);
+    let min_sq = n0.min(n1).min(n2);
+    let max_col_norm = sqrt_f64(max_sq.max(0.0));
+    let min_col_norm = sqrt_f64(min_sq.max(0.0));
+    let anisotropy_ratio = if min_col_norm > 1.0e-15 {
+        max_col_norm / min_col_norm
+    } else if max_col_norm <= 1.0e-15 {
+        1.0
+    } else {
+        f64::INFINITY
+    };
+
+    let d01 = c0.dot(c1);
+    let d02 = c0.dot(c2);
+    let d12 = c1.dot(c2);
+
+    const ORTHO_EPS: f64 = 1.0e-9;
+    if abs_f64(n0 - 1.0) <= ORTHO_EPS
+        && abs_f64(n1 - 1.0) <= ORTHO_EPS
+        && abs_f64(n2 - 1.0) <= ORTHO_EPS
+        && abs_f64(d01) <= ORTHO_EPS
+        && abs_f64(d02) <= ORTHO_EPS
+        && abs_f64(d12) <= ORTHO_EPS
+    {
+        return Linear3x3Rigidity::Orthonormal;
+    }
+
+    if max_sq > 1.0e-24 {
+        let tol = 1.0e-8 * max_sq;
+        if abs_f64(n0 - n1) <= tol
+            && abs_f64(n0 - n2) <= tol
+            && abs_f64(d01) <= tol
+            && abs_f64(d02) <= tol
+            && abs_f64(d12) <= tol
+        {
+            return Linear3x3Rigidity::UniformScaleOrthonormal {
+                scale: max_col_norm,
+            };
+        }
+    }
+
+    Linear3x3Rigidity::NonRigid {
+        max_col_norm,
+        anisotropy_ratio,
+    }
+}
+
+/// Rebases a full-precision host `RenderPrimitive` into `D_Q = [-128, +128]` using `xf`,
+/// factoring uniform rigid scales into primitive geometry so `Q30` stays orthonormal, and
+/// returning an explicit diagnostic whenever non-rigid 3x3 affine transforms (shear/anisotropy)
+/// or external `ClosedContour2D` segments cannot be losslessly rebased without extra metadata.
+pub fn rebase_primitive_to_q16_checked(
     p: &RenderPrimitive,
     xf: &Q16RebaseTransform,
-) -> Result<RenderPrimitive, VuxError> {
+) -> Result<(RenderPrimitive, Option<VuxDiagnostic>), VuxError> {
     p.transform.require_finite()?;
     require_finite(xf.inv_scale)?;
     let s = xf.inv_scale;
     if s <= 0.0 {
         return Err(VuxError::InvalidDimension);
     }
-    if *xf == Q16RebaseTransform::IDENTITY {
-        return Ok(*p);
+
+    let rigidity = classify_linear_3x3_rigidity(&p.transform);
+    let mut diag: Option<VuxDiagnostic> = None;
+    let mut uniform_factor = 1.0f64;
+    let mut transform = p.transform;
+
+    match rigidity {
+        Linear3x3Rigidity::Orthonormal => {}
+        Linear3x3Rigidity::UniformScaleOrthonormal { scale } => {
+            if scale > 1.0e-12 && abs_f64(scale - 1.0) > 1.0e-9 {
+                uniform_factor = scale;
+                let inv_k = 1.0 / scale;
+                for r in 0..3 {
+                    for c in 0..3 {
+                        transform.m[r][c] *= inv_k;
+                    }
+                }
+            }
+        }
+        Linear3x3Rigidity::NonRigid {
+            max_col_norm,
+            anisotropy_ratio,
+        } => {
+            diag = Some(VuxDiagnostic {
+                code: VuxWarningCode::NonRigidQ16Transform,
+                node_id: p.id,
+                metric_a: max_col_norm,
+                metric_b: if anisotropy_ratio.is_finite() {
+                    anisotropy_ratio
+                } else {
+                    f64::MAX
+                },
+            });
+        }
+    }
+
+    if *xf == Q16RebaseTransform::IDENTITY && abs_f64(uniform_factor - 1.0) <= 1.0e-12 {
+        return Ok((*p, diag));
     }
 
     let is_identity = p.transform == Transform3D::IDENTITY;
+    let local_s = s * uniform_factor;
     let rebase_pt = |v: Vec3| -> Vec3 { (v - xf.origin) * s };
     let rebase_local = |v: Vec3| -> Vec3 {
-        if is_identity { (v - xf.origin) * s } else { v * s }
+        if is_identity {
+            (v - xf.origin) * s
+        } else {
+            v * local_s
+        }
     };
+
+    if let PrimitiveGeom::ClosedContour2D { seg_len, .. } = p.geom
+        && (*xf != Q16RebaseTransform::IDENTITY || abs_f64(uniform_factor - 1.0) > 1.0e-9)
+        && diag.is_none()
+    {
+        diag = Some(VuxDiagnostic {
+            code: VuxWarningCode::ClosedContourRebaseApproximated,
+            node_id: p.id,
+            metric_a: local_s,
+            metric_b: seg_len as f64,
+        });
+    }
 
     let geom = match p.geom {
         PrimitiveGeom::Line(l) => PrimitiveGeom::Line(Line3::new(
@@ -389,13 +514,13 @@ pub fn rebase_primitive_to_q16_domain(
             center: rebase_local(se.center),
             e1: se.e1,
             e2: se.e2,
-            a: se.a * s,
-            b: se.b * s,
+            a: se.a * local_s,
+            b: se.b * local_s,
             eps: se.eps,
         }),
         PrimitiveGeom::Sphere { center, radius } => PrimitiveGeom::Sphere {
             center: rebase_local(center),
-            radius: radius * s,
+            radius: radius * local_s,
         },
         PrimitiveGeom::RoundedBox {
             center,
@@ -403,8 +528,8 @@ pub fn rebase_primitive_to_q16_domain(
             radius,
         } => PrimitiveGeom::RoundedBox {
             center: rebase_local(center),
-            half_extents: half_extents * s,
-            radius: radius * s,
+            half_extents: half_extents * local_s,
+            radius: radius * local_s,
         },
         PrimitiveGeom::ExtrudedRoundedRect {
             center,
@@ -414,10 +539,10 @@ pub fn rebase_primitive_to_q16_domain(
             bevel_radius,
         } => PrimitiveGeom::ExtrudedRoundedRect {
             center: rebase_local(center),
-            half_extents_xy: [half_extents_xy[0] * s, half_extents_xy[1] * s],
-            corner_radius: corner_radius * s,
-            half_depth_z: half_depth_z * s,
-            bevel_radius: bevel_radius * s,
+            half_extents_xy: [half_extents_xy[0] * local_s, half_extents_xy[1] * local_s],
+            corner_radius: corner_radius * local_s,
+            half_depth_z: half_depth_z * local_s,
+            bevel_radius: bevel_radius * local_s,
         },
         PrimitiveGeom::ClosedContour2D {
             seg_offset,
@@ -428,14 +553,18 @@ pub fn rebase_primitive_to_q16_domain(
         } => PrimitiveGeom::ClosedContour2D {
             seg_offset,
             seg_len,
-            z_center: if is_identity { (z_center - xf.origin.z) * s } else { z_center * s },
-            half_depth_z: half_depth_z * s,
+            z_center: if is_identity {
+                (z_center - xf.origin.z) * s
+            } else {
+                z_center * local_s
+            },
+            half_depth_z: half_depth_z * local_s,
             fill_rule_evenodd,
         },
         PrimitiveGeom::Capsule { a, b, radius } => PrimitiveGeom::Capsule {
             a: rebase_local(a),
             b: rebase_local(b),
-            radius: radius * s,
+            radius: radius * local_s,
         },
         PrimitiveGeom::Torus {
             center,
@@ -445,8 +574,8 @@ pub fn rebase_primitive_to_q16_domain(
         } => PrimitiveGeom::Torus {
             center: rebase_local(center),
             normal,
-            major_r: major_r * s,
-            minor_r: minor_r * s,
+            major_r: major_r * local_s,
+            minor_r: minor_r * local_s,
         },
         PrimitiveGeom::Superquadric {
             center,
@@ -456,7 +585,7 @@ pub fn rebase_primitive_to_q16_domain(
             leaf_id,
         } => PrimitiveGeom::Superquadric {
             center: rebase_local(center),
-            semi_axes: semi_axes * s,
+            semi_axes: semi_axes * local_s,
             eps1,
             eps2,
             leaf_id,
@@ -472,8 +601,8 @@ pub fn rebase_primitive_to_q16_domain(
                 rebase_local(corners[2]),
                 rebase_local(corners[3]),
             ],
-            corner_radius: corner_radius * s,
-            thickness: thickness * s,
+            corner_radius: corner_radius * local_s,
+            thickness: thickness * local_s,
         },
         PrimitiveGeom::ColorSlice2D {
             center,
@@ -481,12 +610,11 @@ pub fn rebase_primitive_to_q16_domain(
             hue_rad,
         } => PrimitiveGeom::ColorSlice2D {
             center: rebase_local(center),
-            half_extents: Vec2::new(half_extents.x * s, half_extents.y * s),
+            half_extents: Vec2::new(half_extents.x * local_s, half_extents.y * local_s),
             hue_rad,
         },
     };
 
-    let mut transform = p.transform;
     if !is_identity {
         transform.m[0][3] = (transform.m[0][3] - xf.origin.x) * s;
         transform.m[1][3] = (transform.m[1][3] - xf.origin.y) * s;
@@ -494,22 +622,37 @@ pub fn rebase_primitive_to_q16_domain(
     }
 
     let mut material = p.material;
-    material.stroke_width = (material.stroke_width * s).min(128.0);
-    material.bevel_radius *= s;
-    material.sdf_feather *= s;
+    material.stroke_width = (material.stroke_width * local_s).min(128.0);
+    material.bevel_radius *= local_s;
+    material.sdf_feather *= local_s;
 
-    Ok(RenderPrimitive {
-        id: p.id,
-        dom_node_id: p.dom_node_id,
-        geom,
-        transform,
-        aabb: Aabb3 {
-            min: rebase_pt(p.aabb.min),
-            max: rebase_pt(p.aabb.max),
+    Ok((
+        RenderPrimitive {
+            id: p.id,
+            dom_node_id: p.dom_node_id,
+            geom,
+            transform,
+            aabb: Aabb3 {
+                min: rebase_pt(p.aabb.min),
+                max: rebase_pt(p.aabb.max),
+            },
+            material,
+            portal_id: p.portal_id,
         },
-        material,
-        portal_id: p.portal_id,
-    })
+        diag,
+    ))
+}
+
+/// Rebases a full-precision host `RenderPrimitive` into `D_Q = [-128, +128]` using `xf`.
+///
+/// Shifts translations relative to `xf.origin`, scales extents/radii/coordinates by `xf.inv_scale`,
+/// and factors any uniform rigid scale out of the 3x3 linear matrix so `Q30` stays orthonormal.
+pub fn rebase_primitive_to_q16_domain(
+    p: &RenderPrimitive,
+    xf: &Q16RebaseTransform,
+) -> Result<RenderPrimitive, VuxError> {
+    let (rebased, _) = rebase_primitive_to_q16_checked(p, xf)?;
+    Ok(rebased)
 }
 
 /// Rebases a full-precision host `Camera3D` into `D_Q = [-128, +128]` using `xf`.

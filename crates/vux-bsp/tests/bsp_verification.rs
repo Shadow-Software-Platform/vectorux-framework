@@ -3613,3 +3613,269 @@ fn dynamic_bsp_500_frames_bounded_split_depth_and_zero_inversions() {
     assert!(stats.rebuild_count >= 1);
     assert!(degraded.split_expansion_ratio <= 2.5);
 }
+
+#[test]
+fn p0_stress06_vuxb_mixed_scale_lossy_standardization_and_nonfinite_rejection() {
+    // Mandatory P0 negative control (VUX-SPEC-12 §6 / VUX-STRESS-06):
+    // Mixed-scale dataset combining 1e-6 columns and 1e+6 columns (10^12 dynamic scale ratio).
+    let dims = 4usize;
+    let clusters = 16usize;
+    let per_cluster = 16usize;
+    let record_count = clusters * per_cluster;
+    let mut records = Vec::with_capacity(record_count * dims);
+
+    // 16 distinct 4D binary-grid cluster centers spanning both 1e-6 (dims 0,1) and 1e+6 (dims 2,3)
+    // with tight micro-jitter (1e-5 of span) so exact cluster leaves achieve <= 1e-4 normalized RMSE!
+    for c in 0..clusters {
+        let b0 = (c & 1) as f64;
+        let b1 = ((c >> 1) & 1) as f64;
+        let b2 = ((c >> 2) & 1) as f64;
+        let b3 = ((c >> 3) & 1) as f64;
+        for k in 0..per_cluster {
+            let jitter = ((k as f64) / (per_cluster as f64) - 0.5) * 1.0e-5;
+            records.push((b0 + jitter) * 1.0e-6);
+            records.push((b1 - jitter) * 1.0e-6);
+            records.push((b2 + jitter) * 1.0e6);
+            records.push((b3 - jitter) * 1.0e6);
+        }
+    }
+
+    let cfg = DataBspConfig {
+        strategy: SplitStrategy::HybridBfos,
+        precision: DataPrecision::F64,
+        lossless: false,
+        lambda: 0.0,
+        target_rmse: Some(1.0e-4),
+        max_linf_tol: None,
+        alpha_balance: 0.15,
+        min_leaf_size: 4,
+        store_internal_aabb: true,
+        store_internal_centroid: false,
+        store_leaf_cov: false,
+        store_sha256_footer: true,
+        store_stiefel_init: false,
+        store_row_ids: true,
+        store_leaf_lowrank_cov: false,
+    };
+
+    let mut diag = Vec::new();
+    let bytes = encode_vuxb(&records, record_count, dims, &cfg, &mut diag)
+        .expect("mixed-scale lossy VUXB encode");
+    let view = VuxbView::parse(&bytes).expect("parse mixed-scale VUXB");
+    assert!(view.header().leaf_count >= 16, "must preserve splits across BOTH 1e-6 and 1e6 dims");
+
+    let decoded = view
+        .decode_all(&DecodeBudget::default())
+        .expect("decode mixed-scale VUXB");
+    assert_eq!(decoded.len(), records.len());
+
+    // Compute per-column spans & per-column normalized RMSE
+    let mut col_min = [f64::INFINITY; 4];
+    let mut col_max = [f64::NEG_INFINITY; 4];
+    for r in 0..record_count {
+        for j in 0..dims {
+            let v = records[r * dims + j];
+            col_min[j] = col_min[j].min(v);
+            col_max[j] = col_max[j].max(v);
+        }
+    }
+
+    let mut col_sq_err = [0.0f64; 4];
+    for r in 0..record_count {
+        let row = &records[r * dims..(r + 1) * dims];
+        let hit = view.query_point(row).expect("query_point").expect("point hit");
+        assert!(hit.leaf_point_count >= 1);
+        for j in 0..dims {
+            let span = (col_max[j] - col_min[j]).max(1.0e-30);
+            let norm_err = (row[j] - decoded[r * dims + j]) / span;
+            col_sq_err[j] += norm_err * norm_err;
+        }
+    }
+    for (j, &sq_err) in col_sq_err.iter().enumerate().take(dims) {
+        let norm_rmse = vux_math::sqrt_f64(sq_err / (record_count as f64));
+        assert!(
+            norm_rmse <= 1.0e-4,
+            "VUX-STRESS-06 mixed-scale column {j} normalized RMSE {norm_rmse:.3e} > 1e-4"
+        );
+    }
+
+    // Negative controls: NaN and ±Inf MUST be rejected with Err(VuxError::NonFiniteInput)
+    let mut with_nan = records.clone();
+    with_nan[17] = f64::NAN;
+    assert_eq!(
+        encode_vuxb(&with_nan, record_count, dims, &cfg, &mut diag),
+        Err(VuxError::NonFiniteInput)
+    );
+    let mut with_inf = records.clone();
+    with_inf[31] = f64::INFINITY;
+    assert_eq!(
+        encode_vuxb(&with_inf, record_count, dims, &cfg, &mut diag),
+        Err(VuxError::NonFiniteInput)
+    );
+}
+
+#[test]
+fn p0_stress06_bsp_occlusion_bound_classification() {
+    let mk_mat = |opaque: bool| MaterialStyle {
+        fill: PaintStyle::Solid(OklchColor::new(0.65, 0.1, 2.0, if opaque { 1.0 } else { 0.5 })),
+        stroke: PaintStyle::Solid(OklchColor::new(0.0, 0.0, 0.0, 0.0)),
+        stroke_width: 0.0,
+        bevel_radius: 0.0,
+        sdf_feather: 0.0,
+        clip_id: None,
+        mask_id: None,
+        opaque,
+        zero_thickness_cull: false,
+    };
+
+    // 1. Planar 2.5D UI -> ExactPlanarZeroInversion
+    let planar = vec![
+        RenderPrimitive {
+            id: 1,
+            dom_node_id: 1,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.0, 0.0, 0.0),
+                half_extents_xy: [5.0, 3.0],
+                corner_radius: 0.2,
+                half_depth_z: 0.0,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-5.0, -3.0, 0.0), Vec3::new(5.0, 3.0, 0.0)).unwrap(),
+            material: mk_mat(true),
+            portal_id: 0,
+        },
+        RenderPrimitive {
+            id: 2,
+            dom_node_id: 2,
+            geom: PrimitiveGeom::QuadPanel {
+                corners: [
+                    Vec3::new(-2.0, -1.0, 1.0),
+                    Vec3::new(2.0, -1.0, 1.0),
+                    Vec3::new(2.0, 1.0, 1.0),
+                    Vec3::new(-2.0, 1.0, 1.0),
+                ],
+                corner_radius: 0.1,
+                thickness: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-2.0, -1.0, 1.0), Vec3::new(2.0, 1.0, 1.0)).unwrap(),
+            material: mk_mat(false),
+            portal_id: 0,
+        },
+    ];
+    let (_, b_planar) = RenderBsp3D::build_static_with_bound(&planar, 2.5).expect("planar");
+    assert_eq!(b_planar, BspOcclusionBound::ExactPlanarZeroInversion);
+
+    // 2. Disjoint 3D convex spheres -> BoundedConvexProxy (overlapping_pairs == 0)
+    let disjoint_spheres = vec![
+        RenderPrimitive {
+            id: 10,
+            dom_node_id: 10,
+            geom: PrimitiveGeom::Sphere {
+                center: Vec3::new(-4.0, 0.0, 0.0),
+                radius: 1.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-5.0, -1.0, -1.0), Vec3::new(-3.0, 1.0, 1.0)).unwrap(),
+            material: mk_mat(true),
+            portal_id: 0,
+        },
+        RenderPrimitive {
+            id: 11,
+            dom_node_id: 11,
+            geom: PrimitiveGeom::Sphere {
+                center: Vec3::new(4.0, 0.0, 0.0),
+                radius: 1.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(3.0, -1.0, -1.0), Vec3::new(5.0, 1.0, 1.0)).unwrap(),
+            material: mk_mat(true),
+            portal_id: 0,
+        },
+    ];
+    assert_eq!(
+        RenderBsp3D::classify_occlusion_bound(&disjoint_spheres).unwrap(),
+        BspOcclusionBound::BoundedConvexProxy {
+            non_planar_count: 2,
+            thick_slab_count: 0,
+            overlapping_pairs: 0,
+        }
+    );
+
+    // 3. Interlocking Torus + overlapping Sphere -> RequiresVolumetricSubdivision
+    let interlocking = vec![
+        RenderPrimitive {
+            id: 20,
+            dom_node_id: 20,
+            geom: PrimitiveGeom::Torus {
+                center: Vec3::ZERO,
+                normal: Vec3::Z,
+                major_r: 2.0,
+                minor_r: 0.4,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-2.4, -2.4, -0.4), Vec3::new(2.4, 2.4, 0.4)).unwrap(),
+            material: mk_mat(true),
+            portal_id: 0,
+        },
+        RenderPrimitive {
+            id: 21,
+            dom_node_id: 21,
+            geom: PrimitiveGeom::Sphere {
+                center: Vec3::new(1.5, 0.0, 0.0),
+                radius: 1.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(0.5, -1.0, -1.0), Vec3::new(2.5, 1.0, 1.0)).unwrap(),
+            material: mk_mat(true),
+            portal_id: 0,
+        },
+    ];
+    assert_eq!(
+        RenderBsp3D::classify_occlusion_bound(&interlocking).unwrap(),
+        BspOcclusionBound::RequiresVolumetricSubdivision {
+            offending_prims: vec![20, 21],
+        }
+    );
+
+    // 4. Crossing thick translucent slabs -> RequiresVolumetricSubdivision
+    let translucent_slabs = vec![
+        RenderPrimitive {
+            id: 30,
+            dom_node_id: 30,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::ZERO,
+                half_extents_xy: [2.0, 2.0],
+                corner_radius: 0.1,
+                half_depth_z: 1.0,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-2.0, -2.0, -1.0), Vec3::new(2.0, 2.0, 1.0)).unwrap(),
+            material: mk_mat(false),
+            portal_id: 0,
+        },
+        RenderPrimitive {
+            id: 31,
+            dom_node_id: 31,
+            geom: PrimitiveGeom::ExtrudedRoundedRect {
+                center: Vec3::new(0.5, 0.0, 0.2),
+                half_extents_xy: [2.0, 2.0],
+                corner_radius: 0.1,
+                half_depth_z: 1.0,
+                bevel_radius: 0.0,
+            },
+            transform: Transform3D::IDENTITY,
+            aabb: Aabb3D::new(Vec3::new(-1.5, -2.0, -0.8), Vec3::new(2.5, 2.0, 1.2)).unwrap(),
+            material: mk_mat(false),
+            portal_id: 0,
+        },
+    ];
+    assert_eq!(
+        RenderBsp3D::classify_occlusion_bound(&translucent_slabs).unwrap(),
+        BspOcclusionBound::RequiresVolumetricSubdivision {
+            offending_prims: vec![30, 31],
+        }
+    );
+}

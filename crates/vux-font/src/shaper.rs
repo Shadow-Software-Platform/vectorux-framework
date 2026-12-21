@@ -176,6 +176,87 @@ const fn is_zwj_emoji_scalar(ch: char) -> bool {
     matches!(cp, 0x2600..=0x27BF | 0x1F000..=0x1FAFF)
 }
 
+/// Returns `true` for Unicode Fitzpatrick skin-tone emoji modifiers (`U+1F3FB..=U+1F3FF`).
+#[inline]
+pub const fn is_emoji_modifier(ch: char) -> bool {
+    matches!(ch as u32, 0x1F3FB..=0x1F3FF)
+}
+
+/// Arabic contextual joining form for Mode 1 script shaping (`VUX-STRESS-07`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArabicJoiningForm {
+    Isolated,
+    Initial,
+    Medial,
+    Final,
+}
+
+/// Unicode Arabic joining class (subset covering `U+0621..=U+064A`, Tatweel `U+0640`, and harakat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArabicJoiningType {
+    NonJoining,
+    RightJoining,
+    DualJoining,
+    Transparent,
+}
+
+/// Classifies an Arabic character into its Unicode ArabicShaping joining class.
+#[inline]
+pub const fn arabic_joining_type(ch: char) -> ArabicJoiningType {
+    let cp = crate::rom_mode1::normalize_arabic_presentation_form(ch as u32);
+    if is_combining_mark(ch) || cp == 0x200D {
+        return ArabicJoiningType::Transparent;
+    }
+    match cp {
+        // Right-joining Arabic letters (Alef, Teh Marbuta, Dal, Thal, Reh, Zain, Waw, Alef Maksura)
+        0x0622..=0x0625 | 0x0627 | 0x0629 | 0x062F..=0x0632 | 0x0648 => {
+            ArabicJoiningType::RightJoining
+        }
+        // Dual-joining Arabic letters + Tatweel (`U+0640`)
+        0x0626
+        | 0x0628
+        | 0x062A..=0x062E
+        | 0x0633..=0x063A
+        | 0x0640..=0x0647
+        | 0x0649..=0x064A => ArabicJoiningType::DualJoining,
+        _ => ArabicJoiningType::NonJoining,
+    }
+}
+
+/// Computes the deterministic Arabic contextual joining form of `curr` given logical
+/// neighbors `prev` (preceding non-transparent char) and `next` (following non-transparent char).
+#[inline]
+pub const fn arabic_contextual_form(
+    prev: Option<char>,
+    curr: char,
+    next: Option<char>,
+) -> ArabicJoiningForm {
+    let curr_t = arabic_joining_type(curr);
+    let joins_right = match curr_t {
+        ArabicJoiningType::RightJoining | ArabicJoiningType::DualJoining => match prev {
+            Some(p) => matches!(arabic_joining_type(p), ArabicJoiningType::DualJoining),
+            None => false,
+        },
+        _ => false,
+    };
+    let joins_left = match curr_t {
+        ArabicJoiningType::DualJoining => match next {
+            Some(n) => matches!(
+                arabic_joining_type(n),
+                ArabicJoiningType::RightJoining | ArabicJoiningType::DualJoining
+            ),
+            None => false,
+        },
+        _ => false,
+    };
+    match (joins_right, joins_left) {
+        (true, true) => ArabicJoiningForm::Medial,
+        (true, false) => ArabicJoiningForm::Final,
+        (false, true) => ArabicJoiningForm::Initial,
+        (false, false) => ArabicJoiningForm::Isolated,
+    }
+}
+
 // ============================================================================
 // UAX #29 Basic Grapheme Cluster Iterator (Zero-Alloc #![no_std])
 // ============================================================================
@@ -269,7 +350,8 @@ impl<'a> Iterator for GraphemeClusterIter<'a> {
             });
         }
 
-        // Standard base character: attach trailing combining marks & strictly emoji ZWJ sequences.
+        // Standard base character: attach trailing combining marks, Fitzpatrick skin-tone
+        // modifiers (UAX #29 Extend), and strictly emoji ZWJ sequences (GB11).
         let is_emoji_base = is_zwj_emoji_scalar(first);
         let mut expect_emoji_after_zwj = false;
         for (idx, ch) in iter {
@@ -291,7 +373,11 @@ impl<'a> Iterator for GraphemeClusterIter<'a> {
                 }
                 break;
             }
-            if ch == '\u{200D}' {
+            if is_emoji_base && is_emoji_modifier(ch) {
+                // UAX #29 GB9: Attach Fitzpatrick skin-tone modifier (`U+1F3FB..=U+1F3FF`) to emoji base
+                // without splitting the grapheme cluster or breaking a following ZWJ sequence!
+                end = idx + ch.len_utf8();
+            } else if ch == '\u{200D}' {
                 // UAX #29 GB9: × ZWJ, but only arm GB11 joining when base is emoji/pictographic.
                 end = idx + ch.len_utf8();
                 if is_emoji_base {

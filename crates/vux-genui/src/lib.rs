@@ -26,11 +26,12 @@ pub use a2ui::{
     MAX_CLASS3_SPLATS, MAX_CLASS3_VRAM_BYTES, MAX_INLINE_A2UI_SPLATS, resolve_json_pointer,
 };
 pub use agui::{
-    AguiError, AguiEvent, AguiStreamSession, JsonPatchOp, apply_json_patch,
+    AguiError, AguiEvent, AguiSessionTransaction, AguiStreamSession, AguiTransactionError,
+    JsonPatchOp, apply_json_patch,
 };
 pub use gate::{
-    GenUiRepairDirective, GenUiRepairFeedback, GenUiVerificationGate, VerificationGateResult,
-    VerifiedSurfaceReceipt,
+    GenUiRepairDirective, GenUiRepairFeedback, GenUiVerificationGate, VerificationGateFailure,
+    VerificationGateResult, VerifiedSurfaceReceipt, VerifiedUiSurface,
 };
 pub use mcp_apps::{
     McpAppUiCapabilities, McpAppUiResource, McpToolUiMeta, export_a2ui_json_schema,

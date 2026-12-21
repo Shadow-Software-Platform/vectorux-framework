@@ -1271,7 +1271,7 @@ fn test_w5_svg_y_up_polarity_exact_rational_arc_and_sibling_symbol_instances() {
                 1.0,
             );
             for &t in &[0.0, 0.25, 0.5, 0.75, 1.0] {
-                let pt = arc.eval(t).unwrap();
+                let pt = arc.evaluate(t).unwrap();
                 let dist = vux_math::hypot_f64(pt.x - 50.0, pt.y - 50.0);
                 assert!(
                     (dist - 50.0).abs() < 1e-12,

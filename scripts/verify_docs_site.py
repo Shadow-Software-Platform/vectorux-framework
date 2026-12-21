@@ -407,6 +407,9 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     page.remove_listener("console", on_con)
                     page.remove_listener("pageerror", on_perr)
 
+            # Release desktop WebGL2 context before mobile sweep so SwiftShader is never starved
+            ctx.close()
+
             # Mobile Responsive Sweep (390x844 & 360x800)
             mobile_checks = [
                 ("home_390", f"{base}/", 390, 844),

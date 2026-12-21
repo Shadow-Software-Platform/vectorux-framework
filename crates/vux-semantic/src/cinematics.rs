@@ -265,7 +265,7 @@ impl CameraTrajectory {
                 let tt1 = (k2.target - k0.target) * 0.25;
                 let tt2 = (k3.target - k1.target) * 0.25;
                 let c_tgt = CubicBezier3::new(k1.target, k1.target + tt1, k2.target - tt2, k2.target);
-                (c_eye.eval(u)?, c_tgt.eval(u)?)
+                (c_eye.evaluate(u)?, c_tgt.evaluate(u)?)
             }
             CameraTrajectoryKind::CardinalSpline => (
                 sample_uniform_cardinal_spline_vec3(k0.eye, k1.eye, k2.eye, k3.eye, u)?,
@@ -274,8 +274,8 @@ impl CameraTrajectory {
                 )?,
             ),
             CameraTrajectoryKind::CatmullRom => (
-                catmull_rom_centripetal(k0.eye, k1.eye, k2.eye, k3.eye)?.eval(u)?,
-                catmull_rom_centripetal(k0.target, k1.target, k2.target, k3.target)?.eval(u)?,
+                catmull_rom_centripetal(k0.eye, k1.eye, k2.eye, k3.eye)?.evaluate(u)?,
+                catmull_rom_centripetal(k0.target, k1.target, k2.target, k3.target)?.evaluate(u)?,
             ),
         };
 

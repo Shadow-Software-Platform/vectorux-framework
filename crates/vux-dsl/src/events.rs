@@ -459,8 +459,12 @@ pub struct PendingEnvelope {
     pub status: CorrelationStatus,
 }
 
+/// Hard memory bound on retained correlation envelopes inside [`LegacyBlockingBridge`]
+/// (`VUX-STRESS-04` bounded-memory backpressure invariant).
+pub const MAX_CORRELATION_ENVELOPES: usize = 4_096;
+
 /// Wraps legacy blocking request-response semantics inside a strictly non-blocking correlation-ID
-/// envelope so internal VectorUX execution NEVER blocks!
+/// envelope so internal VectorUX execution NEVER blocks and memory stays strictly bounded!
 #[derive(Debug, Clone, Default)]
 pub struct LegacyBlockingBridge {
     next_corr_seq: u64,
@@ -469,11 +473,49 @@ pub struct LegacyBlockingBridge {
     pub total_completed: u64,
     pub total_timed_out: u64,
     pub total_cancelled: u64,
+    pub evicted_envelopes: u64,
+    pub rejected_overflow: u64,
 }
 
 impl LegacyBlockingBridge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reclaims resolved envelopes first (oldest `created_tick`), then optionally the oldest pending
+    /// envelope when `allow_evict_pending` is true, enforcing `envelopes.len() < MAX_CORRELATION_ENVELOPES`.
+    fn reclaim_slot_if_full(&mut self, allow_evict_pending: bool) -> bool {
+        if self.envelopes.len() < MAX_CORRELATION_ENVELOPES {
+            return true;
+        }
+        // 1. Prefer evicting oldest resolved (Completed / TimedOut / Cancelled) envelope
+        let oldest_resolved = self
+            .envelopes
+            .iter()
+            .filter(|(_, e)| !matches!(e.status, CorrelationStatus::Pending))
+            .min_by_key(|(k, e)| (e.ticket.created_tick, *k))
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest_resolved {
+            self.envelopes.remove(&key);
+            self.evicted_envelopes = self.evicted_envelopes.saturating_add(1);
+            return true;
+        }
+        if !allow_evict_pending {
+            self.rejected_overflow = self.rejected_overflow.saturating_add(1);
+            return false;
+        }
+        // 2. Fallback: evict oldest pending envelope so memory remains strictly O(MAX_CORRELATION_ENVELOPES)
+        if let Some(key) = self
+            .envelopes
+            .iter()
+            .min_by_key(|(k, e)| (e.ticket.created_tick, *k))
+            .map(|(k, _)| k.clone())
+        {
+            self.envelopes.remove(&key);
+            self.evicted_envelopes = self.evicted_envelopes.saturating_add(1);
+            return true;
+        }
+        false
     }
 
     /// Submits a legacy blocking request into a non-blocking correlation envelope.
@@ -484,6 +526,7 @@ impl LegacyBlockingBridge {
         current_tick: u64,
         timeout_ticks: u64,
     ) -> CorrelationTicket {
+        let _ = self.reclaim_slot_if_full(true);
         self.next_corr_seq = self.next_corr_seq.saturating_add(1);
         self.total_requests = self.total_requests.saturating_add(1);
         let req_kind = request_kind.into();
@@ -502,6 +545,25 @@ impl LegacyBlockingBridge {
             },
         );
         ticket
+    }
+
+    /// Strict backpressure variant: returns `None` (incrementing `rejected_overflow`) if all
+    /// `MAX_CORRELATION_ENVELOPES` slots are currently active (`Pending`).
+    pub fn try_open_envelope(
+        &mut self,
+        request_kind: impl Into<String>,
+        current_tick: u64,
+        timeout_ticks: u64,
+    ) -> Option<CorrelationTicket> {
+        if !self.reclaim_slot_if_full(false) {
+            return None;
+        }
+        Some(self.open_envelope(request_kind, current_tick, timeout_ticks))
+    }
+
+    /// Total retained envelopes (bounded strictly by [`MAX_CORRELATION_ENVELOPES`]).
+    pub fn retained_count(&self) -> usize {
+        self.envelopes.len()
     }
 
     /// Resolves a pending correlation envelope non-blockingly when `EventKind::CorrelatedResponse` arrives.

@@ -86,14 +86,14 @@
   },
   "passed_count": 6,
   "run_metadata": {
-    "timestamp_utc": "2026-12-14T17:30:46Z",
-    "wall_clock_ms": 11628.276
+    "timestamp_utc": "2026-12-21T18:56:33Z",
+    "wall_clock_ms": 11931.555
   },
   "schema_version": "vux-proof-v1",
   "seed": 20261127,
   "timings": {
-    "vux_gs2d_128x128_fit_ms": 8572.858,
-    "wgpu_radix_scale_render_ms": 549.502
+    "vux_gs2d_128x128_fit_ms": 8729.694,
+    "wgpu_radix_scale_render_ms": 581.062
   },
   "toolchain": {
     "host_arch": "x86_64",

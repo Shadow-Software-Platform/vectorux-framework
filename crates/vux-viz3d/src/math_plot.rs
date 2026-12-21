@@ -446,9 +446,9 @@ pub fn build_parametric_curves_series(
 
     for i in 0..=steps {
         let t = (i as f64) / (steps as f64);
-        helix_pts.push(helix.eval(t)?);
-        nurbs_pts.push(nurbs.eval(t)?);
-        catmull_pts.push(catmull.eval(t)?);
+        helix_pts.push(helix.evaluate(t)?);
+        nurbs_pts.push(nurbs.evaluate(t)?);
+        catmull_pts.push(catmull.evaluate(t)?);
     }
 
     let bez = catmull.to_cubic_bezier()?;
@@ -673,7 +673,7 @@ fn sample_generic_field<F: VectorField3D>(
             for c in 0..grid_n {
                 let x = -ext + step * (c as f64);
                 let pos = Vec3::new(x, iy, z);
-                let v = field.eval(pos)?;
+                let v = field.evaluate(pos)?;
                 let mag = v.length();
                 let scaled = if mag > 1.0e-12 {
                     (v / mag) * (0.28 * mag.min(1.5))
@@ -693,7 +693,7 @@ fn sample_generic_field<F: VectorField3D>(
             pts.push(first.p0);
         }
         for b in beziers {
-            pts.push(b.eval(0.5)?);
+            pts.push(b.evaluate(0.5)?);
             pts.push(b.p3);
         }
         streamlines.push(pts);

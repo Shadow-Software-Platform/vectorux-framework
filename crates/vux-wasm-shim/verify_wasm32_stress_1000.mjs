@@ -146,3 +146,30 @@ for (const tc of cases) {
   }
   console.log(`[PASS] case=round3_nested_paren_op_bomb src=${bomb.length}B errs=${rc}`);
 }
+
+// 6. P0 / VUX-STRESS-07: Dense 18,000-element HTML bomb returns structured WASM_ERR_OOM (-12) cleanly without trapping!
+{
+  const htmlCap = e.wasm_studio_html_buf_cap() >>> 0;
+  const htmlPtr = e.wasm_studio_html_buf_ptr() >>> 0;
+  const bombHtml = "<div></div>".repeat(18000);
+  const bombBytes = new TextEncoder().encode(bombHtml);
+  if (bombBytes.length > htmlCap) {
+    throw new Error(`18k HTML bomb ${bombBytes.length}B > htmlCap ${htmlCap}B`);
+  }
+  new Uint8Array(e.memory.buffer, htmlPtr, bombBytes.length).set(bombBytes);
+  const primsBomb = e.wasm_studio_load_html(bombBytes.length, 99) >>> 0;
+  const errCode = e.wasm_last_error_code() | 0;
+  if (primsBomb !== 0 || errCode !== -12) {
+    throw new Error(`VUX-STRESS-07 18k HTML bomb expected prims=0 and WASM_ERR_OOM(-12), got prims=${primsBomb} err=${errCode}`);
+  }
+  // Recovery: valid HTML compiles cleanly afterward and resets wasm_last_error_code() === 0
+  const okHtml = new TextEncoder().encode("<html><body><h1>Recovered</h1></body></html>");
+  new Uint8Array(e.memory.buffer, htmlPtr, okHtml.length).set(okHtml);
+  const primsOk = e.wasm_studio_load_html(okHtml.length, 100) >>> 0;
+  const errOk = e.wasm_last_error_code() | 0;
+  if (primsOk === 0 || errOk !== 0) {
+    throw new Error(`VUX-STRESS-07 post-OOM recovery failed: prims=${primsOk} err=${errOk}`);
+  }
+  const remBytes = e.wasm_arena_remaining_bytes() >>> 0;
+  console.log(`[PASS] case=p0_stress07_html_oom_preflight_18k err=${errCode} recovered_prims=${primsOk} arena_rem=${remBytes}B`);
+}

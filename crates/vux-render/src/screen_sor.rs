@@ -1245,18 +1245,18 @@ pub mod sor_host {
                     center,
                     strength,
                     softening_r0,
-                } => PlummerGravityField::new(center, strength, softening_r0)?.eval(p),
+                } => PlummerGravityField::new(center, strength, softening_r0)?.evaluate(p),
                 Self::LambOseenVortex {
                     center,
                     axis,
                     circulation,
                     core_r0,
-                } => LambOseenVortexField::new(center, axis, circulation, core_r0)?.eval(p),
+                } => LambOseenVortexField::new(center, axis, circulation, core_r0)?.evaluate(p),
                 Self::WendlandCursor {
                     center,
                     radius,
                     strength,
-                } => WendlandCursorField::new(center, radius, strength)?.eval(p),
+                } => WendlandCursorField::new(center, radius, strength)?.evaluate(p),
             }
         }
 
@@ -1515,7 +1515,7 @@ pub mod sor_host {
     }
 
     impl KeyframeTrack {
-        pub fn eval(&self, time_s: f64) -> Result<Option<f64>, VuxError> {
+        pub fn evaluate(&self, time_s: f64) -> Result<Option<f64>, VuxError> {
             require_finite(time_s)?;
             if self.samples.is_empty() {
                 return Ok(None);
@@ -1561,14 +1561,14 @@ pub mod sor_host {
                             let mut hi = 1.0;
                             for _ in 0..20 {
                                 let mid = 0.5 * (lo + hi);
-                                let p = bez.eval(mid)?;
+                                let p = bez.evaluate(mid)?;
                                 if p.x < u {
                                     lo = mid;
                                 } else {
                                     hi = mid;
                                 }
                             }
-                            bez.eval(0.5 * (lo + hi))?.y
+                            bez.evaluate(0.5 * (lo + hi))?.y
                         }
                     };
                     return Ok(Some(a.value + (b.value - a.value) * eased));
@@ -4322,7 +4322,7 @@ pub mod sor_host {
                 if track.node_id != node.id {
                     continue;
                 }
-                if let Some(val) = track.eval(time_s)? {
+                if let Some(val) = track.evaluate(time_s)? {
                     match track.channel {
                         KeyframeChannel::TranslateX => kf_offset.x += val,
                         KeyframeChannel::TranslateY => kf_offset.y += val,

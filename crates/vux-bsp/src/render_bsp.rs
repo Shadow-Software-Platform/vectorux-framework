@@ -1144,6 +1144,28 @@ fn find_best_axis_candidate(
     best
 }
 
+/// Honest analytical occlusion classification for a 3D Render BSP scene (`VUX-STRESS-06`).
+#[cfg(feature = "alloc")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BspOcclusionBound {
+    /// Every primitive is an exact planar 2D/2.5D slab or curve with zero intersecting curved volumes:
+    /// guarantees zero-inversion back-to-front painter's order with `0 B` Z-buffer.
+    ExactPlanarZeroInversion,
+    /// Scene contains 3D convex SDF primitives or thick opaque slabs with non-interlocking hulls:
+    /// bounded convex painter's order without requiring volumetric subdivision.
+    BoundedConvexProxy {
+        non_planar_count: usize,
+        thick_slab_count: usize,
+        overlapping_pairs: usize,
+    },
+    /// Scene contains interlocking non-convex curved SDFs (`Torus`) or strictly interpenetrating
+    /// 3D curved SDFs / intersecting thick translucent slabs where single-plane BSP separation is
+    /// geometrically insufficient and volumetric subdivision / CSG splitting is required.
+    RequiresVolumetricSubdivision {
+        offending_prims: Vec<u32>,
+    },
+}
+
 /// Owned host `f64` Tier 2 Z-Buffer-Free 3D Render BSP (`VUX-SPEC-03` §3.3.3).
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone)]
@@ -1157,6 +1179,138 @@ pub struct RenderBsp3D {
 
 #[cfg(feature = "alloc")]
 impl RenderBsp3D {
+    /// Classifies the exact occlusion bound of `prims` under Z-buffer-free single-plane BSP sorting
+    /// (`VUX-STRESS-06`), explicitly distinguishing planar 2.5D UI scenes (`ExactPlanarZeroInversion`),
+    /// disjoint convex 3D proxies (`BoundedConvexProxy`), and interlocking curved SDFs or crossing
+    /// thick translucent slabs (`RequiresVolumetricSubdivision`).
+    pub fn classify_occlusion_bound(prims: &[RenderPrimitive]) -> Result<BspOcclusionBound, VuxError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum PrimClass {
+            Planar,
+            ThickSlab { opaque: bool },
+            ConvexCurved,
+            NonConvexTorus,
+        }
+
+        let mut classes = Vec::with_capacity(prims.len());
+        let mut non_planar_count = 0usize;
+        let mut thick_slab_count = 0usize;
+
+        for p in prims {
+            p.aabb.min.require_finite()?;
+            p.aabb.max.require_finite()?;
+            let cls = match p.geom {
+                PrimitiveGeom::Line(_)
+                | PrimitiveGeom::QuadBezier(_)
+                | PrimitiveGeom::CubicBezier(_)
+                | PrimitiveGeom::RationalArc(_)
+                | PrimitiveGeom::Superellipse(_)
+                | PrimitiveGeom::ColorSlice2D { .. } => PrimClass::Planar,
+                PrimitiveGeom::QuadPanel { thickness, .. } => {
+                    if abs_f64(thickness) <= 2.0e-4 {
+                        PrimClass::Planar
+                    } else {
+                        thick_slab_count += 1;
+                        PrimClass::ThickSlab {
+                            opaque: p.material.opaque,
+                        }
+                    }
+                }
+                PrimitiveGeom::ExtrudedRoundedRect { half_depth_z, .. }
+                | PrimitiveGeom::ClosedContour2D { half_depth_z, .. } => {
+                    if abs_f64(half_depth_z) <= 1.0e-4 {
+                        PrimClass::Planar
+                    } else {
+                        thick_slab_count += 1;
+                        PrimClass::ThickSlab {
+                            opaque: p.material.opaque,
+                        }
+                    }
+                }
+                PrimitiveGeom::Torus { .. } => {
+                    non_planar_count += 1;
+                    PrimClass::NonConvexTorus
+                }
+                PrimitiveGeom::Sphere { .. }
+                | PrimitiveGeom::RoundedBox { .. }
+                | PrimitiveGeom::Capsule { .. }
+                | PrimitiveGeom::Superquadric { .. } => {
+                    non_planar_count += 1;
+                    PrimClass::ConvexCurved
+                }
+            };
+            classes.push(cls);
+        }
+
+        if non_planar_count == 0 && thick_slab_count == 0 {
+            return Ok(BspOcclusionBound::ExactPlanarZeroInversion);
+        }
+
+        let mut overlapping_pairs = 0usize;
+        let mut offending_prims: Vec<u32> = Vec::new();
+        let mut push_offender = |id: u32| {
+            if !offending_prims.contains(&id) {
+                offending_prims.push(id);
+            }
+        };
+
+        const OVERLAP_EPS: f64 = 1.0e-5;
+        let n = prims.len();
+        for i in 0..n {
+            if classes[i] == PrimClass::Planar {
+                continue;
+            }
+            let a = prims[i].aabb;
+            for j in (i + 1)..n {
+                let b = prims[j].aabb;
+                let ox = a.max.x.min(b.max.x) - a.min.x.max(b.min.x);
+                let oy = a.max.y.min(b.max.y) - a.min.y.max(b.min.y);
+                let oz = a.max.z.min(b.max.z) - a.min.z.max(b.min.z);
+                if ox <= OVERLAP_EPS || oy <= OVERLAP_EPS || oz <= OVERLAP_EPS {
+                    continue;
+                }
+                overlapping_pairs += 1;
+                let requires_vol = match (classes[i], classes[j]) {
+                    // Interlocking non-convex torus overlapping any primitive cannot be separated by a single plane.
+                    (PrimClass::NonConvexTorus, _) | (_, PrimClass::NonConvexTorus) => true,
+                    // Interpenetrating curved 3D SDFs have no planar separator.
+                    (PrimClass::ConvexCurved, PrimClass::ConvexCurved) => true,
+                    // Intersecting thick translucent slabs cannot be cleanly painter-sorted without volumetric split.
+                    (PrimClass::ThickSlab { opaque: false }, PrimClass::ThickSlab { .. })
+                    | (PrimClass::ThickSlab { .. }, PrimClass::ThickSlab { opaque: false })
+                    | (PrimClass::ThickSlab { opaque: false }, PrimClass::ConvexCurved)
+                    | (PrimClass::ConvexCurved, PrimClass::ThickSlab { opaque: false }) => true,
+                    _ => false,
+                };
+                if requires_vol {
+                    push_offender(prims[i].id);
+                    push_offender(prims[j].id);
+                }
+            }
+        }
+
+        if !offending_prims.is_empty() {
+            offending_prims.sort_unstable();
+            Ok(BspOcclusionBound::RequiresVolumetricSubdivision { offending_prims })
+        } else {
+            Ok(BspOcclusionBound::BoundedConvexProxy {
+                non_planar_count,
+                thick_slab_count,
+                overlapping_pairs,
+            })
+        }
+    }
+
+    /// Builds a static Tier 2 3D Render BSP and returns its verified [`BspOcclusionBound`].
+    pub fn build_static_with_bound(
+        prims: &[RenderPrimitive],
+        max_split_factor: f64,
+    ) -> Result<(Self, BspOcclusionBound), VuxError> {
+        let bound = Self::classify_occlusion_bound(prims)?;
+        let bsp = Self::build_static(prims, max_split_factor)?;
+        Ok((bsp, bound))
+    }
+
     /// Returns a zero-copy `RenderBspSlice<'_>` view for rendering and traversal.
     #[inline]
     pub fn as_slice(&self) -> RenderBspSlice<'_> {

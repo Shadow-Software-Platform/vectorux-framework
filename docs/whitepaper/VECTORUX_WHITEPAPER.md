@@ -368,24 +368,24 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | **ADR-10** | `proofs/adr/adr10_layout_nre_parity.json` | `4 / 4` | `PASS` | **`ACCEPTED`** | `4f86e7b0389200f3` | `R-07-FIX` `9,025` bold ASCII pairs OK & raw `('L', U+0027)` catches `L-2002`; `R-08` `0 / 1,796` misses; `A.4.5`/`R-09`/`R-06` + `6/6` error diags; `NRE == Renderer` `100%` SHA-256 parity. |
 | **ADR-11** | `proofs/adr/adr11_hci_presentron_ptc.json` | `5 / 5` | `PASS` | **`ACCEPTED`** | `48364d93ceba0e34` | Zero-`eval` AST `expr` (`max_depth=64`), `P5` `87 == 87 == 87` bijection (`67/1/19`, `R-16` 4/4, `HCI-P-1001..1003`), live APG + undo, App F policy & `DIR-07`, Presentron `18/18` & `PRES-1105`. |
 | **ADR-12** | `proofs/adr/adr12_formal_p6_and_release_gates.json` | `6 / 7` | `FAIL` | **`ACCEPTED (QUALIFIED)`** | `941e864ce86bd120` | OpenSpec §18 Release Gates `P1`–`P7` `6/7` (`P3` `11/11` ADRs, `P5` `87==87==87`, `P6` `9` `.lean` files / `61` thms / `0` `sorry`; Lean build `UNVERIFIED_TOOLCHAIN_MISSING` per `VUX-SPEC-09 G-01`, `PW-29` & `DIR-04`). |
-| **ADR-13** | `proofs/adr/adr13_gaussian_splat_kernel.json` | `6 / 6` | `PASS` | **`ACCEPTED`** | `e40950d2213fd15e` | Tier 0 EWA/2DGS/`Q16` (`2.286` LSB), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393` B (`12/12` KNN), `7/7` `0 B` Z-buf classes, ARMv6-M core `25,896` B / splat `11,440` B. |
+| **ADR-13** | `proofs/adr/adr13_gaussian_splat_kernel.json` | `6 / 6` | `PASS` | **`ACCEPTED`** | `62ddbaba4e02c31d` | Tier 0 EWA/2DGS/`Q16` (`2.286` LSB), Stiefel `VUXB` (`5.2e-16`), `.vuxs` 10k `170,393` B (`12/12` KNN), `7/7` `0 B` Z-buf classes, ARMv6-M core `25,895` B / splat `11,440` B. |
 | **ADR-14** | `proofs/adr/adr14_gaussian_splat_runtime_codecs.json` | `6 / 6` | `PASS` | **`ACCEPTED`** | `7f31a515c5c07b4f` | `.spz` 1k SH-3 `20.83`× vs `.ply`, same-img `2DGS` `19.81` dB (`> 18.154` BFOS, `64,780` B), `wgpu 30` (`Vulkan`) `66.19` dB & `16`-disp `O(N)` radix (`100,000`), 4-pass `0 B` Z-buf, `4/4` `INV-SPLAT`. |
 | **7 Backends** | `proofs/renders/manifest.json` | `7 / 7` | `PASS` | **`ACCEPTED`** | *(per-artifact SHA)* | All 7 classes (`0`, `1A`, `1B`, `2×3`, `3`) rendered with `0 B` Z-buffer and `js_banlist_clean: true`. |
-| **ARMv6-M** | `proofs/cross_isa/thumbv6m_elf_audit.json` | `15 / 15` | `ACCEPTED` | **`ACCEPTED`** | `b17d13f632cfb3fc` | All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles). |
-| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `817e8aa199f2434b` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`4,988,357 B`) on all 4 workloads. |
+| **ARMv6-M** | `proofs/cross_isa/thumbv6m_elf_audit.json` | `15 / 15` | `ACCEPTED` | **`ACCEPTED`** | `da449bcaea5e952d` | All 5 linked ELF32 profiles verified (`0` unsafe blocks, `0` float/alloc in all 4 Q16 profiles). |
+| **WASM32** | `proofs/cross_isa/wasm32_parity.json` | `9 / 9` | `ACCEPTED` | **`ACCEPTED`** | `4aa9c314baf06478` | `100.0%` bit-exact SHA-256 across `x86_64 -O0/-O3` & zero-import `wasm32 -O3` (`5,006,456 B`) on all 4 workloads. |
 | **Studio E2E** | `proofs/renders/studio_wasm32_webgl2_e2e.json` | `17 / 17` | `ACCEPTED` | **`ACCEPTED`** | `eba7a6c8a8ec00b7` | `0` HTML/CSS DOM UI, `0`-bit Z-buf, `0` WASM imports, `0 B` leak / 120 frames, `+2,386` X-Ray hidden px, `16,242` `vux-font` tris. |
 | **Studio App F** | `proofs/renders/studio_appendix_f_audit.json` | `8 / 8` | `PASS` | **`ACCEPTED (QUALIFIED)`** | `df9970ddaf04fdf1` | `0` native widgets (`DIR-07`), `33/33` unobstructed, `chg=0.5945`, `L1=16.90`, `trackSpread=0.9958`, `24x24` audit `41/41` (`DIR-04` honest). |
 <!-- /VUX_LIVING_BLOCK:TABLE_6_4_LEDGER -->
 
 <!-- N1_LIVING_BLOCK:SOR_GOVERNANCE -->
-### Number One System of Record (SoR) Governance Ledger (seq `#2402`, `70511f1b4ca3`)
+### Number One System of Record (SoR) Governance Ledger (seq `#2493`, `23d18f3f205e`)
 
 | Governance Metric | Verified Value |
 |---|---:|
-| **Governance Stream Watermark** | `seq #2402` (`70511f1b4ca3`) |
+| **Governance Stream Watermark** | `seq #2493` (`23d18f3f205e`) |
 | **Active Authoritative Directives (L2)** | `18` |
-| **Active Architectural Decisions (ADRs)** | `34` |
-| **Institutional Lessons Learned** | `41` (`31` verified) |
+| **Active Architectural Decisions (ADRs)** | `35` |
+| **Institutional Lessons Learned** | `42` (`32` verified) |
 | **Unresolved Execution Crashes** | `40` |
 | **Bridge Crew KPI Scores** | Eng `22.7/100` · Sec `85/100` · Bridge `40.9/100` |
 
@@ -406,7 +406,6 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 
 | Seq | Decision (ADR) | Rationale |
 |---:|---|---|
-| `#900` | **ADR-18: VUX-DSL Compiler, jQuery/Unity Entity Runtime, Non-Blocking Correlation-ID Events, Global Navigation FSM, Headless Equation Testing VM & Pure-Vector VSCode-Grade Live IDE** | Implemented zero-dependency no_std vux-dsl crate, vux dsl CLI + JSON-RPC 2.0 LSP server, zero-import wasm32-unknown-unknown shim (100% bit-exact x86_64 == wasm32 SHA-256 parity), and zero-DOM WebGL2 Live DSL IDE verified 11/11 in Playwright Chromium with 0-byte arena leak and 0-… |
 | `#1192` | **Completed VectorUX v2.0 Production Re-Architecture (VUX-SPEC-09)** | Completed VectorUX v2.0 Production Re-Architecture (VUX-SPEC-09) |
 | `#1216` | **Shipped VectorUXFramework v0.1.0 Anywhere-Runtime 3D GitHub Pages documentation portal (Three.js GLSL shaders, 5 Archify blueprints, rustdoc API, KaTeX whitepaper + Lean 4 + proof ledger, live WASM32 Studio/IDE) via PR #49 (4b1c2eb8) and published Release v0.1.0 with 7 signed as…** | Shipped VectorUXFramework v0.1.0 Anywhere-Runtime 3D GitHub Pages documentation portal (Three.js GLSL shaders, 5 Archify blueprints, rustdoc API, KaTeX whitepaper + Lean 4 + proof ledger, live WASM32 Studio/IDE) via PR #49 (4b1c2eb8) and published Release v0.1.0 with 7 signed as… |
 | `#1345` | **Merged PR #52 (7a8a9170) and deployed VectorUX docs portal with live Web Hatari v2.6.1 Atari 520STfm emulator (Shadow Dojo OS v2.5.0), live Flipper Zero Q16.16 Rust WASM emulator, 7 fresh Shadow Dojo OS captures, and full zero-presentron / zero-3rd-party-IP scrubbing verified ac…** | Merged PR #52 (7a8a9170) and deployed VectorUX docs portal with live Web Hatari v2.6.1 Atari 520STfm emulator (Shadow Dojo OS v2.5.0), live Flipper Zero Q16.16 Rust WASM emulator, 7 fresh Shadow Dojo OS captures, and full zero-presentron / zero-3rd-party-IP scrubbing verified ac… |
@@ -418,10 +417,10 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#1805` | **ADR-13/14 Scientific Hardening: O(N) 4-Pass GPU LSD Radix Sort & Non-Theatrical Peer-Review Benchmarks (PR #59, d37ee71)** | Replaced O(N log^2 N) bitonic sort with 16-dispatch O(N) GPU LSD radix sort (100k splats, 0 pow2 padding, 68.50-70.18 dB parity); scaled .vuxs to 10k (6.66x KNN speedup); linked and audited real ARMv6-M q16_splat_summary ELF32 (11,440 B Flash, 1,040 B SRAM, 0 float/alloc) in CI;… |
 | `#2045` | **100% Pure-VectorUX GitHub Pages Portal** | Empirically verified 34/34 Desktop+Mobile Playwright E2E, Studio 17/17 ACCEPTED, workflow audit PASS, and X-Ray pixel-diff proofs across every route. |
 | `#2084` | **VUX-SPEC-10 Practical Pure-Vector UI Framework Merged (PR #63)** | Fills ergonomics, widget library, and I/O plumbing gaps while strictly enforcing VectorUX Law (100% analytical vectors, 0 B Z-buffer, RenderMode::Wireframe, 0 unsafe, Tier-0 0 deps). |
+| `#2429` | **Phase P0 Foundation Gate Completed (VUX-STRESS-01..06 Closed; VUX-STRESS-07 Code Fixes Verified)** | Completed all P0.1..P0.4 code deliverables in VectorUXFramework: 0 eval() hits across crates/, incremental chunked SSE streaming, sealed VerifiedUiSurface + atomic AguiSessionTransaction, live_dashboard_1000 --bench-frames 60 at gpu_p95=7.62ms / cpu_p95=6.88ms / 0B Z-buffer, uni… |
 
 | Seq | Verified | Institutional Lesson | Prevention Rule |
 |---:|:---:|---|---|
-| `#986` | `NO` | **Whole-Repo Adversarial Pass: 53 Defects Hardened Across 9 Crates + WebGL2 Studio IDE** | Enforce regression-first adversarial testing across all 9 crates plus browser E2E for 6 systemic invariant classes: (1) UTF-8 char-boundary truncation & indexing (never slice by byte offset or rfind()+1), (2) IEEE-754 NaN/Inf/overflow/underflow prescaling before clamp or matrix… |
 | `#1102` | `YES` | **Whole-Workspace Adversarial Audit (2026-12-06): VectorUXFramework Rated 2.1/10 Usability — Purge Verification Theatrics & Zero-Dep Dogma Above Kernel** | Whole-Workspace Adversarial Audit (2026-12-06): VectorUXFramework Rated 2.1/10 Usability — Purge Verification Theatrics & Zero-Dep Dogma Above Kernel |
 | `#1393` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: manually filling a slice** | When encountering "error: manually filling a slice" on `cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 | `#1545` | `NO` | **V: Drive (Samsung 990 PRO 4TB) NVMe Disconnect & Full-Disk Risk** | Check (Get-PSDrive V).Free/1GB before heavy builds or >5 GB writes (caution <100 GB, hard stop <50 GB, target >=350 GB free); avoid concurrent multi-repo write storms on V:; prune build/temp artifacts; run git fsck --full before committing in repos active on 2026-12-08 (especial… |
@@ -433,6 +432,7 @@ Every figure and table cell in this section is pulled verbatim from executed JSO
 | `#1935` | `YES` | **Resolved failure in `cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: using `chunks_exact` with a constant chunk size** | When encountering "error: using `chunks_exact` with a constant chunk size" on `cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
 | `#2085` | `YES` | **CodeQL rust/hardcoded-cryptographic-value false positive on password UI flags** | Never name non-secret UI display-masking booleans or setters password; use masked or bullet_masked instead. |
 | `#2275` | `YES` | **Resolved failure in `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings`: error: very complex type used. Consider factoring parts into `type` definitions** | When encountering "error: very complex type used. Consider factoring parts into `type` definitions" on `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings`, inspect recent changes and avoid previously failed approaches. |
+| `#2422` | `YES` | **Resolved failure in `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings && cargo test --workspace --release -j 8 && cargo run --release -p vux-runtime --example live_dashboard_1000 -j 8 -- --bench-frames 60 && cargo run --release -p vux-cli -j 8 -- verify-adrs --o…** | When encountering "error: this operation has no effect" on `cmd /c cargo clippy --workspace --all-targets -j 8 -- -D warnings && cargo test --workspace --release -j 8 && cargo run --release -p vux-runtime --example live_dashboard_1000 -j 8 -- --bench-frames 60 && cargo run --rel… |
 <!-- /N1_LIVING_BLOCK:SOR_GOVERNANCE -->
 
 ---

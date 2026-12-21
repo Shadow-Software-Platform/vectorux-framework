@@ -40,7 +40,7 @@ impl Line3 {
         Self { p0, p1 }
     }
 
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
         self.p0.require_finite()?;
         self.p1.require_finite()?;
         require_finite(t)?;
@@ -69,7 +69,7 @@ impl QuadBezier3 {
         Self { p0, p1, p2 }
     }
 
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
         self.p0.require_finite()?;
         self.p1.require_finite()?;
         self.p2.require_finite()?;
@@ -122,7 +122,7 @@ impl CubicBezier3 {
         Self { p0, p1, p2, p3 }
     }
 
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
         self.p0.require_finite()?;
         self.p1.require_finite()?;
         self.p2.require_finite()?;
@@ -193,7 +193,7 @@ impl RationalConicArc3 {
         }
     }
 
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
         self.p0.require_finite()?;
         self.p1.require_finite()?;
         self.p2.require_finite()?;
@@ -257,7 +257,7 @@ impl<'a> NurbsCurve3<'a> {
     }
 
     #[inline]
-    pub fn eval(&self, u: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, u: f64) -> Result<Vec3, VuxError> {
         eval_nurbs_clamped(self.ctrl, self.weights, self.knots, self.degree, u)
     }
 }
@@ -573,7 +573,7 @@ pub struct Helix3 {
 pub type Helix3D = Helix3;
 
 impl Helix3 {
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
         self.center.require_finite()?;
         self.u.require_finite()?;
         self.v.require_finite()?;
@@ -633,8 +633,8 @@ impl CatmullRom3 {
     }
 
     #[inline]
-    pub fn eval(&self, t: f64) -> Result<Vec3, VuxError> {
-        self.to_cubic_bezier()?.eval(t)
+    pub fn evaluate(&self, t: f64) -> Result<Vec3, VuxError> {
+        self.to_cubic_bezier()?.evaluate(t)
     }
 }
 

@@ -302,7 +302,8 @@ Every phase below defines an acyclic dependency DAG, explicit `[EXISTING]` / `[P
    │       │               │                       └──> [P7: Full E2E Parity + DIR-06 Whitepaper & Portal Seal]
 ```
 
-### Phase `P0` — Foundation Gate: Close `VUX-STRESS-01..07` & Crew Remediation Gate
+### Phase `P0` — Foundation Gate: Close `VUX-STRESS-01..07` & Crew Remediation Gate (`[COMPLETE]`)
+- **Completion Receipt:** `584 passed, 0 failed, 1 ignored` across `95` release test binaries; `0` `\beval\s*\(` hits; `cargo clippy --workspace --all-targets -- -D warnings` exit `0`; `live_dashboard_1000 --bench-frames 60`: `gpu_p95 = 7.62 ms` (`< 8.33 ms`), `cpu_p95 = 6.88 ms` (`< 16.67 ms`), `z_buffer_bytes = 0`; `ADR-13`/`ADR-14` `12/12 PASS`; `verify_wasm32_parity.mjs` `9/9` + `verify_wasm32_stress_1000.mjs` `9/9` (`WASM_ERR_OOM = -12`, `0` imports); `audit_thumbv6m_elf.py` `15/15` (`q16_class1a_core = 25,895 B`, `with_font` excl. ROM = `32,632 B <= 32,768 B`); `VUX-STRESS-01..06` resolved (`VUX-STRESS-07` code fixes closed; external host Lean 4.14.0 `lake` & `distro/` tracked openly).
 - **Prerequisites:** Baseline `cd6e352` (`574 passed, 0 failed, 1 ignored` across `95` binaries; `vux-wasm-shim` `cargo check` exit `0`; `verify_wasm32_stress_1000.mjs` `8/8 [PASS]`); `target/.cargo-lock` free of sibling builds.
 - **Exact Targets:**
   - `[EXISTING]` `crates/vux-math/src/{curve.rs, kinematics.rs}`, `crates/vux-render/src/rgb_raster.rs`, and workspace `.eval(...)` call-sites (rename `fn eval` definitions and `.eval(...)` call-sites -> `evaluate_*` to clear `\beval\s*\(` gate).

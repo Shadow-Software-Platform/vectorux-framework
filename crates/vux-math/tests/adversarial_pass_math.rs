@@ -281,7 +281,7 @@ fn adv2_14_winding_quad_bezier_extreme_y_splits_at_extremum() {
 
 struct SwirlField;
 impl VectorField3D for SwirlField {
-    fn eval(&self, p: Vec3) -> Result<Vec3, VuxError> {
+    fn evaluate(&self, p: Vec3) -> Result<Vec3, VuxError> {
         Ok(Vec3::new(-p.y, p.x, 0.25))
     }
 }

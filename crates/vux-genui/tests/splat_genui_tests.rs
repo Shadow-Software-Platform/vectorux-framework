@@ -319,9 +319,10 @@ fn mcp_schema_includes_strict_splat_view_and_agui_state_delta_patches_splats() {
     // Stream AG-UI create + STATE_DELTA JSON-Patch on `/splats/...` camera & filter pointers
     let mut sess = AguiStreamSession::new();
     let create_msg = valid_splat_envelope(Some([8, 12, 20, 230]), "Telemetry cloud", 10_000);
-    sess.registry
-        .apply_json(&create_msg.to_string())
-        .expect("apply initial envelope");
+    let env: vux_genui::A2uiEnvelope = serde_json::from_value(create_msg).expect("envelope");
+    for msg in env.messages {
+        sess.apply_a2ui_message(msg).expect("apply initial message");
+    }
 
     let sse = concat!(
         "data: {\"type\":\"STATE_SNAPSHOT\",\"surfaceId\":\"splat-surf\",\"snapshot\":{\"splats\":{\"splat_vp\":{\"camera\":{\"eye\":[0.0,1.0,4.0],\"target\":[0.0,0.0,0.0],\"up\":[0.0,1.0,0.0],\"fovYRad\":0.785398,\"zNear\":0.1,\"zFar\":100.0,\"orthographic\":false},\"filter\":{\"slicePlane\":[0.0,1.0,0.0,0.0]},\"maxSplats\":10000}}}}\n\n",
@@ -330,7 +331,7 @@ fn mcp_schema_includes_strict_splat_view_and_agui_state_delta_patches_splats() {
     let events = sess.push_chunk(sse).expect("stream SSE chunks");
     assert_eq!(events, 2);
 
-    let surf = sess.registry.surfaces.get("splat-surf").unwrap();
+    let surf = sess.registry().surfaces.get("splat-surf").unwrap();
     let tree = surf.to_ui_tree().expect("lower after STATE_DELTA");
     let vp = tree.nodes.values().find(|n| n.key == "splat_vp").unwrap();
     match &vp.kind {

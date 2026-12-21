@@ -178,7 +178,7 @@ fn genui_01_agui_streaming_json_patch_partial_chunks_and_png_proof() {
     );
 
     let surf = session
-        .registry
+        .registry()
         .surface("agent-ops-1")
         .expect("A2UI surface must be materialized");
     assert_eq!(surf.data_model["cluster"]["status"], json!("VERIFIED LIVE"));
@@ -252,15 +252,16 @@ fn genui_01_agui_streaming_json_patch_partial_chunks_and_png_proof() {
         .as_array()
         .expect("catalog enum");
     assert!(catalog.iter().any(|v| v == "SplatView"));
-    assert_eq!(catalog.len(), 14);
+    assert!(catalog.iter().any(|v| v == "ScrollView"));
+    assert!(catalog.iter().any(|v| v == "Switch"));
+    assert_eq!(catalog.len(), 16);
 }
 
 #[test]
 fn genui_02_verification_gate_rejects_bad_llm_uis_and_self_heals() {
     let mut session = AguiStreamSession::new();
     session
-        .registry
-        .apply_message(serde_json::from_value::<A2uiMessage>(json!({
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
             "type": "createSurface",
             "surfaceId": "bad-llm-ui",
             "rootId": "root"
@@ -272,8 +273,7 @@ fn genui_02_verification_gate_rejects_bad_llm_uis_and_self_heals() {
     // 2. Tiny 14x14px interactive button (< 24x24px WCAG 2.2 SC 2.5.8)
     // 3. Negative-margin overlapping sibling cards
     session
-        .registry
-        .apply_message(serde_json::from_value::<A2uiMessage>(json!({
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
             "type": "updateComponents",
             "surfaceId": "bad-llm-ui",
             "components": [
@@ -305,7 +305,7 @@ fn genui_02_verification_gate_rejects_bad_llm_uis_and_self_heals() {
         .unwrap();
 
     let mut gate = GenUiVerificationGate::new();
-    let surf = session.registry.surface("bad-llm-ui").unwrap();
+    let surf = session.registry().surface("bad-llm-ui").unwrap();
     match gate.verify_surface(surf, 640.0, 400.0) {
         VerificationGateResult::Rejected { audit, feedback } => {
             assert!(!audit.passed);
@@ -334,8 +334,7 @@ fn genui_02_verification_gate_rejects_bad_llm_uis_and_self_heals() {
 
     // Apply self-healing LLM A2UI patch fixing the exact 3 failing components -> MUST APPROVE!
     session
-        .registry
-        .apply_message(serde_json::from_value::<A2uiMessage>(json!({
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
             "type": "updateComponents",
             "surfaceId": "bad-llm-ui",
             "components": [
@@ -363,7 +362,7 @@ fn genui_02_verification_gate_rejects_bad_llm_uis_and_self_heals() {
         })).unwrap())
         .unwrap();
 
-    let healed = session.registry.surface("bad-llm-ui").unwrap();
+    let healed = session.registry().surface("bad-llm-ui").unwrap();
     match gate.verify_surface(healed, 640.0, 400.0) {
         VerificationGateResult::Approved { audit, .. } => assert!(audit.passed),
         VerificationGateResult::Rejected { feedback, .. } => {
@@ -400,16 +399,14 @@ fn genui_03_rfc6902_patch_atomicity_and_cycle_protection() {
     // 2. Cyclic component graph protection (`a -> b -> a`)
     let mut session = AguiStreamSession::new();
     session
-        .registry
-        .apply_message(serde_json::from_value::<A2uiMessage>(json!({
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
             "type": "createSurface",
             "surfaceId": "cyclic",
             "rootId": "a"
         })).unwrap())
         .unwrap();
     session
-        .registry
-        .apply_message(serde_json::from_value::<A2uiMessage>(json!({
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
             "type": "updateComponents",
             "surfaceId": "cyclic",
             "components": [
@@ -418,7 +415,7 @@ fn genui_03_rfc6902_patch_atomicity_and_cycle_protection() {
             ]
         })).unwrap())
         .unwrap();
-    let surf = session.registry.surface("cyclic").unwrap();
+    let surf = session.registry().surface("cyclic").unwrap();
     assert!(matches!(
         surf.to_ui_tree(),
         Err(A2uiError::CyclicComponentGraph { .. })
@@ -656,7 +653,7 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     );
     let n = session.push_chunk(sse).expect("multi-line SSE parse");
     assert_eq!(n, 3);
-    let surf = session.registry.surface("s1").expect("s1 created via A2uiEnvelope");
+    let surf = session.registry().surface("s1").expect("s1 created via A2uiEnvelope");
     // Envelope surface hydrated from shared_state AND surface-scoped delta patched ONLY s1!
     assert_eq!(surf.data_model["title"], json!("Hydrated"));
     assert_eq!(surf.data_model["n"], json!(42));
@@ -693,15 +690,17 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     assert_eq!(r1.uri, "ui://ns/foo%2Fbar");
     assert_eq!(r1.capabilities.supported_mime_types, vec!["application/vnd.vectorux.a2ui+json"]);
 
-    // 4. Schema covers ALL 6 message variants & ALL 14 component oneOf branches (incl. SplatView) with additionalProperties: false
+    // 4. Schema covers ALL 6 message variants & ALL 16 component oneOf branches (incl. ScrollView, Switch, SplatView) with additionalProperties: false
     let schema = export_a2ui_json_schema();
     assert_eq!(schema["properties"]["messages"]["items"]["oneOf"].as_array().unwrap().len(), 6);
     let comp_enum = schema["$defs"]["component"]["properties"]["component"]["enum"]
         .as_array()
         .unwrap();
     assert!(comp_enum.iter().any(|v| v == "SplatView"));
+    assert!(comp_enum.iter().any(|v| v == "ScrollView"));
+    assert!(comp_enum.iter().any(|v| v == "Switch"));
     let one_of = schema["$defs"]["component"]["oneOf"].as_array().unwrap();
-    assert_eq!(one_of.len(), 14);
+    assert_eq!(one_of.len(), 16);
     assert!(one_of.iter().all(|b| b["additionalProperties"] == json!(false)));
 }
 
@@ -792,8 +791,8 @@ fn adv_round2_batch_c_dos_sse_utf8_precision_state_and_gate_hardening() {
     })
     .unwrap();
     // CreateSurface hydrated `g: 1` BEFORE UpdateDataModel wrote `local: "mine"`!
-    assert_eq!(s.registry.surface("s_keep").unwrap().data_model["g"], json!(1));
-    assert_eq!(s.registry.surface("s_keep").unwrap().data_model["local"], json!("mine"));
+    assert_eq!(s.registry().surface("s_keep").unwrap().data_model["g"], json!(1));
+    assert_eq!(s.registry().surface("s_keep").unwrap().data_model["local"], json!("mine"));
     // Subsequent global delta MUST NOT clobber detached surface `s_keep`!
     s.apply_event(AguiEvent::StateDelta {
         surface_id: None,
@@ -803,7 +802,7 @@ fn adv_round2_batch_c_dos_sse_utf8_precision_state_and_gate_hardening() {
         }],
     })
     .unwrap();
-    assert_eq!(s.registry.surface("s_keep").unwrap().data_model["local"], json!("mine"));
+    assert_eq!(s.registry().surface("s_keep").unwrap().data_model["local"], json!("mine"));
 
     // 7. HIGH #8, #9, #10 & MED #14/#15/#16/#17:
     // - Open modal cannot hide background unlabelled button from Verification Gate!
@@ -1114,4 +1113,195 @@ fn round3_adversarial_genui_regressions() {
         assert!(s_edge.running);
         assert_eq!(s_edge.active_run_id.as_deref(), Some("r_edge"));
     }
+}
+
+#[test]
+fn p0_stress01_sealed_gate_transactions_and_negative_controls() {
+    use vux_genui::{AguiTransactionError, VerificationGateFailure};
+
+    let mut session = AguiStreamSession::new();
+    let mut gate = GenUiVerificationGate::new();
+
+    // 1. MANDATORY P0 NEGATIVE CONTROL:
+    //    Inject an unverified A2uiSurface with a 12x12px button (< 24x24px) and ~1.5:1 contrast
+    //    via AguiSessionTransaction -> MUST reject and commit 0 mutations / render 0 frames!
+    let bad_env = AguiEvent::Custom {
+        name: String::from("a2ui"),
+        value: json!({
+            "version": "1.0",
+            "messages": [
+                { "type": "createSurface", "surfaceId": "neg-ctrl", "rootId": "root" },
+                {
+                    "type": "updateComponents",
+                    "surfaceId": "neg-ctrl",
+                    "components": [
+                        { "id": "root", "component": "Column", "gap": 8.0, "children": ["tiny_low"] },
+                        {
+                            "id": "tiny_low",
+                            "component": "Button",
+                            "label": "Go",
+                            "action": "go",
+                            "width": 12.0,
+                            "height": 12.0,
+                            "background": [24, 30, 46, 255],
+                            "color": [58, 66, 84, 255]
+                        }
+                    ]
+                }
+            ]
+        }),
+    };
+    let res = session.apply_verified_event(bad_env, &mut gate, 640.0, 400.0);
+    match res {
+        Err(AguiTransactionError::GateRejected {
+            surface_id,
+            failure: VerificationGateFailure::Rejected { feedback, .. },
+        }) => {
+            assert_eq!(surface_id, "neg-ctrl");
+            let kinds: Vec<&str> = feedback
+                .directives
+                .iter()
+                .map(|d| d.violation_kind.as_str())
+                .collect();
+            assert!(kinds.contains(&"TouchTargetBelow24px"), "expected touch target fail: {kinds:?}");
+            assert!(kinds.contains(&"ContrastBelowWcagAa"), "expected text contrast fail: {kinds:?}");
+            assert!(kinds.contains(&"NonTextContrastBelow3To1"), "expected SC 1.4.11 fail: {kinds:?}");
+        }
+        other => panic!("Expected GateRejected rollback, got {other:?}"),
+    }
+    assert!(
+        session.surface("neg-ctrl").is_none(),
+        "Rejected transaction MUST roll back completely (0 surfaces committed)"
+    );
+    assert!(session.verified_surface("neg-ctrl", 640.0, 400.0).is_none());
+
+    // 2. New catalog components (`Row { wrap: true }`, `ScrollView`, `Switch`) pass gate & seal cleanly
+    let good_env = AguiEvent::Custom {
+        name: String::from("a2ui"),
+        value: json!({
+            "version": "1.0",
+            "messages": [
+                { "type": "createSurface", "surfaceId": "good-p0", "rootId": "root" },
+                {
+                    "type": "updateComponents",
+                    "surfaceId": "good-p0",
+                    "components": [
+                        { "id": "root", "component": "Column", "gap": 10.0, "children": ["wrap_row", "scroll_box"] },
+                        { "id": "wrap_row", "component": "Row", "gap": 8.0, "wrap": true, "children": ["sw_1", "btn_1"] },
+                        { "id": "sw_1", "component": "Switch", "label": "Auto-Sync", "checkedPath": "/cfg/sync" },
+                        { "id": "btn_1", "component": "Button", "label": "Apply", "action": "apply", "width": 96.0, "height": 36.0 },
+                        { "id": "scroll_box", "component": "ScrollView", "height": 120.0, "children": ["s_txt"] },
+                        { "id": "s_txt", "component": "Text", "text": "Sync: {/cfg/sync}" }
+                    ]
+                },
+                { "type": "updateDataModel", "surfaceId": "good-p0", "path": "/cfg", "value": { "sync": true } }
+            ]
+        }),
+    };
+    let receipts = session
+        .apply_verified_event(good_env, &mut gate, 640.0, 400.0)
+        .expect("Valid Row(wrap)+ScrollView+Switch surface must commit & seal");
+    assert_eq!(receipts.len(), 1);
+    let sealed = session
+        .verified_surface("good-p0", 640.0, 400.0)
+        .expect("Sealed VerifiedUiSurface must be cached at verified viewport");
+    let mut renderer = VelloVectorRenderer::new();
+    assert!(
+        sealed.render_with(&mut renderer, 320, 200).is_err(),
+        "VerifiedUiSurface must refuse rendering at an unverified viewport size"
+    );
+    let frame = sealed
+        .render_with(&mut renderer, 640, 400)
+        .expect("VerifiedUiSurface renders at exact verified viewport");
+    assert_eq!(frame.width, 640);
+
+    // Receipt invalidates automatically on UpdateDataModel revision bump!
+    session
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
+            "type": "updateDataModel",
+            "surfaceId": "good-p0",
+            "path": "/cfg/sync",
+            "value": false
+        })).unwrap())
+        .unwrap();
+    assert!(
+        session.verified_surface("good-p0", 640.0, 400.0).is_none(),
+        "Mutating dataModel MUST invalidate cached VerifiedUiSurface until re-verified"
+    );
+
+    // 3. Open Modal without focusable dismiss control -> rejected (`ModalMissingFocusableDismiss`)
+    let trap_modal = AguiEvent::Custom {
+        name: String::from("a2ui"),
+        value: json!({
+            "version": "1.0",
+            "messages": [
+                { "type": "createSurface", "surfaceId": "trap-modal", "rootId": "root" },
+                {
+                    "type": "updateComponents",
+                    "surfaceId": "trap-modal",
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["m1"] },
+                        { "id": "m1", "component": "Modal", "title": "Blocking Alert", "open": true, "children": ["mt"] },
+                        { "id": "mt", "component": "Text", "text": "No button to dismiss!" }
+                    ]
+                }
+            ]
+        }),
+    };
+    let modal_err = session
+        .apply_verified_event(trap_modal, &mut gate, 640.0, 400.0)
+        .expect_err("Focus-trap modal with 0 focusable controls must be rejected");
+    assert!(modal_err.to_string().contains("ModalMissingFocusableDismiss"));
+
+    // 4. Parley text-vs-inner-box overflow -> rejected (`TextOverflow`)
+    let overflow_txt = AguiEvent::Custom {
+        name: String::from("a2ui"),
+        value: json!({
+            "version": "1.0",
+            "messages": [
+                { "type": "createSurface", "surfaceId": "txt-ovf", "rootId": "root" },
+                {
+                    "type": "updateComponents",
+                    "surfaceId": "txt-ovf",
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["cramped_btn"] },
+                        {
+                            "id": "cramped_btn",
+                            "component": "Button",
+                            "label": "SupercalifragilisticexpialidociousActionLabel",
+                            "action": "go",
+                            "width": 44.0,
+                            "height": 36.0
+                        }
+                    ]
+                }
+            ]
+        }),
+    };
+    let ovf_err = session
+        .apply_verified_event(overflow_txt, &mut gate, 640.0, 400.0)
+        .expect_err("Text overflowing 44px button box must be rejected");
+    assert!(ovf_err.to_string().contains("TextOverflow"), "got: {ovf_err}");
+
+    // 5. Stale post-deleteSurface STATE_DELTA skips cleanly without halting trailing SSE frames,
+    //    and unknown AG-UI event type is tracked separately from truncated JSON!
+    session
+        .apply_a2ui_message(serde_json::from_value::<A2uiMessage>(json!({
+            "type": "deleteSurface",
+            "surfaceId": "good-p0"
+        })).unwrap())
+        .unwrap();
+    let mixed_sse = concat!(
+        "data: {\"type\":\"STATE_DELTA\",\"surfaceId\":\"good-p0\",\"delta\":[{\"op\":\"replace\",\"path\":\"/cfg/sync\",\"value\":true}]}\n\n",
+        "data: {\"type\":\"FUTURE_AGUI_EXTENSION\",\"foo\":123}\n\n",
+        "data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"messageId\":\"m9\",\"delta\":\"survived\"}\n\n"
+    );
+    let processed = session
+        .push_chunk(mixed_sse)
+        .expect("Stale post-delete STATE_DELTA must NOT halt trailing SSE frames");
+    assert_eq!(processed, 2); // stale delta skipped cleanly + text message applied
+    assert_eq!(session.stale_deltas_ignored, 1);
+    assert_eq!(session.unknown_event_types_ignored, 1);
+    assert_eq!(session.ignored_incomplete_chunks, 0);
+    assert_eq!(session.transcript, "survived");
 }

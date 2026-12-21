@@ -334,6 +334,16 @@ vec4 blendOver(vec4 dst, vec4 src, float cov) {
   return vec4(clamp(outRgb, 0.0, 1.0), outA);
 }
 
+// Analytical Beer-Lambert / C1 smoothstep SDF edge feathering (CONTRA-04).
+float sdfFeatherCov(float dWorld, float deltaD, float feather) {
+  if (feather <= 1e-6) {
+    return clamp(0.5 - dWorld / max(deltaD, 1e-6), 0.0, 1.0);
+  }
+  float effW = length(vec2(max(deltaD, 1e-6), feather));
+  float u = clamp(0.5 - dWorld / (2.0 * effW), 0.0, 1.0);
+  return u * u * (3.0 - 2.0 * u);
+}
+
 vec3 linearToSrgb(vec3 c) {
   vec3 cl = clamp(c, 0.0, 1.0);
   vec3 lo = cl * 12.92;
@@ -364,6 +374,7 @@ void main() {
     vec4 hdr = fetchTexel(u_prim_tex, base);
     int kind = int(hdr.x + 0.5);
     vec4 fillCol = fetchTexel(u_prim_tex, base + 3);
+    float sdfFeather = max(fetchTexel(u_prim_tex, base + 5).w, 0.0);
 
     // Exact analytical local-plane intersection for thin QuadPanel & 2D panels (kind == 7).
     if (kind == 7) {
@@ -380,7 +391,7 @@ void main() {
           float depth = max(dot(wp, u_cam_forward), zNear);
           float deltaD = (2.0 * depth * (ortho ? u_cam_proj.z / max(depth, 1e-4) : u_cam_proj.x)) / max(u_cam_meta.w, 1.0);
           float dWorld = d2 * max(hdr.w, 1e-5);
-          float cov = clamp(0.5 - dWorld / max(deltaD, 1e-6), 0.0, 1.0);
+          float cov = sdfFeatherCov(dWorld, deltaD, sdfFeather);
           if (cov > 0.0) {
             vec3 n = normalize(mulPrimInvT(base, vec3(0.0, 0.0, 1.0)));
             if (dot(n, -rd) < 0.0) n = -n;
@@ -408,7 +419,16 @@ void main() {
     }
     float depth = max(dot(bestP, u_cam_forward), zNear);
     float deltaD = (2.0 * (ortho ? u_cam_proj.z : depth * u_cam_proj.x)) / max(u_cam_meta.w, 1.0);
-    float cov = hit ? 1.0 : clamp(0.5 - minD / max(deltaD, 1e-6), 0.0, 1.0);
+    float cov;
+    if (hit) {
+      cov = 1.0;
+    } else if (sdfFeather > 1e-6) {
+      float effW = length(vec2(max(deltaD, 1e-6), sdfFeather));
+      float u = clamp(1.0 - minD / effW, 0.0, 1.0);
+      cov = u * u * (3.0 - 2.0 * u);
+    } else {
+      cov = clamp(0.5 - minD / max(deltaD, 1e-6), 0.0, 1.0);
+    }
     if (cov > 0.0) {
       vec3 n = calcPrimNormal(base, bestP, clamp(deltaD * 0.25, 1e-6, 1e-2));
       if (dot(n, -rd) < 0.0) n = -n;
@@ -693,6 +713,8 @@ pub struct RebasedPrimitiveF32 {
     pub inv_linear: [[f32; 3]; 3],
     /// Conservative Lipschitz distance scale (`1.0 / sigma_max(inv_linear)`) preserving exact sphere-tracing.
     pub sdf_scale: f32,
+    /// Analytical SDF edge feather / Beer-Lambert blur radius (`CONTRA-04`, world units).
+    pub sdf_feather: f32,
 }
 
 /// Camera-relative `f64 -> f32` rebased Lengyel/Slug glyph descriptor with 3D plane basis.
@@ -1367,6 +1389,7 @@ impl Webgl2SdfBackend {
                 ],
                 inv_linear: mat3_f64_to_f32(inv_m_f64),
                 sdf_scale,
+                sdf_feather: prim.material.sdf_feather.max(0.0) as f32,
             });
         }
 
@@ -1612,6 +1635,8 @@ fn serialize_payload_json(payload: &RebasedScenePayload, decimals: u8) -> String
         push_f64_fixed(&mut j, p.stroke_width as f64, decimals);
         j.push_str(",\"sdf_scale\":");
         push_f64_fixed(&mut j, p.sdf_scale as f64, decimals);
+        j.push_str(",\"sdf_feather\":");
+        push_f64_fixed(&mut j, p.sdf_feather as f64, decimals);
         j.push_str(",\"center_rel\":");
         push_f32_arr(&mut j, &p.center_rel, decimals);
         j.push_str(",\"param0\":");
@@ -1759,7 +1784,7 @@ fn serialize_payload_js_module(payload: &RebasedScenePayload, decimals: u8) -> S
     primData[o + 20] = inv[0];
     primData[o + 21] = inv[1];
     primData[o + 22] = inv[2];
-    primData[o + 23] = 0.0;
+    primData[o + 23] = p.sdf_feather || 0.0;
     primData[o + 24] = inv[3];
     primData[o + 25] = inv[4];
     primData[o + 26] = inv[5];

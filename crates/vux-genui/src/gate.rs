@@ -18,8 +18,8 @@ use accesskit::Role;
 use serde::{Deserialize, Serialize};
 use vux_math::{Sha256Hasher, srgb_to_linear_channel};
 use vux_runtime::{
-    ComputedLayout, TaffyLayoutEngine, UiTree, UxAuditReport, UxViolation, UxViolationKind,
-    build_accesskit_tree_update,
+    ComputedLayout, RenderFrame, TaffyLayoutEngine, UiTree, UxAuditReport, UxViolation,
+    UxViolationKind, VelloVectorRenderer, build_accesskit_tree_update,
 };
 
 use crate::a2ui::{
@@ -60,6 +60,120 @@ pub struct VerifiedSurfaceReceipt {
     pub layout_sha256: String,
 }
 
+impl VerifiedSurfaceReceipt {
+    /// Returns `true` iff this receipt is still bound to the exact `(surface_id, revision, viewport)`.
+    /// Any `UpdateDataModel`, `UpdateComponents`, `STATE_DELTA`, or viewport resize invalidates it!
+    pub fn matches_surface_and_viewport(
+        &self,
+        surface: &A2uiSurface,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> bool {
+        if !viewport_w.is_finite() || !viewport_h.is_finite() {
+            return false;
+        }
+        self.surface_id == surface.surface_id
+            && self.revision == surface.revision
+            && self.viewport == [viewport_w.round() as u32, viewport_h.round() as u32]
+    }
+}
+
+/// Private-constructor sealed handle proving a surface passed [`GenUiVerificationGate`]
+/// (`VUX-SPEC-12` P0.2 / `VUX-STRESS-01`).
+///
+/// External crates cannot forge a [`VerifiedUiSurface`]; it is constructed strictly inside
+/// [`GenUiVerificationGate::verify_surface`] / [`GenUiVerificationGate::verify_and_seal`].
+pub struct VerifiedUiSurface {
+    tree: UiTree,
+    layout: ComputedLayout,
+    audit: UxAuditReport,
+    receipt: VerifiedSurfaceReceipt,
+    viewport_w: f32,
+    viewport_h: f32,
+    _seal: (),
+}
+
+impl VerifiedUiSurface {
+    pub fn surface_id(&self) -> &str {
+        &self.receipt.surface_id
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.receipt.revision
+    }
+
+    pub fn viewport(&self) -> (f32, f32) {
+        (self.viewport_w, self.viewport_h)
+    }
+
+    pub fn tree(&self) -> &UiTree {
+        &self.tree
+    }
+
+    pub fn layout(&self) -> &ComputedLayout {
+        &self.layout
+    }
+
+    pub fn audit(&self) -> &UxAuditReport {
+        &self.audit
+    }
+
+    pub fn receipt(&self) -> &VerifiedSurfaceReceipt {
+        &self.receipt
+    }
+
+    /// Returns `true` iff this sealed surface matches the exact live `surface` revision and viewport.
+    pub fn is_valid_for(&self, surface: &A2uiSurface, viewport_w: f32, viewport_h: f32) -> bool {
+        self.receipt
+            .matches_surface_and_viewport(surface, viewport_w, viewport_h)
+            && (self.viewport_w - viewport_w).abs() <= 0.5
+            && (self.viewport_h - viewport_h).abs() <= 0.5
+    }
+
+    /// Renders this gate-approved surface only if `(width, height)` matches the verified viewport.
+    pub fn render_with(
+        &self,
+        renderer: &mut VelloVectorRenderer,
+        width: u16,
+        height: u16,
+    ) -> Result<RenderFrame, String> {
+        let exp = self.receipt.viewport;
+        if [width as u32, height as u32] != exp {
+            return Err(format!(
+                "VerifiedUiSurface '{}' was verified for {}x{} but render requested {}x{} (re-verify required)",
+                self.receipt.surface_id, exp[0], exp[1], width, height
+            ));
+        }
+        Ok(renderer.render(&self.tree, &self.layout, width, height))
+    }
+
+    /// Consumes the sealed handle into its verified components.
+    pub fn into_parts(self) -> (UiTree, ComputedLayout, UxAuditReport, VerifiedSurfaceReceipt) {
+        (self.tree, self.layout, self.audit, self.receipt)
+    }
+}
+
+/// Failure modes returned by [`GenUiVerificationGate::verify_and_seal`].
+#[derive(Debug, Clone)]
+pub enum VerificationGateFailure {
+    Rejected {
+        audit: Box<UxAuditReport>,
+        feedback: Box<GenUiRepairFeedback>,
+    },
+    InvalidSurface(A2uiError),
+}
+
+impl core::fmt::Display for VerificationGateFailure {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Rejected { feedback, .. } => write!(f, "{}", feedback.repair_prompt),
+            Self::InvalidSurface(e) => write!(f, "invalid A2UI surface: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for VerificationGateFailure {}
+
 /// Outcome of passing an LLM-generated surface through [`GenUiVerificationGate`].
 #[allow(clippy::large_enum_variant)]
 pub enum VerificationGateResult {
@@ -74,6 +188,37 @@ pub enum VerificationGateResult {
         feedback: GenUiRepairFeedback,
     },
     InvalidSurface(A2uiError),
+}
+
+impl VerificationGateResult {
+    /// Converts an approved result into a sealed [`VerifiedUiSurface`], or returns the gate failure.
+    pub fn into_verified(self) -> Result<VerifiedUiSurface, VerificationGateFailure> {
+        match self {
+            Self::Approved {
+                tree,
+                layout,
+                audit,
+                receipt,
+            } => {
+                let viewport_w = layout.viewport_w;
+                let viewport_h = layout.viewport_h;
+                Ok(VerifiedUiSurface {
+                    tree,
+                    layout,
+                    audit,
+                    receipt,
+                    viewport_w,
+                    viewport_h,
+                    _seal: (),
+                })
+            }
+            Self::Rejected { audit, feedback } => Err(VerificationGateFailure::Rejected {
+                audit: Box::new(audit),
+                feedback: Box::new(feedback),
+            }),
+            Self::InvalidSurface(e) => Err(VerificationGateFailure::InvalidSurface(e)),
+        }
+    }
 }
 
 /// Stateful reusable Pre-Render Equation Verification Gate owning a `TaffyLayoutEngine`.
@@ -92,6 +237,18 @@ impl GenUiVerificationGate {
         Self {
             layout_engine: TaffyLayoutEngine::new(),
         }
+    }
+
+    /// Verifies `surface` and returns a sealed [`VerifiedUiSurface`] handle that cannot be forged
+    /// by callers without passing every equation gate check.
+    pub fn verify_and_seal(
+        &mut self,
+        surface: &A2uiSurface,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Result<VerifiedUiSurface, VerificationGateFailure> {
+        self.verify_surface(surface, viewport_w, viewport_h)
+            .into_verified()
     }
 
     /// Lowers `surface` into a `UiTree`, computes real Taffy + Parley layout for
@@ -143,6 +300,14 @@ impl GenUiVerificationGate {
         if !splat_directives.is_empty() {
             audit.passed = false;
             directives.extend(splat_directives);
+        }
+
+        // VUX-STRESS-01 gate closure: Parley text overflow, non-leaf opaque occlusion,
+        // WCAG 2.1 SC 1.4.11 >= 3:1 non-text contrast, and open-Modal focusability/dismiss check!
+        let stress_directives = audit_extended_ux_invariants(&tree, &layout);
+        if !stress_directives.is_empty() {
+            audit.passed = false;
+            directives.extend(stress_directives);
         }
 
         if !audit.passed || !directives.is_empty() {
@@ -775,5 +940,336 @@ fn audit_splat_viewports(
             }
         }
     }
+    out
+}
+
+/// Closes `VUX-STRESS-01` (`M3-GATE-01..05`):
+/// 1. Parley shaped text vs. inner box overflow detection
+/// 2. Non-leaf opaque container occlusion across unrelated branches
+/// 3. WCAG 2.1 SC 1.4.11 `>= 3.0:1` non-text contrast on interactive controls with painted chrome
+/// 4. Open-Modal focusability (`>= 1` visible enabled interactive dismiss control)
+fn audit_extended_ux_invariants(
+    tree: &UiTree,
+    layout: &ComputedLayout,
+) -> Vec<GenUiRepairDirective> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use vux_runtime::UiNodeKind;
+
+    let mut out = Vec::new();
+    let mut parent_map: BTreeMap<u64, u64> = BTreeMap::new();
+    for node in tree.nodes.values() {
+        for &cid in &node.children {
+            parent_map.insert(cid, node.id);
+        }
+    }
+
+    let is_ancestor = |anc: u64, mut cur: u64| -> bool {
+        let mut hops = 0usize;
+        while let Some(&p) = parent_map.get(&cur) {
+            if p == anc {
+                return true;
+            }
+            cur = p;
+            hops += 1;
+            if hops > tree.nodes.len() {
+                break;
+            }
+        }
+        false
+    };
+
+    let has_scroll_ancestor = |mut cur: u64| -> bool {
+        let mut hops = 0usize;
+        while let Some(&p) = parent_map.get(&cur) {
+            if tree
+                .get(p)
+                .is_some_and(|pn| matches!(pn.kind, UiNodeKind::ScrollView { .. }))
+            {
+                return true;
+            }
+            cur = p;
+            hops += 1;
+            if hops > tree.nodes.len() {
+                break;
+            }
+        }
+        false
+    };
+
+    let resolve_parent_bg_linear = |nid: u64| -> [f64; 3] {
+        let mut chain = Vec::new();
+        let mut cur = nid;
+        let mut hops = 0usize;
+        while let Some(&p) = parent_map.get(&cur) {
+            chain.push(p);
+            cur = p;
+            hops += 1;
+            if hops > tree.nodes.len() {
+                break;
+            }
+        }
+        let (mut bg, _) = linear_rgb_from_srgb8(tree.background);
+        for &anc_id in chain.iter().rev() {
+            if let Some(anc) = tree.get(anc_id)
+                && let Some(c) = anc.paint.background
+            {
+                let (lin, a) = linear_rgb_from_srgb8(c);
+                bg = alpha_blend_linear(lin, a * (anc.paint.opacity as f64), bg);
+            }
+        }
+        bg
+    };
+
+    // Collect active visible nodes (skipping invisible subtrees and closed modal interiors)
+    let mut active_nodes: BTreeSet<u64> = BTreeSet::new();
+    let mut walk_stack = vec![tree.root];
+    while let Some(nid) = walk_stack.pop() {
+        let Some(node) = tree.get(nid) else {
+            continue;
+        };
+        if !node.visible || !active_nodes.insert(nid) {
+            continue;
+        }
+        if matches!(node.kind, UiNodeKind::Modal { open: false, .. }) {
+            continue;
+        }
+        for &cid in &node.children {
+            walk_stack.push(cid);
+        }
+    }
+
+    // 1. Parley text-vs-inner-box overflow check (`M3-GATE-01`)
+    for &nid in &active_nodes {
+        let Some(node) = tree.get(nid) else {
+            continue;
+        };
+        if !matches!(
+            node.kind,
+            UiNodeKind::Text { .. }
+                | UiNodeKind::Button { .. }
+                | UiNodeKind::Badge { .. }
+                | UiNodeKind::Checkbox { .. }
+                | UiNodeKind::Switch { .. }
+        ) {
+            continue;
+        }
+        if has_scroll_ancestor(nid) {
+            continue;
+        }
+        let (Some(rect), Some(tlay)) = (layout.rects.get(&nid), layout.text_layouts.get(&nid))
+        else {
+            continue;
+        };
+        if !rect.is_finite() || rect.w <= 0.0 || rect.h <= 0.0 {
+            continue;
+        }
+        let pad_t = node.layout.padding[0].max(0.0);
+        let pad_r = node.layout.padding[1].max(0.0);
+        let pad_b = node.layout.padding[2].max(0.0);
+        let pad_l = node.layout.padding[3].max(0.0);
+        let control_chrome_w = match node.kind {
+            UiNodeKind::Checkbox { .. } => 26.0,
+            UiNodeKind::Switch { .. } => 44.0,
+            _ => 0.0,
+        };
+        let inner_w = (rect.w - pad_l - pad_r - control_chrome_w).max(0.0);
+        let inner_h = (rect.h - pad_t - pad_b).max(0.0);
+        let tw = tlay.width();
+        let th = tlay.height();
+        if tw.is_finite() && th.is_finite() && (tw > inner_w + 3.0 || th > inner_h + 3.0) {
+            out.push(GenUiRepairDirective {
+                component_id: node.key.clone(),
+                violation_kind: String::from("TextOverflow"),
+                detail: format!(
+                    "Shaped Parley text ({tw:.1}x{th:.1}px) overflows inner box ({inner_w:.1}x{inner_h:.1}px) of component '{}'",
+                    node.key
+                ),
+                suggested_fix: format!(
+                    "Remove restrictive fixed width/height on '{}' or increase its dimensions / shorten label so text fits cleanly.",
+                    node.key
+                ),
+            });
+        }
+    }
+
+    // 2. Non-leaf opaque container occlusion check (`M3-GATE-02`)
+    let mut check_layer_opaque = |layer_nodes: &[u64]| {
+        let mut opaque_containers: Vec<(u64, vux_runtime::LayoutRect)> = Vec::new();
+        let mut targets: Vec<(u64, vux_runtime::LayoutRect)> = Vec::new();
+        for &nid in layer_nodes {
+            let Some(node) = tree.get(nid) else {
+                continue;
+            };
+            if !node.visible || nid == tree.root {
+                continue;
+            }
+            if matches!(
+                node.kind,
+                UiNodeKind::Modal { .. }
+                    | UiNodeKind::ContextMenu { .. }
+                    | UiNodeKind::Popover { .. }
+                    | UiNodeKind::Tooltip { .. }
+                    | UiNodeKind::ToastStack { .. }
+            ) {
+                continue;
+            }
+            let Some(&raw_r) = layout.rects.get(&nid) else {
+                continue;
+            };
+            if !raw_r.is_finite() {
+                continue;
+            }
+            let eff_r = match layout.clip_rects.get(&nid) {
+                Some(clip) => raw_r.intersect(clip),
+                None => raw_r,
+            };
+            if eff_r.w <= 1.0 || eff_r.h <= 1.0 {
+                continue;
+            }
+            let is_opaque_container = !node.children.is_empty()
+                && matches!(node.kind, UiNodeKind::Container | UiNodeKind::Card)
+                && node.paint.opacity >= 0.7
+                && node.paint.background.is_some_and(|bg| bg[3] >= 180);
+            if is_opaque_container {
+                opaque_containers.push((nid, eff_r));
+            }
+            let is_target = node.is_interactive()
+                || matches!(node.kind, UiNodeKind::Text { .. } | UiNodeKind::Badge { .. });
+            if is_target {
+                targets.push((nid, eff_r));
+            }
+        }
+        let mut reported: BTreeSet<(u64, u64)> = BTreeSet::new();
+        for &(cid, cr) in &opaque_containers {
+            for &(tid, tr) in &targets {
+                if cid == tid || is_ancestor(cid, tid) || is_ancestor(tid, cid) {
+                    continue;
+                }
+                if cr.intersects_strict(&tr, 1.0) && reported.insert((cid, tid)) {
+                    let ck = tree.get(cid).map(|n| n.key.as_str()).unwrap_or("");
+                    let tk = tree.get(tid).map(|n| n.key.as_str()).unwrap_or("");
+                    out.push(GenUiRepairDirective {
+                        component_id: ck.to_string(),
+                        violation_kind: String::from("OpaqueContainerOverlap"),
+                        detail: format!(
+                            "Opaque non-leaf container '{ck}' ({:.1},{:.1},{:.1}x{:.1}) occludes unrelated node '{tk}' ({:.1},{:.1},{:.1}x{:.1})",
+                            cr.x, cr.y, cr.w, cr.h, tr.x, tr.y, tr.w, tr.h
+                        ),
+                        suggested_fix: format!(
+                            "Eliminate negative margins or overlapping fixed coordinates between container '{ck}' and '{tk}'."
+                        ),
+                    });
+                }
+            }
+        }
+    };
+    check_layer_opaque(&layout.normal_paint_order);
+
+    // 3. WCAG 2.1 SC 1.4.11 >= 3.0:1 non-text contrast on interactive controls (`M3-GATE-03`)
+    for &nid in &active_nodes {
+        let Some(node) = tree.get(nid) else {
+            continue;
+        };
+        let is_nontext_control = matches!(
+            node.kind,
+            UiNodeKind::Button { .. }
+                | UiNodeKind::Input { .. }
+                | UiNodeKind::Checkbox { .. }
+                | UiNodeKind::Switch { .. }
+                | UiNodeKind::Slider { .. }
+                | UiNodeKind::Progress { .. }
+        );
+        if !is_nontext_control {
+            continue;
+        }
+        let has_painted_chrome = node.paint.background.is_some()
+            || (node.paint.border_color.is_some() && node.paint.border_width > 0.0);
+        if !has_painted_chrome {
+            continue;
+        }
+        let parent_bg = resolve_parent_bg_linear(nid);
+        let parent_l = relative_luminance_linear(parent_bg);
+        let mut best_cr = 0.0f64;
+        if let Some(bg) = node.paint.background {
+            let (lin, a) = linear_rgb_from_srgb8(bg);
+            let eff = alpha_blend_linear(lin, a * (node.paint.opacity as f64), parent_bg);
+            let l = relative_luminance_linear(eff);
+            let cr = (l.max(parent_l) + 0.05) / (l.min(parent_l) + 0.05);
+            if cr.is_finite() {
+                best_cr = best_cr.max(cr);
+            }
+        }
+        if let Some(bc) = node.paint.border_color
+            && node.paint.border_width > 0.0
+        {
+            let (lin, a) = linear_rgb_from_srgb8(bc);
+            let eff = alpha_blend_linear(lin, a * (node.paint.opacity as f64), parent_bg);
+            let l = relative_luminance_linear(eff);
+            let cr = (l.max(parent_l) + 0.05) / (l.min(parent_l) + 0.05);
+            if cr.is_finite() {
+                best_cr = best_cr.max(cr);
+            }
+        }
+        if best_cr < 3.0 {
+            out.push(GenUiRepairDirective {
+                component_id: node.key.clone(),
+                violation_kind: String::from("NonTextContrastBelow3To1"),
+                detail: format!(
+                    "Interactive control '{}' has non-text surface/border contrast {best_cr:.2}:1 (< 3.0:1 WCAG 2.1 SC 1.4.11)",
+                    node.key
+                ),
+                suggested_fix: format!(
+                    "Increase background or border luminance contrast on control '{}' to >= 3.0:1 against its parent surface.",
+                    node.key
+                ),
+            });
+        }
+    }
+
+    // 4. Open-Modal focusability / dismiss-control requirement (`M3-GATE-05`)
+    for &modal_id in &layout.modal_roots {
+        let Some(mnode) = tree.get(modal_id) else {
+            continue;
+        };
+        if !mnode.visible || !matches!(mnode.kind, UiNodeKind::Modal { open: true, .. }) {
+            continue;
+        }
+        let mut has_focusable_desc = false;
+        let mut stack = mnode.children.clone();
+        let mut seen = BTreeSet::new();
+        while let Some(cid) = stack.pop() {
+            if !seen.insert(cid) {
+                continue;
+            }
+            let Some(child) = tree.get(cid) else {
+                continue;
+            };
+            if !child.visible || matches!(child.kind, UiNodeKind::Modal { open: false, .. }) {
+                continue;
+            }
+            if child.is_interactive() && !child.a11y.disabled {
+                has_focusable_desc = true;
+                break;
+            }
+            for &gc in &child.children {
+                stack.push(gc);
+            }
+        }
+        if !has_focusable_desc {
+            out.push(GenUiRepairDirective {
+                component_id: mnode.key.clone(),
+                violation_kind: String::from("ModalMissingFocusableDismiss"),
+                detail: format!(
+                    "Open Modal '{}' has zero visible enabled interactive controls (keyboard/pointer focus trap)",
+                    mnode.key
+                ),
+                suggested_fix: format!(
+                    "Add at least one visible enabled Button (e.g. Close / Dismiss) inside Modal '{}'.",
+                    mnode.key
+                ),
+            });
+        }
+    }
+
     out
 }

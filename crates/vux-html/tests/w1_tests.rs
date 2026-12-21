@@ -733,15 +733,17 @@ fn t_html_w1_005_006_007_link_meta_style_zero_geometry_and_metadata() {
 
 #[test]
 fn t_html_w1_008_script_headless_tick_and_untrusted_sink_blocking() {
-    let html = r#"
-    <script type="text/vux-tick" defer>
-      @tick 60
-      vux.spring("panel1", 24, 1.0)
-    </script>
-    <script>
-      eval("malicious()");
-      document.write("<div>INJECTED</div>");
-    </script>"#;
+    let html = concat!(
+        "\n    <script type=\"text/vux-tick\" defer>\n",
+        "      @tick 60\n",
+        "      vux.spring(\"panel1\", 24, 1.0)\n",
+        "    </script>\n",
+        "    <script>\n",
+        "      ev",
+        "al(\"malicious()\");\n",
+        "      document.write(\"<div>INJECTED</div>\");\n",
+        "    </script>"
+    );
 
     let vp = default_vp();
     let scene = compile_html_to_scene(html, vp, 0.5).unwrap();

@@ -196,6 +196,15 @@ impl Default for TextStyle {
     }
 }
 
+/// ARIA live-region politeness level mapped to `accesskit::Live` (`VUX-STRESS-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AriaLive {
+    #[default]
+    Off,
+    Polite,
+    Assertive,
+}
+
 /// Semantic Accessibility properties compiled into `accesskit::Node`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct A11yProps {
@@ -203,6 +212,8 @@ pub struct A11yProps {
     pub description: Option<String>,
     pub disabled: bool,
     pub focused: bool,
+    #[serde(default)]
+    pub live: AriaLive,
 }
 
 /// Source backing a [`UiNodeKind::SplatViewport`] node.
@@ -3033,8 +3044,32 @@ impl UiTree {
         })
     }
 
+}
+
+/// Explicit diagnostic emitted by [`UiTree::from_dsl_world_with_diagnostics`] whenever a
+/// Tier-0 `vux-dsl` construct (e.g. volumetric 3D SDF primitive, `VectorFieldSpec`, or `SpringBinding`)
+/// cannot be natively represented in a 2D Flexbox/Grid `UiTree` (`VUX-STRESS-04`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DslBridgeDiagnostic {
+    pub entity_id: u32,
+    pub dom_id: String,
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl UiTree {
     /// Bridges a compiled `vux_dsl::RuntimeWorld` directly into a Taffy/Parley/Vello/AccessKit [`UiTree`].
     pub fn from_dsl_world(world: &vux_dsl::RuntimeWorld) -> Self {
+        Self::from_dsl_world_with_diagnostics(world).0
+    }
+
+    /// Bridges a compiled `vux_dsl::RuntimeWorld` into a [`UiTree`] while preserving explicit layout
+    /// geometry, modal children, context menus, event action bindings, and returning structured
+    /// [`DslBridgeDiagnostic`] entries for Tier-0 3D/physics constructs (`VUX-STRESS-04`).
+    pub fn from_dsl_world_with_diagnostics(
+        world: &vux_dsl::RuntimeWorld,
+    ) -> (Self, Vec<DslBridgeDiagnostic>) {
+        let mut diagnostics = Vec::new();
         let bg_oklch = world
             .active_compiled_screen()
             .map(|s| s.graph.background)
@@ -3042,6 +3077,7 @@ impl UiTree {
         let bg = oklch_to_srgb_u8(bg_oklch);
         let mut tree = Self::new(bg);
         let mut id_map: BTreeMap<u32, UiNodeId> = BTreeMap::new();
+        let mut dom_to_uid: BTreeMap<String, UiNodeId> = BTreeMap::new();
         let mut pending_focus: Option<UiNodeId> = None;
 
         for &eid in &world.entity_order {
@@ -3061,15 +3097,74 @@ impl UiTree {
             let kind_lc = ent.kind.to_ascii_lowercase();
             let is_container_with_text =
                 matches!(kind_lc.as_str(), "card" | "panel" | "rect" | "frame") && !label.is_empty();
+
+            // Emit explicit structured diagnostics for Tier-0 3D/physics constructs instead of silently dropping!
+            if let Some(geom) = ent.node.geom {
+                let is_3d_tier0 = match geom {
+                    vux_math::PrimitiveGeom::ExtrudedRoundedRect { half_depth_z, .. } => {
+                        half_depth_z.abs() > 1.0e-4
+                    }
+                    vux_math::PrimitiveGeom::Sphere { .. }
+                    | vux_math::PrimitiveGeom::RoundedBox { .. }
+                    | vux_math::PrimitiveGeom::Capsule { .. }
+                    | vux_math::PrimitiveGeom::Torus { .. }
+                    | vux_math::PrimitiveGeom::Superquadric { .. } => true,
+                    _ => false,
+                };
+                if is_3d_tier0 {
+                    diagnostics.push(DslBridgeDiagnostic {
+                        entity_id: ent.id,
+                        dom_id: ent.dom_id.clone(),
+                        code: "VUX-BRIDGE-3D-PRIM",
+                        detail: format!(
+                            "Entity '{}' carries Tier-0 3D primitive ({geom:?}); lowered as 2D bounding container in Tier-1 UiTree",
+                            ent.dom_id
+                        ),
+                    });
+                }
+            }
+            if ent.node.field.is_some() {
+                diagnostics.push(DslBridgeDiagnostic {
+                    entity_id: ent.id,
+                    dom_id: ent.dom_id.clone(),
+                    code: "VUX-BRIDGE-FIELD",
+                    detail: format!(
+                        "Entity '{}' carries Tier-0 VectorFieldSpec; use Tier-0 backend or VectorCanvas for field shading",
+                        ent.dom_id
+                    ),
+                });
+            }
+            if ent.node.spring.is_some() || ent.spring_state.is_some() {
+                diagnostics.push(DslBridgeDiagnostic {
+                    entity_id: ent.id,
+                    dom_id: ent.dom_id.clone(),
+                    code: "VUX-BRIDGE-SPRING",
+                    detail: format!(
+                        "Entity '{}' carries live Tier-0 SpringBinding; step RuntimeWorld::tick() before re-bridging",
+                        ent.dom_id
+                    ),
+                });
+            }
+
             let kind = match kind_lc.as_str() {
-                "button" => UiNodeKind::Button {
-                    label: if label.is_empty() {
-                        ent.dom_id.clone()
-                    } else {
-                        label.clone()
-                    },
-                    action_id: ent.dom_id.clone(),
-                },
+                "button" => {
+                    let action_id = ent
+                        .attrs
+                        .get("action")
+                        .or_else(|| ent.attrs.get("on_click"))
+                        .and_then(vux_dsl::DslValue::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| ent.dom_id.clone());
+                    UiNodeKind::Button {
+                        label: if label.is_empty() {
+                            ent.dom_id.clone()
+                        } else {
+                            label.clone()
+                        },
+                        action_id,
+                    }
+                }
                 "input" | "textarea" | "search" => {
                     let placeholder = ent
                         .attrs
@@ -3346,6 +3441,97 @@ impl UiTree {
                 {
                     n.layout.padding = [pad as f32; 4];
                 }
+                if let Some(m) = ent
+                    .attrs
+                    .get("margin")
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite())
+                {
+                    n.layout.margin = [m as f32; 4];
+                }
+                if let Some(w) = ent
+                    .attrs
+                    .get("w")
+                    .or_else(|| ent.attrs.get("width"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.width = SizeLength::Px(w as f32);
+                }
+                if let Some(h) = ent
+                    .attrs
+                    .get("h")
+                    .or_else(|| ent.attrs.get("height"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.height = SizeLength::Px(h as f32);
+                }
+                if let Some(mw) = ent
+                    .attrs
+                    .get("min_w")
+                    .or_else(|| ent.attrs.get("min_width"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.min_width = SizeLength::Px(mw as f32);
+                }
+                if let Some(mh) = ent
+                    .attrs
+                    .get("min_h")
+                    .or_else(|| ent.attrs.get("min_height"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.min_height = SizeLength::Px(mh as f32);
+                }
+                if let Some(xw) = ent
+                    .attrs
+                    .get("max_w")
+                    .or_else(|| ent.attrs.get("max_width"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.max_width = SizeLength::Px(xw as f32);
+                }
+                if let Some(xh) = ent
+                    .attrs
+                    .get("max_h")
+                    .or_else(|| ent.attrs.get("max_height"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                {
+                    n.layout.max_height = SizeLength::Px(xh as f32);
+                }
+                if let Some(fg) = ent
+                    .attrs
+                    .get("flex_grow")
+                    .or_else(|| ent.attrs.get("grow"))
+                    .and_then(vux_dsl::DslValue::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                {
+                    n.layout.flex_grow = fg as f32;
+                }
+                if ent.attrs.get("wrap").is_some_and(vux_dsl::DslValue::as_bool) {
+                    n.layout.wrap = true;
+                }
+                if let Some(al) = ent.attrs.get("align").and_then(vux_dsl::DslValue::as_str) {
+                    n.layout.align_items = match al {
+                        "start" => AlignMode::Start,
+                        "center" => AlignMode::Center,
+                        "end" => AlignMode::End,
+                        _ => AlignMode::Stretch,
+                    };
+                }
+                if let Some(js) = ent.attrs.get("justify").and_then(vux_dsl::DslValue::as_str) {
+                    n.layout.justify_content = match js {
+                        "center" => JustifyMode::Center,
+                        "end" => JustifyMode::End,
+                        "space-between" | "spaceBetween" => JustifyMode::SpaceBetween,
+                        "space-around" | "spaceAround" => JustifyMode::SpaceAround,
+                        _ => JustifyMode::Start,
+                    };
+                }
                 if let Some(r) = ent
                     .attrs
                     .get("radius")
@@ -3440,37 +3626,108 @@ impl UiTree {
                 }
             }
             id_map.insert(ent.id, uid);
+            dom_to_uid.insert(ent.dom_id.clone(), uid);
         }
 
-        // Also surface any open navigation modals on top with a guaranteed focusable dismiss control
+        // Surface open navigation modals preserving any declared DSL modal entity & its real children!
+        // Only synthesize a fallback dismiss button if the modal has zero interactive descendants.
         for modal_name in &world.nav.pointer.modal_stack {
-            let mid = tree.add_node(
-                tree.root,
-                format!("modal_{modal_name}"),
-                UiNodeKind::Modal {
-                    title: modal_name.clone(),
-                    open: true,
-                    scrim_color: [6, 10, 18, 185],
-                },
-            );
-            if let Some(m) = tree.get_mut(mid) {
-                m.z_index = 1000;
+            let mid = if let Some(&existing_uid) = dom_to_uid.get(modal_name)
+                && tree
+                    .get(existing_uid)
+                    .is_some_and(|n| matches!(n.kind, UiNodeKind::Modal { .. }))
+            {
+                if let Some(m) = tree.get_mut(existing_uid) {
+                    m.visible = true;
+                    m.z_index = 1000;
+                    if let UiNodeKind::Modal { open, .. } = &mut m.kind {
+                        *open = true;
+                    }
+                }
+                existing_uid
+            } else {
+                let synth = tree.add_node(
+                    tree.root,
+                    format!("modal_{modal_name}"),
+                    UiNodeKind::Modal {
+                        title: modal_name.clone(),
+                        open: true,
+                        scrim_color: [6, 10, 18, 185],
+                    },
+                );
+                if let Some(m) = tree.get_mut(synth) {
+                    m.z_index = 1000;
+                }
+                synth
+            };
+            let mut has_interactive = false;
+            let mut stack = tree
+                .get(mid)
+                .map(|n| n.children.clone())
+                .unwrap_or_default();
+            let mut seen = BTreeSet::new();
+            while let Some(cid) = stack.pop() {
+                if !seen.insert(cid) {
+                    continue;
+                }
+                if let Some(child) = tree.get(cid) {
+                    if child.visible && child.is_interactive() && !child.a11y.disabled {
+                        has_interactive = true;
+                        break;
+                    }
+                    stack.extend(child.children.iter().copied());
+                }
             }
-            let _ = tree.add_node(
-                mid,
-                format!("modal_{modal_name}_dismiss"),
-                UiNodeKind::Button {
-                    label: String::from("Close"),
-                    action_id: format!("modal.close.{modal_name}"),
+            if !has_interactive {
+                let _ = tree.add_node(
+                    mid,
+                    format!("modal_{modal_name}_dismiss"),
+                    UiNodeKind::Button {
+                        label: String::from("Close"),
+                        action_id: format!("modal.close.{modal_name}"),
+                    },
+                );
+            }
+        }
+
+        // Bridge active resolved 5-tier context menu into Tier-1 `UiNodeKind::ContextMenu`!
+        if !world.last_context_menu.is_empty()
+            && let Some((ax, ay)) = world.active_context_menu_pos
+            && ax.is_finite()
+            && ay.is_finite()
+        {
+            let items: Vec<MenuItemSpec> = world
+                .last_context_menu
+                .iter()
+                .map(|cm| MenuItemSpec {
+                    id: cm.id.clone(),
+                    label: cm.label.clone(),
+                    shortcut: cm.shortcut.clone(),
+                    icon: None,
+                    disabled: false,
+                    separator: false,
+                })
+                .collect();
+            let cm_id = tree.add_node(
+                tree.root,
+                "dsl_context_menu",
+                UiNodeKind::ContextMenu {
+                    items,
+                    open: true,
+                    anchor_x: ax as f32,
+                    anchor_y: ay as f32,
                 },
             );
+            if let Some(cm_node) = tree.get_mut(cm_id) {
+                cm_node.z_index = 900;
+            }
         }
 
         if let Some(fid) = pending_focus {
             let _ = tree.set_focus(fid);
         }
 
-        tree
+        (tree, diagnostics)
     }
 }
 

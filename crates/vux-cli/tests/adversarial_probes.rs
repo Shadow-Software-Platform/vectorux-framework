@@ -263,17 +263,17 @@ fn adv_02_forms_utf8_emoji_bounds_masking_and_undostack() {
 #[test]
 fn adv_03_3dviz_singularities_zero_variance_stiefel_and_50k_stability() {
     let plummer = PlummerGravityField::new(Vec3::ZERO, 2.4, 0.45).unwrap();
-    assert!(plummer.eval(Vec3::ZERO).unwrap().is_finite());
+    assert!(plummer.evaluate(Vec3::ZERO).unwrap().is_finite());
     let ps = trace_streamline_rk4(&plummer, Vec3::ZERO, 0.18, 0.02, 16).unwrap();
     assert!(ps.iter().all(|b| b.p0.is_finite() && b.p3.is_finite()));
 
     let vortex = LambOseenVortexField::new(Vec3::ZERO, Vec3::Y, 3.2, 0.35).unwrap();
-    assert!(vortex.eval(Vec3::ZERO).unwrap().is_finite());
+    assert!(vortex.evaluate(Vec3::ZERO).unwrap().is_finite());
     let vs = trace_streamline_rk4(&vortex, Vec3::ZERO, 0.18, 0.02, 16).unwrap();
     assert!(vs.iter().all(|b| b.p0.is_finite() && b.p3.is_finite()));
 
     let wendland = WendlandCursorField::new(Vec3::ZERO, 2.5, 2.5).unwrap();
-    assert!(wendland.eval(Vec3::ZERO).unwrap().is_finite());
+    assert!(wendland.evaluate(Vec3::ZERO).unwrap().is_finite());
 
     let const_rows = vec![42.0_f64; 100 * 6];
     let sf_const = StiefelFrame::from_pca(&const_rows, 100, 6).expect("constant PCA fallback");

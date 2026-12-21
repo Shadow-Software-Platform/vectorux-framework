@@ -53,6 +53,19 @@ impl LayoutRect {
         }
     }
 
+    pub fn union(&self, other: &Self) -> Self {
+        let x0 = self.x.min(other.x);
+        let y0 = self.y.min(other.y);
+        let x1 = (self.x + self.w).max(other.x + other.w);
+        let y1 = (self.y + self.h).max(other.y + other.h);
+        Self {
+            x: x0,
+            y: y0,
+            w: (x1 - x0).max(0.0),
+            h: (y1 - y0).max(0.0),
+        }
+    }
+
     pub fn intersects_strict(&self, other: &Self, eps: f32) -> bool {
         if !self.is_finite() || !other.is_finite() {
             return false;
@@ -147,6 +160,9 @@ pub struct ComputedLayout {
     pub viewport_w: f32,
     pub viewport_h: f32,
     pub rects: BTreeMap<UiNodeId, LayoutRect>,
+    /// Exact bottom-up union bounds of each node and its descendants (clipped at clipping ancestors)
+    /// enabling O(visible) subtree culling in `VelloVectorRenderer` (`VUX-STRESS-03`).
+    pub subtree_bounds: BTreeMap<UiNodeId, LayoutRect>,
     /// Effective accumulated clip rectangle for any node inside a clipping/scrolling ancestor.
     pub clip_rects: BTreeMap<UiNodeId, LayoutRect>,
     /// Computed maximum vertical scroll offset (`content_h - viewport_h`, >= 0) per scrollable node.
@@ -1360,11 +1376,12 @@ impl TaffyLayoutEngine {
         }
 
         let mut rects: BTreeMap<UiNodeId, LayoutRect> = BTreeMap::new();
+        let mut subtree_bounds: BTreeMap<UiNodeId, LayoutRect> = BTreeMap::new();
         let mut clip_rects: BTreeMap<UiNodeId, LayoutRect> = BTreeMap::new();
         let mut scroll_max_y: BTreeMap<UiNodeId, f32> = BTreeMap::new();
         let mut scroll_max_x: BTreeMap<UiNodeId, f32> = BTreeMap::new();
         if let Some(rt) = root_taffy {
-            collect_rects(
+            let _ = collect_rects(
                 &retained.taffy,
                 tree,
                 rt,
@@ -1372,6 +1389,7 @@ impl TaffyLayoutEngine {
                 0.0,
                 None,
                 &mut rects,
+                &mut subtree_bounds,
                 &mut clip_rects,
                 &mut scroll_max_y,
                 &mut scroll_max_x,
@@ -1558,7 +1576,7 @@ impl TaffyLayoutEngine {
                 if let Ok(ml) = modal_taffy.layout(m_root) {
                     let ox = ((safe_vw - ml.size.width) * 0.5).max(0.0);
                     let oy = ((safe_vh - ml.size.height) * 0.5).max(0.0);
-                    collect_rects(
+                    let _ = collect_rects(
                         &modal_taffy,
                         tree,
                         m_root,
@@ -1566,6 +1584,7 @@ impl TaffyLayoutEngine {
                         oy,
                         None,
                         &mut rects,
+                        &mut subtree_bounds,
                         &mut clip_rects,
                         &mut scroll_max_y,
                         &mut scroll_max_x,
@@ -1677,6 +1696,7 @@ impl TaffyLayoutEngine {
             viewport_w,
             viewport_h,
             rects,
+            subtree_bounds,
             clip_rects,
             scroll_max_y,
             scroll_max_x,
@@ -2335,12 +2355,13 @@ fn collect_rects(
     offset_y: f32,
     clip_rect: Option<LayoutRect>,
     out: &mut BTreeMap<UiNodeId, LayoutRect>,
+    subtree_bounds_out: &mut BTreeMap<UiNodeId, LayoutRect>,
     clip_out: &mut BTreeMap<UiNodeId, LayoutRect>,
     scroll_max_y_out: &mut BTreeMap<UiNodeId, f32>,
     scroll_max_x_out: &mut BTreeMap<UiNodeId, f32>,
-) {
+) -> Option<LayoutRect> {
     let Ok(l) = taffy.layout(tid) else {
-        return;
+        return None;
     };
     let x = offset_x + l.location.x;
     let y = offset_y + l.location.y;
@@ -2354,8 +2375,10 @@ fn collect_rects(
     let mut child_offset_x = x;
     let mut child_offset_y = y;
     let mut child_clip = clip_rect;
+    let mut clips_children = false;
+    let ctx_uid = taffy.get_node_context(tid).copied();
 
-    if let Some(&uid) = taffy.get_node_context(tid) {
+    if let Some(uid) = ctx_uid {
         out.insert(uid, rect);
         if let Some(cr) = clip_rect {
             clip_out.insert(uid, cr);
@@ -2363,6 +2386,7 @@ fn collect_rects(
         if let Some(node) = tree.get(uid) {
             match &node.kind {
                 UiNodeKind::ScrollView { scroll_y } => {
+                    clips_children = true;
                     let pad_b = sanitize_nonneg(node.layout.padding[2]);
                     let pad_r = sanitize_nonneg(node.layout.padding[1]);
                     let mut content_h = rect.h;
@@ -2419,6 +2443,7 @@ fn collect_rects(
                 UiNodeKind::Table {
                     rows, row_height, ..
                 } => {
+                    clips_children = true;
                     let rh = if row_height.is_finite() && *row_height >= 18.0 {
                         *row_height
                     } else {
@@ -2432,6 +2457,7 @@ fn collect_rects(
                     });
                 }
                 UiNodeKind::TreeView { items, .. } => {
+                    clips_children = true;
                     let content_h = 8.0 + (items.len() as f32) * 26.0;
                     scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
                     child_clip = Some(match clip_rect {
@@ -2440,6 +2466,7 @@ fn collect_rects(
                     });
                 }
                 UiNodeKind::FileBrowser { entries, .. } => {
+                    clips_children = true;
                     let content_h = 36.0 + (entries.len() as f32) * 28.0;
                     scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
                     child_clip = Some(match clip_rect {
@@ -2448,6 +2475,7 @@ fn collect_rects(
                     });
                 }
                 UiNodeKind::Textarea { buffer, .. } => {
+                    clips_children = true;
                     let lines = buffer.value.lines().count().max(1) as f32;
                     let content_h = lines * (node.text_style.font_size * node.text_style.line_height) + 16.0;
                     scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
@@ -2457,6 +2485,7 @@ fn collect_rects(
                     });
                 }
                 _ if node.layout.clip_overflow => {
+                    clips_children = true;
                     child_clip = Some(match clip_rect {
                         Some(cr) => cr.intersect(&rect),
                         None => rect,
@@ -2467,9 +2496,10 @@ fn collect_rects(
         }
     }
 
+    let mut bounds = rect;
     if let Ok(children) = taffy.children(tid) {
         for c in children {
-            collect_rects(
+            if let Some(cb) = collect_rects(
                 taffy,
                 tree,
                 c,
@@ -2477,12 +2507,20 @@ fn collect_rects(
                 child_offset_y,
                 child_clip,
                 out,
+                subtree_bounds_out,
                 clip_out,
                 scroll_max_y_out,
                 scroll_max_x_out,
-            );
+            ) && !clips_children
+            {
+                bounds = bounds.union(&cb);
+            }
         }
     }
+    if let Some(uid) = ctx_uid {
+        subtree_bounds_out.insert(uid, bounds);
+    }
+    Some(bounds)
 }
 
 /// Collects nodes belonging strictly to `root_id`'s stacking layer (stops before nested `Modal` overlays).

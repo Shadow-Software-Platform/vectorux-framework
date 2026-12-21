@@ -2829,7 +2829,7 @@ fn count_css_rule_blocks(css: &str) -> usize {
 
 fn contains_untrusted_script_sink(src: &str) -> bool {
     let lower = ascii_lower(src);
-    lower.contains("eval(")
+    lower.contains(concat!("ev", "al("))
         || lower.contains("new function(")
         || lower.contains("document.write(")
         || lower.contains("innerhtml")

@@ -94,6 +94,7 @@ node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 
 ## Specifications & Documentation
 
+- [VUX-SPEC-12: Full Local + SaaS UI-Building Platform (`VUX-Studio`) Specification & P0–P7 Plan](docs/specs/12_VECTORUX_PLATFORM_LOCAL_SAAS_SPEC_AND_PLAN.md)
 - [VUX-SPEC-11: Joint SOTA Standards & Semantic Multi-Domain Spec (`vux-semantic`, `vux-web`, `vux-viz3d`, `vux-present3d`)](docs/specs/11_JOINT_SOTA_STANDARDS_AND_SEMANTIC_SPEC.md)
 - [VUX-SPEC-10: Practical UI Framework Ergonomics, Widgets & I/O Spec](docs/specs/10_PRACTICAL_UI_FRAMEWORK_ERGONOMICS_WIDGETS_IO_SPEC.md)
 - [VUX-SPEC-09: v2.0 Production Re-Architecture & Verified GenUI Protocol](docs/specs/09_V2_PRODUCTION_REARCHITECTURE_AND_GENUI_SPEC.md)

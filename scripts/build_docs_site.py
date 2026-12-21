@@ -1809,6 +1809,7 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         {"id": "display-classes", "label": "5 Display Classes", "sub": True},
         {"id": "developers", "label": "4. For Developers", "sub": False},
         {"id": "multidomain", "label": "Multi-Domain (SPEC-11)", "sub": True},
+        {"id": "platform-plan", "label": "Local + SaaS Platform (SPEC-12)", "sub": True},
         {"id": "html199", "label": "199-Spec HTML Matrix", "sub": True},
         {"id": "embedded", "label": "5. Embedded & Retro", "sub": False},
         {"id": "atari-case", "label": "Atari 520STfm Study", "sub": True},
@@ -1859,6 +1860,8 @@ def build_guide_payload(whatwg: dict[str, Any]) -> dict[str, Any]:
         {"type": "h2", "id": "multidomain", "text": "Domain-Agnostic Semantic Layer & Three Production UI Domains (VUX-SPEC-11)"},
         {"type": "p", "runs": md_to_runs("Built with **zero external crates** and `#![forbid(unsafe_code)]`, `vux-semantic` provides reusable mathematical contracts (responsive 8/12-column grids, constraint `WizardFsm`, 3D `CameraBasis` with exact near-plane clipping, `SpatialGraph`, `K-P-4` cinematics, and pre-render gates) powering three cleanly isolated domains launchable directly via `vux demo`: **Domain 1 (`vux-web`)** Bootstrap-parity responsive web replacement, **Domain 2 (`vux-viz3d`)** analytical 3D math, 50k `VUXB`+Stiefel big data & live 3D telemetry, and **Domain 3 (`vux-present3d`)** multidimensional 3D sequenced presentations with diegetic 3D slide cards, embedded live scenes, and reversible JSON-persisted authoring.")},
         {"type": "code", "copyable": True, "code": "# Launch Domains 1–3 directly with the unified vux binary (or add --snapshot / --svg / --wireframe)\ncargo run --release -p vux-cli -- demo web\ncargo run --release -p vux-cli -- demo viz3d --mode bigdata --dataset-size 50000\ncargo run --release -p vux-cli -- demo viz3d --mode telemetry\ncargo run --release -p vux-cli -- demo present3d --mode live3d"},
+        {"type": "h2", "id": "platform-plan", "text": "Full Local + SaaS Pure-Vector UI-Building Platform Roadmap (VUX-SPEC-12)"},
+        {"type": "p", "runs": md_to_runs("`VUX-SPEC-12` (`docs/specs/12_VECTORUX_PLATFORM_LOCAL_SAAS_SPEC_AND_PLAN.md`) specifies **`VUX-Studio`**, a unified visual canvas, bidirectional `VUX-DSL` v2 AST editor, and live `vux-genui` authoring workbench engineered for exact parity across single-user local mode (`vux platform`) and multi-tenant SaaS deployment. The specification enforces strict 4-ring dependency governance (`DIR-02`/`ADR-19`), Dual-WASM pure-vector rendering (`0` HTML DOM UI, `0 B` Z-buffer, `0`-import ring-buffer ABI), server-authoritative property-level LWW multiplayer sync, `.vuxbundle` offline portability, asymmetric Ed25519 SaaS capability tokens, WASI/Firecracker sandboxed exports, and a gated **`P0`–`P7`** implementation plan.")},
         {"type": "h2", "id": "html199", "text": f"Complete 199-Specification Zero-Raster HTML + SVG + MathML Catalog"},
         {"type": "p", "runs": md_to_runs(f"`vux-html` compiles **{len(elements)} WHATWG HTML elements** + **{len(input_types)} `<input>` states** + 7 modern interactive APIs + 26 SVG 2.0 Core + 28 MathML Core elements directly into pure-vector SceneIR with zero OS widgets.")},
         {"type": "input", "inputId": "htmlTagFilter", "placeholder": f"Filter {len(elements)} WHATWG HTML elements (e.g. canvas, dialog, table, input, math)...", "width": 520},
@@ -2033,6 +2036,7 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "SPLATS", "url": "splats/", "summary": "Zero-DOM HDR16F 0-B Z-buf WebGL2 observatory: Light, USGS Seismic, NOAA Oval, Observatories.", "featured": True},
         {"title": "VectorUX Lumina — 44,015 3DGS Optical Lens (/lumina/)", "category": "LUMINA", "url": "lumina/", "summary": "Zero-DOM WebGL2 0-B Z-buf 44,015-splat EWA bokeh optical lens with X-Ray split curtain.", "featured": True},
         {"title": "Live VUX-DSL IDE (/ide/)", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL editor with live preview.", "featured": True},
+        {"title": "VUX-SPEC-12 — Local + SaaS UI Platform Architecture & P0–P7 Plan", "category": "SPEC", "url": "guide/#platform-plan", "summary": "VUX-Studio unified visual canvas, bidirectional VUX-DSL v2 AST bridge, live vux-genui, Dual-WASM 0-DOM/0-Z runtime, LWW multiplayer, .vuxbundle portability & P0–P7 roadmap.", "featured": False},
     ]
     for _, lbl, route, summary, _ in ARCHIFY_DIAGRAMS:
         items.append({"title": f"Archify: {lbl}", "category": "ARCHIFY", "url": route, "summary": summary, "featured": False})

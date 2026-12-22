@@ -678,8 +678,8 @@ void main() {
     st * st * isx2 + ct * ct * isy2
   );
 
-  float rx = min(120.0, 3.05 * sqrt(sx * sx * ct * ct + sy * sy * st * st));
-  float ry = min(120.0, 3.05 * sqrt(sx * sx * st * st + sy * sy * ct * ct));
+  float rx = min(480.0, 3.05 * sqrt(sx * sx * ct * ct + sy * sy * st * st));
+  float ry = min(480.0, 3.05 * sqrt(sx * sx * st * st + sy * sy * ct * ct));
   vec2 off = vec2(a_corner.x * rx, a_corner.y * ry);
   v_local = off;
   v_rgba = a_rgba;
@@ -1251,32 +1251,67 @@ export class VuxWebGlEngine {
     const n = pts.length;
     if (n < 2) return;
     const segs = closed ? n : n - 1;
+    let dashPat = null;
+    if (Array.isArray(dashed) && dashed.length >= 2) {
+      dashPat = dashed;
+    } else if (dashed) {
+      dashPat = [7, 5];
+    }
+    let patLen = 0;
+    if (dashPat) {
+      for (let k = 0; k < dashPat.length; k++) patLen += Math.max(0.5, dashPat[k]);
+    }
     let acc = 0;
     for (let i = 0; i < segs; i++) {
       const a = pts[i];
       const b = pts[(i + 1) % n];
-      if (!dashed) {
+      if (!dashPat || patLen <= 0.5) {
         this.pushLine2D(a[0], a[1], b[0], b[1], width, col);
       } else {
         const dx = b[0] - a[0], dy = b[1] - a[1];
         const L = Math.hypot(dx, dy);
         if (L < 1e-4) continue;
-        const dash = 7, gap = 5, period = dash + gap;
         let t = 0;
         while (t < L) {
-          const ph = (acc + t) % period;
-          if (ph < dash) {
-            const step = Math.min(dash - ph, L - t);
+          let ph = (acc + t) % patLen;
+          let pi = 0;
+          while (pi < dashPat.length && ph >= dashPat[pi]) {
+            ph -= dashPat[pi];
+            pi++;
+          }
+          if (pi >= dashPat.length) pi = 0;
+          const rem = Math.max(0.5, dashPat[pi] - ph);
+          const step = Math.min(rem, L - t);
+          if ((pi & 1) === 0) {
             const t0 = t / L, t1 = (t + step) / L;
             this.pushLine2D(a[0] + dx * t0, a[1] + dy * t0, a[0] + dx * t1, a[1] + dy * t1, width, col);
-            t += step;
-          } else {
-            t += Math.min(period - ph, L - t);
           }
+          t += step;
         }
         acc += L;
       }
     }
+  }
+
+  pushDashedRoundedRect(x, y, w, h, radius, lineW, col, dashPat = [7, 4]) {
+    if (w <= 1 || h <= 1) return;
+    const r = Math.max(0, Math.min(radius || 0, Math.min(w, h) * 0.5));
+    const pts = [];
+    const arc = (cx, cy, a0, a1, steps = 5) => {
+      for (let i = 0; i <= steps; i++) {
+        const th = a0 + (a1 - a0) * (i / steps);
+        pts.push([cx + Math.cos(th) * r, cy + Math.sin(th) * r]);
+      }
+    };
+    if (r < 0.8) {
+      pts.push([x, y], [x + w, y], [x + w, y + h], [x, y + h]);
+    } else {
+      arc(x + w - r, y + r, -Math.PI * 0.5, 0);
+      arc(x + w - r, y + h - r, 0, Math.PI * 0.5);
+      arc(x + r, y + h - r, Math.PI * 0.5, Math.PI);
+      arc(x + r, y + r, Math.PI, Math.PI * 1.5);
+    }
+    this.pushPolyline2D(pts, lineW, col, true, dashPat);
   }
 
   pushPolyFill2D(pts, col) {

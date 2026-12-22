@@ -263,6 +263,10 @@ async function boot() {
     apiReader = new ApiVectorReader(cfg.rootPrefix, cfg.crate || null, cfg.module || null);
   } else if (cfg.route === 'diagram') {
     standaloneArchify = getArchifyWidget(cfg.diagram || 'anywhere-runtime-architecture');
+    shell.onCanvasPointerDown = (e, mx, my) => standaloneArchify.handlePointerDown(mx, my);
+    shell.onCanvasPointerMove = (e, mx, my) => standaloneArchify.handlePointerMove(mx, my);
+    shell.onCanvasPointerUp = () => standaloneArchify.handlePointerUp();
+    shell.onCanvasWheel = (e) => standaloneArchify.handleWheel(e.deltaY);
   } else {
     // Document / Interactive Portal Routes: home, guide, course, atari, flipper, examples, architecture, reference, whitepaper
     const pageUrl = `${cfg.rootPrefix}assets/pages/${cfg.pageFile || cfg.route}.json`;
@@ -304,16 +308,41 @@ async function boot() {
         shell.homeShaderLabel = `Shader: ${name}`;
       };
       shell.onCanvasPointerDown = (e, mx, my) => {
+        for (const aw of archifyWidgets.values()) {
+          if (aw.handlePointerDown(mx, my)) return true;
+        }
         home3d.dragging = true; home3d.lastMx = mx; home3d.lastMy = my; return true;
       };
       shell.onCanvasPointerMove = (e, mx, my) => {
+        for (const aw of archifyWidgets.values()) {
+          if (aw.handlePointerMove(mx, my)) return true;
+        }
         if (!home3d.dragging) return false;
         home3d.dragYaw += (mx - home3d.lastMx) * 0.005;
         home3d.dragPitch = Math.max(-0.6, Math.min(0.6, home3d.dragPitch + (my - home3d.lastMy) * 0.005));
         home3d.lastMx = mx; home3d.lastMy = my;
         return true;
       };
-      shell.onCanvasPointerUp = () => { home3d.dragging = false; };
+      shell.onCanvasPointerUp = () => {
+        home3d.dragging = false;
+        for (const aw of archifyWidgets.values()) aw.handlePointerUp();
+      };
+    } else if (cfg.route === 'architecture') {
+      shell.onCanvasPointerDown = (e, mx, my) => {
+        for (const aw of archifyWidgets.values()) {
+          if (aw.handlePointerDown(mx, my)) return true;
+        }
+        return false;
+      };
+      shell.onCanvasPointerMove = (e, mx, my) => {
+        for (const aw of archifyWidgets.values()) {
+          if (aw.handlePointerMove(mx, my)) return true;
+        }
+        return false;
+      };
+      shell.onCanvasPointerUp = () => {
+        for (const aw of archifyWidgets.values()) aw.handlePointerUp();
+      };
     }
 
     docRenderer = new VuxDocRenderer(shell, pageSpec);
@@ -819,6 +848,22 @@ async function boot() {
       year: observatoryApp.state.year,
       prims: observatoryApp.sortEntries.length,
     } : null,
+    getArchifyState: () => {
+      const aw = standaloneArchify || Array.from(archifyWidgets.values())[0] || null;
+      if (!aw || !aw.spec) return null;
+      return {
+        id: aw.spec.id,
+        compiled: !!aw.spec.archify_compiled,
+        diagramType: aw.spec.diagram_type,
+        preset: aw.presetOverride || aw.spec.preset,
+        theme: aw.themeOverride || shell.theme,
+        itemCount: (aw.spec.items || []).length,
+        nodeCount: aw.nodes.length,
+        edgeCount: aw.edges.length,
+        selectedId: aw.selectedId,
+        zoom: Math.round(aw.zoom * 100),
+      };
+    },
   };
 
   // Main 60 FPS Render Loop (yields CPU slices during Atari turbo floppy boot so MC68000 reaches OS prompt in ~4s)
@@ -841,10 +886,30 @@ async function boot() {
     const scrollFrac = Math.max(0, Math.min(1, shell.scrollY / maxS));
     const isFullCanvasApp = (cfg.route === 'splats' || cfg.route === 'lumina');
 
+    // Compute exact World 01..06 progress upfront so SplatOptics scopes World 01 lighting cleanly!
+    let homeWorldFloat = 0;
+    if (home3d && docRenderer) {
+      const wIds = ['w1-hero', 'w2-hardware', 'w3-crates', 'w4-architecture', 'w5-benchmarks', 'w6-getstarted'];
+      const yAnchors = wIds.map((id, i) => {
+        const ay = docRenderer.anchors.get(id);
+        return ay !== undefined ? Math.max(0, ay - TOPBAR_H - 12) : i * Math.max(820, gl.cssH);
+      });
+      const sy = shell.scrollY;
+      for (let i = 0; i < yAnchors.length - 1; i++) {
+        const y0 = yAnchors[i], y1 = yAnchors[i + 1];
+        if (sy >= y1) homeWorldFloat = i + 1;
+        else if (sy >= y0) {
+          const t = Math.max(0, Math.min(1, (sy - y0) / Math.max(1, y1 - y0)));
+          homeWorldFloat = i + (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+          break;
+        }
+      }
+    }
+
     gl.beginFrame(timeSec, scrollFrac, !isFullCanvasApp, cfg.route === 'home' ? 0.0 : 1.0);
     const pal = getPalette(shell.lightMix);
     if (!isFullCanvasApp) {
-      splatOptics.renderBackdrop(gl, timeSec, shell.scrollY, shell.lightMix);
+      splatOptics.renderBackdrop(gl, timeSec, shell.scrollY, shell.lightMix, homeWorldFloat);
     }
 
     if (observatoryApp) {
@@ -862,24 +927,8 @@ async function boot() {
     } else if (docRenderer) {
       // Home 3D WebGL2 Stage locked directly to actual World 01..06 anchors!
       if (home3d) {
-        const wIds = ['w1-hero', 'w2-hardware', 'w3-crates', 'w4-architecture', 'w5-benchmarks', 'w6-getstarted'];
-        const yAnchors = wIds.map((id, i) => {
-          const ay = docRenderer.anchors.get(id);
-          return ay !== undefined ? Math.max(0, ay - TOPBAR_H - 12) : i * Math.max(820, gl.cssH);
-        });
-        let worldFloat = 0;
-        const sy = shell.scrollY;
-        for (let i = 0; i < yAnchors.length - 1; i++) {
-          const y0 = yAnchors[i], y1 = yAnchors[i + 1];
-          if (sy >= y1) worldFloat = i + 1;
-          else if (sy >= y0) {
-            const t = Math.max(0, Math.min(1, (sy - y0) / Math.max(1, y1 - y0)));
-            worldFloat = i + (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-            break;
-          }
-        }
-        const worldIdx = Math.max(0, Math.min(5, Math.round(worldFloat)));
-        home3d.render(gl, timeSec, worldFloat, worldIdx, (z) => shell.registerHit(z));
+        const worldIdx = Math.max(0, Math.min(5, Math.round(homeWorldFloat)));
+        home3d.render(gl, timeSec, homeWorldFloat, worldIdx, (z) => shell.registerHit(z));
       }
       docRenderer.render(timeSec);
 
@@ -1013,7 +1062,7 @@ async function boot() {
 
     // Foreground Sitewide GPU Gaussian Splat Optical Highlights & Pointer Lens Halo
     if (!isFullCanvasApp) {
-      splatOptics.renderForeground(gl, timeSec, shell.scrollY, shell.lightMix, shell.pointerX, shell.pointerY);
+      splatOptics.renderForeground(gl, timeSec, shell.scrollY, shell.lightMix, shell.pointerX, shell.pointerY, homeWorldFloat);
     }
 
     // Persistent Topbar (with Toggle + Reveal Slider), Split Curtain Handle, Search Modal, Mobile Drawer & Scrollbar

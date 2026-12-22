@@ -388,6 +388,18 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             route_rec["lumina_stats"] = {"splatCount": ls["splatCount"], "depthBits": ls["depthBits"]}
                             if ls["splatCount"] < 40000 or ls["depthBits"] != 0:
                                 failures.append(f"[lumina] Lumina 3DGS stats invalid: {ls}")
+                        elif name.startswith("diag_"):
+                            page.wait_for_function("() => window.__VUX_PORTAL__.getArchifyState()?.compiled === true", timeout=15000)
+                            as_diag = page.evaluate("() => window.__VUX_PORTAL__.getArchifyState()")
+                            did = as_diag["id"]
+                            ok_th = page.evaluate("(id) => window.__VUX_PORTAL__.clickZone('arch-theme-' + id)", did)
+                            page.wait_for_timeout(150)
+                            as_diag2 = page.evaluate("() => window.__VUX_PORTAL__.getArchifyState()")
+                            route_rec["archify_state"] = as_diag2
+                            if not as_diag.get("compiled") or as_diag.get("itemCount", 0) < 80 or as_diag.get("nodeCount", 0) < 5 or as_diag.get("edgeCount", 0) < 7:
+                                failures.append(f"[{name}] Archify compiled blueprint incomplete: {as_diag}")
+                            if not ok_th or as_diag2.get("theme") == as_diag.get("theme"):
+                                failures.append(f"[{name}] Archify live theme toggle failed: {as_diag} -> {as_diag2}")
 
                         route_rec["http_errs"] = http_errs
                         route_rec["console_errs"] = console_errs

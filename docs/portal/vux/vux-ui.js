@@ -1600,9 +1600,10 @@ export class VuxDocRenderer {
         let endDocY = docY + topH;
         if (botBlocks.length > 0) {
           const estBotH = blk._lastBotH || 180;
+          const minHeroH = Math.max(topH, 344);
           const targetBotY = isMob
             ? (docY + topH + 18)
-            : Math.max(docY + topH + 26, docY + minH - estBotH - 22);
+            : Math.max(docY + minHeroH + 26, docY + minH - estBotH - 22);
           const botScreenY = targetBotY - scrollY;
           if (!blk.bottomTransparent) {
             const bPadX = isMob ? 14 : 24;

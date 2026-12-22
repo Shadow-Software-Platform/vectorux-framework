@@ -569,6 +569,560 @@ def parse_svg_to_json(svg_path: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Archify v3.0.1 HTML SVG + Metadata -> Pure-Vector WebGL2 Compiler
+# ---------------------------------------------------------------------------
+def _tessellate_svg_arc(
+    x1: float, y1: float, rx: float, ry: float, phi_deg: float,
+    large_arc: int, sweep: int, x2: float, y2: float, steps: int = 12,
+) -> list[list[float]]:
+    """Exact W3C SVG 1.1 Appendix F.6.5 endpoint-to-center elliptical arc sampler."""
+    if abs(x1 - x2) < 1e-6 and abs(y1 - y2) < 1e-6:
+        return []
+    rx, ry = abs(rx), abs(ry)
+    if rx < 1e-6 or ry < 1e-6:
+        return [[round(x2, 2), round(y2, 2)]]
+    phi = math.radians(phi_deg % 360.0)
+    cos_p, sin_p = math.cos(phi), math.sin(phi)
+    dx2 = (x1 - x2) * 0.5
+    dy2 = (y1 - y2) * 0.5
+    x1p = cos_p * dx2 + sin_p * dy2
+    y1p = -sin_p * dx2 + cos_p * dy2
+
+    lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lam > 1.0:
+        s = math.sqrt(lam)
+        rx *= s
+        ry *= s
+
+    rx2, ry2 = rx * rx, ry * ry
+    x1p2, y1p2 = x1p * x1p, y1p * y1p
+    num = max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+    den = max(1e-9, rx2 * y1p2 + ry2 * x1p2)
+    coef = math.sqrt(num / den) * (-1.0 if large_arc == sweep else 1.0)
+    cxp = coef * (rx * y1p) / ry
+    cyp = coef * -(ry * x1p) / rx
+
+    cx = cos_p * cxp - sin_p * cyp + (x1 + x2) * 0.5
+    cy = sin_p * cxp + cos_p * cyp + (y1 + y2) * 0.5
+
+    def vec_ang(ux: float, uy: float, vx: float, vy: float) -> float:
+        dot = ux * vx + uy * vy
+        mag = max(1e-9, math.hypot(ux, uy) * math.hypot(vx, vy))
+        ang = math.acos(max(-1.0, min(1.0, dot / mag)))
+        return -ang if (ux * vy - uy * vx) < 0 else ang
+
+    ux, uy = (x1p - cxp) / rx, (y1p - cyp) / ry
+    vx, vy = (-x1p - cxp) / rx, (-y1p - cyp) / ry
+    th1 = vec_ang(1.0, 0.0, ux, uy)
+    dth = vec_ang(ux, uy, vx, vy)
+    if sweep == 0 and dth > 0:
+        dth -= 2.0 * math.pi
+    elif sweep == 1 and dth < 0:
+        dth += 2.0 * math.pi
+
+    n = max(4, min(20, int(math.ceil(abs(dth) / (math.pi / 8.0))) * 2))
+    out: list[list[float]] = []
+    for k in range(1, n + 1):
+        t = th1 + dth * (k / n)
+        ct, st = math.cos(t), math.sin(t)
+        px = cos_p * rx * ct - sin_p * ry * st + cx
+        py = sin_p * rx * ct + cos_p * ry * st + cy
+        out.append([round(px, 2), round(py, 2)])
+    return out
+
+
+def _parse_svg_path_subpaths(d_str: str) -> list[tuple[list[list[float]], bool]]:
+    """Full SVG path parser splitting multi-subpath M/m contours and handling A/a/S/s/C/c/Q/q/T/t/H/h/V/v/L/l/Z/z."""
+    # Tokenize command letters and signed floats carefully
+    tokens = re.findall(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d_str)
+    subpaths: list[tuple[list[list[float]], bool]] = []
+    pts: list[list[float]] = []
+    closed = False
+    i = 0
+    n = len(tokens)
+    cx = cy = sx = sy = 0.0
+    prev_cp_x = prev_cp_y = 0.0
+    prev_cmd = ""
+    cmd = ""
+
+    def flush_sub(is_closed: bool) -> None:
+        nonlocal pts, closed
+        if pts:
+            subpaths.append((pts, is_closed))
+        pts = []
+        closed = False
+
+    def is_num(idx: int) -> bool:
+        return idx < n and not tokens[idx].isalpha()
+
+    while i < n:
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+        if cmd in ("M", "m"):
+            if pts:
+                flush_sub(closed)
+            x, y = float(tokens[i]), float(tokens[i + 1]); i += 2
+            if cmd == "m":
+                x += cx; y += cy
+            cx = sx = x; cy = sy = y
+            pts = [[round(cx, 2), round(cy, 2)]]
+            prev_cmd = cmd
+            cmd = "L" if cmd == "M" else "l"
+        elif cmd in ("L", "l"):
+            x, y = float(tokens[i]), float(tokens[i + 1]); i += 2
+            if cmd == "l":
+                x += cx; y += cy
+            cx, cy = x, y
+            pts.append([round(cx, 2), round(cy, 2)])
+            prev_cmd = cmd
+        elif cmd in ("H", "h"):
+            x = float(tokens[i]); i += 1
+            cx = cx + x if cmd == "h" else x
+            pts.append([round(cx, 2), round(cy, 2)])
+            prev_cmd = cmd
+        elif cmd in ("V", "v"):
+            y = float(tokens[i]); i += 1
+            cy = cy + y if cmd == "v" else y
+            pts.append([round(cx, 2), round(cy, 2)])
+            prev_cmd = cmd
+        elif cmd in ("Q", "q"):
+            x1, y1, x2, y2 = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2]), float(tokens[i + 3]); i += 4
+            if cmd == "q":
+                x1 += cx; y1 += cy; x2 += cx; y2 += cy
+            for s in range(1, 9):
+                t = s / 8.0; u = 1.0 - t
+                pts.append([round(u*u*cx + 2*u*t*x1 + t*t*x2, 2), round(u*u*cy + 2*u*t*y1 + t*t*y2, 2)])
+            prev_cp_x, prev_cp_y = x1, y1
+            cx, cy = x2, y2
+            prev_cmd = cmd
+        elif cmd in ("T", "t"):
+            x2, y2 = float(tokens[i]), float(tokens[i + 1]); i += 2
+            if cmd == "t":
+                x2 += cx; y2 += cy
+            if prev_cmd in ("Q", "q", "T", "t"):
+                x1, y1 = 2 * cx - prev_cp_x, 2 * cy - prev_cp_y
+            else:
+                x1, y1 = cx, cy
+            for s in range(1, 9):
+                t = s / 8.0; u = 1.0 - t
+                pts.append([round(u*u*cx + 2*u*t*x1 + t*t*x2, 2), round(u*u*cy + 2*u*t*y1 + t*t*y2, 2)])
+            prev_cp_x, prev_cp_y = x1, y1
+            cx, cy = x2, y2
+            prev_cmd = cmd
+        elif cmd in ("C", "c"):
+            x1, y1, x2, y2, x3, y3 = [float(tokens[i + k]) for k in range(6)]; i += 6
+            if cmd == "c":
+                x1 += cx; y1 += cy; x2 += cx; y2 += cy; x3 += cx; y3 += cy
+            for s in range(1, 11):
+                t = s / 10.0; u = 1.0 - t
+                px = u**3*cx + 3*u**2*t*x1 + 3*u*t**2*x2 + t**3*x3
+                py = u**3*cy + 3*u**2*t*y1 + 3*u*t**2*y2 + t**3*y3
+                pts.append([round(px, 2), round(py, 2)])
+            prev_cp_x, prev_cp_y = x2, y2
+            cx, cy = x3, y3
+            prev_cmd = cmd
+        elif cmd in ("S", "s"):
+            x2, y2, x3, y3 = [float(tokens[i + k]) for k in range(4)]; i += 4
+            if cmd == "s":
+                x2 += cx; y2 += cy; x3 += cx; y3 += cy
+            if prev_cmd in ("C", "c", "S", "s"):
+                x1, y1 = 2 * cx - prev_cp_x, 2 * cy - prev_cp_y
+            else:
+                x1, y1 = cx, cy
+            for s in range(1, 11):
+                t = s / 10.0; u = 1.0 - t
+                px = u**3*cx + 3*u**2*t*x1 + 3*u*t**2*x2 + t**3*x3
+                py = u**3*cy + 3*u**2*t*y1 + 3*u*t**2*y2 + t**3*y3
+                pts.append([round(px, 2), round(py, 2)])
+            prev_cp_x, prev_cp_y = x2, y2
+            cx, cy = x3, y3
+            prev_cmd = cmd
+        elif cmd in ("A", "a"):
+            rx, ry, phi = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2])
+            large_arc = int(float(tokens[i + 3]))
+            sweep = int(float(tokens[i + 4]))
+            x2, y2 = float(tokens[i + 5]), float(tokens[i + 6])
+            i += 7
+            if cmd == "a":
+                x2 += cx; y2 += cy
+            pts.extend(_tessellate_svg_arc(cx, cy, rx, ry, phi, large_arc, sweep, x2, y2))
+            cx, cy = x2, y2
+            prev_cmd = cmd
+        elif cmd in ("Z", "z"):
+            closed = True
+            cx, cy = sx, sy
+            flush_sub(True)
+            prev_cmd = cmd
+            if is_num(i):
+                cmd = "L"
+        else:
+            i += 1
+    if pts:
+        flush_sub(closed)
+    return subpaths
+
+
+def _parse_archify_transform(tf: str) -> tuple[float, float, float, float]:
+    """Parse Archify SVG group transform translate(tx [ty]) scale(sx [sy])."""
+    tx = ty = 0.0
+    sx = sy = 1.0
+    if not tf:
+        return tx, ty, sx, sy
+    tm = re.search(r"translate\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+))?\s*\)", tf)
+    if tm:
+        tx = float(tm.group(1))
+        ty = float(tm.group(2) or 0.0)
+    sm = re.search(r"scale\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+))?\s*\)", tf)
+    if sm:
+        sx = float(sm.group(1))
+        sy = float(sm.group(2) or sx)
+    return tx, ty, sx, sy
+
+
+def _extract_style_var(style_str: str, prop: str) -> str:
+    if not style_str:
+        return ""
+    for decl in style_str.split(";"):
+        if ":" in decl:
+            k, v = decl.split(":", 1)
+            if k.strip().lower() == prop:
+                vm = re.search(r"var\(\s*--([a-zA-Z0-9_-]+)\s*\)", v)
+                if vm:
+                    return vm.group(1)
+                return v.strip()
+    return ""
+
+
+def _parse_marker_kind(marker_attr: str) -> str:
+    if not marker_attr:
+        return ""
+    if "arrowhead-emphasis" in marker_attr:
+        return "emphasis"
+    if "arrowhead-security" in marker_attr:
+        return "security"
+    if "arrowhead-dashed" in marker_attr:
+        return "dashed"
+    if "arrowhead" in marker_attr:
+        return "default"
+    return ""
+
+
+def compile_archify_diagram(did: str) -> dict[str, Any]:
+    """Compile authentic Archify v3.0.1 HTML SVG geometry + source JSON metadata into pure-VectorUX WebGL2 JSON."""
+    src_json_path = PORTAL_DIR / "diagrams" / "src" / f"{did}.json"
+    html_path = PORTAL_DIR / "diagrams" / f"{did}.html"
+    if not src_json_path.is_file():
+        raise FileNotFoundError(f"Missing Archify blueprint JSON: {src_json_path}")
+    if not html_path.is_file():
+        raise FileNotFoundError(f"Missing Archify HTML blueprint: {html_path}")
+
+    src_spec = json.loads(scrub_text(src_json_path.read_text(encoding="utf-8")))
+    raw_html = scrub_text(html_path.read_text(encoding="utf-8"))
+    sv_m = re.search(r"<svg[^>]*>.*?</svg>", raw_html, re.S)
+    if not sv_m:
+        raise ValueError(f"No inline <svg> found inside Archify HTML: {html_path}")
+
+    root = ET.fromstring(sv_m.group(0))
+    vb = root.attrib.get("viewBox", "")
+    parts = [float(x) for x in re.split(r"[\s,]+", vb.strip()) if x] if vb else [0.0, 0.0, 1140.0, 720.0]
+    vw, vh = parts[2], parts[3]
+
+    meta = dict(src_spec.get("meta") or {})
+    preset = root.attrib.get("data-preset") or meta.get("visual_preset") or "blueprint"
+    diag_type = src_spec.get("diagram_type") or root.attrib.get("data-diagram-type") or "architecture"
+
+    # Build authoritative node metadata & source-citation lookup from src JSON
+    src_nodes_raw = (
+        src_spec.get("components")
+        or src_spec.get("nodes")
+        or src_spec.get("participants")
+        or src_spec.get("states")
+        or []
+    )
+    node_meta: dict[str, dict[str, Any]] = {}
+    kind_counts: dict[str, int] = {}
+    for sn in src_nodes_raw:
+        nid = sn.get("id", "")
+        if not nid:
+            continue
+        ntype = sn.get("type", "default")
+        kind_counts[ntype] = kind_counts.get(ntype, 0) + 1
+        node_meta[nid] = {
+            "id": nid,
+            "type": ntype,
+            "label": sn.get("label") or sn.get("name") or nid,
+            "sublabel": sn.get("sublabel") or sn.get("role") or "",
+            "tag": sn.get("tag") or sn.get("tier") or "",
+            "sources": sn.get("sources") or [],
+        }
+
+    items: list[dict[str, Any]] = []
+    node_boxes: dict[str, dict[str, Any]] = {}
+    edges_out: list[dict[str, Any]] = []
+    legend_counts: list[dict[str, Any]] = []
+
+    def xform_pt(px: float, py: float, tx: float, ty: float, sx: float, sy: float) -> list[float]:
+        return [round(tx + px * sx, 2), round(ty + py * sy, 2)]
+
+    def walk(
+        el: ET.Element,
+        tx: float = 0.0,
+        ty: float = 0.0,
+        sx: float = 1.0,
+        sy: float = 1.0,
+        ctx_node: str = "",
+        ctx_edge_from: str = "",
+        ctx_edge_to: str = "",
+        ctx_sigil: str = "",
+        in_legend: bool = False,
+        ctx_legend_kind: str = "",
+    ) -> None:
+        tag = el.tag.split("}")[-1]
+        if tag in ("defs", "style", "title", "desc"):
+            return
+
+        ltx, lty, lsx, lsy = _parse_archify_transform(el.attrib.get("transform", ""))
+        ntx = tx + ltx * sx
+        nty = ty + lty * sy
+        nsx = sx * lsx
+        nsy = sy * lsy
+
+        cls_list = el.attrib.get("class", "").split()
+        cls_primary = ""
+        sigil_cls = ctx_sigil
+        is_sigil_fill = "sigil-fill" in cls_list
+        for c in cls_list:
+            if c.startswith("s-"):
+                sigil_cls = c
+            elif c.startswith(("c-", "a-", "m-", "t-")):
+                cls_primary = c
+
+        node_id = el.attrib.get("data-node-id") or ctx_node
+        edge_from = el.attrib.get("data-edge-from") or ctx_edge_from
+        edge_to = el.attrib.get("data-edge-to") or ctx_edge_to
+        is_legend = in_legend or ("data-legend" in el.attrib)
+        legend_kind = el.attrib.get("data-legend-kind") or ""
+
+        # Skip full-canvas <rect fill="url(#grid)"> (drawn crisply by WebGL2 preset grid!)
+        if tag == "rect" and "url(#grid)" in el.attrib.get("fill", ""):
+            return
+
+        def attach_ctx(d: dict[str, Any]) -> dict[str, Any]:
+            if node_id:
+                d["nid"] = node_id
+            if edge_from:
+                d["ef"] = edge_from
+            if edge_to:
+                d["et"] = edge_to
+            if is_legend:
+                d["leg"] = 1
+            return d
+
+        style_attr = el.attrib.get("style", "")
+        dash_attr = el.attrib.get("stroke-dasharray", "")
+        dash_vals = [round(float(v), 2) for v in re.findall(r"\d*\.?\d+", dash_attr)] if dash_attr else []
+
+        if tag == "rect":
+            x = ntx + _parse_num(el.attrib.get("x")) * nsx
+            y = nty + _parse_num(el.attrib.get("y")) * nsy
+            rw = _parse_num(el.attrib.get("width")) * nsx
+            rh = _parse_num(el.attrib.get("height")) * nsy
+            rx = _parse_num(el.attrib.get("rx")) * min(nsx, nsy)
+            sw = _parse_num(el.attrib.get("stroke-width"), 1.0 if cls_primary or sigil_cls else 0.0)
+            item: dict[str, Any] = {
+                "t": "rect",
+                "x": round(x, 2), "y": round(y, 2), "w": round(rw, 2), "h": round(rh, 2), "rx": round(rx, 2),
+                "cls": cls_primary or (sigil_cls if sigil_cls else ""),
+                "sw": round(sw, 2),
+            }
+            if sigil_cls and not cls_primary:
+                item["sigil"] = 1
+                if is_sigil_fill:
+                    item["sfill"] = 1
+            if dash_vals:
+                item["dash"] = dash_vals
+            if el.attrib.get("data-graph-role") == "structural-frame":
+                item["frame"] = 1
+            if el.attrib.get("data-graph-role") == "structural-frame-label-mask":
+                item["mask"] = 1
+            # Capture main card bounding box for every component/node (largest non-sigil rect inside node_id)
+            if node_id and cls_primary.startswith("c-") and cls_primary != "c-mask" and not sigil_cls and rw >= 60 and rh >= 32:
+                prev = node_boxes.get(node_id)
+                if not prev or (rw * rh > prev["w"] * prev["h"]):
+                    nm = node_meta.get(node_id, {})
+                    node_boxes[node_id] = {
+                        "id": node_id,
+                        "cls": cls_primary,
+                        "type": nm.get("type") or el.attrib.get("data-node-kind") or "default",
+                        "label": nm.get("label") or node_id,
+                        "sublabel": nm.get("sublabel") or "",
+                        "tag": nm.get("tag") or "",
+                        "x": round(x, 2), "y": round(y, 2), "w": round(rw, 2), "h": round(rh, 2), "rx": round(rx, 2),
+                        "sources": nm.get("sources") or [],
+                    }
+            items.append(attach_ctx(item))
+            return
+
+        elif tag == "circle":
+            cx = ntx + _parse_num(el.attrib.get("cx")) * nsx
+            cy = nty + _parse_num(el.attrib.get("cy")) * nsy
+            r = _parse_num(el.attrib.get("r")) * min(nsx, nsy)
+            fill_var = _extract_style_var(style_attr, "fill")
+            item = {
+                "t": "circle",
+                "cx": round(cx, 2), "cy": round(cy, 2), "r": round(r, 2),
+                "cls": cls_primary or sigil_cls,
+                "sw": round(_parse_num(el.attrib.get("stroke-width"), 1.2), 2),
+            }
+            if sigil_cls:
+                item["sigil"] = 1
+                if is_sigil_fill:
+                    item["sfill"] = 1
+            if fill_var:
+                item["fillVar"] = fill_var
+            items.append(attach_ctx(item))
+            return
+
+        elif tag == "ellipse":
+            cx = ntx + _parse_num(el.attrib.get("cx")) * nsx
+            cy = nty + _parse_num(el.attrib.get("cy")) * nsy
+            rx = _parse_num(el.attrib.get("rx")) * nsx
+            ry = _parse_num(el.attrib.get("ry")) * nsy
+            pts = []
+            for k in range(20):
+                th = (k / 20.0) * 2.0 * math.pi
+                pts.append([round(cx + math.cos(th) * rx, 2), round(cy + math.sin(th) * ry, 2)])
+            item = {
+                "t": "path", "pts": pts, "closed": True,
+                "cls": cls_primary or sigil_cls,
+                "sw": round(_parse_num(el.attrib.get("stroke-width"), 1.35), 2),
+            }
+            if sigil_cls:
+                item["sigil"] = 1
+            items.append(attach_ctx(item))
+            return
+
+        elif tag == "line":
+            p1 = xform_pt(_parse_num(el.attrib.get("x1")), _parse_num(el.attrib.get("y1")), ntx, nty, nsx, nsy)
+            p2 = xform_pt(_parse_num(el.attrib.get("x2")), _parse_num(el.attrib.get("y2")), ntx, nty, nsx, nsy)
+            item = {
+                "t": "path", "pts": [p1, p2], "closed": False,
+                "cls": cls_primary or sigil_cls or "c-lane",
+                "sw": round(_parse_num(el.attrib.get("stroke-width"), 1.2), 2),
+            }
+            if dash_vals:
+                item["dash"] = dash_vals
+            if sigil_cls:
+                item["sigil"] = 1
+            items.append(attach_ctx(item))
+            return
+
+        elif tag == "path":
+            d_str = el.attrib.get("d", "")
+            subpaths = _parse_svg_path_subpaths(d_str)
+            is_underlay = el.attrib.get("data-graph-role") == "automatic-crossover-underlay"
+            marker_end = _parse_marker_kind(el.attrib.get("marker-end", ""))
+            sw = _parse_num(el.attrib.get("stroke-width"), 1.35 if sigil_cls else 1.5)
+            fill_var = _extract_style_var(style_attr, "fill")
+            stroke_var = _extract_style_var(style_attr, "stroke")
+            if not stroke_var and el.attrib.get("stroke", "").startswith("var(--"):
+                sm = re.search(r"var\(\s*--([a-zA-Z0-9_-]+)\s*\)", el.attrib.get("stroke", ""))
+                if sm:
+                    stroke_var = sm.group(1)
+
+            for sp_idx, (sp_pts, sp_closed) in enumerate(subpaths):
+                if len(sp_pts) < 2:
+                    continue
+                tpts = [xform_pt(p[0], p[1], ntx, nty, nsx, nsy) for p in sp_pts]
+                item = {
+                    "t": "path", "pts": tpts, "closed": sp_closed,
+                    "cls": cls_primary or sigil_cls,
+                    "sw": round(sw, 2),
+                }
+                if is_underlay:
+                    item["underlay"] = 1
+                if marker_end and sp_idx == len(subpaths) - 1:
+                    item["arrow"] = marker_end
+                if dash_vals:
+                    item["dash"] = dash_vals
+                if sigil_cls:
+                    item["sigil"] = 1
+                    if is_sigil_fill:
+                        item["sfill"] = 1
+                if fill_var:
+                    item["fillVar"] = fill_var
+                if stroke_var:
+                    item["strokeVar"] = stroke_var
+                if el.attrib.get("fill") == "none":
+                    item["nofill"] = 1
+                items.append(attach_ctx(item))
+
+                # Register routed edge polyline for live Archify trace pulses & node-path highlighting
+                if not is_underlay and not is_legend and edge_from and edge_to and len(tpts) >= 2:
+                    edges_out.append({
+                        "from": edge_from,
+                        "to": edge_to,
+                        "label": el.attrib.get("data-edge-label", ""),
+                        "cls": cls_primary or "a-default",
+                        "pts": tpts,
+                    })
+            return
+
+        elif tag == "text":
+            txt = scrub_text("".join(el.itertext()).strip())
+            if txt:
+                px, py = xform_pt(_parse_num(el.attrib.get("x")), _parse_num(el.attrib.get("y")), ntx, nty, nsx, nsy)
+                fw = el.attrib.get("font-weight", "")
+                fs = _parse_num(el.attrib.get("font-size"), 10.0) * min(nsx, nsy)
+                item = {
+                    "t": "text",
+                    "x": px, "y": py,
+                    "text": txt,
+                    "cls": cls_primary or "t-primary",
+                    "fs": round(fs, 2),
+                    "anchor": el.attrib.get("text-anchor", "start"),
+                    "bold": fw in ("600", "650", "700", "800", "bold"),
+                }
+                if el.attrib.get("writing-mode") == "vertical-rl":
+                    item["vert"] = 1
+                if "data-boundary-label" in el.attrib:
+                    item["blabel"] = 1
+                if ctx_legend_kind:
+                    cnt = kind_counts.get(ctx_legend_kind, 0)
+                    if cnt > 0:
+                        item["lcnt"] = cnt
+                items.append(attach_ctx(item))
+            return
+
+        next_leg_kind = legend_kind or ctx_legend_kind
+        for ch in el:
+            walk(ch, ntx, nty, nsx, nsy, node_id, edge_from, edge_to, sigil_cls, is_legend, next_leg_kind)
+
+    walk(root)
+
+    return {
+        "schema_version": 3,
+        "archify_compiled": True,
+        "id": did,
+        "diagram_type": diag_type,
+        "preset": preset,
+        "viewBox": [vw, vh],
+        "meta": {
+            "title": meta.get("title") or did,
+            "subtitle": meta.get("subtitle") or "",
+            "views": meta.get("views") or [],
+            "repository": meta.get("repository") or {},
+        },
+        "nodes": list(node_boxes.values()),
+        "edges": edges_out,
+        "legendCounts": legend_counts,
+        "cards": src_spec.get("cards") or [],
+        "items": items,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Rust Public API + Source Extractor (Replaces HTML rustdoc with 100% Pure Vector)
 # ---------------------------------------------------------------------------
 PUB_ITEM_RX = re.compile(
@@ -1727,13 +2281,13 @@ def build_home_payload(crate_apis: list[dict[str, Any]]) -> dict[str, Any]:
                 },
             ],
             "bottom": [
-                {"type": "custom", "widgetId": "home:archify-tabs", "height": 420},
+                {"type": "custom", "widgetId": "home:archify-tabs", "height": 560},
                 {
                     "type": "custom",
                     "widgetId": "home:code-tabs",
                     "height": 204,
                     "snippets": [
-                        {"label": "vux CLI & Multi-Domain Demos", "code": "# Run 584/584 release tests & launch VUX-SPEC-11 Domain 1–3 apps\ncargo test --workspace --release\ncargo run --release -p vux-runtime --example live_dashboard_1000 -- --bench-frames 60\ncargo run --release -p vux-cli -- demo web\ncargo run --release -p vux-cli -- demo viz3d --mode telemetry\ncargo run --release -p vux-cli -- demo present3d --mode overview"},
+                        {"label": "vux CLI & Multi-Domain Demos", "code": "# Run 607/607 release tests & launch VUX-SPEC-11/12 apps\ncargo test --workspace --release\ncargo run --release -p vux-runtime --example live_dashboard_1000 -- --bench-frames 60\ncargo run --release -p vux-cli -- demo web\ncargo run --release -p vux-cli -- demo viz3d --mode telemetry\ncargo run --release -p vux-cli -- demo present3d --mode overview"},
                         {"label": "VUX-DSL Program", "code": "tokens atelier {\n  bg: oklch(0.14, 0.02, 255, 1.0)\n  accent: oklch(0.72, 0.16, 220, 1.0)\n}\nscreen telemetry_panel {\n  panel width: 640 height: 360 depth: 12.0 {\n    heading \"ANYWHERE RUNTIME TELEMETRY\"\n    metric label: \"Z-Buffer\" value: \"0 B\"\n  }\n}"},
                         {"label": "ARMv6-M Bare-Metal", "code": "// #![no_std] Q16.16 Flipper Zero / Cortex-M0+ (25,891 B Flash, 1,040 B SRAM)\nuse vux_math::q16::Q16;\nuse vux_render::mono_1bit::Mono1BitFb;\nlet mut fb = Mono1BitFb::<128, 64>::new(); // 1,024 B exact VRAM, 0 B Z-Buf"},
                         {"label": "Two-Tier BSP (vux-bsp)", "code": "use vux_bsp::{DataBspConfig, DecodeBudget, RenderBsp3D, VuxbView, encode_vuxb};\nlet vuxb = encode_vuxb(&records, count, dims, &DataBspConfig::default(), &mut diags)?;\nlet view = VuxbView::parse(&vuxb)?;\nlet (hits, matched, stats) = view.query_range(&min_b, &max_b, &DecodeBudget::default())?;"},
@@ -1921,7 +2475,7 @@ def build_architecture_payload() -> dict[str, Any]:
         {"type": "eyebrow", "left": "ARCHIFY SHOWCASE SUITE", "right": "5 REPO-GROUNDED INTERACTIVE BLUEPRINTS"},
         {"type": "h1", "runs": [{"t": "bold", "v": "System Architecture & "}, {"t": "grad", "v": "Dataflow Blueprints"}]},
         {"type": "p", "runs": md_to_runs("Every diagram below is generated via **Archify** (`quality: showcase`, `animation: trace`) natively in WebGL2 with live pan/zoom, guided view toggles, dark/paper blueprint switch, and clickable repository source citations.")},
-        {"type": "custom", "widgetId": "architecture:explorer", "height": 540, "diagrams": diag_objs},
+        {"type": "custom", "widgetId": "architecture:explorer", "height": 640, "diagrams": diag_objs},
         {"type": "divider"},
         {"type": "h2", "text": "Blueprint Catalog & Standalone Routes"},
         {
@@ -2139,15 +2693,12 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
     # 2. Pre-Fitted VUXP 2D Gaussian Splat Plates (_site/assets/splat_plates/)
     shutil.copytree(PORTAL_DIR / "assets" / "splat_plates", out_dir / "assets" / "splat_plates")
 
-    # 3. Archify JSON Blueprints (_site/assets/diagrams/*.json) + Zero-DOM /diagrams/*.html routes
+    # 3. Archify v3.0.1 Compiled Pure-Vector Blueprints (_site/assets/diagrams/*.json) + Zero-DOM /diagrams/*.html routes
     diag_json_dir = out_dir / "assets" / "diagrams"
     diag_json_dir.mkdir(parents=True, exist_ok=True)
     for did, lbl, rel_href, summary, _ in ARCHIFY_DIAGRAMS:
-        src_json = PORTAL_DIR / "diagrams" / "src" / f"{did}.json"
-        if not src_json.is_file():
-            raise FileNotFoundError(f"Missing Archify blueprint JSON: {src_json}")
-        cleaned = scrub_text(src_json.read_text(encoding="utf-8"))
-        write_utf8(diag_json_dir / f"{did}.json", cleaned)
+        compiled = compile_archify_diagram(did)
+        write_utf8(diag_json_dir / f"{did}.json", json.dumps(compiled, ensure_ascii=False, separators=(",", ":")))
         write_utf8(
             out_dir / rel_href,
             make_vux_shell(

@@ -19,7 +19,7 @@
         "id": "release_path",
         "label": "Release Gate",
         "focus": ["spec_draft", "ci_verify", "cross_isa_gate", "ledger_sealed", "release_live"],
-        "note": "Nominal verification flow sealing all 135 proof gates and publishing GitHub Release & Pages."
+        "note": "Nominal verification flow sealing all 77 proof ledger artifacts and 607 release tests before publishing GitHub Release & Pages."
       },
       {
         "id": "remediation",
@@ -79,7 +79,7 @@
       "id": "ledger_sealed",
       "type": "success",
       "label": "Ledger Sealed",
-      "sublabel": "135 gates · SHA-256",
+      "sublabel": "77 files · SHA-256",
       "tag": "whitepaper verify",
       "step": "04",
       "lane": "main",
@@ -92,7 +92,7 @@
     {
       "id": "release_live",
       "type": "success",
-      "label": "Release v0.1.0",
+      "label": "Release v0.3.0",
       "sublabel": "CLI · WASM · Pages",
       "tag": "Published",
       "step": "05",
@@ -132,7 +132,7 @@
     { "from": "spec_draft", "to": "ci_verify", "label": "Commit & PR", "variant": "emphasis" },
     { "from": "ci_verify", "to": "cross_isa_gate", "label": "Tests Pass", "variant": "emphasis" },
     { "from": "cross_isa_gate", "to": "ledger_sealed", "label": "Parity OK", "variant": "emphasis" },
-    { "from": "ledger_sealed", "to": "release_live", "label": "Tag v0.1.0", "variant": "emphasis" },
+    { "from": "ledger_sealed", "to": "release_live", "label": "Tag v0.3.0", "variant": "emphasis" },
     { "from": "cross_isa_gate", "to": "drift_failed", "label": "Digest Mismatch", "variant": "security", "route": "drop" },
     { "from": "drift_failed", "to": "whitepaper_sync", "label": "Inspect & Fix", "variant": "dashed" },
     { "from": "whitepaper_sync", "to": "ci_verify", "label": "Re-Run Gates", "variant": "default" }

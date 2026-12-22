@@ -41,10 +41,9 @@ export class VuxSplatOptics {
   }
 
   // Pass 1: Atmospheric volumetric backdrop caustics & route focal radiance (drawn behind page content)
-  renderBackdrop(gl, timeSec, scrollY, lightMix) {
+  renderBackdrop(gl, timeSec, scrollY, lightMix, worldFloat = 0) {
     const W = gl.cssW;
     const H = Math.max(1, gl.cssH - TOPBAR_H);
-    const dark = 1.0 - lightMix;
     const isLight = lightMix > 0.5;
     this._bgCount = 0;
 
@@ -55,10 +54,10 @@ export class VuxSplatOptics {
     const cRose    = isLight ? [0.86, 0.18, 0.34] : [0.96, 0.32, 0.44];
     const cIndigo  = isLight ? [0.28, 0.42, 0.78] : [0.16, 0.34, 0.68];
 
-    const alphaScale = isLight ? 0.52 : 1.0;
+    const alphaScale = isLight ? 0.48 : 0.85;
 
-    // 1. Deterministic peripheral optical margin caustics (40 anisotropic Gaussian lobes)
-    const marginCount = (this.route === 'api') ? 24 : 40;
+    // 1. Deterministic peripheral optical margin caustics (smooth unclipped anisotropic Gaussian lobes)
+    const marginCount = (this.route === 'api') ? 24 : 36;
     for (let i = 0; i < marginCount; i++) {
       const f = (i + 0.5) / marginCount;
       const side = (i & 1) === 0 ? 0 : 1;
@@ -68,48 +67,58 @@ export class VuxSplatOptics {
 
       let px;
       if (this.route === 'home') {
-        // Golden-spiral cosmic optical depth across the 3D stage
-        const rad = Math.sqrt(f) * Math.min(W, H) * 0.56;
-        px = W * 0.62 + Math.cos(i * GOLDEN + timeSec * 0.03) * rad * 1.25;
+        const rad = Math.sqrt(f) * Math.min(W, H) * 0.52;
+        px = W * 0.64 + Math.cos(i * GOLDEN + timeSec * 0.03) * rad * 1.15;
       } else {
-        // Architectural left/right drafting margins so article legibility stays crystal clear
         const edgeBand = Math.max(70, W * 0.14);
         px = side === 0
           ? ((i * 37) % edgeBand) + driftX
           : W - ((i * 41) % edgeBand) + driftX;
       }
       const py = ((f * H * 1.12 - (scrollY * 0.14) % H) + H * 2) % H + driftY;
-      const sx = 46 + (i % 6) * 24;
-      const sy = 16 + (i % 4) * 10;
+      const sx = 38 + (i % 5) * 14;
+      const sy = 16 + (i % 4) * 7;
       const theta = (i * 0.41 + timeSec * 0.05) % Math.PI;
       const pick = i % 3;
       const col = pick === 0 ? cCyan : (pick === 1 ? cEmerald : cIndigo);
-      const baseA = (this.route === 'api' ? 0.032 : 0.068) * alphaScale * (0.72 + 0.28 * Math.sin(timeSec * 0.6 + i));
+      const baseA = (this.route === 'api' ? 0.028 : 0.048) * alphaScale * (0.72 + 0.28 * Math.sin(timeSec * 0.6 + i));
       this._pushBg(px, py, sx, sy, theta, col[0], col[1], col[2], baseA);
     }
 
     // 2. Route-tailored volumetric optical studio key-lights
     if (this.route === 'home') {
-      // Volumetric cyan-emerald corona behind the 3D TorusKnot + warm amber glow under the voxel cube
-      const kx = W * 0.70, ky = H * 0.44;
-      for (let k = 0; k < 24; k++) {
-        const a = k * GOLDEN + timeSec * 0.14;
-        const r = 28 + (k / 24) * Math.min(W, H) * 0.22;
-        const gx = kx + Math.cos(a) * r * 1.18;
-        const gy = ky + Math.sin(a) * r * 0.78;
-        const isWarm = k % 5 === 0;
-        const col = isWarm ? cAmber : ((k & 1) ? cEmerald : cCyan);
-        this._pushBg(gx, gy, 54 + (k % 5) * 18, 22 + (k % 3) * 10, a * 0.5, col[0], col[1], col[2], (isWarm ? 0.085 : 0.095) * alphaScale);
-      }
-      // Subtle amber optical underglow near the 3x3x3 floating voxel cluster
-      for (let v = 0; v < 8; v++) {
-        const va = v * (TAU / 8) + timeSec * 0.22;
-        this._pushBg(
-          W * 0.83 + Math.cos(va) * 34,
-          H * 0.52 + Math.sin(va) * 26,
-          44, 18, va,
-          cAmber[0], cAmber[1], cAmber[2], 0.09 * alphaScale,
-        );
+      // Scope World 01's TorusKnot corona + amber voxel underglow strictly to World 01 so Worlds 02-06 stay razor-clean!
+      const w1Vis = Math.max(0, 1.0 - worldFloat * 1.35);
+      if (w1Vis > 0.01) {
+        const kx = W * 0.70, ky = H * 0.44;
+        for (let k = 0; k < 20; k++) {
+          const a = k * GOLDEN + timeSec * 0.14;
+          const r = 24 + (k / 20) * Math.min(W, H) * 0.20;
+          const gx = kx + Math.cos(a) * r * 1.15;
+          const gy = ky + Math.sin(a) * r * 0.76;
+          const isWarm = k % 5 === 0;
+          const col = isWarm ? cAmber : ((k & 1) ? cEmerald : cCyan);
+          this._pushBg(gx, gy, 48 + (k % 4) * 12, 22 + (k % 3) * 8, a * 0.5, col[0], col[1], col[2], (isWarm ? 0.068 : 0.078) * alphaScale * w1Vis);
+        }
+        // Subtle amber optical underglow strictly under World 01's floating voxel cluster
+        for (let v = 0; v < 8; v++) {
+          const va = v * (TAU / 8) + timeSec * 0.22;
+          this._pushBg(
+            W * 0.83 + Math.cos(va) * 30,
+            H * 0.54 + Math.sin(va) * 24,
+            38, 18, va,
+            cAmber[0], cAmber[1], cAmber[2], 0.078 * alphaScale * w1Vis,
+          );
+        }
+      } else {
+        // Subtle, clean cyan-indigo architectural rim-glow aligned behind Worlds 02..06 right stage
+        const kx = W * 0.73, ky = H * 0.28;
+        for (let k = 0; k < 12; k++) {
+          const a = k * GOLDEN + timeSec * 0.08;
+          const r = 26 + (k / 12) * Math.min(W, H) * 0.16;
+          const col = (k & 1) ? cCyan : cIndigo;
+          this._pushBg(kx + Math.cos(a) * r * 1.1, ky + Math.sin(a) * r * 0.7, 46 + (k % 3) * 12, 20 + (k % 2) * 8, a * 0.4, col[0], col[1], col[2], 0.042 * alphaScale);
+        }
       }
     } else if (this.route === 'flipper') {
       // Authentic warm ST7567 amber backlight phosphor spill radiating onto obsidian bench
@@ -175,7 +184,7 @@ export class VuxSplatOptics {
   // Pass 2: Subtle foreground optical speculars, headline gradient bloom & cursor optical lens
   // Drawn over page surfaces (below persistent topbar chrome) so every route reveals vivid
   // 1.45-sigma Gaussian Splat covariance ellipsoids across the canvas under X-Ray Toggle + Slider!
-  renderForeground(gl, timeSec, scrollY, lightMix, pointerX, pointerY) {
+  renderForeground(gl, timeSec, scrollY, lightMix, pointerX, pointerY, worldFloat = 0) {
     const W = gl.cssW;
     const H = Math.max(1, gl.cssH - TOPBAR_H);
     const isLight = lightMix > 0.5;
@@ -187,9 +196,9 @@ export class VuxSplatOptics {
     const cRose    = isLight ? [0.88, 0.16, 0.32] : [0.98, 0.38, 0.48];
     const aScale = isLight ? 0.42 : 1.0;
 
-    // 1. Scroll-coupled tri-tone optical bloom gently kissing the Hero H1 / masthead focal zone
+    // 1. Scroll-coupled tri-tone optical bloom gently kissing the Hero H1 / masthead focal zone (omitted on full-canvas Archify diagrams!)
     const heroY = (this.route === 'course' ? 92 : 118) - scrollY;
-    if (heroY > -140 && heroY < H + 80 && this.route !== 'splats' && this.route !== 'lumina') {
+    if (heroY > -140 && heroY < H + 80 && this.route !== 'splats' && this.route !== 'lumina' && this.route !== 'diagram') {
       const heroX = this.route === 'home' ? Math.min(340, W * 0.28) : (this.route === 'course' ? W * 0.44 : W * 0.52);
       const heroSpan = Math.min(540, W * 0.42);
       const count = 14;
@@ -248,15 +257,16 @@ export class VuxSplatOptics {
         this._pushFg(gx, gy, 30 + (i % 3) * 12, 11 + (i % 2) * 4, (i * 0.5 + timeSec * 0.08) % Math.PI, col[0], col[1], col[2], 0.048 * aScale);
       }
     } else if (this.route === 'home') {
-      // Crisp cyan/emerald/amber optical bokeh flares orbiting the 3D stage horizon
-      for (let i = 0; i < 14; i++) {
-        const a = i * GOLDEN + timeSec * 0.16;
-        const rx = Math.min(W * 0.28, 320);
-        const ry = Math.min(H * 0.30, 220);
-        const gx = W * 0.68 + Math.cos(a) * rx;
-        const gy = H * 0.48 + Math.sin(a) * ry;
-        const col = i % 4 === 0 ? cAmber : ((i & 1) ? cEmerald : cCyan);
-        this._pushFg(gx, gy, 24 + (i % 4) * 10, 9 + (i % 3) * 4, a * 0.5, col[0], col[1], col[2], 0.075 * aScale);
+      // Crisp cyan/emerald optical bokeh flares scoped cleanly to the right-side 3D stage (dimmed on Worlds 02-06 so widgets stay sharp)
+      const flareFade = worldFloat < 0.8 ? 1.0 : 0.45;
+      for (let i = 0; i < 12; i++) {
+        const a = i * GOLDEN + timeSec * 0.14;
+        const rx = Math.min(W * 0.24, 260);
+        const ry = Math.min(H * 0.20, 150);
+        const gx = W * 0.72 + Math.cos(a) * rx;
+        const gy = H * (worldFloat < 0.8 ? 0.44 : 0.28) + Math.sin(a) * ry;
+        const col = (i % 5 === 0 && worldFloat < 0.8) ? cAmber : ((i & 1) ? cEmerald : cCyan);
+        this._pushFg(gx, gy, 22 + (i % 3) * 8, 9 + (i % 2) * 4, a * 0.5, col[0], col[1], col[2], 0.055 * aScale * flareFade);
       }
     } else if (this.route === 'api') {
       // Ultra-clean faint Rustdoc optical margin ticks so X-Ray reveals crisp splats on API too

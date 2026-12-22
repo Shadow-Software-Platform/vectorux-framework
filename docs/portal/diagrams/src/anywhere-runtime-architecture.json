@@ -19,7 +19,7 @@
         "id": "overview",
         "label": "Full Topology",
         "focus": ["vux_math", "vux_font", "vux_bsp", "vux_html", "vux_render", "vux_dsl", "vux_cli", "vux_desktop", "target_embedded", "target_wasm", "target_os", "target_ue5"],
-        "note": "All 15 public crates (Tier-0 Kernel, Tier-1 Runtime/Splat, Tier-2 GenUI/CLI, Tier-3 VUX-SPEC-11 Semantic & Domains 1-3) and 4 execution classes over one deterministic mathematical core."
+        "note": "All 17 public crates (Tier-0 Kernel through SPEC-11 Domains & SPEC-12 Studio/Platform) and 4 execution classes over one math core."
       },
       {
         "id": "tier0",
@@ -128,7 +128,7 @@
       "id": "vux_cli",
       "type": "backend",
       "label": "vux-cli",
-      "sublabel": "10 Commands · demo · splat",
+      "sublabel": "12 Commands · platform · demo",
       "tag": "vux Binary",
       "row": 1,
       "col": 2,
@@ -237,7 +237,7 @@
       "dot": "cyan",
       "title": "Tier-0 & Tier-3 Zero-Dep Guarantee",
       "items": [
-        "15 public crates + 2 cross-ISA shims",
+        "17 public crates + 2 cross-ISA shims",
         "0 external deps in Tier-0 kernel, vux-splat & VUX-SPEC-11",
         "0 unsafe blocks across the entire codebase"
       ]
@@ -248,7 +248,7 @@
       "items": [
         "Q16.16 fixed-point on ARMv6-M & MC68000",
         "Bit-identical SHA-256 across x86_64 & WASM32",
-        "18,840 B Flash ELF on thumbv6m-none-eabi"
+        "25,891 B Flash ELF on thumbv6m-none-eabi"
       ]
     },
     {

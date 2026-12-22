@@ -3,7 +3,7 @@
   "diagram_type": "dataflow",
   "meta": {
     "title": "Pure-Vector Render Pipeline Dataflow",
-    "subtitle": "How declarative UI, glyphs, and N-D geometry compile through exact BSP visibility into 6 display backends with zero raster font atlases",
+    "subtitle": "How declarative UI, glyphs, and N-D geometry compile through exact BSP visibility into 7 display backends with zero raster font atlases",
     "output": "docs/portal/diagrams/render-pipeline-dataflow.html",
     "animation": "trace",
     "visual_preset": "signal-flow",

@@ -216,6 +216,8 @@ export class Home3DStage {
     this.voxelTris = buildBoxTris(0.21, 0.21, 0.21);
     this.octaTris = buildOctaTris(0.46);
     this.chassisTris = buildBoxTris(1.98, 1.26, 0.08);
+    this.strataSlabTris = buildBoxTris(2.10, 0.032, 1.10);
+    this.archNodeTris = buildBoxTris(0.36, 0.14, 0.24);
     this.planeTris = [
       [[-1, -1, 0], [0, 0, 1], [1, -1, 0], [0, 0, 1], [1, 1, 0], [0, 0, 1]],
       [[-1, -1, 0], [0, 0, 1], [1, 1, 0], [0, 0, 1], [-1, 1, 0], [0, 0, 1]],
@@ -388,13 +390,13 @@ export class Home3DStage {
       }
     }
 
-    // WORLD 03: 11-Crate Fresnel Polyhedra Constellation framed in RIGHT UPPER HALF (y = -44)
+    // WORLD 03: 17-Crate Fresnel Polyhedra Constellation framed cleanly in RIGHT UPPER HALF (y = -44)
     const crateScreenPts = [];
     if (Math.abs(worldFloat - 2) < 0.76) {
-      const w3X = isNarrow ? 0.0 : 4.50;
-      const w3Y = -44.0 + (isNarrow ? 0.55 : 2.15);
-      const w3Z = isNarrow ? -4.2 : -2.1;
-      const cRad = isNarrow ? 0.58 : 0.66;
+      const w3X = isNarrow ? 0.0 : 4.45;
+      const w3Y = -44.0 + (isNarrow ? 0.65 : 2.38);
+      const w3Z = isNarrow ? -4.4 : -2.6;
+      const cRad = isNarrow ? 0.56 : 0.62;
       const rotY = timeSec * 0.24 + this.dragYaw;
       const cy = Math.cos(rotY), sy = Math.sin(rotY);
 
@@ -421,23 +423,115 @@ export class Home3DStage {
       this._lastVp = vp;
     }
 
-    // WORLD 04: Archify Rotating Wireframe Beacon + Perspective Drafting Floor Grid (y = -66)
+    // WORLD 04: 3D Layered Architectural Blueprint Stack (Tier-0 Core -> Runtime/Platform -> Anywhere Targets)
+    // Framed cleanly in RIGHT UPPER HALF (y = -66) so it sits beside the World 04 headline above the Archify panel!
+    const w4Overlay = [];
     if (Math.abs(worldFloat - 3) < 0.76) {
-      const w4X = rightStageX;
-      const w4Y = -66.0 + 1.55;
-      const w4Z = -2.2;
-      pushTransformed(
-        this.octaTris, w4X, w4Y, w4Z, timeSec * 0.42, timeSec * 0.26, 2.2,
-        [0.22, 0.74, 0.97, 0.48], 1, 0.0,
-      );
-      // Perspective architectural drafting grid lines on the right upper plane
-      for (let g = -4; g <= 4; g++) {
-        const p1 = projectPoint(vp, [w4X - 3.6, w4Y - 1.9, w4Z + g * 0.75], W, H);
-        const p2 = projectPoint(vp, [w4X + 3.6, w4Y - 1.9, w4Z + g * 0.75], W, H);
-        if (p1 && p2) gl.pushLine2D(p1[0], p1[1], p2[0], p2[1], 1.0, [0.22, 0.74, 0.97, 0.20]);
-        const q1 = projectPoint(vp, [w4X + g * 0.9, w4Y - 1.9, w4Z - 3.0], W, H);
-        const q2 = projectPoint(vp, [w4X + g * 0.9, w4Y - 1.9, w4Z + 3.0], W, H);
-        if (q1 && q2) gl.pushLine2D(q1[0], q1[1], q2[0], q2[1], 1.0, [0.20, 0.83, 0.60, 0.16]);
+      const w4X = isNarrow ? 0.0 : 4.35;
+      const w4Y = -66.0 + (isNarrow ? 1.15 : 2.28);
+      const w4Z = isNarrow ? -4.2 : -2.55;
+      const rotY = 0.36 + Math.sin(timeSec * 0.28) * 0.16 + this.dragYaw * 0.5;
+      const tiltX = 0.28 + this.dragPitch * 0.35;
+      const cy = Math.cos(rotY), sy = Math.sin(rotY);
+      const cx = Math.cos(tiltX), sx = Math.sin(tiltX);
+      const w4Pt = (lx, ly, lz) => {
+        const y1 = ly * cx - lz * sx;
+        const z1 = ly * sx + lz * cx;
+        return [w4X + lx * cy + z1 * sy, w4Y + y1, w4Z - lx * sy + z1 * cy];
+      };
+
+      const strata = [
+        {
+          y: 0.92,
+          label: 'TIER-0 // NO_STD CORE',
+          slabCol: [0.06, 0.26, 0.34, 0.42],
+          rimCol: [0.22, 0.80, 0.96, 0.85],
+          nodes: [
+            { x: -1.35, z: 0.0, col: [0.20, 0.83, 0.60, 0.95] },
+            { x: -0.45, z: 0.0, col: [0.20, 0.83, 0.60, 0.95] },
+            { x:  0.45, z: 0.0, col: [0.66, 0.58, 0.98, 0.95] },
+            { x:  1.35, z: 0.0, col: [0.22, 0.78, 0.98, 0.95] },
+          ],
+        },
+        {
+          y: 0.0,
+          label: 'RUNTIME // DSL & PLATFORM',
+          slabCol: [0.06, 0.20, 0.30, 0.42],
+          rimCol: [0.20, 0.83, 0.60, 0.82],
+          nodes: [
+            { x: -1.35, z: 0.0, col: [0.96, 0.68, 0.14, 0.95] },
+            { x: -0.45, z: 0.0, col: [0.96, 0.36, 0.48, 0.95] },
+            { x:  0.45, z: 0.0, col: [0.20, 0.83, 0.60, 0.95] },
+            { x:  1.35, z: 0.0, col: [0.22, 0.78, 0.98, 0.95] },
+          ],
+        },
+        {
+          y: -0.92,
+          label: 'ANYWHERE // 4 TARGET CLASSES',
+          slabCol: [0.07, 0.16, 0.26, 0.44],
+          rimCol: [0.96, 0.68, 0.14, 0.80],
+          nodes: [
+            { x: -1.35, z: 0.0, col: [0.64, 0.76, 0.86, 0.95] },
+            { x: -0.45, z: 0.0, col: [0.22, 0.78, 0.98, 0.95] },
+            { x:  0.45, z: 0.0, col: [0.96, 0.68, 0.14, 0.95] },
+            { x:  1.35, z: 0.0, col: [0.96, 0.56, 0.22, 0.95] },
+          ],
+        },
+      ];
+
+      const sc4 = isNarrow ? 0.76 : 0.96;
+      const tierNodeWorlds = [];
+      for (let si = 0; si < strata.length; si++) {
+        const st = strata[si];
+        const center = w4Pt(0, st.y * sc4, 0);
+        pushTransformed(this.strataSlabTris, center[0], center[1], center[2], rotY, tiltX, sc4, st.slabCol, 4, si * 0.4);
+        const rowPts = [];
+        for (const nd of st.nodes) {
+          const wp = w4Pt(nd.x * sc4, (st.y + 0.16) * sc4, nd.z * sc4);
+          pushTransformed(this.archNodeTris, wp[0], wp[1], wp[2], rotY, tiltX, sc4, nd.col, 4, 1.0);
+          rowPts.push({ world: wp, col: nd.col });
+        }
+        tierNodeWorlds.push(rowPts);
+        // Save rim corners + label anchor to draw crisply after 3D triangles!
+        const hx = 2.10 * sc4, hz = 1.10 * sc4, ly = (st.y + 0.036) * sc4;
+        w4Overlay.push({
+          kind: 'stratum',
+          label: st.label,
+          rimCol: st.rimCol,
+          corners: [w4Pt(-hx, ly, -hz), w4Pt(hx, ly, -hz), w4Pt(hx, ly, hz), w4Pt(-hx, ly, hz)],
+          gridPairs: [
+            [w4Pt(-hx, ly, 0), w4Pt(hx, ly, 0)],
+            [w4Pt(-0.9 * sc4, ly, -hz), w4Pt(-0.9 * sc4, ly, hz)],
+            [w4Pt(0.0, ly, -hz), w4Pt(0.0, ly, hz)],
+            [w4Pt(0.9 * sc4, ly, -hz), w4Pt(0.9 * sc4, ly, hz)],
+          ],
+          labelPos: w4Pt(hx + 0.16 * sc4, ly + 0.04 * sc4, hz * 0.25),
+        });
+      }
+      // Horizontal bus links within each stratum + vertical conduits between strata
+      for (let si = 0; si < tierNodeWorlds.length; si++) {
+        for (let ni = 0; ni < tierNodeWorlds[si].length - 1; ni++) {
+          w4Overlay.push({
+            kind: 'bus',
+            a: tierNodeWorlds[si][ni].world,
+            b: tierNodeWorlds[si][ni + 1].world,
+            col: [0.22, 0.78, 0.98, 0.55],
+            pulseCol: [0.20, 0.90, 0.68, 0.95],
+            phase: si * 0.27 + ni * 0.19,
+          });
+        }
+        if (si + 1 < tierNodeWorlds.length) {
+          for (let ni = 0; ni < tierNodeWorlds[si].length; ni++) {
+            w4Overlay.push({
+              kind: 'bus',
+              a: tierNodeWorlds[si][ni].world,
+              b: tierNodeWorlds[si + 1][ni].world,
+              col: [0.20, 0.83, 0.60, 0.48],
+              pulseCol: [0.22, 0.84, 1.0, 0.96],
+              phase: 0.15 + si * 0.31 + ni * 0.23,
+            });
+          }
+        }
       }
     }
 
@@ -571,6 +665,35 @@ export class Home3DStage {
             x: item.sx - 44, y: item.sy - 20, w: 88, h: 48, cursor: 'pointer',
             onClick: () => { this.activeCrate = cid; if (onPickCrate) onPickCrate(cid); },
           });
+        }
+      }
+    }
+
+    // Draw World 04 3D Blueprint Strata Outlines, Orthogonal Conduits, Signal Pulses & Stratum Labels
+    if (w4Overlay.length > 0) {
+      for (const ov of w4Overlay) {
+        if (ov.kind === 'stratum') {
+          const cp = ov.corners.map((p) => projectPoint(vp, p, W, H));
+          if (cp.every(Boolean)) {
+            gl.pushPolyline2D(cp.map((p) => [p[0], p[1]]), 1.35, ov.rimCol, true);
+          }
+          for (const [ga, gb] of ov.gridPairs) {
+            const pa = projectPoint(vp, ga, W, H);
+            const pb = projectPoint(vp, gb, W, H);
+            if (pa && pb) gl.pushLine2D(pa[0], pa[1], pb[0], pb[1], 0.8, [ov.rimCol[0], ov.rimCol[1], ov.rimCol[2], 0.22]);
+          }
+          const lp = projectPoint(vp, ov.labelPos, W, H);
+          if (lp && !isNarrow && lp[0] < W - 120) {
+            gl.pushText(ov.label, lp[0], lp[1] + 3, 8.6, FONT_MONO_BOLD, ov.rimCol, { letterSpacing: 0.6 });
+          }
+        } else if (ov.kind === 'bus') {
+          const pa = projectPoint(vp, ov.a, W, H);
+          const pb = projectPoint(vp, ov.b, W, H);
+          if (pa && pb) {
+            gl.pushLine2D(pa[0], pa[1], pb[0], pb[1], 1.15, ov.col);
+            const t = (timeSec * 0.48 + ov.phase) % 1.0;
+            gl.pushCircle(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 2.5, ov.pulseCol, { glow: 6 });
+          }
         }
       }
     }

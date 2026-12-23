@@ -39,6 +39,116 @@ fn send_raw_http(addr: std::net::SocketAddr, raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+const MAX_WS_ERROR_FRAME_BYTES: usize = 4096;
+
+fn parse_json_string(input: &str) -> Result<(String, &str), String> {
+    let rest = input
+        .strip_prefix('"')
+        .ok_or_else(|| String::from("expected opening quote"))?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => return Ok((out, &rest[idx + 1..])),
+            '\\' => {
+                let (_, esc) = chars
+                    .next()
+                    .ok_or_else(|| String::from("unterminated escape sequence"))?;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => return Err(format!("unsupported JSON escape '\\{other}'")),
+                }
+            }
+            c if c.is_control() => {
+                return Err(String::from("unescaped control character in JSON string"));
+            }
+            c => out.push(c),
+        }
+    }
+    Err(String::from("unterminated JSON string"))
+}
+
+/// Strictly validates and decodes a bounded flat `SyncWireMsg::Error` JSON envelope
+/// without invoking unbounded generic `serde_json` deserialization on raw socket bytes.
+fn parse_bounded_wire_error(payload: &[u8]) -> Result<(String, String), String> {
+    if payload.len() > MAX_WS_ERROR_FRAME_BYTES {
+        return Err(format!(
+            "wire error frame {} exceeds MAX_WS_ERROR_FRAME_BYTES ({MAX_WS_ERROR_FRAME_BYTES})",
+            payload.len()
+        ));
+    }
+    let text = std::str::from_utf8(payload).map_err(|e| format!("invalid UTF-8: {e}"))?;
+    let mut rest = text
+        .trim()
+        .strip_prefix('{')
+        .ok_or_else(|| String::from("expected JSON object"))?
+        .trim_start();
+
+    let mut msg_type: Option<String> = None;
+    let mut code: Option<String> = None;
+    let mut message: Option<String> = None;
+
+    while !rest.starts_with('}') {
+        let (key, after_key) = parse_json_string(rest)?;
+        let after_colon = after_key
+            .trim_start()
+            .strip_prefix(':')
+            .ok_or_else(|| String::from("expected ':' after object key"))?
+            .trim_start();
+        let (val, after_val) = parse_json_string(after_colon)?;
+        match key.as_str() {
+            "type" => {
+                if msg_type.replace(val).is_some() {
+                    return Err(String::from("duplicate 'type' field"));
+                }
+            }
+            "code" => {
+                if code.replace(val).is_some() {
+                    return Err(String::from("duplicate 'code' field"));
+                }
+            }
+            "message" => {
+                if message.replace(val).is_some() {
+                    return Err(String::from("duplicate 'message' field"));
+                }
+            }
+            other => return Err(format!("unexpected wire error field '{other}'")),
+        }
+        rest = after_val.trim_start();
+        if let Some(next) = rest.strip_prefix(',') {
+            rest = next.trim_start();
+            if rest.starts_with('}') {
+                return Err(String::from("trailing comma in JSON object"));
+            }
+        } else if !rest.starts_with('}') {
+            return Err(String::from("expected ',' or '}' in JSON object"));
+        }
+    }
+
+    let trailing = rest
+        .strip_prefix('}')
+        .ok_or_else(|| String::from("expected closing '}'"))?
+        .trim();
+    if !trailing.is_empty() {
+        return Err(String::from("unexpected trailing data after JSON object"));
+    }
+
+    let msg_type = msg_type.ok_or_else(|| String::from("missing 'type' field"))?;
+    if msg_type != "ERROR" {
+        return Err(format!("expected type ERROR, got {msg_type:?}"));
+    }
+    let code = code.ok_or_else(|| String::from("missing 'code' field"))?;
+    let message = message.ok_or_else(|| String::from("missing 'message' field"))?;
+    Ok((code, message))
+}
+
 fn make_claims(sub: &str, role: Role, jti: &str, token_epoch: u64, now: u64) -> TokenClaims {
     TokenClaims {
         sub: sub.to_string(),
@@ -561,13 +671,28 @@ fn p5_live_saas_daemon_health_rbac_cswsh_revocation_and_schema_negative_controls
         .unwrap();
         write_ws_frame(&mut ws, 0x1, &hello_v1, Some([1, 2, 3, 4])).unwrap();
         let resp_frame = read_ws_frame(&mut ws, false).expect("read ERR_SCHEMA_MISMATCH frame");
-        let reply: SyncWireMsg = serde_json::from_slice(&resp_frame.payload).expect("parse error");
-        match reply {
-            SyncWireMsg::Error { code, .. } => {
-                assert_eq!(code, "ERR_SCHEMA_MISMATCH");
-            }
-            other => panic!("expected ERR_SCHEMA_MISMATCH, got {other:?}"),
-        }
+        assert_eq!(
+            resp_frame.opcode, 0x1,
+            "expected RFC 6455 text frame for ERR_SCHEMA_MISMATCH"
+        );
+        let (code, message) =
+            parse_bounded_wire_error(&resp_frame.payload).expect("parse bounded wire error");
+        assert_eq!(code, "ERR_SCHEMA_MISMATCH");
+        assert!(
+            message.contains("client_schema v1"),
+            "expected schema version details in error message, got {message:?}"
+        );
+        assert!(
+            parse_bounded_wire_error(&[b' '; MAX_WS_ERROR_FRAME_BYTES + 1]).is_err(),
+            "oversized wire error frame must be rejected"
+        );
+        assert!(
+            parse_bounded_wire_error(
+                br#"{"type":"ERROR","code":"ERR_SCHEMA_MISMATCH","message":"x","extra":"bad"}"#
+            )
+            .is_err(),
+            "unknown fields in wire error frame must be rejected"
+        );
     }
     assert_eq!(
         store.verify_wal_chain().unwrap().last_seq,

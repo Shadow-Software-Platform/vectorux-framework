@@ -57,6 +57,7 @@ pub enum SyncWireMsg {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SequencedOp {
     pub seq: u64,
     pub op: SyncOp,

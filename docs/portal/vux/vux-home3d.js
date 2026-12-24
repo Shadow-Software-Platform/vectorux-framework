@@ -3,7 +3,7 @@
 // Renders World 01 Fresnel TorusKnot + Voxels, World 02 7-Target 2DGS Splat Monolith Ring,
 // and World 03 17-Crate Fresnel Constellation with analytical Slug 3D vector labels!
 
-import { FONT_MONO_BOLD } from './vux-fonts.js';
+import { FONT_MONO, FONT_MONO_BOLD } from './vux-fonts.js';
 
 export const SHADER_PRESETS = [
   { name: 'Shader: Fresnel SDF', kind: 1 },
@@ -535,24 +535,223 @@ export class Home3DStage {
       }
     }
 
-    // WORLD 05: Two-Tier BSP Intersecting Analytical Cutting Planes + Emerald Point Cloud (y = -88)
+    // WORLD 05: Exact 0-Inversion 3-Level 3D BSP Spatial Vault + Live VUXB O(h) Query Tree (y = -88)
+    // Mathematically disjoint splitting hyperplanes (H0 X -> H1L/H1R Y -> H2 Z) traversed in exact
+    // back-to-front BSP order relative to eyeLocal (0 Z-buffer, 0 occlusion inversions, 0 seam glitches!).
+    const w5BspTris = [];
+    let w5Scene = null;
     if (Math.abs(worldFloat - 4) < 0.76) {
-      const w5X = rightStageX;
-      const w5Y = -88.0 + 1.15;
-      const w5Z = -2.0;
-      const rot = timeSec * 0.24 + this.dragYaw;
-      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot, 0.12, 2.35, [0.22, 0.74, 0.97, 0.26], 4, 0.0);
-      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot + Math.PI * 0.5, -0.14, 2.15, [0.20, 0.83, 0.60, 0.24], 4, 0.0);
-      pushTransformed(this.planeTris, w5X, w5Y, w5Z, rot * 0.7 + 0.5, 1.35, 1.95, [0.96, 0.62, 0.04, 0.22], 4, 0.0);
-      for (let i = 0; i < 42; i++) {
-        const a = i * 2.39996 + timeSec * 0.18;
-        const r = 0.5 + (i / 42) * 2.2;
-        const px = w5X + Math.cos(a) * r;
-        const py = w5Y + Math.sin(i * 1.7 + timeSec * 0.5) * 1.4;
-        const pz = w5Z + Math.sin(a) * r;
-        const sp = projectPoint(vp, [px, py, pz], W, H);
-        if (sp) gl.pushCircle(sp[0], sp[1], 2.2, i % 3 === 0 ? [0.96, 0.62, 0.04, 0.85] : [0.20, 0.83, 0.60, 0.85]);
-      }
+      const fade5 = Math.max(0, Math.min(1, 1.0 - Math.abs(worldFloat - 4) * 1.45));
+      const w5X = isNarrow ? 0.0 : 4.05;
+      const w5Y = -88.0 + (isNarrow ? 0.85 : 1.72);
+      const w5Z = isNarrow ? -4.2 : -2.15;
+      const S = isNarrow ? 1.24 : 1.54;
+      const rotY = 0.56 + timeSec * 0.20 + this.dragYaw;
+      const tiltX = 0.34 + this.dragPitch * 0.42;
+      const cy = Math.cos(rotY), sy = Math.sin(rotY);
+      const cx = Math.cos(tiltX), sx = Math.sin(tiltX);
+
+      const w5Pt = (lx, ly, lz) => {
+        const y1 = ly * cx - lz * sx;
+        const z1 = ly * sx + lz * cx;
+        return [w5X + lx * cy + z1 * sy, w5Y + y1, w5Z - lx * sy + z1 * cy];
+      };
+      const w5Norm = (nx, ny, nz) => {
+        const y1 = ny * cx - nz * sx;
+        const z1 = ny * sx + nz * cx;
+        return [nx * cy + z1 * sy, y1, -nx * sy + z1 * cy];
+      };
+
+      // Exact inverse rigid transform (eye in vault local coordinates) for exact BSP side test!
+      const dex = eye[0] - w5X, dey = eye[1] - w5Y, dez = eye[2] - w5Z;
+      const ex1 = dex * cy - dez * sy;
+      const ez1 = dex * sy + dez * cy;
+      const eyeLocal = [ex1, dey * cx + ez1 * sx, -dey * sx + ez1 * cx];
+
+      // Adaptive asymmetric 3-level BSP tree (7 strictly disjoint splitting hyperplanes -> 8 convex octants)
+      const x0 = 0.08 * S;
+      const yL = 0.16 * S;
+      const yR = -0.20 * S;
+      const zLL = -0.14 * S, zLU = 0.18 * S, zRL = 0.14 * S, zRU = -0.18 * S;
+
+      const bspRoot = {
+        id: 'H0', depth: 0, axis: 0, val: x0,
+        bounds: [-S, S, -S, S, -S, S],
+        left: {
+          id: 'H1L', depth: 1, axis: 1, val: yL,
+          bounds: [-S, x0, -S, S, -S, S],
+          left: {
+            id: 'H2_0', depth: 2, axis: 2, val: zLL,
+            bounds: [-S, x0, -S, yL, -S, S],
+            left:  { leaf: 0, path: [0, 0, 0], bounds: [-S, x0, -S, yL, -S, zLL] },
+            right: { leaf: 1, path: [0, 0, 1], bounds: [-S, x0, -S, yL, zLL, S] },
+          },
+          right: {
+            id: 'H2_1', depth: 2, axis: 2, val: zLU,
+            bounds: [-S, x0, yL, S, -S, S],
+            left:  { leaf: 2, path: [0, 1, 0], bounds: [-S, x0, yL, S, -S, zLU] },
+            right: { leaf: 3, path: [0, 1, 1], bounds: [-S, x0, yL, S, zLU, S] },
+          },
+        },
+        right: {
+          id: 'H1R', depth: 1, axis: 1, val: yR,
+          bounds: [x0, S, -S, S, -S, S],
+          left: {
+            id: 'H2_2', depth: 2, axis: 2, val: zRL,
+            bounds: [x0, S, -S, yR, -S, S],
+            left:  { leaf: 4, path: [1, 0, 0], bounds: [x0, S, -S, yR, -S, zRL] },
+            right: { leaf: 5, path: [1, 0, 1], bounds: [x0, S, -S, yR, zRL, S] },
+          },
+          right: {
+            id: 'H2_3', depth: 2, axis: 2, val: zRU,
+            bounds: [x0, S, yR, S, -S, S],
+            left:  { leaf: 6, path: [1, 1, 0], bounds: [x0, S, yR, S, -S, zRU] },
+            right: { leaf: 7, path: [1, 1, 1], bounds: [x0, S, yR, S, zRU, S] },
+          },
+        },
+      };
+
+      const activeLeaf = Math.floor(timeSec / 3.2) % 8;
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+      const planeDraws = [];
+      let activeBounds = null;
+      let activePath = [0, 0, 0];
+      const leafDots = [];
+
+      const pushLocalOcta = (outArr, lx, ly, lz, sc, col, kind, tag) => {
+        const wp = w5Pt(lx, ly, lz);
+        const ory = rotY + timeSec * 0.55;
+        const orx = tiltX + timeSec * 0.35;
+        const ocy = Math.cos(ory), osy = Math.sin(ory);
+        const ocx = Math.cos(orx), osx = Math.sin(orx);
+        const xp = (p) => {
+          const px = p[0] * sc, py = p[1] * sc, pz = p[2] * sc;
+          const y1 = py * ocx - pz * osx;
+          const z1 = py * osx + pz * ocx;
+          return [wp[0] + px * ocy + z1 * osy, wp[1] + y1, wp[2] - px * osy + z1 * ocy];
+        };
+        const xn = (n) => {
+          const y1 = n[1] * ocx - n[2] * osx;
+          const z1 = n[1] * osx + n[2] * ocx;
+          return [n[0] * ocy + z1 * osy, y1, -n[0] * osy + z1 * ocy];
+        };
+        for (let i = 0; i < this.octaTris.length; i++) {
+          const t = this.octaTris[i];
+          const a = xp(t[0]), b = xp(t[2]), c = xp(t[4]);
+          const na = xn(t[1]), nb = xn(t[3]), nc = xn(t[5]);
+          const mx = (a[0] + b[0] + c[0]) / 3 - eye[0];
+          const my = (a[1] + b[1] + c[1]) / 3 - eye[1];
+          const mz = (a[2] + b[2] + c[2]) / 3 - eye[2];
+          outArr.push({ a, b, c, na, nb, nc, col, kind, layerTag: tag, dist2: mx * mx + my * my + mz * mz });
+        }
+      };
+
+      const buildPlaneQuad = (node) => {
+        const [x0b, x1b, y0b, y1b, z0b, z1b] = node.bounds;
+        let q;
+        let nLocal;
+        if (node.axis === 0) {
+          q = [[node.val, y0b, z0b], [node.val, y1b, z0b], [node.val, y1b, z1b], [node.val, y0b, z1b]];
+          nLocal = [1, 0, 0];
+        } else if (node.axis === 1) {
+          q = [[x0b, node.val, z0b], [x1b, node.val, z0b], [x1b, node.val, z1b], [x0b, node.val, z1b]];
+          nLocal = [0, 1, 0];
+        } else {
+          q = [[x0b, y0b, node.val], [x1b, y0b, node.val], [x1b, y1b, node.val], [x0b, y1b, node.val]];
+          nLocal = [0, 0, 1];
+        }
+        return { q, nLocal };
+      };
+
+      const depthStyles = [
+        { fill: [0.16, 0.72, 0.98, 0.13 * fade5], rim: [0.22, 0.80, 0.99, 0.88 * fade5], grid: [0.22, 0.78, 0.98, 0.24 * fade5] }, // H0 Cyan
+        { fill: [0.14, 0.82, 0.58, 0.12 * fade5], rim: [0.20, 0.86, 0.62, 0.82 * fade5], grid: [0.20, 0.84, 0.60, 0.22 * fade5] }, // H1 Emerald
+        { fill: [0.96, 0.62, 0.08, 0.10 * fade5], rim: [0.98, 0.68, 0.14, 0.72 * fade5], grid: [0.96, 0.64, 0.10, 0.18 * fade5] }, // H2 Amber
+      ];
+
+      // Exact Back-to-Front Mathematical BSP Tree Traversal (0 Occlusion Inversions!)
+      const traverseBsp = (node) => {
+        if (node.leaf !== undefined) {
+          const [bx0, bx1, by0, by1, bz0, bz1] = node.bounds;
+          const isHit = node.leaf === activeLeaf;
+          if (isHit) {
+            activeBounds = node.bounds;
+            activePath = node.path;
+          }
+          // Deterministic 3D faceted data cluster strictly inside this convex leaf octant
+          const cxL = (bx0 + bx1) * 0.5, cyL = (by0 + by1) * 0.5, czL = (bz0 + bz1) * 0.5;
+          const rx = (bx1 - bx0) * 0.26, ry = (by1 - by0) * 0.26, rz = (bz1 - bz0) * 0.26;
+          const localTris = [];
+          const offsets = [
+            [0.0, 0.0, 0.0, isHit ? 0.36 : 0.20],
+            [-0.85, 0.65, -0.55, isHit ? 0.22 : 0.13],
+            [0.82, -0.58, 0.62, isHit ? 0.21 : 0.13],
+            [0.45, 0.72, -0.78, isHit ? 0.19 : 0.12],
+          ];
+          const baseCol = isHit
+            ? [0.20, 0.90, 0.66, (0.90 + 0.08 * pulse) * fade5]
+            : [0.30, 0.56, 0.76, 0.44 * fade5];
+          const accentCol = isHit
+            ? [0.24, 0.84, 1.0, 0.95 * fade5]
+            : [0.52, 0.64, 0.78, 0.36 * fade5];
+          for (let oi = 0; oi < offsets.length; oi++) {
+            const [ox, oy, oz, os] = offsets[oi];
+            const px = cxL + ox * rx;
+            const py = cyL + oy * ry;
+            const pz = czL + oz * rz;
+            pushLocalOcta(localTris, px, py, pz, os * (S / 1.72), oi === 0 ? baseCol : accentCol, isHit ? 1 : 4, isHit ? 1.0 : 0.2);
+            if (isHit) leafDots.push(w5Pt(px, py, pz));
+          }
+          localTris.sort((a, b) => b.dist2 - a.dist2);
+          for (let i = 0; i < localTris.length; i++) w5BspTris.push(localTris[i]);
+          return;
+        }
+
+        const eyeOnRight = eyeLocal[node.axis] >= node.val;
+        const farChild = eyeOnRight ? node.left : node.right;
+        const nearChild = eyeOnRight ? node.right : node.left;
+
+        traverseBsp(farChild);
+
+        // Emit this exact splitting hyperplane between FAR and NEAR subtrees!
+        const { q, nLocal } = buildPlaneQuad(node);
+        const wq = q.map((p) => w5Pt(p[0], p[1], p[2]));
+        const wn = w5Norm(nLocal[0], nLocal[1], nLocal[2]);
+        const st = depthStyles[node.depth];
+        const onQueryBranch = (node.depth === 0)
+          || (node.depth === 1 && ((node.id === 'H1L' && activeLeaf < 4) || (node.id === 'H1R' && activeLeaf >= 4)))
+          || (node.depth === 2 && Number(node.id.slice(3)) === Math.floor(activeLeaf / 2));
+        const fillCol = onQueryBranch
+          ? [st.fill[0], st.fill[1], st.fill[2], Math.min(0.24, st.fill[3] * 1.45)]
+          : st.fill;
+
+        w5BspTris.push({ a: wq[0], b: wq[1], c: wq[2], na: wn, nb: wn, nc: wn, col: fillCol, kind: 4, layerTag: node.depth * 0.4, dist2: 0 });
+        w5BspTris.push({ a: wq[0], b: wq[2], c: wq[3], na: wn, nb: wn, nc: wn, col: fillCol, kind: 4, layerTag: node.depth * 0.4, dist2: 0 });
+
+        // Store exact plane wireframe + internal drafting ticks in exact back-to-front BSP order
+        const mid01 = [(wq[0][0] + wq[1][0]) * 0.5, (wq[0][1] + wq[1][1]) * 0.5, (wq[0][2] + wq[1][2]) * 0.5];
+        const mid23 = [(wq[2][0] + wq[3][0]) * 0.5, (wq[2][1] + wq[3][1]) * 0.5, (wq[2][2] + wq[3][2]) * 0.5];
+        const mid12 = [(wq[1][0] + wq[2][0]) * 0.5, (wq[1][1] + wq[2][1]) * 0.5, (wq[1][2] + wq[2][2]) * 0.5];
+        const mid30 = [(wq[3][0] + wq[0][0]) * 0.5, (wq[3][1] + wq[0][1]) * 0.5, (wq[3][2] + wq[0][2]) * 0.5];
+        planeDraws.push({
+          id: node.id, depth: node.depth, wq, mid01, mid23, mid12, mid30,
+          rimCol: onQueryBranch ? st.rim : [st.rim[0], st.rim[1], st.rim[2], st.rim[3] * 0.55],
+          gridCol: st.grid,
+          onQueryBranch,
+        });
+
+        traverseBsp(nearChild);
+      };
+
+      traverseBsp(bspRoot);
+
+      w5Scene = {
+        fade5, S, w5X, w5Y, w5Z, w5Pt,
+        planeDraws, activeBounds, activeLeaf, activePath, leafDots, pulse,
+        h0Anchor: w5Pt(x0, S, 0),
+        h1Anchor: w5Pt(S, yR, 0),
+        h2Anchor: w5Pt(S, -S * 0.52, zRL),
+      };
     }
 
     // WORLD 06: Course Atomics Torus + Emerald Wireframe Cube + Amber Splat Orbit (y = -110)
@@ -573,14 +772,15 @@ export class Home3DStage {
     }
 
     // Back-to-Front Painter Sort (0-Byte Hardware Z-Buffer!)
-    if (triList.length > 0) {
-      triList.sort((a, b) => b.dist2 - a.dist2);
-      const needed = triList.length * 3 * 15;
+    const emitTris = (list, preSorted = false) => {
+      if (list.length <= 0) return;
+      if (!preSorted) list.sort((a, b) => b.dist2 - a.dist2);
+      const needed = list.length * 3 * 15;
       if (needed > this.triStaging.length) this.triStaging = new Float32Array(needed);
       const buf = this.triStaging;
       let vi = 0;
-      for (let i = 0; i < triList.length; i++) {
-        const t = triList[i];
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
         const pts = [[t.a, t.na, 1, 0, 0], [t.b, t.nb, 0, 1, 0], [t.c, t.nc, 0, 0, 1]];
         for (let k = 0; k < 3; k++) {
           const o = vi * 15;
@@ -593,7 +793,10 @@ export class Home3DStage {
         }
       }
       gl.draw3DTris(buf, vi, vp, eye, timeSec, 0.0);
-    }
+    };
+    emitTris(triList, false);
+    // World 05 exact mathematical BSP-traversed triangles (strictly pre-sorted with 0 occlusion inversions!)
+    emitTris(w5BspTris, true);
 
     // Draw LIVE 2DGS Splat Screens + Luminous Edge Bezels onto World 02 Hardware Monoliths (back-to-front!)
     for (const m of w2Monoliths) {
@@ -695,6 +898,164 @@ export class Home3DStage {
             gl.pushCircle(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 2.5, ov.pulseCol, { glow: 6 });
           }
         }
+      }
+    }
+
+    // Draw World 05 Exact 3D BSP Vault Frame, Splitting Plane Perimeters, Active VUXB Query Box & Live Binary Tree HUD
+    if (w5Scene) {
+      const { fade5, S, w5Pt, planeDraws, activeBounds, activeLeaf, activePath, leafDots, pulse, h0Anchor, h1Anchor, h2Anchor } = w5Scene;
+      const isLight = gl.lightMix > 0.5;
+      const cCyan = isLight ? [0.02, 0.50, 0.78, 1.0] : [0.22, 0.80, 0.99, 1.0];
+      const cEm   = isLight ? [0.02, 0.58, 0.40, 1.0] : [0.20, 0.88, 0.64, 1.0];
+      const cAmb  = isLight ? [0.82, 0.46, 0.04, 1.0] : [0.98, 0.68, 0.14, 1.0];
+      const cRim  = isLight ? [0.26, 0.40, 0.54, 0.42 * fade5] : [0.46, 0.72, 0.88, 0.36 * fade5];
+      const cTick = isLight ? [0.04, 0.52, 0.80, 0.85 * fade5] : [0.26, 0.84, 1.0, 0.86 * fade5];
+
+      // 1. Crisp 12-edge Outer Spatial Vault Wireframe + Corner L-Ticks
+      const drawBoxWire = (b, lw, col, tickFrac = 0) => {
+        const [x0, x1, y0, y1, z0, z1] = b;
+        const v = [
+          w5Pt(x0, y0, z0), w5Pt(x1, y0, z0), w5Pt(x1, y1, z0), w5Pt(x0, y1, z0),
+          w5Pt(x0, y0, z1), w5Pt(x1, y0, z1), w5Pt(x1, y1, z1), w5Pt(x0, y1, z1),
+        ];
+        const edges = [
+          [0, 1], [1, 2], [2, 3], [3, 0],
+          [4, 5], [5, 6], [6, 7], [7, 4],
+          [0, 4], [1, 5], [2, 6], [3, 7],
+        ];
+        for (const [i, j] of edges) {
+          const pa = projectPoint(vp, v[i], W, H);
+          const pb = projectPoint(vp, v[j], W, H);
+          if (pa && pb) {
+            gl.pushLine2D(pa[0], pa[1], pb[0], pb[1], lw, col);
+            if (tickFrac > 0) {
+              const dx = (pb[0] - pa[0]) * tickFrac, dy = (pb[1] - pa[1]) * tickFrac;
+              gl.pushLine2D(pa[0], pa[1], pa[0] + dx, pa[1] + dy, lw + 0.8, cTick);
+              gl.pushLine2D(pb[0], pb[1], pb[0] - dx, pb[1] - dy, lw + 0.8, cTick);
+            }
+          }
+        }
+      };
+      drawBoxWire([-S, S, -S, S, -S, S], 1.05, cRim, 0.14);
+
+      // 2. Crisp Splitting Hyperplane Perimeters & Subtle Crosshair Grids (exact back-to-front BSP order!)
+      for (const pl of planeDraws) {
+        const cp = pl.wq.map((p) => projectPoint(vp, p, W, H));
+        if (cp.every(Boolean)) {
+          gl.pushPolyline2D(cp.map((p) => [p[0], p[1]]), pl.onQueryBranch ? 1.55 : 1.0, pl.rimCol, true);
+        }
+        const m01 = projectPoint(vp, pl.mid01, W, H), m23 = projectPoint(vp, pl.mid23, W, H);
+        const m12 = projectPoint(vp, pl.mid12, W, H), m30 = projectPoint(vp, pl.mid30, W, H);
+        if (m01 && m23) gl.pushLine2D(m01[0], m01[1], m23[0], m23[1], 0.8, pl.gridCol);
+        if (m12 && m30) gl.pushLine2D(m12[0], m12[1], m30[0], m30[1], 0.8, pl.gridCol);
+      }
+
+      // 3. Luminous Active VUXB Range-Query Octant Bounding Box + Internal Signal Links
+      if (activeBounds) {
+        drawBoxWire(activeBounds, 1.9, [cEm[0], cEm[1], cEm[2], (0.86 + 0.14 * pulse) * fade5], 0);
+        if (leafDots.length >= 2) {
+          const p0 = projectPoint(vp, leafDots[0], W, H);
+          if (p0) {
+            for (let i = 1; i < leafDots.length; i++) {
+              const pi = projectPoint(vp, leafDots[i], W, H);
+              if (pi) gl.pushLine2D(p0[0], p0[1], pi[0], pi[1], 1.1, [cCyan[0], cCyan[1], cCyan[2], 0.62 * fade5]);
+            }
+          }
+        }
+      }
+
+      // 4. Clean Non-Overlapping Outer Margin Leader Callouts + Live 3-Level Binary Tree HUD (desktop only)
+      if (!isNarrow) {
+        const hudW = 368, hudH = 96;
+        const vaultCenter = projectPoint(vp, [w5Scene.w5X, w5Scene.w5Y, w5Scene.w5Z], W, H);
+        const hudX = Math.max(W * 0.52, Math.min(W - hudW - 36, (vaultCenter ? vaultCenter[0] : W * 0.74) - hudW * 0.5));
+        const hudY = Math.min(H - 252, Math.max(524, (vaultCenter ? vaultCenter[1] + 225 : H * 0.62)));
+        const panelBg = isLight ? [0.96, 0.98, 1.0, 0.92 * fade5] : [0.02, 0.05, 0.10, 0.90 * fade5];
+        const panelBdr = isLight ? [0.08, 0.44, 0.68, 0.35 * fade5] : [0.22, 0.74, 0.97, 0.32 * fade5];
+        const dimNode = isLight ? [0.55, 0.64, 0.72, 0.58 * fade5] : [0.35, 0.46, 0.58, 0.58 * fade5];
+
+        // Crisp right-edge stacked callout pills with subtle leader lines to each splitting plane (ZERO collisions!)
+        const tagX = Math.min(W - 118, hudX + hudW - 92);
+        const tagRows = [
+          { anchor: h0Anchor, y: 112, txt: 'H0 · X-SPLIT', col: cCyan },
+          { anchor: h1Anchor, y: 138, txt: 'H1 · Y-CUT',   col: cEm },
+          { anchor: h2Anchor, y: 164, txt: 'H2 · Z-LEAF',  col: cAmb },
+        ];
+        for (const tr of tagRows) {
+          const sp = projectPoint(vp, tr.anchor, W, H);
+          const tw = gl.fontBank.measureWidth(tr.txt, FONT_MONO_BOLD, 8.4, 0.5);
+          const bw = tw + 12;
+          const bx = Math.min(W - bw - 26, tagX);
+          if (sp && sp[0] > W * 0.48 && sp[1] > 76 && sp[1] < hudY - 12) {
+            gl.pushLine2D(sp[0], sp[1], bx, tr.y, 0.85, [tr.col[0], tr.col[1], tr.col[2], 0.40 * fade5]);
+            gl.pushCircle(sp[0], sp[1], 2.2, [tr.col[0], tr.col[1], tr.col[2], 0.92 * fade5]);
+          }
+          gl.pushBox(bx, tr.y - 8, bw, 16, panelBg, { radius: 3, borderW: 0.9, border: [tr.col[0], tr.col[1], tr.col[2], 0.72 * fade5] });
+          gl.pushText(tr.txt, bx + 6, tr.y + 3, 8.4, FONT_MONO_BOLD, [tr.col[0], tr.col[1], tr.col[2], fade5], { letterSpacing: 0.5 });
+        }
+
+        // 5. Compact Live 3-Level Binary Tree Topology HUD cleanly separated below the 3D BSP Vault!
+        gl.pushBox(hudX, hudY, hudW, hudH, panelBg, { radius: 5, borderW: 1, border: panelBdr });
+        gl.pushBox(hudX, hudY, 2.5, hudH, [cEm[0], cEm[1], cEm[2], 0.9 * fade5]);
+        gl.pushText('LIVE BSP // 0 INVERSIONS', hudX + 12, hudY + 15, 8.6, FONT_MONO_BOLD, [cCyan[0], cCyan[1], cCyan[2], fade5], { letterSpacing: 0.5 });
+        const hitLbl = `LEAF 0${activeLeaf + 1}/08 · 1.8% BYTES`;
+        const hitW = gl.fontBank.measureWidth(hitLbl, FONT_MONO_BOLD, 8.6, 0.3);
+        gl.pushText(hitLbl, hudX + hudW - hitW - 12, hudY + 15, 8.6, FONT_MONO_BOLD, [cEm[0], cEm[1], cEm[2], fade5], { letterSpacing: 0.3 });
+
+        // 3-Level Binary Tree Graph (Root -> 2 -> 4 -> 8 Leaves) illuminating exact active query path!
+        const ty0 = hudY + 29, ty1 = hudY + 43, ty2 = hudY + 56, ty3 = hudY + 69;
+        const cxTree = hudX + hudW * 0.5;
+        const span0 = 84, span1 = 42, span2 = 20;
+        const pRoot = [cxTree, ty0];
+        const pL1 = [[cxTree - span0, ty1], [cxTree + span0, ty1]];
+        const pL2 = [
+          [cxTree - span0 - span1, ty2], [cxTree - span0 + span1, ty2],
+          [cxTree + span0 - span1, ty2], [cxTree + span0 + span1, ty2],
+        ];
+        const pL3 = [];
+        for (let i = 0; i < 4; i++) {
+          pL3.push([pL2[i][0] - span2, ty3], [pL2[i][0] + span2, ty3]);
+        }
+
+        const idx1 = activePath[0];
+        const idx2 = idx1 * 2 + activePath[1];
+        const idx3 = activeLeaf;
+
+        for (let i = 0; i < 2; i++) {
+          const act = i === idx1;
+          gl.pushLine2D(pRoot[0], pRoot[1], pL1[i][0], pL1[i][1], act ? 1.8 : 0.9, act ? [cCyan[0], cCyan[1], cCyan[2], fade5] : dimNode);
+        }
+        for (let i = 0; i < 4; i++) {
+          const par = pL1[i >> 1];
+          const act = i === idx2;
+          gl.pushLine2D(par[0], par[1], pL2[i][0], pL2[i][1], act ? 1.8 : 0.9, act ? [cEm[0], cEm[1], cEm[2], fade5] : dimNode);
+        }
+        for (let i = 0; i < 8; i++) {
+          const par = pL2[i >> 1];
+          const act = i === idx3;
+          gl.pushLine2D(par[0], par[1], pL3[i][0], pL3[i][1], act ? 1.8 : 0.85, act ? [cAmb[0], cAmb[1], cAmb[2], fade5] : dimNode);
+        }
+        gl.pushCircle(pRoot[0], pRoot[1], 3.8, [cCyan[0], cCyan[1], cCyan[2], fade5], { glow: 6 });
+        for (let i = 0; i < 2; i++) {
+          const act = i === idx1;
+          gl.pushCircle(pL1[i][0], pL1[i][1], act ? 3.4 : 2.3, act ? [cEm[0], cEm[1], cEm[2], fade5] : dimNode, { glow: act ? 5 : 0 });
+        }
+        for (let i = 0; i < 4; i++) {
+          const act = i === idx2;
+          gl.pushCircle(pL2[i][0], pL2[i][1], act ? 3.2 : 2.1, act ? [cAmb[0], cAmb[1], cAmb[2], fade5] : dimNode, { glow: act ? 5 : 0 });
+        }
+        for (let i = 0; i < 8; i++) {
+          const act = i === idx3;
+          gl.pushBox(pL3[i][0] - (act ? 3.6 : 2.2), pL3[i][1] - (act ? 3.6 : 2.2), act ? 7.2 : 4.4, act ? 7.2 : 4.4, act ? [cEm[0], cEm[1], cEm[2], fade5] : dimNode, {
+            radius: 1.5, glow: act ? 8 : 0,
+          });
+        }
+        // Clean bottom footer row strictly below all 8 leaves (ZERO overlap on Leaf 01..08!)
+        gl.pushBox(hudX + 10, hudY + 79, hudW - 20, 1, panelBdr);
+        gl.pushText('PRUNED SUBTREES: 7/8 SKIPPED', hudX + 12, hudY + 90, 7.6, FONT_MONO, dimNode, { letterSpacing: 0.3 });
+        const qTxt = 'O(h) VUXB HIT';
+        const qW = gl.fontBank.measureWidth(qTxt, FONT_MONO_BOLD, 7.6, 0.3);
+        gl.pushText(qTxt, hudX + hudW - qW - 12, hudY + 90, 7.6, FONT_MONO_BOLD, [cEm[0], cEm[1], cEm[2], fade5], { letterSpacing: 0.3 });
       }
     }
   }

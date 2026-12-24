@@ -5699,6 +5699,251 @@ pub fn studio_render_frame_with_ui_cache(
     }
 }
 
+// ============================================================================
+// Converged Pure-Vector `VUX-Studio` Multi-Pane Workbench Layout (`VUX-SPEC-12` P3.1)
+// ============================================================================
+
+/// Canonical 7-pane converged `VUX-Studio` workbench panels (`VUX-SPEC-12` P3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum WorkbenchPane {
+    Canvas = 0,
+    Dsl = 1,
+    GenUi = 2,
+    Inspector = 3,
+    Timeline = 4,
+    TargetMatrix = 5,
+    ProblemsProofs = 6,
+}
+
+impl WorkbenchPane {
+    pub const ALL: [Self; 7] = [
+        Self::Canvas,
+        Self::Dsl,
+        Self::GenUi,
+        Self::Inspector,
+        Self::Timeline,
+        Self::TargetMatrix,
+        Self::ProblemsProofs,
+    ];
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v % 7 {
+            0 => Self::Canvas,
+            1 => Self::Dsl,
+            2 => Self::GenUi,
+            3 => Self::Inspector,
+            4 => Self::Timeline,
+            5 => Self::TargetMatrix,
+            _ => Self::ProblemsProofs,
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Canvas => "canvas",
+            Self::Dsl => "dsl",
+            Self::GenUi => "genui",
+            Self::Inspector => "inspector",
+            Self::Timeline => "timeline",
+            Self::TargetMatrix => "target_matrix",
+            Self::ProblemsProofs => "problems_proofs",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Canvas => "CANVAS",
+            Self::Dsl => "DSL",
+            Self::GenUi => "GENUI",
+            Self::Inspector => "INSPECT",
+            Self::Timeline => "TIMELINE",
+            Self::TargetMatrix => "TARGETS",
+            Self::ProblemsProofs => "PROOFS",
+        }
+    }
+}
+
+/// Deterministic CSS-pixel rectangle for a single workbench pane (`0` overlap guarantee).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub visible: bool,
+}
+
+impl PaneRect {
+    pub const HIDDEN: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+        visible: false,
+    };
+
+    #[inline]
+    pub fn contains(self, px: f64, py: f64) -> bool {
+        self.visible
+            && px >= self.x
+            && px <= self.x + self.w
+            && py >= self.y
+            && py <= self.y + self.h
+    }
+}
+
+/// Deterministic multi-pane geometry for `VUX-Studio` across `BuilderMode::{Play, Craft, Engineer}`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkbenchLayout {
+    pub width: f64,
+    pub height: f64,
+    pub mode: BuilderMode,
+    pub active_pane: WorkbenchPane,
+    pub topbar: PaneRect,
+    pub dsl: PaneRect,
+    pub canvas: PaneRect,
+    pub inspector: PaneRect,
+    pub bottom_dock: PaneRect,
+}
+
+impl WorkbenchLayout {
+    pub fn compute(w: f64, h: f64, mode: BuilderMode, active_pane: WorkbenchPane) -> Self {
+        let width = if w.is_finite() { w } else { 1280.0 }.clamp(320.0, 4096.0);
+        let height = if h.is_finite() { h } else { 720.0 }.clamp(240.0, 2160.0);
+        let pad = 6.0;
+        let top_h = 44.0;
+        let topbar = PaneRect {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h: top_h,
+            visible: true,
+        };
+        let body_y = top_h + pad;
+        let body_h = (height - body_y - pad).max(120.0);
+
+        match mode {
+            BuilderMode::Play => Self {
+                width,
+                height,
+                mode,
+                active_pane,
+                topbar,
+                dsl: PaneRect::HIDDEN,
+                canvas: PaneRect {
+                    x: pad,
+                    y: body_y,
+                    w: (width - 2.0 * pad).max(120.0),
+                    h: body_h,
+                    visible: true,
+                },
+                inspector: PaneRect::HIDDEN,
+                bottom_dock: PaneRect::HIDDEN,
+            },
+            BuilderMode::Craft => {
+                let insp_w = (width * 0.24).clamp(220.0, 340.0).min(width * 0.42);
+                let dock_h = (body_h * 0.24).clamp(110.0, 190.0);
+                let main_h = (body_h - dock_h - pad).max(120.0);
+                let canvas_w = (width - insp_w - 3.0 * pad).max(160.0);
+                Self {
+                    width,
+                    height,
+                    mode,
+                    active_pane,
+                    topbar,
+                    dsl: PaneRect::HIDDEN,
+                    canvas: PaneRect {
+                        x: pad,
+                        y: body_y,
+                        w: canvas_w,
+                        h: main_h,
+                        visible: true,
+                    },
+                    inspector: PaneRect {
+                        x: pad + canvas_w + pad,
+                        y: body_y,
+                        w: insp_w,
+                        h: main_h,
+                        visible: true,
+                    },
+                    bottom_dock: PaneRect {
+                        x: pad,
+                        y: body_y + main_h + pad,
+                        w: (width - 2.0 * pad).max(160.0),
+                        h: dock_h,
+                        visible: true,
+                    },
+                }
+            }
+            BuilderMode::Engineer => {
+                let left_w = (width * 0.30).clamp(220.0, 440.0).min(width * 0.36);
+                let right_w = (width * 0.23).clamp(200.0, 320.0).min(width * 0.30);
+                let dock_h = (body_h * 0.24).clamp(110.0, 190.0);
+                let main_h = (body_h - dock_h - pad).max(120.0);
+                let canvas_w = (width - left_w - right_w - 4.0 * pad).max(160.0);
+                Self {
+                    width,
+                    height,
+                    mode,
+                    active_pane,
+                    topbar,
+                    dsl: PaneRect {
+                        x: pad,
+                        y: body_y,
+                        w: left_w,
+                        h: main_h,
+                        visible: true,
+                    },
+                    canvas: PaneRect {
+                        x: pad + left_w + pad,
+                        y: body_y,
+                        w: canvas_w,
+                        h: main_h,
+                        visible: true,
+                    },
+                    inspector: PaneRect {
+                        x: pad + left_w + pad + canvas_w + pad,
+                        y: body_y,
+                        w: right_w,
+                        h: main_h,
+                        visible: true,
+                    },
+                    bottom_dock: PaneRect {
+                        x: pad,
+                        y: body_y + main_h + pad,
+                        w: (width - 2.0 * pad).max(160.0),
+                        h: dock_h,
+                        visible: true,
+                    },
+                }
+            }
+        }
+    }
+
+    /// Hit-tests `(px, py)` against the active multi-pane layout rectangles.
+    pub fn hit_test_pane(&self, px: f64, py: f64) -> WorkbenchPane {
+        if self.dsl.contains(px, py) {
+            if self.active_pane == WorkbenchPane::GenUi {
+                WorkbenchPane::GenUi
+            } else {
+                WorkbenchPane::Dsl
+            }
+        } else if self.inspector.contains(px, py) {
+            WorkbenchPane::Inspector
+        } else if self.bottom_dock.contains(px, py) {
+            match self.active_pane {
+                WorkbenchPane::Timeline
+                | WorkbenchPane::TargetMatrix
+                | WorkbenchPane::ProblemsProofs => self.active_pane,
+                _ => WorkbenchPane::ProblemsProofs,
+            }
+        } else {
+            WorkbenchPane::Canvas
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5952,250 +6197,5 @@ mod tests {
         assert!(eng.dsl.visible && eng.inspector.visible && eng.bottom_dock.visible);
         assert!(eng.canvas.x + eng.canvas.w <= eng.inspector.x + 1.0);
         assert!(eng.dsl.x + eng.dsl.w <= eng.canvas.x + 1.0);
-    }
-}
-
-// ============================================================================
-// Converged Pure-Vector `VUX-Studio` Multi-Pane Workbench Layout (`VUX-SPEC-12` P3.1)
-// ============================================================================
-
-/// Canonical 7-pane converged `VUX-Studio` workbench panels (`VUX-SPEC-12` P3.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum WorkbenchPane {
-    Canvas = 0,
-    Dsl = 1,
-    GenUi = 2,
-    Inspector = 3,
-    Timeline = 4,
-    TargetMatrix = 5,
-    ProblemsProofs = 6,
-}
-
-impl WorkbenchPane {
-    pub const ALL: [Self; 7] = [
-        Self::Canvas,
-        Self::Dsl,
-        Self::GenUi,
-        Self::Inspector,
-        Self::Timeline,
-        Self::TargetMatrix,
-        Self::ProblemsProofs,
-    ];
-
-    pub const fn from_u8(v: u8) -> Self {
-        match v % 7 {
-            0 => Self::Canvas,
-            1 => Self::Dsl,
-            2 => Self::GenUi,
-            3 => Self::Inspector,
-            4 => Self::Timeline,
-            5 => Self::TargetMatrix,
-            _ => Self::ProblemsProofs,
-        }
-    }
-
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Canvas => "canvas",
-            Self::Dsl => "dsl",
-            Self::GenUi => "genui",
-            Self::Inspector => "inspector",
-            Self::Timeline => "timeline",
-            Self::TargetMatrix => "target_matrix",
-            Self::ProblemsProofs => "problems_proofs",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Canvas => "CANVAS",
-            Self::Dsl => "DSL",
-            Self::GenUi => "GENUI",
-            Self::Inspector => "INSPECT",
-            Self::Timeline => "TIMELINE",
-            Self::TargetMatrix => "TARGETS",
-            Self::ProblemsProofs => "PROOFS",
-        }
-    }
-}
-
-/// Deterministic CSS-pixel rectangle for a single workbench pane (`0` overlap guarantee).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PaneRect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    pub visible: bool,
-}
-
-impl PaneRect {
-    pub const HIDDEN: Self = Self {
-        x: 0.0,
-        y: 0.0,
-        w: 0.0,
-        h: 0.0,
-        visible: false,
-    };
-
-    #[inline]
-    pub fn contains(self, px: f64, py: f64) -> bool {
-        self.visible
-            && px >= self.x
-            && px <= self.x + self.w
-            && py >= self.y
-            && py <= self.y + self.h
-    }
-}
-
-/// Deterministic multi-pane geometry for `VUX-Studio` across `BuilderMode::{Play, Craft, Engineer}`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WorkbenchLayout {
-    pub width: f64,
-    pub height: f64,
-    pub mode: BuilderMode,
-    pub active_pane: WorkbenchPane,
-    pub topbar: PaneRect,
-    pub dsl: PaneRect,
-    pub canvas: PaneRect,
-    pub inspector: PaneRect,
-    pub bottom_dock: PaneRect,
-}
-
-impl WorkbenchLayout {
-    pub fn compute(w: f64, h: f64, mode: BuilderMode, active_pane: WorkbenchPane) -> Self {
-        let width = if w.is_finite() { w } else { 1280.0 }.clamp(320.0, 4096.0);
-        let height = if h.is_finite() { h } else { 720.0 }.clamp(240.0, 2160.0);
-        let pad = 6.0;
-        let top_h = 44.0;
-        let topbar = PaneRect {
-            x: 0.0,
-            y: 0.0,
-            w: width,
-            h: top_h,
-            visible: true,
-        };
-        let body_y = top_h + pad;
-        let body_h = (height - body_y - pad).max(120.0);
-
-        match mode {
-            BuilderMode::Play => Self {
-                width,
-                height,
-                mode,
-                active_pane,
-                topbar,
-                dsl: PaneRect::HIDDEN,
-                canvas: PaneRect {
-                    x: pad,
-                    y: body_y,
-                    w: (width - 2.0 * pad).max(120.0),
-                    h: body_h,
-                    visible: true,
-                },
-                inspector: PaneRect::HIDDEN,
-                bottom_dock: PaneRect::HIDDEN,
-            },
-            BuilderMode::Craft => {
-                let insp_w = (width * 0.24).clamp(220.0, 340.0).min(width * 0.42);
-                let dock_h = (body_h * 0.24).clamp(110.0, 190.0);
-                let main_h = (body_h - dock_h - pad).max(120.0);
-                let canvas_w = (width - insp_w - 3.0 * pad).max(160.0);
-                Self {
-                    width,
-                    height,
-                    mode,
-                    active_pane,
-                    topbar,
-                    dsl: PaneRect::HIDDEN,
-                    canvas: PaneRect {
-                        x: pad,
-                        y: body_y,
-                        w: canvas_w,
-                        h: main_h,
-                        visible: true,
-                    },
-                    inspector: PaneRect {
-                        x: pad + canvas_w + pad,
-                        y: body_y,
-                        w: insp_w,
-                        h: main_h,
-                        visible: true,
-                    },
-                    bottom_dock: PaneRect {
-                        x: pad,
-                        y: body_y + main_h + pad,
-                        w: (width - 2.0 * pad).max(160.0),
-                        h: dock_h,
-                        visible: true,
-                    },
-                }
-            }
-            BuilderMode::Engineer => {
-                let left_w = (width * 0.30).clamp(220.0, 440.0).min(width * 0.36);
-                let right_w = (width * 0.23).clamp(200.0, 320.0).min(width * 0.30);
-                let dock_h = (body_h * 0.24).clamp(110.0, 190.0);
-                let main_h = (body_h - dock_h - pad).max(120.0);
-                let canvas_w = (width - left_w - right_w - 4.0 * pad).max(160.0);
-                Self {
-                    width,
-                    height,
-                    mode,
-                    active_pane,
-                    topbar,
-                    dsl: PaneRect {
-                        x: pad,
-                        y: body_y,
-                        w: left_w,
-                        h: main_h,
-                        visible: true,
-                    },
-                    canvas: PaneRect {
-                        x: pad + left_w + pad,
-                        y: body_y,
-                        w: canvas_w,
-                        h: main_h,
-                        visible: true,
-                    },
-                    inspector: PaneRect {
-                        x: pad + left_w + pad + canvas_w + pad,
-                        y: body_y,
-                        w: right_w,
-                        h: main_h,
-                        visible: true,
-                    },
-                    bottom_dock: PaneRect {
-                        x: pad,
-                        y: body_y + main_h + pad,
-                        w: (width - 2.0 * pad).max(160.0),
-                        h: dock_h,
-                        visible: true,
-                    },
-                }
-            }
-        }
-    }
-
-    /// Hit-tests `(px, py)` against the active multi-pane layout rectangles.
-    pub fn hit_test_pane(&self, px: f64, py: f64) -> WorkbenchPane {
-        if self.dsl.contains(px, py) {
-            if self.active_pane == WorkbenchPane::GenUi {
-                WorkbenchPane::GenUi
-            } else {
-                WorkbenchPane::Dsl
-            }
-        } else if self.inspector.contains(px, py) {
-            WorkbenchPane::Inspector
-        } else if self.bottom_dock.contains(px, py) {
-            match self.active_pane {
-                WorkbenchPane::Timeline
-                | WorkbenchPane::TargetMatrix
-                | WorkbenchPane::ProblemsProofs => self.active_pane,
-                _ => WorkbenchPane::ProblemsProofs,
-            }
-        } else {
-            WorkbenchPane::Canvas
-        }
     }
 }

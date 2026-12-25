@@ -17,25 +17,31 @@
     "unsafe_block_count": 0
   },
   "wasm_artifact": {
-    "size_bytes": 4941262,
-    "sha256": "0c367226c9374b9bc7687c299793c2fde4cb7804388d067502325ce33a9a6323",
+    "size_bytes": 5063763,
+    "sha256": "d5f0d96a2b2eab7cc4a32073e8d7dd0ab545e35929cf826547db8c4c0b24260a",
     "import_count": 0,
     "exports": [
       "memory:memory",
       "wasm_arena_remaining_bytes:function",
       "wasm_digest_byte:function",
       "wasm_dsl_digest_byte:function",
+      "wasm_dsl_ide_exec_action:function",
+      "wasm_dsl_ide_get_preset_count:function",
       "wasm_dsl_ide_init:function",
       "wasm_dsl_ide_key_down:function",
       "wasm_dsl_ide_load_preset:function",
       "wasm_dsl_ide_pointer_down:function",
+      "wasm_dsl_ide_preview_pointer:function",
       "wasm_dsl_ide_render_frame:function",
       "wasm_dsl_ide_set_source:function",
+      "wasm_dsl_ide_snapshot_json_len:function",
+      "wasm_dsl_ide_snapshot_json_ptr:function",
       "wasm_dsl_ide_src_cap:function",
       "wasm_dsl_ide_src_len:function",
       "wasm_dsl_ide_src_ptr:function",
       "wasm_dsl_ide_status_json_len:function",
       "wasm_dsl_ide_status_json_ptr:function",
+      "wasm_dsl_ide_sync_snapshot:function",
       "wasm_hci_ptc_digest_byte:function",
       "wasm_last_error_code:function",
       "wasm_metric:function",
@@ -207,10 +213,10 @@
     "host_triple": "x86_64-pc-windows-msvc",
     "wasm_target": "wasm32-unknown-unknown"
   },
-  "deterministic_payload_sha256": "dae786a9c5ffd17c2443a5bf7b7a9adb5ad5dd250f5b7592a85e349702c6f916",
+  "deterministic_payload_sha256": "49e61eb717fe93c38582e26089629efe8c34338955f9be0f09cf994743a9fbe6",
   "run_metadata": {
-    "timestamp_utc": "2026-12-21T20:49:56Z",
-    "wasm_run1_ms": 242.33,
-    "wall_clock_ms": 74769.71
+    "timestamp_utc": "2026-12-25T21:55:52Z",
+    "wasm_run1_ms": 346.27,
+    "wall_clock_ms": 9909.16
   }
 }

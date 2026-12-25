@@ -32,6 +32,8 @@ use crate::codec_io::{JsonVal, sha256_hex};
 const MAX_HTTP_REQUEST_BYTES: usize = 512 * 1024;
 /// Maximum served `.html` file size (256 KiB, matching WASM32 `.bss` staging buffer).
 const MAX_LIVE_HTML_BYTES: usize = 256 * 1024;
+/// Maximum served static `/vux/*` portal asset size (8 MiB, covers JS bundles & VUXF font banks).
+const MAX_VUX_ASSET_BYTES: usize = 8 * 1024 * 1024;
 
 /// Built-in daylight Web UI showcase HTML target (`showcase.html`).
 pub const BUILTIN_WEB_SHOWCASE_HTML: &str = r##"<!DOCTYPE html>
@@ -243,6 +245,87 @@ pub fn resolve_confined_html_file(root_dir: &Path, requested: &str) -> Result<Pa
     Ok(canon_file)
 }
 
+/// Validates a requested `/vux/<filename>` segment (CWE-22): strictly a single normal
+/// path segment with `.js` or `.vuxf` extension, rejecting traversal, slashes, NUL, and drive prefixes.
+fn validate_vux_asset_name(requested: &str) -> Result<(String, &'static str), &'static str> {
+    if requested.is_empty()
+        || requested.contains('\0')
+        || requested.contains('/')
+        || requested.contains('\\')
+        || requested.contains("..")
+        || requested.contains(':')
+    {
+        return Err("path traversal or invalid vux asset filename rejected");
+    }
+    let decoded = percent_decode_simple(requested);
+    if decoded.is_empty()
+        || decoded.contains('\0')
+        || decoded.contains('/')
+        || decoded.contains('\\')
+        || decoded.contains("..")
+        || decoded.contains(':')
+        || decoded.contains('%')
+    {
+        return Err("path traversal or invalid vux asset filename rejected");
+    }
+    let rel = Path::new(&decoded);
+    let mut comps = rel.components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => return Err("vux asset filename must be a single normal path segment"),
+    }
+    let lower = decoded.to_ascii_lowercase();
+    let mime = if lower.ends_with(".js") {
+        "application/javascript; charset=utf-8"
+    } else if lower.ends_with(".vuxf") {
+        "application/octet-stream"
+    } else {
+        return Err("only .js and .vuxf assets may be served from /vux/");
+    };
+    Ok((decoded, mime))
+}
+
+/// Resolves `docs/portal/vux/` relative to `studio_dir.parent()` using canonical paths.
+pub fn resolve_vux_portal_dir(studio_dir: &Path) -> Option<PathBuf> {
+    let canon_studio = fs::canonicalize(studio_dir).ok()?;
+    let parent = canon_studio.parent()?;
+    let candidate = parent.join("docs").join("portal").join("vux");
+    fs::canonicalize(&candidate).ok().filter(|p| p.is_dir())
+}
+
+/// Resolves a `/vux/<filename>` asset strictly confined inside `vux_dir` (CWE-22 + CWE-59).
+pub fn resolve_confined_vux_asset(
+    vux_dir: &Path,
+    requested: &str,
+) -> Result<(PathBuf, &'static str), (u16, &'static str, &'static str)> {
+    let (decoded, mime) =
+        validate_vux_asset_name(requested).map_err(|msg| (403, "Forbidden", msg))?;
+    let canon_root = fs::canonicalize(vux_dir)
+        .map_err(|_| (404, "Not Found", "vux portal asset directory not found"))?;
+    let candidate = canon_root.join(&decoded);
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| (404, "Not Found", "vux asset not found"))?;
+    if meta.file_type().is_symlink() {
+        return Err((403, "Forbidden", "symlink rejected inside vux root"));
+    }
+    let canon_file = fs::canonicalize(&candidate)
+        .map_err(|_| (403, "Forbidden", "vux asset canonicalization rejected"))?;
+    if !canon_file.starts_with(&canon_root) {
+        return Err((
+            403,
+            "Forbidden",
+            "symlink/junction escape outside vux root rejected",
+        ));
+    }
+    if !canon_file.is_file() {
+        return Err((403, "Forbidden", "vux asset target is not a regular file"));
+    }
+    if meta.len() > MAX_VUX_ASSET_BYTES as u64 {
+        return Err((413, "Payload Too Large", "vux asset exceeds 8 MiB cap"));
+    }
+    Ok((canon_file, mime))
+}
+
 /// Resolves the `studio/` directory containing `index.html` and `vux_wasm_shim.wasm`.
 pub fn resolve_studio_dir(explicit: Option<&str>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
@@ -382,7 +465,7 @@ pub fn run_serve_cli(args: &[String]) -> Result<u8, String> {
     );
     println!("  studio_dir : {}", studio_dir.display());
     println!("  target     : {:?}", target);
-    println!("  endpoints  : GET / | GET /api/live | GET /api/pages | POST /api/compile | GET /api/health");
+    println!("  endpoints  : GET / | GET /ide/ | GET /vux/<asset> | GET /api/live | GET /api/pages | POST /api/compile | GET /api/health");
 
     let active_conns = Arc::new(AtomicUsize::new(0));
     const MAX_CONCURRENT_CONNS: usize = 32;
@@ -475,7 +558,11 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/index.html missing"),
             }
         }
-        ("GET", "/dsl") | ("GET", "/dsl_ide.html") => {
+        ("GET", "/dsl")
+        | ("GET", "/dsl_ide.html")
+        | ("GET", "/ide")
+        | ("GET", "/ide/")
+        | ("GET", "/ide/index.html") => {
             let p = ctx.studio_dir.join("dsl_ide.html");
             match fs::read(&p) {
                 Ok(bytes) => write_http_response(
@@ -491,7 +578,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "studio/dsl_ide.html missing"),
             }
         }
-        ("GET", "/vux_wasm_shim.wasm") => {
+        ("GET", "/vux_wasm_shim.wasm") | ("GET", "/ide/vux_wasm_shim.wasm") => {
             let p = ctx.studio_dir.join("vux_wasm_shim.wasm");
             match fs::read(&p) {
                 Ok(bytes) => write_http_response(
@@ -503,6 +590,24 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) {
                     None,
                 ),
                 Err(_) => write_json_error(&mut stream, 404, "Not Found", "vux_wasm_shim.wasm missing"),
+            }
+        }
+        ("GET", p) if p.starts_with("/vux/") => {
+            let req_name = &p["/vux/".len()..];
+            if let Err(msg) = validate_vux_asset_name(req_name) {
+                write_json_error(&mut stream, 403, "Forbidden", msg);
+                return;
+            }
+            let Some(vux_dir) = resolve_vux_portal_dir(&ctx.studio_dir) else {
+                write_json_error(&mut stream, 404, "Not Found", "docs/portal/vux directory missing");
+                return;
+            };
+            match resolve_confined_vux_asset(&vux_dir, req_name) {
+                Ok((resolved, mime)) => match fs::read(&resolved) {
+                    Ok(bytes) => write_http_response(&mut stream, 200, "OK", mime, &bytes, None),
+                    Err(_) => write_json_error(&mut stream, 404, "Not Found", "vux asset unreadable"),
+                },
+                Err((status, reason, msg)) => write_json_error(&mut stream, status, reason, msg),
             }
         }
         ("GET", "/workbench") | ("GET", "/vux_studio.html") | ("GET", "/studio") => {
@@ -1370,6 +1475,201 @@ mod tests {
         assert!(
             smuggle_resp.starts_with("HTTP/1.1 400 Bad Request"),
             "Dual CL+TE smuggling must be rejected with 400: {smuggle_resp}"
+        );
+
+        handle.stop();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cwe22_cwe59_confined_vux_assets_and_symlink_rejection() {
+        let tmp = std::env::temp_dir().join("vux_serve_vux_cwe22_cwe59_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let vux_dir = tmp.join("docs").join("portal").join("vux");
+        let outside_dir = tmp.join("outside");
+        fs::create_dir_all(&vux_dir).expect("mkdir vux");
+        fs::create_dir_all(&outside_dir).expect("mkdir outside");
+
+        fs::write(vux_dir.join("vux-ide.js"), "export const ok = 1;").expect("write js");
+        fs::write(vux_dir.join("vux-slug-fonts.vuxf"), b"VUXF\x01\x00\x00\x00").expect("write vuxf");
+        fs::write(vux_dir.join("secret.txt"), "blocked").expect("write txt");
+        fs::write(vux_dir.join("page.html"), "<html></html>").expect("write html");
+        let outside_js = outside_dir.join("escape.js");
+        fs::write(&outside_js, "export const leaked = true;").expect("write outside js");
+
+        let (js_path, js_mime) =
+            resolve_confined_vux_asset(&vux_dir, "vux-ide.js").expect("vux-ide.js allowed");
+        assert_eq!(js_mime, "application/javascript; charset=utf-8");
+        assert!(js_path.ends_with("vux-ide.js"));
+
+        let (vuxf_path, vuxf_mime) =
+            resolve_confined_vux_asset(&vux_dir, "vux-slug-fonts.vuxf").expect("vuxf allowed");
+        assert_eq!(vuxf_mime, "application/octet-stream");
+        assert!(vuxf_path.ends_with("vux-slug-fonts.vuxf"));
+
+        // Path traversal, bad extensions, null bytes, multi-segment, and drive prefixes -> 403
+        for bad in [
+            "",
+            "../outside/escape.js",
+            "..\\outside\\escape.js",
+            "%2e%2e%2foutside%2fescape.js",
+            "sub/vux-ide.js",
+            "vux-ide.js\0.txt",
+            "secret.txt",
+            "page.html",
+            "vux_wasm_shim.wasm",
+            "C:vux-ide.js",
+        ] {
+            let err = resolve_confined_vux_asset(&vux_dir, bad).expect_err(bad);
+            assert_eq!(err.0, 403, "expected 403 for '{bad}', got {err:?}");
+        }
+
+        // Valid extension but missing file -> 404
+        let miss = resolve_confined_vux_asset(&vux_dir, "does-not-exist.js").expect_err("missing");
+        assert_eq!(miss.0, 404, "expected 404 for missing js, got {miss:?}");
+
+        // CWE-59 symlink / junction escape rejection -> 403
+        #[cfg(unix)]
+        {
+            let sym = vux_dir.join("sym_escape.js");
+            std::os::unix::fs::symlink(&outside_js, &sym).expect("unix symlink");
+            let sym_err = resolve_confined_vux_asset(&vux_dir, "sym_escape.js")
+                .expect_err("unix symlink must be rejected");
+            assert_eq!(sym_err.0, 403, "expected 403 for symlink, got {sym_err:?}");
+            let _ = fs::remove_file(&sym);
+        }
+        #[cfg(windows)]
+        {
+            let sym = vux_dir.join("sym_escape.js");
+            if std::os::windows::fs::symlink_file(&outside_js, &sym).is_ok() {
+                let sym_err = resolve_confined_vux_asset(&vux_dir, "sym_escape.js")
+                    .expect_err("windows file symlink must be rejected");
+                assert_eq!(sym_err.0, 403, "expected 403 for file symlink, got {sym_err:?}");
+                let _ = fs::remove_file(&sym);
+            }
+            // Directory junction works unprivileged on Windows and must also be rejected with 403.
+            let junc = vux_dir.join("junc_escape.js");
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &junc.to_string_lossy(),
+                    &outside_dir.to_string_lossy(),
+                ])
+                .status();
+            if let Ok(st) = status
+                && st.success()
+            {
+                let junc_err = resolve_confined_vux_asset(&vux_dir, "junc_escape.js")
+                    .expect_err("windows junction must be rejected");
+                assert_eq!(junc_err.0, 403, "expected 403 for junction, got {junc_err:?}");
+                let _ = fs::remove_dir(&junc);
+            }
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn live_tcp_server_serves_ide_routes_and_confined_vux_portal_assets() {
+        let tmp = std::env::temp_dir().join("vux_serve_ide_routes_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let studio_dir = tmp.join("studio");
+        let vux_dir = tmp.join("docs").join("portal").join("vux");
+        fs::create_dir_all(&studio_dir).expect("mkdir studio");
+        fs::create_dir_all(&vux_dir).expect("mkdir vux");
+
+        fs::write(studio_dir.join("index.html"), "<!DOCTYPE html><canvas id=\"vux\"></canvas>")
+            .expect("write index");
+        fs::write(
+            studio_dir.join("dsl_ide.html"),
+            "<!DOCTYPE html><body><canvas id=\"vux\"></canvas><script type=\"module\" src=\"../vux/vux-ide.js\"></script></body>",
+        )
+        .expect("write dsl_ide");
+        fs::write(studio_dir.join("vux_wasm_shim.wasm"), b"\x00asm\x01\x00\x00\x00")
+            .expect("write wasm");
+        fs::write(vux_dir.join("vux-ide.js"), "export function bootIde() { return 42; }")
+            .expect("write vux-ide.js");
+        fs::write(vux_dir.join("vux-slug-fonts.vuxf"), b"VUXF_FONT_BANK")
+            .expect("write vuxf");
+        fs::write(vux_dir.join("secret.txt"), "not allowed").expect("write secret");
+
+        let handle = start_server_background(ServeConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            target: ServeTarget::Builtin,
+            studio_dir,
+        })
+        .expect("start server");
+
+        // 1. /ide, /ide/, /ide/index.html all serve dsl_ide.html
+        for route in ["/ide", "/ide/", "/ide/index.html"] {
+            let req = format!("GET {route} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let resp = http_raw(handle.addr, &req);
+            assert!(
+                resp.starts_with("HTTP/1.1 200 OK"),
+                "{route} expected 200 OK: {resp}"
+            );
+            assert!(
+                resp.contains("Content-Type: text/html; charset=utf-8"),
+                "{route} wrong content-type: {resp}"
+            );
+            assert!(
+                resp.contains("vux-ide.js"),
+                "{route} missing dsl_ide.html payload: {resp}"
+            );
+        }
+
+        // 2. /ide/vux_wasm_shim.wasm serves application/wasm
+        let wasm_resp = http_raw(
+            handle.addr,
+            "GET /ide/vux_wasm_shim.wasm HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(wasm_resp.starts_with("HTTP/1.1 200 OK"), "wasm failed: {wasm_resp}");
+        assert!(wasm_resp.contains("Content-Type: application/wasm"));
+        assert!(wasm_resp.contains("\x00asm"));
+
+        // 3. /vux/vux-ide.js serves application/javascript; charset=utf-8
+        let js_resp = http_raw(
+            handle.addr,
+            "GET /vux/vux-ide.js HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(js_resp.starts_with("HTTP/1.1 200 OK"), "vux-ide.js failed: {js_resp}");
+        assert!(js_resp.contains("Content-Type: application/javascript; charset=utf-8"));
+        assert!(js_resp.contains("bootIde"));
+
+        // 4. /vux/vux-slug-fonts.vuxf serves application/octet-stream
+        let vuxf_resp = http_raw(
+            handle.addr,
+            "GET /vux/vux-slug-fonts.vuxf HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(vuxf_resp.starts_with("HTTP/1.1 200 OK"), "vuxf failed: {vuxf_resp}");
+        assert!(vuxf_resp.contains("Content-Type: application/octet-stream"));
+        assert!(vuxf_resp.contains("VUXF_FONT_BANK"));
+
+        // 5. Traversal & disallowed extensions rejected with 403; missing valid ext returns 404
+        for bad_route in [
+            "/vux/../studio/dsl_ide.html",
+            "/vux/%2e%2e%2fstudio%2fdsl_ide.html",
+            "/vux/secret.txt",
+            "/vux/sub/vux-ide.js",
+        ] {
+            let req = format!("GET {bad_route} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let resp = http_raw(handle.addr, &req);
+            assert!(
+                resp.starts_with("HTTP/1.1 403 Forbidden"),
+                "{bad_route} must return 403 Forbidden: {resp}"
+            );
+        }
+
+        let miss_resp = http_raw(
+            handle.addr,
+            "GET /vux/not-here.js HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(
+            miss_resp.starts_with("HTTP/1.1 404 Not Found"),
+            "missing /vux/not-here.js must return 404: {miss_resp}"
         );
 
         handle.stop();

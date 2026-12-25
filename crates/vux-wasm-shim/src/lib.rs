@@ -3100,6 +3100,9 @@ pub extern "C" fn wasm_dsl_digest_byte(idx: u32) -> u8 {
 
 const MAX_DSL_IDE_SRC_BYTES: usize = 65_536;
 const MAX_DSL_IDE_STATUS_BYTES: usize = 32_768;
+const MAX_DSL_IDE_SNAPSHOT_BYTES: usize = 262_144;
+const MAX_DSL_IDE_ENTITY_OVERRIDES_BYTES: usize = 8_192;
+const MAX_DSL_IDE_VM_CACHE_BYTES: usize = 32_768;
 
 static DSL_IDE_INITIALIZED: AtomicU32 = AtomicU32::new(0);
 static DSL_IDE_SRC_BUF: [AtomicU8; MAX_DSL_IDE_SRC_BYTES] =
@@ -3143,6 +3146,18 @@ static DSL_IDE_TABSTOPS: [AtomicU32; 34] = [const { AtomicU32::new(0) }; 34];
 static DSL_IDE_STATUS_BUF: [AtomicU8; MAX_DSL_IDE_STATUS_BYTES] =
     [const { AtomicU8::new(0) }; MAX_DSL_IDE_STATUS_BYTES];
 static DSL_IDE_STATUS_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_SNAPSHOT_BUF: [AtomicU8; MAX_DSL_IDE_SNAPSHOT_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_SNAPSHOT_BYTES];
+static DSL_IDE_SNAPSHOT_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_ENTITY_OVERRIDES_BUF: [AtomicU8; MAX_DSL_IDE_ENTITY_OVERRIDES_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_ENTITY_OVERRIDES_BYTES];
+static DSL_IDE_ENTITY_OVERRIDES_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_VM_CACHE_VALID: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_VM_CACHE_SHA: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+static DSL_IDE_VM_CACHE_BUF: [AtomicU8; MAX_DSL_IDE_VM_CACHE_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_DSL_IDE_VM_CACHE_BYTES];
+static DSL_IDE_VM_CACHE_LEN: AtomicU32 = AtomicU32::new(0);
+static DSL_IDE_USING_LAST_GOOD: AtomicU32 = AtomicU32::new(0);
 
 fn atomic_read_string(buf: &[AtomicU8], len_atom: &AtomicU32) -> alloc::string::String {
     let n = (len_atom.load(Ordering::Relaxed) as usize).min(buf.len());
@@ -3172,10 +3187,138 @@ fn atomic_write_str(buf: &[AtomicU8], len_atom: &AtomicU32, s: &str) {
     len_atom.store(n as u32, Ordering::Relaxed);
 }
 
+fn clear_dsl_ide_transient_state() {
+    DSL_IDE_LAST_GOOD_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_UNDO_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_REDO_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_NAV_VP_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_NAV_HIST_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
+    DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_ENTITY_OVERRIDES_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_VM_CACHE_VALID.store(0, Ordering::Relaxed);
+    DSL_IDE_VM_CACHE_LEN.store(0, Ordering::Relaxed);
+    DSL_IDE_USING_LAST_GOOD.store(0, Ordering::Relaxed);
+}
+
+fn read_entity_overrides_map() -> alloc::collections::BTreeMap<alloc::string::String, alloc::string::String> {
+    let mut map = alloc::collections::BTreeMap::new();
+    let raw = atomic_read_string(&DSL_IDE_ENTITY_OVERRIDES_BUF, &DSL_IDE_ENTITY_OVERRIDES_LEN);
+    for line in raw.split('\n') {
+        if let Some((k, v)) = line.split_once('=')
+            && !k.is_empty()
+            && !v.is_empty()
+        {
+            map.insert(alloc::string::String::from(k), alloc::string::String::from(v));
+        }
+    }
+    map
+}
+
+fn apply_persisted_entity_overrides(sess: &mut vux_dsl::DslEditorSession) {
+    let overrides = read_entity_overrides_map();
+    if overrides.is_empty() {
+        return;
+    }
+    for (dom_id, encoded) in &overrides {
+        let Some(&eid) = sess.world.dom_index.get(dom_id) else {
+            continue;
+        };
+        let Some(ent) = sess.world.entities.get_mut(&eid) else {
+            continue;
+        };
+        if let Some(b_str) = encoded.strip_prefix("b:") {
+            let val = b_str == "1";
+            ent.attrs.insert(alloc::string::String::from("checked"), vux_dsl::DslValue::Bool(val));
+            if ent.kind == "radio" {
+                ent.attrs.insert(alloc::string::String::from("selected"), vux_dsl::DslValue::Bool(val));
+            }
+        } else if let Some(f_hex) = encoded.strip_prefix("f:")
+            && let Ok(bits) = u64::from_str_radix(f_hex, 16)
+        {
+            let v = f64::from_bits(bits);
+            if v.is_finite() {
+                ent.attrs.insert(alloc::string::String::from("value"), vux_dsl::DslValue::Number(v));
+            }
+        }
+    }
+}
+
+fn persist_entity_overrides(sess: &vux_dsl::DslEditorSession) {
+    use alloc::format;
+    let mut map = read_entity_overrides_map();
+    for ent in sess.world.entities.values() {
+        if matches!(ent.kind.as_str(), "switch" | "checkbox" | "radio") {
+            let chk = ent
+                .attrs
+                .get("checked")
+                .or_else(|| ent.attrs.get("selected"))
+                .is_some_and(vux_dsl::DslValue::as_bool);
+            map.insert(
+                ent.dom_id.clone(),
+                alloc::string::String::from(if chk { "b:1" } else { "b:0" }),
+            );
+        } else if ent.kind == "slider"
+            && let Some(v) = ent.attrs.get("value").and_then(vux_dsl::DslValue::as_f64)
+        {
+            map.insert(ent.dom_id.clone(), format!("f:{:016x}", v.to_bits()));
+        }
+    }
+    let mut out = alloc::string::String::new();
+    for (k, v) in map.iter().take(128) {
+        let entry = format!("{}={}\n", k, v);
+        if out.len() + entry.len() > MAX_DSL_IDE_ENTITY_OVERRIDES_BYTES {
+            break;
+        }
+        out.push_str(&entry);
+    }
+    atomic_write_str(&DSL_IDE_ENTITY_OVERRIDES_BUF, &DSL_IDE_ENTITY_OVERRIDES_LEN, &out);
+}
+
+fn vm_cache_matches(sha: &[u8; 32]) -> bool {
+    if DSL_IDE_VM_CACHE_VALID.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    for (i, &b) in sha.iter().enumerate() {
+        if DSL_IDE_VM_CACHE_SHA[i].load(Ordering::Relaxed) != b {
+            return false;
+        }
+    }
+    true
+}
+
+fn ensure_dsl_ide_vm_cache(sess: &mut vux_dsl::DslEditorSession, force_rerun: bool) -> alloc::string::String {
+    let sha = sess.compiled.bundle_sha256;
+    if !force_rerun && vm_cache_matches(&sha) {
+        return atomic_read_string(&DSL_IDE_VM_CACHE_BUF, &DSL_IDE_VM_CACHE_LEN);
+    }
+    if !sess.compiled.journeys.is_empty() && !sess.compiled.has_errors() {
+        sess.last_vm_report = Some(vux_dsl::VectorUxTestVm::run_bundle_suites(&sess.compiled));
+    } else {
+        sess.last_vm_report = None;
+    }
+    let vm_json = vux_dsl::serialize_ide_vm_json(sess.last_vm_report.as_ref());
+    if vm_json.len() <= MAX_DSL_IDE_VM_CACHE_BYTES {
+        for (i, &b) in sha.iter().enumerate() {
+            DSL_IDE_VM_CACHE_SHA[i].store(b, Ordering::Relaxed);
+        }
+        atomic_write_str(&DSL_IDE_VM_CACHE_BUF, &DSL_IDE_VM_CACHE_LEN, &vm_json);
+        DSL_IDE_VM_CACHE_VALID.store(1, Ordering::Relaxed);
+    } else {
+        DSL_IDE_VM_CACHE_VALID.store(0, Ordering::Relaxed);
+    }
+    vm_json
+}
+
 fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
+    load_dsl_ide_session_inner(true)
+}
+
+fn load_dsl_ide_session_inner(run_vm: bool) -> vux_dsl::DslEditorSession {
     use vux_dsl::{DslEditorSession, compile_dsl};
 
     if DSL_IDE_INITIALIZED.load(Ordering::Relaxed) == 0 {
+        clear_dsl_ide_transient_state();
         let sess = DslEditorSession::new_preset(0);
         persist_dsl_ide_session(&sess, false);
         DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
@@ -3184,7 +3327,7 @@ fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
 
     let src_use = atomic_read_string(&DSL_IDE_SRC_BUF, &DSL_IDE_SRC_LEN);
 
-    let mut sess = DslEditorSession::from_source(src_use);
+    let mut sess = DslEditorSession::from_source_with_vm(src_use, run_vm);
     sess.preset_index = DSL_IDE_PRESET.load(Ordering::Relaxed) as usize;
     sess.compile_revision = DSL_IDE_REV.load(Ordering::Relaxed).max(1);
     sess.mobile_pane = (DSL_IDE_MOBILE_PANE.load(Ordering::Relaxed) as u8).min(2);
@@ -3195,15 +3338,18 @@ fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
     sess.scroll_line = DSL_IDE_SCROLL.load(Ordering::Relaxed) as usize;
 
     // Preserve last-good preview world when current source has syntax/compile errors!
+    let mut used_last_good = false;
     if sess.compiled.has_errors() {
         let good_src = atomic_read_string(&DSL_IDE_LAST_GOOD_BUF, &DSL_IDE_LAST_GOOD_LEN);
         if !good_src.is_empty() {
             let good_bundle = compile_dsl(&good_src);
             if !good_bundle.screens.is_empty() {
                 sess.world = vux_dsl::RuntimeWorld::from_bundle(good_bundle);
+                used_last_good = true;
             }
         }
     }
+    DSL_IDE_USING_LAST_GOOD.store(u32::from(used_last_good), Ordering::Relaxed);
 
     // Restore persisted full Navigation FSM history stack + active viewport pointer (`ADV-07`)
     let saved_hist = atomic_read_string(&DSL_IDE_NAV_HIST_BUF, &DSL_IDE_NAV_HIST_LEN);
@@ -3227,6 +3373,9 @@ fn load_dsl_ide_session() -> vux_dsl::DslEditorSession {
             let _ = sess.world.go_to_viewport(&saved_vp);
         }
     }
+
+    // Re-apply persisted interactive widget overrides (switches, checkboxes, sliders)
+    apply_persisted_entity_overrides(&mut sess);
 
     // Restore undo / redo 1-level snapshot
     let undo_len = DSL_IDE_UNDO_LEN.load(Ordering::Relaxed) as usize;
@@ -3349,12 +3498,19 @@ fn persist_dsl_ide_session(sess: &vux_dsl::DslEditorSession, bump_rev: bool) {
     if !sess.context_menu_open {
         DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
     }
+    persist_entity_overrides(sess);
 }
 
-fn write_dsl_ide_status_json(
+#[allow(clippy::too_many_arguments)]
+fn write_dsl_ide_status_json_meta(
     sess: &vux_dsl::DslEditorSession,
-    frame: &vux_dsl::DslIdeFrame,
+    preview_entity_count: u32,
+    diag_error_count: u32,
+    diag_warning_count: u32,
+    ui_tris: u32,
     written_ui_tris: u32,
+    hit_zone_count: usize,
+    frame_sha256: &[u8; 32],
 ) {
     use alloc::format;
     use alloc::string::String;
@@ -3390,9 +3546,9 @@ fn write_dsl_ide_status_json(
     }
     out.push_str(&format!(
         "],\"entity_count\":{},\"error_count\":{},\"warning_count\":{},\"total_diagnostics\":{}",
-        frame.preview_entity_count,
-        frame.diag_error_count,
-        frame.diag_warning_count,
+        preview_entity_count,
+        diag_error_count,
+        diag_warning_count,
         sess.compiled.diagnostics.len()
     ));
     out.push_str(&format!(
@@ -3433,15 +3589,15 @@ fn write_dsl_ide_status_json(
     }
     out.push_str(&format!(
         "],\"ui_tris\":{},\"written_ui_tris\":{},\"hit_zone_count\":{},\"frame_count\":{},\"depth_bits\":{},\"wasm_imports\":{},\"arena_bytes\":{},\"frame_sha256\":\"",
-        frame.ui.tri_count,
+        ui_tris,
         written_ui_tris,
-        frame.hit_zones.len(),
+        hit_zone_count,
         DSL_IDE_FRAME_COUNT.load(Ordering::Relaxed),
         DSL_IDE_DEPTH_BITS.load(Ordering::Relaxed),
         DSL_IDE_WASM_IMPORTS.load(Ordering::Relaxed),
         arena_mark()
     ));
-    out.push_str(&bytes_hex(&frame.frame_sha256));
+    out.push_str(&bytes_hex(frame_sha256));
     out.push_str("\",\"status_banner\":\"");
     push_json_escaped(&mut out, &sess.status_banner);
     out.push_str("\",\"diagnostics\":[");
@@ -3480,13 +3636,79 @@ fn write_dsl_ide_status_json(
             "{{\"preset\":{},\"revision\":{},\"error_count\":{},\"warning_count\":{},\"ui_tris\":{},\"written_ui_tris\":{},\"diagnostics\":[]}}",
             sess.preset_index,
             DSL_IDE_REV.load(Ordering::Relaxed),
-            frame.diag_error_count,
-            frame.diag_warning_count,
-            frame.ui.tri_count,
+            diag_error_count,
+            diag_warning_count,
+            ui_tris,
             written_ui_tris,
         );
         atomic_write_str(&DSL_IDE_STATUS_BUF, &DSL_IDE_STATUS_LEN, &fallback);
     }
+}
+
+fn write_dsl_ide_status_json(
+    sess: &vux_dsl::DslEditorSession,
+    frame: &vux_dsl::DslIdeFrame,
+    written_ui_tris: u32,
+) {
+    write_dsl_ide_status_json_meta(
+        sess,
+        frame.preview_entity_count,
+        frame.diag_error_count,
+        frame.diag_warning_count,
+        frame.ui.tri_count,
+        written_ui_tris,
+        frame.hit_zones.len(),
+        &frame.frame_sha256,
+    );
+}
+
+fn write_dsl_ide_snapshot_from_session(
+    sess: &mut vux_dsl::DslEditorSession,
+    hover_cursor: Option<usize>,
+    force_vm_rerun: bool,
+) -> u32 {
+    let vm_json = ensure_dsl_ide_vm_cache(sess, force_vm_rerun);
+    let ctx_target = atomic_read_string(&DSL_IDE_CTX_TARGET_BUF, &DSL_IDE_CTX_TARGET_LEN);
+    let snap_ctx = vux_dsl::IdeSnapshotContext {
+        hover_cursor,
+        ctx_target_dom_id: &ctx_target,
+        arena_bytes: arena_mark() as u32,
+        depth_bits: DSL_IDE_DEPTH_BITS.load(Ordering::Relaxed),
+        wasm_imports: DSL_IDE_WASM_IMPORTS.load(Ordering::Relaxed),
+        cached_vm_json: Some(&vm_json),
+        using_last_good: DSL_IDE_USING_LAST_GOOD.load(Ordering::Relaxed) != 0,
+    };
+    let snap = vux_dsl::build_ide_snapshot_json(sess, &snap_ctx);
+    if snap.len() <= MAX_DSL_IDE_SNAPSHOT_BYTES {
+        atomic_write_str(&DSL_IDE_SNAPSHOT_BUF, &DSL_IDE_SNAPSHOT_LEN, &snap);
+    } else {
+        let fb = alloc::format!(
+            "{{\"ok\":{},\"revision\":{},\"preset_index\":{},\"preset_count\":{},\"presets\":[],\"compile_ms_x10\":1,\"using_last_good\":false,\"bundle_sha256\":\"\",\"state_sha256\":\"\",\"viewport_id\":\"\",\"active_route\":\"\",\"design_w\":640,\"design_h\":520,\"bg_rgba\":[0.0157,0.0275,0.0588,1.0],\"highlights\":[],\"diagnostics\":[],\"entities\":[],\"breadcrumbs\":[],\"completion\":{{\"open\":false,\"prefix\":\"\",\"replace_start\":0,\"replace_end\":0,\"items\":[]}},\"signature\":null,\"hover\":null,\"context_menu\":{{\"open\":false,\"x\":0,\"y\":0,\"target\":\"\",\"items\":[]}},\"vm\":{{\"ran\":false,\"passed\":0,\"failed\":0,\"total\":0,\"passed_steps\":0,\"total_steps\":0,\"suite_sha256\":\"\",\"junit_xml\":\"\",\"cases\":[]}},\"scopes\":[],\"events\":[],\"telemetry\":{{\"entity_count\":{},\"error_count\":{},\"warning_count\":{},\"fixable_count\":0,\"blocking_stalls\":0,\"events_dispatched\":0,\"arena_bytes\":{},\"depth_bits\":{},\"wasm_imports\":{}}}}}",
+            !sess.compiled.has_errors(),
+            DSL_IDE_REV.load(Ordering::Relaxed),
+            sess.preset_index,
+            vux_dsl::DSL_PRESET_COUNT,
+            sess.world.entities.len(),
+            sess.error_count(),
+            sess.compiled.warning_count(),
+            arena_mark(),
+            DSL_IDE_DEPTH_BITS.load(Ordering::Relaxed),
+            DSL_IDE_WASM_IMPORTS.load(Ordering::Relaxed),
+        );
+        atomic_write_str(&DSL_IDE_SNAPSHOT_BUF, &DSL_IDE_SNAPSHOT_LEN, &fb);
+    }
+    let state_sha = sess.world.state_sha256();
+    write_dsl_ide_status_json_meta(
+        sess,
+        sess.world.entities.len() as u32,
+        sess.error_count() as u32,
+        sess.compiled.warning_count() as u32,
+        0,
+        0,
+        0,
+        &state_sha,
+    );
+    DSL_IDE_SNAPSHOT_LEN.load(Ordering::Relaxed)
 }
 
 /// Initializes the Pure-Vector Zero-HTML/CSS WebGL2 Live DSL IDE session.
@@ -3501,28 +3723,37 @@ pub extern "C" fn wasm_dsl_ide_init(depth_bits: u32, wasm_imports: u32) {
         DSL_IDE_MOBILE_PANE.store(0, Ordering::Relaxed);
         DSL_IDE_FRAME_COUNT.store(0, Ordering::Relaxed);
         DSL_IDE_REV.store(1, Ordering::Relaxed);
-        DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
-        DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
-        let sess = vux_dsl::DslEditorSession::new_preset(0);
+        clear_dsl_ide_transient_state();
+        DSL_IDE_SNAPSHOT_LEN.store(0, Ordering::Relaxed);
+        let mut sess = vux_dsl::DslEditorSession::new_preset(0);
         persist_dsl_ide_session(&sess, false);
         DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+        let _ = write_dsl_ide_snapshot_from_session(&mut sess, None, true);
     }
     arena_reset(0);
 }
 
-/// Loads one of the 4 built-in VUX-DSL presets (`0..=3`) immediately.
+/// Returns the total number of built-in curated VUX-DSL presets (`6`).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_get_preset_count() -> u32 {
+    vux_dsl::DSL_PRESET_COUNT as u32
+}
+
+/// Loads one of the 6 built-in VUX-DSL presets (`0..=5`) cleanly, clearing stale
+/// `LAST_GOOD_BUF`, entity overrides, nav stack, and context menus so zero state leaks!
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_dsl_ide_load_preset(preset_idx: u32) -> u32 {
     let mark = arena_mark();
     let errs = {
         let prev_pane = (DSL_IDE_MOBILE_PANE.load(Ordering::Relaxed) as u8).min(2);
+        clear_dsl_ide_transient_state();
         let mut sess = vux_dsl::DslEditorSession::new_preset(preset_idx as usize);
         sess.mobile_pane = prev_pane;
-        DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
-        DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
         persist_dsl_ide_session(&sess, true);
         DSL_IDE_INITIALIZED.store(1, Ordering::Relaxed);
+        let _ = write_dsl_ide_snapshot_from_session(&mut sess, None, true);
         sess.error_count() as u32
     };
     arena_reset(mark);
@@ -3779,6 +4010,186 @@ pub extern "C" fn wasm_dsl_ide_status_json_len() -> u32 {
     DSL_IDE_STATUS_LEN.load(Ordering::Relaxed)
 }
 
+/// Pointer to the 256 KiB `.bss` structured IDE Snapshot JSON buffer (`vux-ide.js` Slug WebGL2 ABI).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_snapshot_json_ptr() -> *const AtomicU8 {
+    DSL_IDE_SNAPSHOT_BUF.as_ptr()
+}
+
+/// Byte length of the structured IDE Snapshot JSON buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_snapshot_json_len() -> u32 {
+    DSL_IDE_SNAPSHOT_LEN.load(Ordering::Relaxed)
+}
+
+/// Compiles `DSL_IDE_SRC_BUF[..len]`, preserves persistent entity overrides (`checked`, `value`,
+/// active nav viewport), caches `VectorUxTestVm` per `bundle_sha256`, writes the complete
+/// structured Snapshot JSON + Status JSON, and resets the arena (`0 B` leak!).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_sync_snapshot(
+    cursor: u32,
+    hover_cursor: i32,
+    force_ac: u32,
+) -> u32 {
+    let mark = arena_mark();
+    let snap_len = {
+        let src_len = DSL_IDE_SRC_LEN.load(Ordering::Relaxed);
+        DSL_IDE_CURSOR.store(cursor.min(src_len), Ordering::Relaxed);
+        let mut sess = load_dsl_ide_session_inner(false);
+        sess.cursor = (cursor as usize).min(sess.source.len());
+        while sess.cursor > 0 && !sess.source.is_char_boundary(sess.cursor) {
+            sess.cursor -= 1;
+        }
+        sess.refresh_intellisense(force_ac != 0);
+        let hover_opt = if hover_cursor >= 0 {
+            Some((hover_cursor as usize).min(sess.source.len()))
+        } else {
+            None
+        };
+        persist_dsl_ide_session(&sess, false);
+        write_dsl_ide_snapshot_from_session(&mut sess, hover_opt, false)
+    };
+    arena_reset(mark);
+    snap_len
+}
+
+/// Dispatches a live pointer click (`is_right == 0`) or 5-tier context menu request (`is_right != 0`)
+/// directly in design-viewport coordinates `(vx, vy)` into the persistent `RuntimeWorld`,
+/// refreshing Snapshot JSON & Status JSON (`0 B` arena leak!).
+///
+/// Returns bitmask: `1 = handled`, `2 = widget toggled/mutated`, `4 = route changed`, `8 = ctx opened`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_preview_pointer(
+    vx: f32,
+    vy: f32,
+    sx: f32,
+    sy: f32,
+    is_right: u32,
+) -> u32 {
+    if !vx.is_finite() || !vy.is_finite() || !sx.is_finite() || !sy.is_finite() {
+        return 0;
+    }
+    let mark = arena_mark();
+    let bitmask = {
+        let mut sess = load_dsl_ide_session_inner(false);
+        let mask = if is_right != 0 {
+            let target_dom = sess
+                .world
+                .hit_test_2d(vx as f64, vy as f64)
+                .and_then(|eid| sess.world.entities.get(&eid).map(|e| e.dom_id.clone()))
+                .unwrap_or_default();
+            atomic_write_str(&DSL_IDE_CTX_TARGET_BUF, &DSL_IDE_CTX_TARGET_LEN, &target_dom);
+            sess.preview_right_click(vx as f64, vy as f64, sx, sy);
+            1u32 | if sess.context_menu_open { 8u32 } else { 0u32 }
+        } else {
+            sess.preview_click_result(vx as f64, vy as f64)
+        };
+        persist_dsl_ide_session(&sess, mask != 0);
+        let _ = write_dsl_ide_snapshot_from_session(&mut sess, None, false);
+        mask
+    };
+    arena_reset(mark);
+    bitmask
+}
+
+/// Executes a high-level IDE command cleanly without CPU triangle tessellation (`0 B` arena leak!):
+/// - `0`: `nav_breadcrumb(arg)`
+/// - `1`: `ctx_item(arg)`
+/// - `2`: `apply_fix(arg)`
+/// - `3`: `apply_all_fixes()`
+/// - `4`: `run_vm()` (forces fresh `VectorUxTestVm` execution & cache refresh)
+/// - `5`: `format_source()` (deterministic canonical 4-space formatter)
+/// - `6`: `close_ctx()`
+/// - `7`: `reset_preview_state()` (clears entity overrides, nav stack & context menu)
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_dsl_ide_exec_action(action: u32, arg: u32) -> u32 {
+    let mark = arena_mark();
+    let changed = {
+        let mut sess = load_dsl_ide_session_inner(false);
+        let mut force_vm = false;
+        let did_change = match action {
+            0 => {
+                let _ = sess.world.click_breadcrumb(arg as usize);
+                sess.context_menu_open = false;
+                sess.status_banner =
+                    alloc::format!("BREADCRUMB -> {}", sess.world.nav.pointer.viewport_id);
+                true
+            }
+            1 => {
+                if let Some(item) = sess.context_menu_items.get(arg as usize).cloned() {
+                    let _ = sess.world.execute_context_menu_item(&item.id);
+                    sess.context_menu_open = false;
+                    sess.status_banner =
+                        alloc::format!("EXECUTED CONTEXT ACTION: {}", item.label);
+                    true
+                } else {
+                    sess.context_menu_open = false;
+                    false
+                }
+            }
+            2 => {
+                let ok = sess.apply_diagnostic_fix(arg as usize);
+                if ok {
+                    DSL_IDE_VM_CACHE_VALID.store(0, Ordering::Relaxed);
+                }
+                ok
+            }
+            3 => {
+                let mut any = false;
+                for _ in 0..32 {
+                    if sess.apply_first_quick_fix() {
+                        any = true;
+                    } else {
+                        break;
+                    }
+                }
+                if any {
+                    DSL_IDE_VM_CACHE_VALID.store(0, Ordering::Relaxed);
+                }
+                any
+            }
+            4 => {
+                force_vm = true;
+                true
+            }
+            5 => {
+                let ok = sess.format_source();
+                if ok {
+                    DSL_IDE_VM_CACHE_VALID.store(0, Ordering::Relaxed);
+                }
+                ok
+            }
+            6 => {
+                let was_open = sess.context_menu_open;
+                sess.context_menu_open = false;
+                was_open
+            }
+            7 => {
+                DSL_IDE_ENTITY_OVERRIDES_LEN.store(0, Ordering::Relaxed);
+                DSL_IDE_NAV_HIST_LEN.store(0, Ordering::Relaxed);
+                DSL_IDE_NAV_VP_LEN.store(0, Ordering::Relaxed);
+                DSL_IDE_CTX_OPEN.store(0, Ordering::Relaxed);
+                DSL_IDE_CTX_TARGET_LEN.store(0, Ordering::Relaxed);
+                sess.world = vux_dsl::RuntimeWorld::from_bundle(sess.compiled.clone());
+                sess.context_menu_open = false;
+                sess.status_banner = alloc::string::String::from("PREVIEW STATE RESET");
+                true
+            }
+            _ => false,
+        };
+        persist_dsl_ide_session(&sess, did_change);
+        let _ = write_dsl_ide_snapshot_from_session(&mut sess, None, force_vm);
+        u32::from(did_change)
+    };
+    arena_reset(mark);
+    changed
+}
+
 /// Safe host-parity test helpers (zero `unsafe {}` blocks even in integration tests!).
 #[cfg(feature = "host_parity")]
 pub fn host_dsl_ide_stage_source_bytes(bytes: &[u8]) {
@@ -3803,6 +4214,16 @@ pub fn host_dsl_ide_read_status_bytes() -> alloc::vec::Vec<u8> {
     let n = (DSL_IDE_STATUS_LEN.load(Ordering::Relaxed) as usize).min(MAX_DSL_IDE_STATUS_BYTES);
     let mut out = alloc::vec::Vec::with_capacity(n);
     for slot in &DSL_IDE_STATUS_BUF[..n] {
+        out.push(slot.load(Ordering::Relaxed));
+    }
+    out
+}
+
+#[cfg(feature = "host_parity")]
+pub fn host_dsl_ide_read_snapshot_bytes() -> alloc::vec::Vec<u8> {
+    let n = (DSL_IDE_SNAPSHOT_LEN.load(Ordering::Relaxed) as usize).min(MAX_DSL_IDE_SNAPSHOT_BYTES);
+    let mut out = alloc::vec::Vec::with_capacity(n);
+    for slot in &DSL_IDE_SNAPSHOT_BUF[..n] {
         out.push(slot.load(Ordering::Relaxed));
     }
     out

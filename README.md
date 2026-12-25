@@ -14,7 +14,7 @@
 
 > **Visit the Pure-VectorUX Documentation Portal:**  
 > **[https://shadow-software-platform.github.io/vectorux-framework/](https://shadow-software-platform.github.io/vectorux-framework/)**  
-> 100% WebGL2 pure-vector portal (`0` HTML UI DOM, `0 B` Z-buffer, Lengyel/Slug GPU Bézier typography, `30` 2DGS splat plates, `17` public zero-unsafe Rust crates, live Atari 520STfm & Flipper Zero emulators, Interactive Training Course, Archify blueprints, and sealed scientific whitepaper).
+> 100% WebGL2 pure-vector portal (`0` HTML UI DOM, `0 B` Z-buffer, Lengyel/Slug GPU Bézier typography, `30` 2DGS splat plates, `17` public zero-unsafe Rust crates, flagship Live VUX-DSL IDE `/ide/`, live Atari 520STfm & Flipper Zero emulators, Interactive Training Course, Archify blueprints, and sealed scientific whitepaper).
 
 > **The Vector Law:** *Every UI surface has a deterministic mathematical representation (exact layout geometry, perceptual OKLCH contrast, touch-target bounds, and accessibility semantics) that can be verified BEFORE a single pixel is committed to screen.*
 
@@ -74,8 +74,9 @@ python docs/whitepaper/build_ieee_whitepaper.py --verify
 cargo run --release -p vux-cli -- whitepaper verify
 n1 whitepaper verify --json
 
-# 6. Start the VUX-DSL Language Server (used by extensions/vscode-vux-dsl)
+# 6. Start the VUX-DSL Language Server or local Pure-Vector Studio & Live DSL IDE (`http://127.0.0.1:8080/ide/`)
 cargo run -p vux-cli --release -- dsl lsp
+cargo run -p vux-cli --release -- serve --port 8080
 
 # 7. Run cross-ISA WASM bit-parity & 1,000-button zero-OOM stress test (Node.js)
 node crates/vux-wasm-shim/verify_wasm32_parity.mjs
@@ -95,6 +96,7 @@ node crates/vux-wasm-shim/verify_wasm32_stress_1000.mjs
 | **1,000-Widget Live CSS Grid (`--bench-frames 60`)** | `3,005` live nodes (`277` visible culled): **`gpu_p95 = 7.62 ms`** (`< 8.33 ms`, `120+ FPS`), **`cpu_p95 = 6.88 ms`** (`< 16.67 ms`), **`z_buffer_bytes = 0`** | [example_dashboard_1000.png](proofs/v2/example_dashboard_1000.png) |
 | **Verified GenUI (A2UI + AG-UI + Sealed Gate)** | Incremental chunked SSE + RFC 6902 JSON-Patch; sealed `VerifiedUiSurface` + atomic `AguiSessionTransaction`; rejects `12×12 px` / `1.5:1` / overlapping / WCAG 1.4.11 `< 3:1` / unsafe `SplatView` surfaces (`0` frames rendered) | [genui_a2ui_surface.png](proofs/v2/genui_a2ui_surface.png), [example_genui_agent.png](proofs/v2/example_genui_agent.png) |
 | **Cross-ISA `wasm32` Parity & OOM/1k Stress** | `100.0%` identical SHA-256 (`x86_64 -O0/-O3 == wasm32`), `0` WASM imports, O(1) coalescing segregated free-list (`1,000` buttons in `906 ms`, `236`-line DSL `1.634 ms`, `0 B` leak), `18,000`-`<div>` bomb rejected with `WASM_ERR_OOM (-12)` (`9/9` + `9/9`) | [wasm32_parity.json](proofs/cross_isa/wasm32_parity.json) |
+| **Pure-Vector GPU Slug WebGL2 VUX-DSL IDE (`/ide/`) & `vux serve`** | Zero-DOM (`domUiElementCount=0`, `DEPTH_BITS=0`, `STENCIL_BITS=0`, `0` WASM imports, `0 B` 60-frame leak) Lengyel/Slug GPU WebGL2 IDE (`docs/portal/vux/vux-ide.js` + `studio/dsl_ide.html` + `studio/vux_wasm_shim.wasm` `5,063,763 B`): 6 presets, VS Code-grade editing/scrolling/selection/clipboard/undo/AltGr/Format, Bidirectional Preview↔Code Inspect, Headless Equation VM, OLED `128×64` & SDF Braille `80×24` target projections, Obsidian↔Porcelain + `0–100%` X-Ray curtain, CWE-22/CWE-59 confined `vux serve /ide/` + `/vux/*`; `27/27` real mouse/keyboard E2E + `29/29` desktop & `11/11` mobile portal routes PASS | [dsl_ide_e2e.json](proofs/dsl/dsl_ide_e2e.json), [ide_01_mission_dashboard.png](proofs/dsl/ide_01_mission_dashboard.png) |
 | **Bare-Metal ARM Cortex-M0+ (`thumbv6m`)** | `15/15` ELF32 checks: `q16_class1a_core` **`25,895 B`** Flash, `with_font` excl. ROM **`32,632 B`**, Mode 1 ROM **`6,088 B`**, **`1,040 B`** SRAM, `0` `__aeabi_d*`, `0` alloc | [thumbv6m_elf_audit.json](proofs/cross_isa/thumbv6m_elf_audit.json) |
 
 ---

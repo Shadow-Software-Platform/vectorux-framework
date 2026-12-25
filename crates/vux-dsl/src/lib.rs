@@ -52,9 +52,10 @@ pub use diagnostics::{
 pub use editor::{
     DSL_PRESET_COUNT, DslEditorSession, KEY_ARROW_DOWN, KEY_ARROW_LEFT, KEY_ARROW_RIGHT,
     KEY_ARROW_UP, KEY_BACKSPACE, KEY_CTRL_DOT, KEY_CTRL_SPACE, KEY_CTRL_Y, KEY_CTRL_Z, KEY_DELETE,
-    KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_TAB, PRESET_LCARS_BRIDGE,
-    PRESET_MISSION_DASHBOARD, PRESET_QUICKFIX_LAB, PRESET_SALT_COMPONENTS, dsl_preset_name,
-    dsl_preset_source,
+    KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_TAB, PRESET_3D_SPATIAL_SPLAT,
+    PRESET_LCARS_BRIDGE, PRESET_MISSION_DASHBOARD, PRESET_QUICKFIX_LAB, PRESET_REACTIVE_WIZARD,
+    PRESET_SALT_COMPONENTS, PRESET_TACTICAL_HUD, dsl_preset_badge, dsl_preset_name,
+    dsl_preset_source, format_dsl_source,
 };
 pub use events::{
     CorrelationId, CorrelationStatus, CorrelationTicket, DeliveryRecord, EventBus, EventEnvelope,
@@ -87,9 +88,10 @@ pub use studio_ide::{
     IDE_HIT_EDITOR_AREA, IDE_HIT_MOBILE_PANE_CODE, IDE_HIT_MOBILE_PANE_PREVIEW,
     IDE_HIT_MOBILE_PANE_SPLIT, IDE_HIT_MODE_SOLID, IDE_HIT_MODE_WIRE, IDE_HIT_MODE_XRAY,
     IDE_HIT_OPEN_AC, IDE_HIT_PRESET_BASE, IDE_HIT_PREVIEW_AREA, IDE_HIT_QUICKFIX_BASE,
-    IDE_HIT_RUN_VM, IdeLayout, WB_HIT_MODE_BASE, WB_HIT_PANE_BASE, WB_HIT_RENDER_BASE,
-    WorkbenchFrameOutput, WorkbenchRenderInput, handle_ide_pointer_down, preview_stage_transform,
-    render_dsl_ide_frame, render_workbench_frame,
+    IDE_HIT_RUN_VM, IdeLayout, IdeSnapshotContext, WB_HIT_MODE_BASE, WB_HIT_PANE_BASE,
+    WB_HIT_RENDER_BASE, WorkbenchFrameOutput, WorkbenchRenderInput, build_ide_snapshot_json,
+    handle_ide_pointer_down, preview_stage_transform, render_dsl_ide_frame, render_workbench_frame,
+    serialize_ide_vm_json,
 };
 pub use vm::{
     VectorUxTestVm, VmCaseReport, VmStepReport, VmSuiteReport, bytes_hex, finalize_suite_report,

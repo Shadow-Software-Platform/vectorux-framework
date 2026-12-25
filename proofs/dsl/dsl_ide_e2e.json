@@ -15,14 +15,22 @@
   "depth_bits": 0,
   "stencil_bits": 0,
   "wasm_imports": 0,
+  "has_snapshot_abi": true,
   "arena_delta_60_frames_bytes": 0,
-  "initial_ui_tris": 21706,
-  "written_ui_tris": 21706,
+  "initial_ui_tris": 3352,
+  "initial_glyph_count": 1347,
+  "preset_count": 6,
+  "arrow_down_line": 16,
+  "wheel_scroll_line": 29,
+  "wheel_scroll_diff": 11.67,
+  "pagedown_bottom_line": 117,
   "autocomplete_count": 3,
   "autocomplete_top": "button",
   "signature_label": "oklch(L: 0..1, C: 0..0.4, H: deg|rad, A: 0..1)",
   "quickfix_errors_before": 1,
   "quickfix_errors_after": 0,
+  "quickfix_clicks": 3,
+  "sw_live_pixel_diff": 14.91,
   "nav_detail_viewport": "detail",
   "nav_detail_breadcrumbs": [
     "Dashboard",
@@ -37,21 +45,98 @@
     "Reset Viewport",
     "Toggle Wireframe"
   ],
+  "inspect_entity": "btn_detail",
+  "inspect_cursor_line": 74,
+  "vm_passed": 1,
+  "vm_total": 1,
+  "vm_suite_sha256": "b39939d5d937d76c27b6cdf32620a5a0e8db1ed2c5038b01c9d4536225899f5f",
+  "theme_pixel_diff": 169.06,
+  "xray_diff_0_50": 9.44,
+  "xray_diff_50_100": 9.41,
+  "xray_diff_0_100": 17.04,
+  "presets": [
+    {
+      "idx": 0,
+      "name": "Mission Control",
+      "viewport_id": "dashboard",
+      "breadcrumbs": [
+        "Dashboard"
+      ],
+      "entity_count": 13,
+      "error_count": 0,
+      "using_last_good": false
+    },
+    {
+      "idx": 1,
+      "name": "Tactical Bridge HUD",
+      "viewport_id": "tactical_bridge",
+      "breadcrumbs": [
+        "TACTICAL BRIDGE HUD"
+      ],
+      "entity_count": 13,
+      "error_count": 0,
+      "using_last_good": false
+    },
+    {
+      "idx": 2,
+      "name": "Salt + Components",
+      "viewport_id": "salt_demo",
+      "breadcrumbs": [
+        "Salt + Components"
+      ],
+      "entity_count": 16,
+      "error_count": 0,
+      "using_last_good": false
+    },
+    {
+      "idx": 3,
+      "name": "QuickFix & WCAG Lab",
+      "viewport_id": "quickfix_lab",
+      "breadcrumbs": [
+        "Diagnostics & Tips Lab"
+      ],
+      "entity_count": 2,
+      "error_count": 1,
+      "using_last_good": false
+    },
+    {
+      "idx": 4,
+      "name": "3D Spatial & Splat Lab",
+      "viewport_id": "spatial_lab",
+      "breadcrumbs": [
+        "3D Spatial & Splat Lab"
+      ],
+      "entity_count": 16,
+      "error_count": 0,
+      "using_last_good": false
+    },
+    {
+      "idx": 5,
+      "name": "Reactive Wizard & Deck",
+      "viewport_id": "step_config",
+      "breadcrumbs": [
+        "1. Configure"
+      ],
+      "entity_count": 10,
+      "error_count": 0,
+      "using_last_good": false
+    }
+  ],
   "checks": [
     {
       "name": "zero_dom_ui_chrome",
       "passed": true
     },
     {
-      "name": "static_banlist_clean",
+      "name": "static_banlist_and_portal_terms_clean",
       "passed": true
     },
     {
-      "name": "zero_depth_and_stencil_bits",
+      "name": "real_webgl2_zero_depth_and_stencil_bits",
       "passed": true
     },
     {
-      "name": "zero_wasm_imports_and_gl_errors",
+      "name": "zero_wasm_imports_http_console_page_errors",
       "passed": true
     },
     {
@@ -59,11 +144,35 @@
       "passed": true
     },
     {
-      "name": "non_truncated_pure_vector_tri_buffer",
+      "name": "real_editor_click_no_unsolicited_popup",
       "passed": true
     },
     {
-      "name": "vscode_autocomplete_popup_and_tab_accept",
+      "name": "real_arrow_down_moves_past_line_2",
+      "passed": true
+    },
+    {
+      "name": "real_mouse_wheel_and_pagedown_scroll_to_bottom",
+      "passed": true
+    },
+    {
+      "name": "real_shift_arrow_and_drag_selection",
+      "passed": true
+    },
+    {
+      "name": "real_clipboard_ctrl_c_ctrl_v_roundtrip",
+      "passed": true
+    },
+    {
+      "name": "real_three_step_ctrl_z_ctrl_y_undo_redo",
+      "passed": true
+    },
+    {
+      "name": "real_altgr_braces_passthrough",
+      "passed": true
+    },
+    {
+      "name": "real_ctrl_space_autocomplete_escape_dismiss_and_tab_accept",
       "passed": true
     },
     {
@@ -71,15 +180,43 @@
       "passed": true
     },
     {
-      "name": "quickfix_auto_repair_to_zero_errors",
+      "name": "real_format_shift_alt_f",
       "passed": true
     },
     {
-      "name": "live_preview_nav_fsm_and_breadcrumbs",
+      "name": "presets_0_to_5_and_zero_stale_preview_bleed_on_preset_3",
       "passed": true
     },
     {
-      "name": "five_tier_scoped_right_click_context_menu",
+      "name": "real_quickfix_one_click_apply_to_zero_errors",
+      "passed": true
+    },
+    {
+      "name": "real_sw_live_click_visible_pixel_diff_and_persistence",
+      "passed": true
+    },
+    {
+      "name": "real_nav_fsm_and_breadcrumb_navigation",
+      "passed": true
+    },
+    {
+      "name": "real_right_click_five_tier_context_menu",
+      "passed": true
+    },
+    {
+      "name": "bidirectional_preview_code_inspect_jump",
+      "passed": true
+    },
+    {
+      "name": "equation_vm_tab_pass",
+      "passed": true
+    },
+    {
+      "name": "obsidian_porcelain_theme_pixel_diff",
+      "passed": true
+    },
+    {
+      "name": "xray_0_50_100_pixel_diff",
       "passed": true
     },
     {
@@ -95,16 +232,27 @@
       "passed": true
     }
   ],
-  "passed_count": 14,
+  "passed_count": 27,
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "17f832d1baf8de4290142650c332491c4988fcd2566ecee6a716c3b820088b07",
+  "deterministic_payload_sha256": "2b2b5ec9aaf9f80336fb9e4ef31740c3a3b99e333038641e3d69031432b1ebdc",
   "run_metadata": {
-    "timestamp_utc": "2026-12-21T20:52:36Z",
-    "wall_clock_ms": 2184.51,
+    "timestamp_utc": "2026-12-25T21:59:12Z",
+    "wall_clock_ms": 12812.24,
+    "http_errors": [],
     "console_errors": [],
     "page_errors": [],
-    "banned_hits": []
+    "banned_hits": [],
+    "seen_200_paths": [
+      "/ide/",
+      "/ide/vux_wasm_shim.wasm",
+      "/vux/vux-fonts.js",
+      "/vux/vux-gl.js",
+      "/vux/vux-ide.js",
+      "/vux/vux-math-svg.js",
+      "/vux/vux-slug-fonts.vuxf",
+      "/vux/vux-ui.js"
+    ]
   }
 }

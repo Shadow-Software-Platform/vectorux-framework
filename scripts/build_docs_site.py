@@ -170,7 +170,7 @@ CLI_COMMANDS = [
     ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
     ("sim", "vux sim <profiles|run|export-flipper> [--all --json] [args]", "Simulate single or all 13 hardware profiles (--all --json) with exact display axioms and 0 B Z-buffer."),
     ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
-    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local development server for Pure-Vector Studio (/workbench, /studio/) and Live VUX-DSL IDE (/ide/)."),
+    ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local dev server for Pure-Vector Studio (/workbench, /studio/), Live GPU Slug VUX-DSL IDE (/ide/, /dsl), and CWE-22/59 confined /vux/* portal assets."),
     ("platform", "vux platform [init|verify-wal|verify-e2e] [--project dir] [--host 127.0.0.1] [--port 8787]", "Run local/SaaS VUX-Studio platform daemon (.vuxproj/ WAL, Ed25519/RBAC, LWW/WS sync, WASI/Firecracker sandboxes) or generate sealed E2E parity receipts."),
     ("bundle", "vux bundle <export|import|diff|push|pull> [args]", "Create, verify, diff, push, and pull deterministic bomb-safe/zip-slip-safe .vuxbundle project archives."),
 ]
@@ -2594,7 +2594,7 @@ def build_search_index(crate_apis: list[dict[str, Any]], whatwg: dict[str, Any],
         {"title": "Scientific Whitepaper + Lean 4 + SHA-256 Ledger (/whitepaper/)", "category": "WHITEPAPER", "url": "whitepaper/", "summary": "Analytical GPU math, 5 vector figures, IEEEtran PDF, 7 Lean 4 modules, sealed proof ledger.", "featured": True},
         {"title": "4-Layer Planetary Gaussian Splat Observatory (/splats/)", "category": "SPLATS", "url": "splats/", "summary": "Zero-DOM HDR16F 0-B Z-buf WebGL2 observatory: Light, USGS Seismic, NOAA Oval, Observatories.", "featured": True},
         {"title": "VectorUX Lumina — 44,015 3DGS Optical Lens (/lumina/)", "category": "LUMINA", "url": "lumina/", "summary": "Zero-DOM WebGL2 0-B Z-buf 44,015-splat EWA bokeh optical lens with X-Ray split curtain.", "featured": True},
-        {"title": "Live VUX-DSL IDE (/ide/)", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 VUX-DSL editor with live preview.", "featured": True},
+        {"title": "Live VUX-DSL IDE (/ide/)", "category": "SANDBOX", "url": "ide/", "summary": "Zero-DOM WebGL2 GPU Slug VUX-DSL IDE: 6 presets, Bidirectional Inspect, Equation VM, OLED/Braille target projections, Obsidian/Porcelain & X-Ray curtain.", "featured": True},
         {"title": "VUX-SPEC-12 — Local + SaaS UI Platform Architecture & P0–P7 Plan", "category": "SPEC", "url": "guide/#platform-plan", "summary": "VUX-Studio unified visual canvas, bidirectional VUX-DSL v2 AST bridge, live vux-genui, Dual-WASM 0-DOM/0-Z runtime, LWW multiplayer, .vuxbundle portability & P0–P7 roadmap.", "featured": False},
     ]
     for _, lbl, route, summary, _ in ARCHIFY_DIAGRAMS:
@@ -2622,10 +2622,24 @@ def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+class _BodyTagCollector(HTMLParser):
+    """Strict HTML body tag collector that ignores `<script>` CDATA contents."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append(tag.lower())
+
+
 def assert_compliance_and_dir01(out_dir: Path) -> None:
     violations: list[str] = []
     if (out_dir / "studio").exists():
         violations.append("PAGES POLICY: _site/studio/ must not be published to GitHub Pages")
+    for req_rel in ("vux/vux-ide.js", "vux/vux-slug-fonts.vuxf", "ide/index.html", "ide/vux_wasm_shim.wasm"):
+        if not (out_dir / req_rel).is_file():
+            violations.append(f"MISSING IDE ASSET: _site/{req_rel} not packaged")
     text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt"}
     for path in sorted(out_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in text_exts:
@@ -2638,20 +2652,23 @@ def assert_compliance_and_dir01(out_dir: Path) -> None:
         for term in BANNED_PORTAL_TERMS:
             if term in low:
                 violations.append(f"BANNED TERM: {rel} contains '{term}'")
-        # Enforce DIR-01 strictly on all VectorUX portal JS & HTML shells
+        # Enforce DIR-01 strictly on all VectorUX portal JS & HTML shells (including /ide/)
         if rel.startswith("vux/") or path.suffix.lower() == ".html":
             for tok in DIR01_BANNED_TOKENS:
                 if tok in raw:
                     violations.append(f"DIR-01 BANLIST: {rel} contains '{tok}'")
-            if path.suffix.lower() == ".html" and not rel.startswith(("ide/",)):
+            if path.suffix.lower() == ".html":
                 body_m = re.search(r"<body[^>]*>(.*?)</body>", raw, re.I | re.S)
                 if not body_m:
                     violations.append(f"DIR-05 SHELL: {rel} missing <body>")
                 else:
-                    tags = re.findall(r"<([a-zA-Z][a-zA-Z0-9]*)\b", body_m.group(1))
-                    illegal = [t for t in tags if t.lower() not in ("canvas", "script")]
+                    collector = _BodyTagCollector()
+                    collector.feed(body_m.group(1))
+                    illegal = [t for t in collector.tags if t not in ("canvas", "script")]
                     if illegal:
                         violations.append(f"DIR-05 ZERO-DOM: {rel} contains illegal body tags {illegal}")
+                    if "canvas" not in collector.tags:
+                        violations.append(f"DIR-05 ZERO-DOM: {rel} missing <canvas> in <body>")
         # Guard against dead /studio/ portal links in generated Pages assets
         if rel.startswith(("vux/", "assets/pages/")) or rel == "assets/search-index.json":
             if re.search(r"""(?:["'](?:\.\./)?studio/["'])""", raw):
@@ -2732,7 +2749,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         if not is_excluded_symbol(adr_json.name):
             shutil.copy2(adr_json, proofs_out / "adr" / adr_json.name)
 
-    # 6. Untouched DIR-05 Live DSL IDE (/ide/) — Pure-Vector Studio is local-only via `vux serve`
+    # 6. Pure-Vector DIR-05 Live VUX-DSL IDE (/ide/ + /vux/vux-ide.js) — Pure-Vector Studio is local-only via `vux serve`
     (out_dir / "ide").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
     shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")

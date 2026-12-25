@@ -172,28 +172,156 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=30000)
                     if name == "ide":
-                        page.wait_for_timeout(1600)
+                        page.wait_for_function(
+                            "() => window.__VUX_DSL_IDE__ && window.__VUX_DSL_IDE__.ready === true",
+                            timeout=25000,
+                        )
+                        page.wait_for_timeout(450)
                         st = page.evaluate("""() => {
-                            const ui = document.querySelectorAll('div,span,p,h1,h2,h3,h4,button,input,select,textarea,svg,a,img,table,iframe').length;
+                            const ide = window.__VUX_DSL_IDE__;
+                            const s = ide.getStatus();
+                            const c = document.getElementById('vux');
+                            const gl = c ? c.getContext('webgl2') : null;
                             return {
-                                domUiElementCount: ui,
-                                domInnerTextLen: (document.body.innerText || '').trim().length,
-                                bodyChildTags: Array.from(document.body.children).map(e => e.tagName),
+                                ...s,
                                 imgTags: document.querySelectorAll('img').length,
-                                depthBits: 0,
-                                stencilBits: 0,
-                                glError: 0,
+                                rawDepthBits: gl ? gl.getParameter(gl.DEPTH_BITS) : -1,
+                                rawStencilBits: gl ? gl.getParameter(gl.STENCIL_BITS) : -1,
+                                rawGlError: gl ? gl.getError() : -1,
                             };
                         }""")
-                        shot = page.screenshot()
-                        luma = png_luma_std(shot)
+                        shot0 = page.screenshot()
+                        luma0 = png_luma_std(shot0)
                         if shots_dir:
-                            (shots_dir / f"{name}_seamless.png").write_bytes(shot)
+                            (shots_dir / f"{name}_seamless.png").write_bytes(shot0)
+
+                        # Strict DIR-01 & DIR-05 invariants (REAL WebGL2 query, zero hardcoding)
                         if st["domUiElementCount"] != 0:
                             failures.append(f"[{name}] DIR-05 domUiElementCount={st['domUiElementCount']}")
-                        if luma < 4.0:
-                            failures.append(f"[{name}] Blank canvas (luma_std={luma:.2f})")
-                        report["routes"][name] = {**st, "luma_std": round(luma, 2), "http_errs": http_errs, "console_errs": console_errs, "page_errs": page_errs}
+                        if st["domInnerTextLen"] != 0:
+                            failures.append(f"[{name}] DIR-05 domInnerTextLen={st['domInnerTextLen']}")
+                        bad_tags = [t for t in st["bodyChildTags"] if t not in ("CANVAS", "SCRIPT")]
+                        if bad_tags or "CANVAS" not in st["bodyChildTags"]:
+                            failures.append(f"[{name}] illegal bodyChildTags={st['bodyChildTags']}")
+                        if st["imgTags"] != 0:
+                            failures.append(f"[{name}] imgTags={st['imgTags']} (expected 0)")
+                        if st["depthBits"] != 0 or st["rawDepthBits"] != 0 or st["stencilBits"] != 0 or st["rawStencilBits"] != 0:
+                            failures.append(
+                                f"[{name}] Z/stencil non-zero: depth={st['depthBits']}/{st['rawDepthBits']} "
+                                f"stencil={st['stencilBits']}/{st['rawStencilBits']}"
+                            )
+                        if st["glError"] != 0 or st["rawGlError"] != 0:
+                            failures.append(f"[{name}] WebGL error={st['glError']}/{st['rawGlError']}")
+                        if st["wasmImports"] != 0:
+                            failures.append(f"[{name}] wasmImports={st['wasmImports']} (expected 0)")
+                        if not st.get("hasSnapshotAbi"):
+                            failures.append(f"[{name}] hasSnapshotAbi=False (expected upgraded WASM snapshot ABI)")
+                        if st["xrayOn"] or st["revealPct"] != 0:
+                            failures.append(f"[{name}] Default state NOT seamless: xrayOn={st['xrayOn']} revealPct={st['revealPct']}")
+                        if luma0 < 4.0:
+                            failures.append(f"[{name}] Blank canvas (luma_std={luma0:.2f})")
+
+                        # Real live typing check (click editor without unsolicited popup + keyboard typing)
+                        pt1 = page.evaluate("() => window.__VUX_DSL_IDE__.getEditorPoint(1, 1)")
+                        page.mouse.click(pt1["x"], pt1["y"])
+                        page.wait_for_timeout(80)
+                        st_click = page.evaluate("() => window.__VUX_DSL_IDE__.getStatus()")
+                        page.keyboard.press("Enter")
+                        page.keyboard.press("ArrowUp")
+                        page.keyboard.type("// portal_ide_live_check")
+                        page.wait_for_timeout(120)
+                        typed_src = page.evaluate("() => window.__VUX_DSL_IDE__.getSource()")
+                        shot_typed = page.screenshot()
+                        d_type = png_mean_diff(shot0, shot_typed)
+                        if st_click.get("completion_open"):
+                            failures.append(f"[{name}] Real editor click spawned unsolicited autocomplete popup")
+                        if "// portal_ide_live_check" not in typed_src or d_type < 0.05:
+                            failures.append(f"[{name}] Live typing failed (in_src={'// portal_ide_live_check' in typed_src}, diff={d_type:.3f})")
+
+                        # Real mouse wheel scroll check on Preset 0
+                        page.evaluate("() => window.__VUX_DSL_IDE__.loadPreset(0)")
+                        page.wait_for_timeout(150)
+                        shot_pre_scroll = page.screenshot()
+                        ed_box = page.evaluate("() => window.__VUX_DSL_IDE__.getLayout().editor")
+                        page.mouse.move(ed_box["x"] + ed_box["w"] * 0.5, ed_box["y"] + ed_box["h"] * 0.5)
+                        page.mouse.wheel(0, 650)
+                        page.wait_for_timeout(150)
+                        st_scroll = page.evaluate("() => window.__VUX_DSL_IDE__.getStatus()")
+                        shot_scrolled = page.screenshot()
+                        d_scroll = png_mean_diff(shot_pre_scroll, shot_scrolled)
+                        if st_scroll.get("scrollLine", 0) <= 0 or d_scroll < 0.4:
+                            failures.append(f"[{name}] Mouse wheel scroll failed (scrollLine={st_scroll.get('scrollLine')}, diff={d_scroll:.2f})")
+
+                        # Restore Preset 0 for Obsidian <-> Porcelain theme pixel-diff proof
+                        page.evaluate("() => window.__VUX_DSL_IDE__.loadPreset(0)")
+                        page.wait_for_timeout(150)
+                        shot_obs = page.screenshot()
+                        st_porc = page.evaluate("() => window.__VUX_DSL_IDE__.setTheme('porcelain')")
+                        page.wait_for_timeout(200)
+                        shot_porc = page.screenshot()
+                        d_theme = png_mean_diff(shot_obs, shot_porc)
+                        if shots_dir:
+                            (shots_dir / f"{name}_porcelain.png").write_bytes(shot_porc)
+                        st_obs_back = page.evaluate("() => window.__VUX_DSL_IDE__.setTheme('obsidian')")
+                        page.wait_for_timeout(200)
+                        shot_obs_back = page.screenshot()
+                        d_theme_restore = png_mean_diff(shot_obs, shot_obs_back)
+                        if st_porc.get("themeName") != "porcelain" or d_theme < 15.0:
+                            failures.append(f"[{name}] Obsidian->Porcelain theme pixel diff too small (theme={st_porc.get('themeName')}, diff={d_theme:.2f})")
+                        if st_obs_back.get("themeName") != "obsidian" or d_theme_restore > 5.0:
+                            failures.append(f"[{name}] Porcelain->Obsidian theme restore drift (theme={st_obs_back.get('themeName')}, diff={d_theme_restore:.2f})")
+
+                        # Empirical X-Ray 0% -> 50% -> 100% -> 0% pixel-diff proof
+                        st50 = page.evaluate("() => window.__VUX_DSL_IDE__.setXray(true, 50)")
+                        page.wait_for_timeout(200)
+                        shot50 = page.screenshot()
+                        d_0_50 = png_mean_diff(shot_obs, shot50)
+                        if shots_dir:
+                            (shots_dir / f"{name}_split50.png").write_bytes(shot50)
+
+                        st100 = page.evaluate("() => window.__VUX_DSL_IDE__.setXray(true, 100)")
+                        page.wait_for_timeout(200)
+                        shot100 = page.screenshot()
+                        d_50_100 = png_mean_diff(shot50, shot100)
+                        d_0_100 = png_mean_diff(shot_obs, shot100)
+                        if shots_dir:
+                            (shots_dir / f"{name}_xray100.png").write_bytes(shot100)
+
+                        stBack = page.evaluate("() => window.__VUX_DSL_IDE__.setXray(false, 0)")
+                        page.wait_for_timeout(200)
+                        shotBack = page.screenshot()
+                        d_back = png_mean_diff(shot_obs, shotBack)
+
+                        if not st50["xrayOn"] or abs(st50["revealPct"] - 50) > 1.5:
+                            failures.append(f"[{name}] Split50 state mismatch: {st50['revealPct']}")
+                        if not st100["xrayOn"] or abs(st100["revealPct"] - 100) > 1.5:
+                            failures.append(f"[{name}] Xray100 state mismatch: {st100['revealPct']}")
+                        if stBack["xrayOn"] or stBack["revealPct"] > 0.5:
+                            failures.append(f"[{name}] X-Ray restore seamless failed: {stBack['xrayOn']}/{stBack['revealPct']}")
+                        if d_0_50 < 1.2 or d_0_100 < 1.8 or d_50_100 < 0.8:
+                            failures.append(f"[{name}] X-Ray pixel diff too small (0->50={d_0_50:.2f}, 50->100={d_50_100:.2f}, 0->100={d_0_100:.2f})")
+
+                        report["routes"][name] = {
+                            **st,
+                            "luma_std": round(luma0, 2),
+                            "typing_diff": round(d_type, 2),
+                            "scroll_line": st_scroll.get("scrollLine", 0),
+                            "scroll_diff": round(d_scroll, 2),
+                            "theme_diff": round(d_theme, 2),
+                            "theme_restore_diff": round(d_theme_restore, 2),
+                            "xray_proof": {
+                                "st50_pct": st50["revealPct"],
+                                "st100_pct": st100["revealPct"],
+                                "stBack_on": stBack["xrayOn"],
+                                "diff_0_50": round(d_0_50, 2),
+                                "diff_50_100": round(d_50_100, 2),
+                                "diff_0_100": round(d_0_100, 2),
+                                "diff_restore": round(d_back, 2),
+                            },
+                            "http_errs": http_errs,
+                            "console_errs": console_errs,
+                            "page_errs": page_errs,
+                        }
                     else:
                         page.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=25000)
                         if name == "lumina":
@@ -434,6 +562,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 ("splats_390", f"{base}/splats/", 390, 844),
                 ("lumina_390", f"{base}/lumina/", 390, 844),
                 ("api_390", f"{base}/api/", 390, 844),
+                ("ide_390", f"{base}/ide/", 390, 844),
                 ("home_360", f"{base}/", 360, 800),
                 ("course_360", f"{base}/course/", 360, 800),
             ]
@@ -441,24 +570,121 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                 mctx = browser.new_context(viewport={"width": mw, "height": mh}, device_scale_factor=2)
                 mp = mctx.new_page()
                 m_errs: list[str] = []
+                m_http_errs: list[str] = []
+                m_con_errs: list[str] = []
                 mp.on("pageerror", lambda e, _e=m_errs: _e.append(str(e)))
+                mp.on("response", lambda r, _h=m_http_errs: _h.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+                mp.on("console", lambda m, _c=m_con_errs: _c.append(m.text) if m.type == "error" else None)
                 try:
                     mp.goto(url, wait_until="domcontentloaded", timeout=25000)
-                    mp.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=20000)
-                    mp.wait_for_timeout(800)
-                    mst = mp.evaluate("() => window.__VUX_PORTAL__.getStatus()")
-                    if mname == "home_390":
-                        # Verify mobile drawer + bottom bar controls exist and work
-                        ok_sh = mp.evaluate("() => window.__VUX_PORTAL__.clickZone('mShaderBtn')")
-                        if not ok_sh:
-                            failures.append("[mobile home_390] mShaderBtn hit-zone missing")
-                    shot_m = mp.screenshot()
-                    if shots_dir:
-                        (shots_dir / f"mobile_{mname}.png").write_bytes(shot_m)
-                    if mst["domUiElementCount"] != 0 or mst["depthBits"] != 0 or m_errs:
-                        failures.append(f"[mobile {mname}] failed: dom={mst['domUiElementCount']} depth={mst['depthBits']} errs={m_errs}")
-                    report["mobile"][mname] = {"domUi": mst["domUiElementCount"], "depthBits": mst["depthBits"], "luma_std": round(png_luma_std(shot_m), 2)}
-                    print(f"  [MOBILE]  {mname:18s} dom={mst['domUiElementCount']} depth={mst['depthBits']} errs={len(m_errs)}", flush=True)
+                    if mname == "ide_390":
+                        mp.wait_for_function(
+                            "() => window.__VUX_DSL_IDE__ && window.__VUX_DSL_IDE__.ready === true",
+                            timeout=25000,
+                        )
+                        mp.wait_for_timeout(600)
+                        mst = mp.evaluate("""() => {
+                            const ide = window.__VUX_DSL_IDE__;
+                            const s = ide.getStatus();
+                            const c = document.getElementById('vux');
+                            const gl = c ? c.getContext('webgl2') : null;
+                            const lay = ide.getLayout();
+                            const zones = ide.getHitZones();
+                            const maxRight = zones.reduce((m, z) => Math.max(m, z.x + z.w), 0);
+                            const maxBottom = zones.reduce((m, z) => Math.max(m, z.y + z.h), 0);
+                            const card = ide.getEntityRect('card_sdf');
+                            const orb = ide.getEntityRect('orb');
+                            return {
+                                ...s,
+                                rawDepthBits: gl ? gl.getParameter(gl.DEPTH_BITS) : -1,
+                                rawStencilBits: gl ? gl.getParameter(gl.STENCIL_BITS) : -1,
+                                rawGlError: gl ? gl.getError() : -1,
+                                layout: lay,
+                                maxRight,
+                                maxBottom,
+                                cardSdf: card,
+                                orbRect: orb,
+                            };
+                        }""")
+                        shot_m = mp.screenshot()
+                        mluma = png_luma_std(shot_m)
+                        if shots_dir:
+                            (shots_dir / f"mobile_{mname}.png").write_bytes(shot_m)
+                        lay = mst["layout"]
+                        pane_overlap = False
+                        if lay.get("showEditor") and lay.get("showPreview"):
+                            pv, ed = lay["preview"], lay["editor"]
+                            if not (pv["y"] + pv["h"] <= ed["y"] + 1.5 or ed["y"] + ed["h"] <= pv["y"] + 1.5):
+                                pane_overlap = True
+                        if lay.get("showEditor") and lay.get("drawer", {}).get("visible"):
+                            ed, dr = lay["editor"], lay["drawer"]
+                            if not (ed["y"] + ed["h"] <= dr["y"] + 1.5 or dr["y"] + dr["h"] <= ed["y"] + 1.5):
+                                pane_overlap = True
+                        orb_overflow = False
+                        if mst.get("cardSdf") and mst.get("orbRect"):
+                            c_r, o_r = mst["cardSdf"], mst["orbRect"]
+                            if o_r["x"] < c_r["x"] - 1.5 or (o_r["x"] + o_r["w"]) > (c_r["x"] + c_r["w"] + 1.5):
+                                orb_overflow = True
+                        if (
+                            mst["domUiElementCount"] != 0
+                            or mst["domInnerTextLen"] != 0
+                            or mst["depthBits"] != 0
+                            or mst["rawDepthBits"] != 0
+                            or mst["stencilBits"] != 0
+                            or mst["rawStencilBits"] != 0
+                            or mst["glError"] != 0
+                            or mst["rawGlError"] != 0
+                            or mst["wasmImports"] != 0
+                            or m_errs
+                            or m_http_errs
+                            or m_con_errs
+                            or not lay.get("mobile")
+                            or pane_overlap
+                            or orb_overflow
+                            or mst["maxRight"] > mw + 1.5
+                            or mst["maxBottom"] > mh + 1.5
+                            or mluma < 4.0
+                        ):
+                            failures.append(
+                                f"[mobile {mname}] failed: dom={mst['domUiElementCount']} depth={mst['depthBits']}/{mst['rawDepthBits']} "
+                                f"glErr={mst['glError']}/{mst['rawGlError']} mobile={lay.get('mobile')} "
+                                f"paneOverlap={pane_overlap} orbOverflow={orb_overflow} "
+                                f"bounds=({mst['maxRight']:.1f},{mst['maxBottom']:.1f}) luma={mluma:.2f} "
+                                f"errs={m_errs + m_http_errs + m_con_errs}"
+                            )
+                        report["mobile"][mname] = {
+                            "domUi": mst["domUiElementCount"],
+                            "depthBits": mst["rawDepthBits"],
+                            "stencilBits": mst["rawStencilBits"],
+                            "wasmImports": mst["wasmImports"],
+                            "mobileLayout": bool(lay.get("mobile")),
+                            "paneOverlap": pane_overlap,
+                            "orbOverflow": orb_overflow,
+                            "maxRight": round(mst["maxRight"], 1),
+                            "maxBottom": round(mst["maxBottom"], 1),
+                            "luma_std": round(mluma, 2),
+                        }
+                        print(
+                            f"  [MOBILE]  {mname:18s} dom={mst['domUiElementCount']} depth={mst['rawDepthBits']} "
+                            f"overlap={pane_overlap} orbOv={orb_overflow} errs={len(m_errs) + len(m_http_errs) + len(m_con_errs)}",
+                            flush=True,
+                        )
+                    else:
+                        mp.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=20000)
+                        mp.wait_for_timeout(800)
+                        mst = mp.evaluate("() => window.__VUX_PORTAL__.getStatus()")
+                        if mname == "home_390":
+                            # Verify mobile drawer + bottom bar controls exist and work
+                            ok_sh = mp.evaluate("() => window.__VUX_PORTAL__.clickZone('mShaderBtn')")
+                            if not ok_sh:
+                                failures.append("[mobile home_390] mShaderBtn hit-zone missing")
+                        shot_m = mp.screenshot()
+                        if shots_dir:
+                            (shots_dir / f"mobile_{mname}.png").write_bytes(shot_m)
+                        if mst["domUiElementCount"] != 0 or mst["depthBits"] != 0 or m_errs or m_http_errs or m_con_errs:
+                            failures.append(f"[mobile {mname}] failed: dom={mst['domUiElementCount']} depth={mst['depthBits']} errs={m_errs + m_http_errs + m_con_errs}")
+                        report["mobile"][mname] = {"domUi": mst["domUiElementCount"], "depthBits": mst["depthBits"], "luma_std": round(png_luma_std(shot_m), 2)}
+                        print(f"  [MOBILE]  {mname:18s} dom={mst['domUiElementCount']} depth={mst['depthBits']} errs={len(m_errs) + len(m_http_errs) + len(m_con_errs)}", flush=True)
                 except Exception as exc:  # noqa: BLE001
                     failures.append(f"[mobile {mname}] Exception: {exc}")
                 finally:

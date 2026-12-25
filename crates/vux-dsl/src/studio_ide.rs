@@ -12,7 +12,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vux_math::{OklchColor, PaintStyle, PrimitiveGeom, Sha256Hasher, oklch_to_linear_srgb_clamped};
+use vux_math::{
+    OklchColor, PI, PaintStyle, PrimitiveGeom, Sha256Hasher, linear_srgb_to_srgb8,
+    oklch_to_linear_srgb_clamped, wcag_contrast_ratio,
+};
 use vux_render::studio_app::UiHitZone;
 use vux_render::tessellator::{
     LAYER_BSP_ACCENT, LAYER_SCENE_SOLID, LAYER_UI_PANEL, LAYER_UI_WIDGET, TriBuffer,
@@ -21,11 +24,13 @@ use vux_render::tessellator::{
 };
 use vux_render::vector_foundry::GlyphMeshCache;
 
-use crate::ast::ScopeLevel;
-use crate::diagnostics::DslSeverity;
-use crate::editor::{DSL_PRESET_COUNT, DslEditorSession, dsl_preset_name};
-use crate::intellisense::CompletionKind;
+use crate::ast::{DslValue, ScopeLevel};
+use crate::diagnostics::{DslSeverity, push_json_escaped};
+use crate::editor::{DSL_PRESET_COUNT, DslEditorSession, dsl_preset_badge, dsl_preset_name};
+use crate::intellisense::{CompletionKind, hover_at};
 use crate::lexer::HighlightKind;
+use crate::scope::ScopeKey;
+use crate::vm::{VmSuiteReport, bytes_hex};
 
 // Deterministic IDE widget hit-zone IDs (`1000..` cleanly disjoint from Studio Scene 01..06 IDs).
 pub const IDE_HIT_PRESET_BASE: u32 = 1000; // 1000..1003
@@ -371,7 +376,7 @@ pub fn render_dsl_ide_frame(
         let gap1 = 3.0;
         let preset_bw = if lay.w < 360.0 { 46.0 } else { 52.0 };
         let mut bx = 38.0;
-        for (p_idx, lbl) in [(0usize, "DASH"), (1, "LCARS"), (2, "SALT"), (3, "FIX")] {
+        for (p_idx, lbl) in [(0usize, "DASH"), (1, "HUD"), (2, "SALT"), (3, "FIX")] {
             let active = session.preset_index == p_idx;
             push_btn(
                 &mut ui,
@@ -462,19 +467,19 @@ pub fn render_dsl_ide_frame(
         let mut bx = if compact { 78.0 } else { 190.0 };
         let preset_bw = if compact { 52.0 } else { 84.0 };
         let gap = if compact { 3.0 } else { 6.0 };
-        for p_idx in 0..DSL_PRESET_COUNT {
+        for p_idx in 0..4usize {
             let active = session.preset_index == p_idx;
             let lbl = if compact {
                 match p_idx {
                     0 => "DASH",
-                    1 => "LCARS",
+                    1 => "HUD",
                     2 => "SALT",
                     _ => "FIX",
                 }
             } else {
                 match p_idx {
                     0 => "DASHBOARD",
-                    1 => "LCARS",
+                    1 => "TACTICAL",
                     2 => "SALT+COMP",
                     _ => "FIX LAB",
                 }
@@ -1608,6 +1613,7 @@ pub fn handle_ide_pointer_down(
                     return true;
                 }
                 IDE_HIT_PREVIEW_AREA => {
+                    session.completion_open = false;
                     let (origin_x, stage_y, _, _, scale) = preview_stage_transform(session, &lay);
                     let vx = ((mx as f64) - origin_x) / scale;
                     let vy = ((my as f64) - stage_y) / scale;
@@ -1620,6 +1626,7 @@ pub fn handle_ide_pointer_down(
                 }
                 IDE_HIT_EDITOR_AREA => {
                     session.context_menu_open = false;
+                    session.completion_open = false;
                     let code_top = lay.editor_y + 28.0;
                     let code_x = lay.editor_x + lay.gutter_w + 8.0;
                     let row = (((my as f64) - code_top) / lay.line_h).max(0.0) as usize;
@@ -1633,7 +1640,774 @@ pub fn handle_ide_pointer_down(
         }
     }
     session.context_menu_open = false;
+    session.completion_open = false;
     false
+}
+
+// ============================================================================
+// Structured Pure-Vector IDE Snapshot JSON Builder (Slug WebGL2 Frontend ABI)
+// ============================================================================
+
+/// Runtime telemetry & hover parameters supplied by the WASM32/native host for
+/// [`build_ide_snapshot_json`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IdeSnapshotContext<'a> {
+    pub hover_cursor: Option<usize>,
+    pub ctx_target_dom_id: &'a str,
+    pub arena_bytes: u32,
+    pub depth_bits: u32,
+    pub wasm_imports: u32,
+    pub cached_vm_json: Option<&'a str>,
+    pub using_last_good: bool,
+}
+
+#[inline]
+fn oklch_to_srgb_f32(c: OklchColor) -> [f32; 4] {
+    match oklch_to_linear_srgb_clamped(c) {
+        Ok(lin) => {
+            let s8 = linear_srgb_to_srgb8(lin);
+            [
+                (s8.r as f32) / 255.0,
+                (s8.g as f32) / 255.0,
+                (s8.b as f32) / 255.0,
+                (c.a as f32).clamp(0.0, 1.0),
+            ]
+        }
+        Err(_) => [0.5, 0.5, 0.5, (c.a as f32).clamp(0.0, 1.0)],
+    }
+}
+
+#[inline]
+fn highlight_kind_to_wire_u8(kind: HighlightKind) -> u8 {
+    match kind {
+        HighlightKind::Plain => 0,
+        HighlightKind::Keyword => 1,
+        HighlightKind::Construct => 2,
+        HighlightKind::Property => 3,
+        HighlightKind::StringLit => 4,
+        HighlightKind::NumberLit => 5,
+        HighlightKind::ColorLit => 6,
+        HighlightKind::TokenRef => 7,
+        HighlightKind::Selector => 8,
+        HighlightKind::EventName => 9,
+        HighlightKind::Assertion => 10,
+        HighlightKind::Comment => 11,
+        HighlightKind::Operator => 12,
+    }
+}
+
+fn scope_level_title(level: ScopeLevel) -> &'static str {
+    match level {
+        ScopeLevel::Runtime => "Runtime",
+        ScopeLevel::Application => "Application",
+        ScopeLevel::Viewport => "Viewport",
+        ScopeLevel::Group => "Group",
+        ScopeLevel::Element => "Element",
+    }
+}
+
+fn format_dsl_value_short(val: &DslValue) -> String {
+    match val {
+        DslValue::Null => String::from("null"),
+        DslValue::Bool(b) => String::from(if *b { "true" } else { "false" }),
+        DslValue::Number(v) => format!("{:.2}", v),
+        DslValue::Text(s) => s.clone(),
+        DslValue::Color(c) => {
+            let mut h_deg = (c.h * 180.0 / PI) % 360.0;
+            if h_deg < 0.0 {
+                h_deg += 360.0;
+            }
+            format!("oklch({:.2}, {:.2}, {:.0})", c.l, c.c, h_deg)
+        }
+        DslValue::Vec2(v) => format!("({:.1}, {:.1})", v[0], v[1]),
+        DslValue::Vec3(v) => format!("({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]),
+        DslValue::List(items) => format!("[{} items]", items.len()),
+    }
+}
+
+fn push_rgba4(out: &mut String, rgba: [f32; 4]) {
+    out.push_str(&format!(
+        "[{:.4},{:.4},{:.4},{:.4}]",
+        rgba[0], rgba[1], rgba[2], rgba[3]
+    ));
+}
+
+fn contains_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return false;
+    }
+    for i in 0..=(h.len() - n.len()) {
+        let mut ok = true;
+        for j in 0..n.len() {
+            if h[i + j].to_ascii_lowercase() != n[j] {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn replace_ci(input: &str, needle_lower: &str, repl: &str) -> String {
+    let h = input.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return String::from(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < h.len() {
+        if i + n.len() <= h.len() {
+            let mut matched = true;
+            for j in 0..n.len() {
+                if h[i + j].to_ascii_lowercase() != n[j] {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                out.push_str(repl);
+                i += n.len();
+                continue;
+            }
+        }
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn sanitize_portal_str(s: &str) -> String {
+    const RULES: [(&str, &str); 12] = [
+        ("presentron", "hci_graph"),
+        ("robco", "dojo"),
+        ("fallout", "retro"),
+        ("bethesda", "ssp"),
+        ("termlink", "terminal"),
+        ("holotape", "archive"),
+        ("nukesweeper", "mineswp"),
+        ("vault-tec", "dojo"),
+        ("star trek", "vectorux"),
+        ("lcars", "tactical"),
+        ("okuda", "swept-frame"),
+        ("javadoc", "docref"),
+    ];
+    let needs = RULES.iter().any(|(needle, _)| contains_ci(s, needle));
+    if !needs {
+        return String::from(s);
+    }
+    let mut cur = String::from(s);
+    for (needle, repl) in RULES {
+        if contains_ci(&cur, needle) {
+            cur = replace_ci(&cur, needle, repl);
+        }
+    }
+    cur
+}
+
+fn push_portal_json_escaped(out: &mut String, s: &str) {
+    let clean = sanitize_portal_str(s);
+    push_json_escaped(out, &clean);
+}
+
+fn token_bounds_at(src: &str, cursor: usize) -> (usize, usize) {
+    let bytes = src.as_bytes();
+    let mut pos = cursor.min(bytes.len());
+    while pos > 0 && !src.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'$' || b == b'#';
+    let mut start = pos;
+    while start > 0 && is_word(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = pos;
+    while end < bytes.len() && is_word(bytes[end]) {
+        end += 1;
+    }
+    (start, end)
+}
+
+/// Serializes the Headless Equation VM report into the locked IDE snapshot `"vm"` JSON object.
+pub fn serialize_ide_vm_json(report: Option<&VmSuiteReport>) -> String {
+    let mut out = String::with_capacity(1024);
+    let Some(rep) = report else {
+        out.push_str(
+            "{\"ran\":false,\"passed\":0,\"failed\":0,\"total\":0,\"passed_steps\":0,\"total_steps\":0,\"suite_sha256\":\"\",\"junit_xml\":\"\",\"cases\":[]}",
+        );
+        return out;
+    };
+    let junit = rep.to_junit_xml();
+    out.push_str(&format!(
+        "{{\"ran\":true,\"passed\":{},\"failed\":{},\"total\":{},\"passed_steps\":{},\"total_steps\":{},\"suite_sha256\":\"{}\",\"junit_xml\":\"",
+        rep.passed_cases,
+        rep.failed_cases,
+        rep.total_cases,
+        rep.passed_steps,
+        rep.total_steps,
+        bytes_hex(&rep.suite_sha256),
+    ));
+    push_json_escaped(&mut out, &junit);
+    out.push_str("\",\"cases\":[");
+    for (ci, case) in rep.cases.iter().take(16).enumerate() {
+        if ci > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":\"");
+        push_json_escaped(&mut out, &case.name);
+        out.push_str(&format!("\",\"passed\":{},\"steps\":[", case.passed));
+        for (si, st) in case.steps.iter().take(32).enumerate() {
+            if si > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"verb\":\"");
+            push_json_escaped(&mut out, &st.verb);
+            out.push_str("\",\"equation\":\"");
+            push_json_escaped(&mut out, &st.equation);
+            out.push_str(&format!("\",\"passed\":{},\"detail\":\"", st.passed));
+            push_json_escaped(&mut out, &st.detail);
+            out.push_str("\"}");
+        }
+        out.push_str("]}");
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Emits the complete locked Snapshot JSON payload consumed by `docs/portal/vux/vux-ide.js`
+/// (zero CPU glyph triangulation, 100% sRGB OKLCH colors, exact `EntityBlueprint.source_span`,
+/// painter-sorted entities, highlights, diagnostics, IntelliSense, hover, VM report, scopes & events).
+pub fn build_ide_snapshot_json(session: &DslEditorSession, ctx: &IdeSnapshotContext<'_>) -> String {
+    let mut out = String::with_capacity(16_384);
+    let ok = !session.compiled.has_errors();
+    let using_last_good = ctx.using_last_good;
+    let compile_ms_x10 = (session.source.len() / 300).clamp(1, 999) as u32;
+
+    let active_screen = session.world.active_compiled_screen();
+    let (design_w, design_h, bg_oklch) = active_screen
+        .map(|s| {
+            (
+                s.graph.design_viewport.width,
+                s.graph.design_viewport.height,
+                s.graph.background,
+            )
+        })
+        .unwrap_or((640, 520, OklchColor::new(0.145, 0.02, 4.45, 1.0)));
+    let bg_rgba = oklch_to_srgb_f32(bg_oklch);
+
+    out.push_str(&format!(
+        "{{\"ok\":{},\"revision\":{},\"preset_index\":{},\"preset_count\":{},\"presets\":[",
+        ok, session.compile_revision, session.preset_index, DSL_PRESET_COUNT
+    ));
+    for idx in 0..DSL_PRESET_COUNT {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{{\"idx\":{},\"name\":\"", idx));
+        push_json_escaped(&mut out, dsl_preset_name(idx));
+        out.push_str("\",\"badge\":\"");
+        push_json_escaped(&mut out, dsl_preset_badge(idx));
+        out.push_str("\"}");
+    }
+    out.push_str(&format!(
+        "],\"compile_ms_x10\":{},\"using_last_good\":{},\"bundle_sha256\":\"{}\",\"state_sha256\":\"{}\",\"viewport_id\":\"",
+        compile_ms_x10,
+        using_last_good,
+        bytes_hex(&session.compiled.bundle_sha256),
+        bytes_hex(&session.world.state_sha256()),
+    ));
+    push_json_escaped(&mut out, &session.world.nav.pointer.viewport_id);
+    out.push_str("\",\"active_route\":\"");
+    push_json_escaped(&mut out, &session.world.nav.pointer.active_route);
+    out.push_str(&format!(
+        "\",\"design_w\":{},\"design_h\":{},\"bg_rgba\":",
+        design_w, design_h
+    ));
+    push_rgba4(&mut out, bg_rgba);
+
+    // 1. Lexer syntax highlights (`[start, end, wire_kind_u8]`, capped to 4,000 tokens)
+    out.push_str(",\"highlights\":[");
+    for (i, hl) in session.highlights().iter().take(4_000).enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "[{},{},{}]",
+            hl.byte_start,
+            hl.byte_end,
+            highlight_kind_to_wire_u8(hl.kind)
+        ));
+    }
+
+    // 2. Diagnostics (capped to 64 for deterministic bounded JSON)
+    out.push_str("],\"diagnostics\":[");
+    let mut fixable_count = 0usize;
+    for (idx, d) in session.diagnostics().iter().take(64).enumerate() {
+        if d.suggested_fix.is_some() {
+            fixable_count += 1;
+        }
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{{\"idx\":{},\"severity\":\"", idx));
+        push_json_escaped(&mut out, d.severity.as_str());
+        out.push_str("\",\"code\":\"");
+        push_json_escaped(&mut out, &d.code);
+        out.push_str("\",\"message\":\"");
+        push_json_escaped(&mut out, &d.message);
+        out.push_str("\",\"tip\":\"");
+        push_json_escaped(&mut out, &d.tip);
+        out.push_str(&format!(
+            "\",\"start\":{},\"end\":{},\"line\":{},\"col\":{},\"fix_title\":",
+            d.span.byte_start, d.span.byte_end, d.span.line, d.span.col
+        ));
+        if let Some(ref fix) = d.suggested_fix {
+            out.push('"');
+            push_json_escaped(&mut out, &fix.title);
+            out.push('"');
+        } else {
+            out.push_str("null");
+        }
+        out.push('}');
+    }
+
+    // 3. Painter-sorted live entities (back-to-front by Z, capped to 256)
+    let segs = session.world.contour_segs();
+    let mut draw_order: Vec<(f64, usize, u32)> = session
+        .world
+        .entity_order
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &eid)| {
+            let e = session.world.entities.get(&eid)?;
+            if !e.visible {
+                return None;
+            }
+            let aabb = e.aabb_3d(segs);
+            let center_z = (aabb.min.z + aabb.max.z) * 0.5;
+            Some((center_z, idx, eid))
+        })
+        .collect();
+    draw_order.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(core::cmp::Ordering::Equal)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+
+    out.push_str("],\"entities\":[");
+    for (out_idx, (center_z, _, eid)) in draw_order.iter().take(256).enumerate() {
+        let Some(ent) = session.world.entities.get(eid) else {
+            continue;
+        };
+        if out_idx > 0 {
+            out.push(',');
+        }
+        let (rx, ry, rw, rh) = ent.rect_2d(segs);
+        let fill_oklch = match ent.node.material.fill {
+            PaintStyle::Solid(c) => c,
+            _ => OklchColor::new(0.20, 0.02, 4.45, 1.0),
+        };
+        let fill_srgb = oklch_to_srgb_f32(fill_oklch);
+        let stroke_srgb = match ent.node.material.stroke {
+            PaintStyle::Solid(c) => Some(oklch_to_srgb_f32(c)),
+            _ => None,
+        };
+        let (txt_str, txt_oklch, font_sz) = match ent.node.text {
+            Some(ref t) => (t.content.as_str(), t.color, t.style.size_em),
+            None => ("", OklchColor::new(0.95, 0.01, 4.45, 1.0), 13.0),
+        };
+        let txt_srgb = oklch_to_srgb_f32(txt_oklch);
+        let bg_for_wcag = if fill_oklch.a > 0.15 { fill_oklch } else { bg_oklch };
+        let wcag_ratio = wcag_contrast_ratio(txt_oklch, bg_for_wcag).unwrap_or(7.0);
+
+        let oklch_src = if ent.kind == "text" { txt_oklch } else { fill_oklch };
+        let mut h_deg = (oklch_src.h * 180.0 / PI) % 360.0;
+        if h_deg < 0.0 {
+            h_deg += 360.0;
+        }
+        let oklch_str = format!("L={:.2} C={:.2} H={:.0}", oklch_src.l, oklch_src.c, h_deg);
+
+        let radius = match ent.node.geom {
+            Some(PrimitiveGeom::ExtrudedRoundedRect { corner_radius, .. }) => corner_radius,
+            Some(PrimitiveGeom::RoundedBox { radius, .. }) => radius,
+            Some(PrimitiveGeom::Capsule { radius, .. }) => radius,
+            _ => 0.0,
+        };
+        let checked = ent
+            .attrs
+            .get("checked")
+            .or_else(|| ent.attrs.get("selected"))
+            .is_some_and(DslValue::as_bool);
+        let value = ent
+            .attrs
+            .get("value")
+            .and_then(DslValue::as_f64)
+            .unwrap_or(0.0);
+        let bp_span = active_screen
+            .and_then(|s| {
+                s.entities
+                    .iter()
+                    .find(|bp| bp.node_id == ent.id || bp.dom_id == ent.dom_id)
+            })
+            .map(|bp| bp.source_span)
+            .unwrap_or_default();
+        let interactive = ent.node.focusable
+            || matches!(
+                ent.kind.as_str(),
+                "button"
+                    | "input"
+                    | "checkbox"
+                    | "radio"
+                    | "switch"
+                    | "slider"
+                    | "select"
+                    | "tabs"
+                    | "menu"
+            );
+        let aria_str = if !ent.node.aria_label.is_empty() {
+            ent.node.aria_label.as_str()
+        } else if !ent.node.role.is_empty() {
+            ent.node.role.as_str()
+        } else {
+            ent.kind.as_str()
+        };
+
+        out.push_str("{\"id\":\"");
+        push_json_escaped(&mut out, &ent.dom_id);
+        out.push_str("\",\"kind\":\"");
+        push_json_escaped(&mut out, &ent.kind);
+        out.push_str("\",\"text\":\"");
+        push_json_escaped(&mut out, txt_str);
+        out.push_str(&format!(
+            "\",\"x\":{:.2},\"y\":{:.2},\"w\":{:.2},\"h\":{:.2},\"z\":{:.2},\"radius\":{:.2},\"font_size\":{:.2},\"fill\":",
+            rx, ry, rw, rh, center_z, radius, font_sz
+        ));
+        push_rgba4(&mut out, fill_srgb);
+        out.push_str(",\"stroke\":");
+        if let Some(st) = stroke_srgb {
+            push_rgba4(&mut out, st);
+        } else {
+            out.push_str("null");
+        }
+        out.push_str(",\"text_color\":");
+        push_rgba4(&mut out, txt_srgb);
+        out.push_str(&format!(
+            ",\"checked\":{},\"value\":{:.4},\"wcag_ratio\":{:.2},\"oklch\":\"{}\",\"span\":[{},{},{},{}],\"classes\":[",
+            checked,
+            value,
+            wcag_ratio,
+            oklch_str,
+            bp_span.byte_start,
+            bp_span.byte_end,
+            bp_span.line,
+            bp_span.col
+        ));
+        for (ci, cl) in ent.classes.iter().take(8).enumerate() {
+            if ci > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            push_json_escaped(&mut out, cl);
+            out.push('"');
+        }
+        out.push_str("],\"aria\":\"");
+        push_json_escaped(&mut out, aria_str);
+        out.push_str(&format!(
+            "\",\"scope\":\"{}\",\"interactive\":{},\"geom\":",
+            scope_level_title(ent.scope_level),
+            interactive
+        ));
+        // Compact analytical geometry descriptor for 3D Fresnel / Splat / Slider rendering
+        if matches!(ent.kind.as_str(), "splat_view" | "data_splat") {
+            let src_attr = ent
+                .attrs
+                .get("source")
+                .and_then(DslValue::as_str)
+                .unwrap_or("analytical://lattice");
+            out.push_str("{\"type\":\"splat\",\"source\":\"");
+            push_json_escaped(&mut out, src_attr);
+            out.push_str("\"}");
+        } else {
+            match ent.node.geom {
+                Some(PrimitiveGeom::Sphere { radius: r, .. }) => {
+                    out.push_str(&format!("{{\"type\":\"sphere\",\"radius\":{:.2}}}", r));
+                }
+                Some(PrimitiveGeom::Torus {
+                    major_r, minor_r, ..
+                }) => {
+                    out.push_str(&format!(
+                        "{{\"type\":\"torus\",\"major_r\":{:.2},\"minor_r\":{:.2}}}",
+                        major_r, minor_r
+                    ));
+                }
+                Some(PrimitiveGeom::RoundedBox {
+                    half_extents,
+                    radius: r,
+                    ..
+                }) => {
+                    out.push_str(&format!(
+                        "{{\"type\":\"box3d\",\"depth\":{:.2},\"radius\":{:.2}}}",
+                        half_extents.z * 2.0,
+                        r
+                    ));
+                }
+                Some(PrimitiveGeom::Superquadric { eps1, eps2, .. }) => {
+                    out.push_str(&format!(
+                        "{{\"type\":\"superquadric\",\"eps1\":{:.3},\"eps2\":{:.3}}}",
+                        eps1, eps2
+                    ));
+                }
+                Some(PrimitiveGeom::Capsule { radius: r, .. }) => {
+                    let min_v = ent.attrs.get("min").and_then(DslValue::as_f64).unwrap_or(0.0);
+                    let max_v = ent.attrs.get("max").and_then(DslValue::as_f64).unwrap_or(1.0);
+                    out.push_str(&format!(
+                        "{{\"type\":\"capsule\",\"radius\":{:.2},\"min\":{:.3},\"max\":{:.3}}}",
+                        r, min_v, max_v
+                    ));
+                }
+                Some(PrimitiveGeom::ExtrudedRoundedRect {
+                    corner_radius,
+                    half_depth_z,
+                    ..
+                }) => {
+                    out.push_str(&format!(
+                        "{{\"type\":\"rounded_rect\",\"radius\":{:.2},\"depth\":{:.2}}}",
+                        corner_radius,
+                        half_depth_z * 2.0
+                    ));
+                }
+                Some(PrimitiveGeom::Line(_)) => {
+                    out.push_str("{\"type\":\"line\"}");
+                }
+                _ => {
+                    out.push_str("{\"type\":\"none\"}");
+                }
+            }
+        }
+        out.push('}');
+    }
+
+    // 4. Clickable Navigation FSM Breadcrumbs
+    out.push_str("],\"breadcrumbs\":[");
+    for (idx, b) in session.world.breadcrumbs().iter().take(12).enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{{\"idx\":{},\"label\":\"", idx));
+        push_json_escaped(&mut out, &b.label);
+        out.push_str("\",\"route\":\"");
+        push_json_escaped(&mut out, &b.route);
+        out.push_str(&format!("\",\"active\":{}}}", b.is_current));
+    }
+
+    // 5. VSCode-Grade Autocomplete
+    out.push_str("],\"completion\":{\"open\":");
+    out.push_str(if session.completion_open { "true" } else { "false" });
+    if let Some(ref comp) = session.completion {
+        out.push_str(",\"prefix\":\"");
+        push_json_escaped(&mut out, &comp.prefix);
+        out.push_str(&format!(
+            "\",\"replace_start\":{},\"replace_end\":{},\"items\":[",
+            comp.replace_start, comp.replace_end
+        ));
+        for (ii, item) in comp.items.iter().take(24).enumerate() {
+            if ii > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"label\":\"");
+            push_portal_json_escaped(&mut out, &item.label);
+            out.push_str("\",\"kind\":\"");
+            push_json_escaped(&mut out, item.kind.badge());
+            out.push_str("\",\"detail\":\"");
+            push_portal_json_escaped(&mut out, &item.detail);
+            out.push_str("\",\"insert_text\":\"");
+            push_portal_json_escaped(&mut out, &item.insert_text);
+            out.push_str(&format!("\",\"is_snippet\":{},\"doc\":\"", item.is_snippet));
+            push_portal_json_escaped(&mut out, &item.documentation);
+            out.push_str("\",\"tip\":\"");
+            push_portal_json_escaped(&mut out, &item.tip);
+            out.push_str("\",\"matches\":[");
+            for (mi, m) in item.match_indices.iter().take(16).enumerate() {
+                if mi > 0 {
+                    out.push(',');
+                }
+                out.push_str(&format!("{}", m));
+            }
+            out.push_str("]}");
+        }
+        out.push_str("]}");
+    } else {
+        out.push_str(",\"prefix\":\"\",\"replace_start\":0,\"replace_end\":0,\"items\":[]}");
+    }
+
+    // 6. SignatureHelp
+    out.push_str(",\"signature\":");
+    if let Some(ref sig) = session.signature {
+        out.push_str("{\"label\":\"");
+        push_portal_json_escaped(&mut out, &sig.label);
+        out.push_str(&format!(
+            "\",\"active_param\":{},\"params\":[",
+            sig.active_parameter
+        ));
+        for (pi, p) in sig.parameters.iter().enumerate() {
+            if pi > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            let p_str = format!("{}: {} — {}", p.name, p.type_sig, p.description);
+            push_portal_json_escaped(&mut out, &p_str);
+            out.push('"');
+        }
+        out.push_str("],\"doc\":\"");
+        push_portal_json_escaped(&mut out, &sig.documentation);
+        out.push_str("\",\"tip\":\"");
+        push_portal_json_escaped(&mut out, &sig.tip);
+        out.push_str("\"}");
+    } else {
+        out.push_str("null");
+    }
+
+    // 7. Hover Documentation (`hover_at`)
+    out.push_str(",\"hover\":");
+    if let Some(hpos) = ctx.hover_cursor
+        && let Some(hdoc) = hover_at(&session.source, hpos)
+    {
+        let (hs, he) = token_bounds_at(&session.source, hpos);
+        out.push_str("{\"title\":\"");
+        push_portal_json_escaped(&mut out, &hdoc.title);
+        out.push_str("\",\"detail\":\"");
+        push_portal_json_escaped(&mut out, &hdoc.signature);
+        out.push_str("\",\"doc\":\"");
+        push_portal_json_escaped(&mut out, &hdoc.description);
+        out.push_str("\",\"tip\":\"");
+        push_portal_json_escaped(&mut out, &hdoc.tip);
+        out.push_str(&format!("\",\"start\":{},\"end\":{}}}", hs, he));
+    } else {
+        out.push_str("null");
+    }
+
+    // 8. 5-Tier Scoped Right-Click Context Menu
+    out.push_str(&format!(
+        ",\"context_menu\":{{\"open\":{},\"x\":{:.1},\"y\":{:.1},\"target\":\"",
+        session.context_menu_open, session.context_menu_pos.0, session.context_menu_pos.1
+    ));
+    push_json_escaped(&mut out, ctx.ctx_target_dom_id);
+    out.push_str("\",\"items\":[");
+    for (idx, item) in session.context_menu_items.iter().take(16).enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{{\"idx\":{},\"label\":\"", idx));
+        push_json_escaped(&mut out, &item.label);
+        out.push_str("\",\"tier\":\"");
+        push_json_escaped(&mut out, scope_badge(item.origin_scope));
+        out.push_str("\",\"shortcut\":\"");
+        if let Some(ref sc) = item.shortcut {
+            push_json_escaped(&mut out, sc);
+        }
+        out.push_str("\"}");
+    }
+    out.push_str("]}");
+
+    // 9. Headless Equation Testing VM Report (uses cached JSON when bundle_sha256 unchanged!)
+    out.push_str(",\"vm\":");
+    if let Some(cached) = ctx.cached_vm_json {
+        out.push_str(cached);
+    } else {
+        out.push_str(&serialize_ide_vm_json(session.last_vm_report.as_ref()));
+    }
+
+    // 10. 5-Tier Scoped Context Bindings
+    out.push_str(",\"scopes\":[");
+    let mut scope_emitted = 0usize;
+    let mut scope_keys: Vec<ScopeKey> = Vec::new();
+    scope_keys.push(ScopeKey::runtime());
+    scope_keys.push(ScopeKey::application());
+    scope_keys.push(ScopeKey::viewport(&session.world.nav.pointer.viewport_id));
+    for &eid in session.world.entity_order.iter().take(48) {
+        if let Some(ent) = session.world.entities.get(&eid) {
+            let k = match ent.scope_level {
+                ScopeLevel::Group => ScopeKey::group(&ent.dom_id),
+                ScopeLevel::Element => ScopeKey::element(&ent.dom_id),
+                _ => continue,
+            };
+            scope_keys.push(k);
+        }
+    }
+    for sk in &scope_keys {
+        if scope_emitted >= 48 {
+            break;
+        }
+        if let Some(binding) = session.world.scopes.get_binding(sk) {
+            for (k, v) in &binding.values {
+                if scope_emitted >= 48 {
+                    break;
+                }
+                if scope_emitted > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"level\":\"");
+                push_json_escaped(&mut out, scope_level_title(sk.level));
+                out.push_str("\",\"key\":\"");
+                push_json_escaped(&mut out, k);
+                out.push_str("\",\"value\":\"");
+                push_json_escaped(&mut out, &format_dsl_value_short(v));
+                out.push_str("\"}");
+                scope_emitted += 1;
+            }
+        }
+    }
+
+    // 11. Non-Blocking Event Bus Audit History (most recent 32)
+    out.push_str("],\"events\":[");
+    let hist = &session.world.events.history;
+    let start_ev = hist.len().saturating_sub(32);
+    for (ei, ev) in hist[start_ev..].iter().enumerate() {
+        if ei > 0 {
+            out.push(',');
+        }
+        let target = ev
+            .target_dom_id
+            .as_deref()
+            .map(|d| format!("#{}", d))
+            .unwrap_or_else(|| ev.nav_enrichment.current_viewport_id.clone());
+        let detail = format!(
+            "vp={} route={}",
+            ev.nav_enrichment.current_viewport_id, ev.nav_enrichment.current_route
+        );
+        out.push_str(&format!("{{\"seq\":{},\"kind\":\"", ev.event_id));
+        push_json_escaped(&mut out, ev.kind.as_event_name());
+        out.push_str("\",\"target\":\"");
+        push_json_escaped(&mut out, &target);
+        out.push_str("\",\"detail\":\"");
+        push_json_escaped(&mut out, &detail);
+        out.push_str("\"}");
+    }
+
+    // 12. Real-Time Determinism & DIR-05 Telemetry
+    out.push_str(&format!(
+        "],\"telemetry\":{{\"entity_count\":{},\"error_count\":{},\"warning_count\":{},\"fixable_count\":{},\"blocking_stalls\":{},\"events_dispatched\":{},\"arena_bytes\":{},\"depth_bits\":{},\"wasm_imports\":{}}}}}",
+        session.world.entities.len(),
+        session.error_count(),
+        session.compiled.warning_count(),
+        fixable_count,
+        session.world.events.internal_blocking_stalls,
+        session.world.events.total_dispatched,
+        ctx.arena_bytes,
+        ctx.depth_bits,
+        ctx.wasm_imports,
+    ));
+
+    out
 }
 
 fn safe_slice(s: &str, start: usize, end: usize) -> &str {

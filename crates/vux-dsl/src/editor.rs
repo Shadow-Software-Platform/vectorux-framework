@@ -49,24 +49,39 @@ pub const KEY_CTRL_DOT: u32 = 0x2002; // Quick Fix (`Ctrl+.`)
 pub const KEY_CTRL_Z: u32 = 0x2003;
 pub const KEY_CTRL_Y: u32 = 0x2004;
 
-/// Built-in DSL Showcase Presets (4 rich multi-paradigm specs).
-pub const DSL_PRESET_COUNT: usize = 4;
+/// Built-in DSL Showcase Presets (6 curated multi-paradigm specs, 0 banned portal terms).
+pub const DSL_PRESET_COUNT: usize = 6;
 
 pub fn dsl_preset_name(idx: usize) -> &'static str {
     match idx % DSL_PRESET_COUNT {
-        0 => "Mission Dashboard",
-        1 => "LCARS Starship",
+        0 => "Mission Control",
+        1 => "Tactical Bridge HUD",
         2 => "Salt + Components",
-        _ => "QuickFix Lab",
+        3 => "QuickFix & WCAG Lab",
+        4 => "3D Spatial & Splat Lab",
+        _ => "Reactive Wizard & Deck",
+    }
+}
+
+pub fn dsl_preset_badge(idx: usize) -> &'static str {
+    match idx % DSL_PRESET_COUNT {
+        0 => "APP",
+        1 => "HUD",
+        2 => "DSL",
+        3 => "FIX",
+        4 => "3D",
+        _ => "UI",
     }
 }
 
 pub fn dsl_preset_source(idx: usize) -> &'static str {
     match idx % DSL_PRESET_COUNT {
         0 => PRESET_MISSION_DASHBOARD,
-        1 => PRESET_LCARS_BRIDGE,
+        1 => PRESET_TACTICAL_HUD,
         2 => PRESET_SALT_COMPONENTS,
-        _ => PRESET_QUICKFIX_LAB,
+        3 => PRESET_QUICKFIX_LAB,
+        4 => PRESET_3D_SPATIAL_SPLAT,
+        _ => PRESET_REACTIVE_WIZARD,
     }
 }
 
@@ -125,7 +140,7 @@ screen main_screen title: "Mission Control" viewport: 640x520 target: app_ui {
         panel #card_sdf radius: 10 fill: $surface {
             provide card_kind: "sdf"
             text #lbl_sdf "ANALYTICAL SDF: 0 B Z-BUF" font_size: 13 text_color: $ink
-            sphere #orb x: 24 y: 120 w: 64 h: 64 fill: $accent
+            sphere #orb x: 140 y: 144 w: 56 h: 56 fill: $accent
             context_menu {
                 item "Inspect SDF Equation" when: editable action: emit("inspect.sdf")
                 item "Open Detail View" action: navigate(detail)
@@ -134,7 +149,7 @@ screen main_screen title: "Mission Control" viewport: 640x520 target: app_ui {
         panel #card_nav radius: 10 fill: $surface {
             provide card_kind: "nav"
             text #lbl_nav "GLOBAL NAVIGATION FSM" font_size: 13 text_color: $ink
-            torus #ring x: 340 y: 120 major_r: 26 minor_r: 7 fill: $primary
+            torus #ring x: 438 y: 142 w: 64 h: 64 major_r: 22 minor_r: 6 fill: $primary
         }
     }
     row #actions x: 16 y: 246 w: 608 h: 52 gap: 12 {
@@ -260,6 +275,268 @@ screen quickfix_lab title: "Diagnostics & Tips Lab" viewport: 640x520 target: ap
 }
 "##;
 
+pub const PRESET_TACTICAL_HUD: &str = r##"// Tactical Swept-Frame Analytical Vector Bridge Console (0 B Z-Buffer, OKLCH Tokens)
+theme tactical extends "vux-aurora-dark" {
+    primary: oklch(0.76, 0.16, 65, 1.0)
+    accent: oklch(0.70, 0.16, 305, 1.0)
+}
+
+screen tactical_bridge title: "TACTICAL BRIDGE HUD" viewport: 640x520 theme: tactical target: gaming_hud {
+    panel #bridge_elbow x: 16 y: 16 w: 608 h: 64 radius: 22 fill: oklch(0.76, 0.16, 65, 1.0) {
+        text #telemetry_hdr "VECTOR LAW TACTICAL CONSOLE — 0 B Z-BUFFER" font_size: 15 text_color: oklch(0.10, 0.02, 65, 1.0)
+    }
+    row #tac_row x: 16 y: 96 w: 608 h: 168 gap: 14 {
+        panel #shields w: 285 h: 154 radius: 14 fill: oklch(0.22, 0.04, 285, 1.0) {
+            text #sh_lbl "DEFLECTOR ENVELOPE 98%" font_size: 13 text_color: oklch(0.95, 0.01, 250, 1.0)
+            torus #sh_ring x: 138 y: 164 w: 64 h: 64 major_r: 22 minor_r: 6 fill: oklch(0.74, 0.18, 220, 1.0)
+        }
+        panel #reactor w: 285 h: 154 radius: 14 fill: oklch(0.22, 0.04, 285, 1.0) {
+            text #wp_lbl "ANALYTICAL CORE FIELD" font_size: 13 text_color: oklch(0.95, 0.01, 250, 1.0)
+            sphere #core_orb x: 444 y: 164 w: 56 h: 56 fill: oklch(0.76, 0.18, 195, 1.0)
+        }
+    }
+    row #cmd_bar x: 16 y: 280 w: 608 h: 56 gap: 12 {
+        button #btn_engage "ENGAGE" w: 160 h: 40 radius: 20 fill: oklch(0.76, 0.16, 65, 1.0) text_color: oklch(0.10, 0.02, 65, 1.0)
+        button #btn_alert "CONDITION AMBER" w: 190 h: 40 radius: 20 fill: oklch(0.70, 0.16, 305, 1.0) text_color: oklch(0.10, 0.02, 305, 1.0)
+        switch #sw_telemetry "Telemetry Lock" w: 170 h: 36 checked: true
+    }
+}
+
+test "Tactical Bridge Equations & Contrast" {
+    assert_exists("#btn_engage")
+    assert_wcag_contrast("#btn_engage", 4.5)
+    assert_wcag_contrast("#btn_alert", 4.5)
+    assert_siblings_no_overlap("#cmd_bar")
+    assert_zero_blocking_stalls()
+}
+"##;
+
+pub const PRESET_3D_SPATIAL_SPLAT: &str = r##"// 3D Spatial Primitives & Analytical Gaussian Splat Stage (0-Byte Z-Buffer Painter Order)
+tokens spatial {
+    surface: oklch(0.20, 0.024, 250, 1.0)
+    cyan: oklch(0.76, 0.15, 220, 1.0)
+    emerald: oklch(0.76, 0.16, 162, 1.0)
+    amber: oklch(0.78, 0.16, 76, 1.0)
+    violet: oklch(0.72, 0.16, 295, 1.0)
+    ink: oklch(0.96, 0.01, 250, 1.0)
+}
+
+screen spatial_lab title: "3D Spatial & Splat Lab" viewport: 640x520 target: cinematic {
+    header #hdr_3d x: 16 y: 16 w: 608 h: 44 fill: $surface radius: 8 {
+        text #t_3d "ANALYTICAL 3D SDF SOLIDS + 2DGS SPLAT CLOUD" font_size: 14 text_color: $ink
+    }
+    panel #stage_solids x: 16 y: 74 w: 300 h: 250 radius: 10 fill: $surface {
+        text #lbl_solids "FRESNEL SDF MANIFOLDS" font_size: 12 text_color: $ink
+        sphere #geo_sphere x: 56 y: 126 w: 56 h: 56 z: 12 fill: $cyan
+        torus #geo_torus x: 164 y: 126 w: 64 h: 64 z: 18 major_r: 22 minor_r: 6 fill: $emerald
+        box3d #geo_box x: 56 y: 220 w: 64 h: 52 z: 8 depth: 24 radius: 8 fill: $amber
+        superquadric #geo_sq x: 164 y: 218 w: 62 h: 56 z: 16 eps1: 0.45 eps2: 0.45 fill: $violet
+    }
+    panel #stage_splat x: 330 y: 74 w: 294 h: 250 radius: 10 fill: $surface {
+        text #lbl_splat "EWA GAUSSIAN SPLAT VIEWPORT" font_size: 12 text_color: $ink
+        splat_view #cloud_stage x: 344 y: 112 w: 266 h: 196 source: vuxs("nebula_lattice.vuxs", lod: 12000, sh_degree: 2)
+    }
+    row #ctrl_3d x: 16 y: 340 w: 608 h: 54 gap: 12 {
+        capsule #geo_cap w: 132 h: 36 fill: $cyan {
+            text #cap_lbl "CAPSULE SDF" font_size: 11 text_color: oklch(0.10, 0.02, 250, 1.0)
+        }
+        slider #sl_orbit "Orbit Pitch" w: 200 h: 36 value: 0.62 min: 0.0 max: 1.0
+        switch #sw_xray_splats "Ellipsoids" w: 160 h: 36 checked: false
+    }
+}
+
+test "3D Spatial Solids & Splat Bounds" {
+    assert_exists("#geo_sphere")
+    assert_exists("#geo_torus")
+    assert_exists("#geo_box")
+    assert_exists("#geo_sq")
+    assert_exists("#cloud_stage")
+    assert_siblings_no_overlap("#ctrl_3d")
+    assert_zero_blocking_stalls()
+}
+"##;
+
+pub const PRESET_REACTIVE_WIZARD: &str = r##"// Multi-Viewport Reactive Configuration Wizard & Deck (NavFSM + Inputs + Equation VM)
+tokens wizard {
+    surface: oklch(0.21, 0.024, 255, 1.0)
+    primary: oklch(0.46, 0.19, 252, 1.0)
+    emerald: oklch(0.76, 0.16, 160, 1.0)
+    ink: oklch(0.96, 0.01, 250, 1.0)
+}
+
+navigation wizard_nav initial: step_config {
+    viewport step_config title: "1. Configure" route: "/wizard/config" screen: sc_config {
+        on "next" -> step_tuning
+    }
+    viewport step_tuning title: "2. Tuning" parent: step_config route: "/wizard/tuning" screen: sc_tuning {
+        on "next" -> step_review
+        on "back" -> back()
+    }
+    viewport step_review title: "3. Deploy" parent: step_tuning route: "/wizard/deploy" screen: sc_review {
+        on "restart" -> step_config
+        on "back" -> back()
+    }
+}
+
+screen sc_config title: "Step 1 — Runtime Profile" viewport: 640x520 target: app_ui {
+    header #wiz_hdr1 x: 16 y: 16 w: 608 h: 46 fill: $surface radius: 8 {
+        text #wiz_t1 "VECTORUX DEPLOYMENT WIZARD — STEP 1 OF 3" font_size: 14 text_color: $ink
+    }
+    panel #cfg_card x: 16 y: 76 w: 608 h: 210 radius: 10 fill: $surface {
+        text #cfg_sub "TARGET WORKSPACE & DETERMINISM CONTROLS" font_size: 13 text_color: $ink
+        input #inp_project "vectorux-edge-node" x: 32 y: 118 w: 320 h: 38
+        badge #bdg_zero "0 B Z-BUF" x: 368 y: 122 w: 110 h: 30 fill: $emerald text_color: oklch(0.10, 0.02, 160, 1.0)
+        switch #sw_strict "Strict Cross-ISA SHA" x: 32 y: 174 w: 220 h: 36 checked: true
+        progress #prg_step1 x: 32 y: 228 w: 560 h: 16 value: 0.33
+    }
+    row #wiz_nav1 x: 16 y: 302 w: 608 h: 52 gap: 12 {
+        button #btn_next1 "Next: Tuning ->" w: 190 h: 40 radius: 8 fill: $primary text_color: $ink {
+            on click { navigate(step_tuning) }
+        }
+    }
+}
+
+screen sc_tuning title: "Step 2 — Analytical Tuning" viewport: 640x520 target: app_ui {
+    panel #tune_card x: 16 y: 20 w: 608 h: 240 radius: 10 fill: $surface {
+        text #tune_hdr "STEP 2 OF 3 — CURVE TESSELLATION & MOTION" font_size: 14 text_color: $ink
+        slider #sl_tolerance "Curve Precision" x: 32 y: 80 w: 360 h: 36 value: 0.85 min: 0.0 max: 1.0
+        switch #sw_reduced_motion "Respect Reduced Motion" x: 32 y: 134 w: 260 h: 36 checked: false
+        progress #prg_step2 x: 32 y: 194 w: 560 h: 16 value: 0.67
+    }
+    row #wiz_nav2 x: 16 y: 276 w: 608 h: 52 gap: 12 {
+        button #btn_back2 "<- Back" w: 130 h: 40 radius: 8 fill: $surface text_color: $ink {
+            on click { back() }
+        }
+        button #btn_next2 "Next: Deploy ->" w: 190 h: 40 radius: 8 fill: $emerald text_color: oklch(0.10, 0.02, 160, 1.0) {
+            on click { navigate(step_review) }
+        }
+    }
+}
+
+screen sc_review title: "Step 3 — Certified Deploy" viewport: 640x520 target: app_ui {
+    panel #rev_card x: 16 y: 20 w: 608 h: 220 radius: 10 fill: $surface {
+        text #rev_hdr "STEP 3 OF 3 — ALL INVARIANTS VERIFIED" font_size: 14 text_color: $ink
+        progress #prg_step3 x: 32 y: 92 w: 560 h: 16 value: 1.0
+        button #btn_restart "Restart Wizard" x: 32 y: 148 w: 190 h: 40 radius: 8 fill: $primary text_color: $ink {
+            on click { navigate(step_config) }
+        }
+    }
+}
+
+journey "3-Step Reactive Wizard Navigation" {
+    assert_exists("#btn_next1")
+    assert_wcag_contrast("#btn_next1", 4.5)
+    assert_viewport("step_config")
+    click("#btn_next1")
+    assert_viewport("step_tuning")
+    assert_breadcrumbs(["1. Configure", "2. Tuning"])
+    click("#btn_next2")
+    assert_viewport("step_review")
+    assert_breadcrumbs(["1. Configure", "2. Tuning", "3. Deploy"])
+    click_breadcrumb(0)
+    assert_viewport("step_config")
+    assert_zero_blocking_stalls()
+}
+"##;
+
+/// Deterministic `#![no_std]` canonical formatter for VUX-DSL source (`Shift+Alt+F`).
+///
+/// Normalizes line endings (`\n`), trims trailing whitespace, collapses runs of `>= 2`
+/// blank lines to a single blank line, and applies consistent 4-space brace indentation
+/// while ignoring braces inside string literals and `//` / `/* */` comments.
+pub fn format_dsl_source(src: &str) -> String {
+    let mut out = String::with_capacity(src.len() + 64);
+    let mut indent: usize = 0;
+    let mut in_block_comment = false;
+    let mut prev_blank = true;
+
+    for raw_line in src.split('\n') {
+        let trimmed = raw_line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            if !prev_blank {
+                out.push('\n');
+                prev_blank = true;
+            }
+            continue;
+        }
+        prev_blank = false;
+
+        // Count leading `}` outside block comments before emitting this line's indent
+        let mut leading_closes = 0usize;
+        if !in_block_comment {
+            for ch in trimmed.chars() {
+                if ch == '}' {
+                    leading_closes += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let line_indent = indent.saturating_sub(leading_closes);
+        for _ in 0..line_indent {
+            out.push_str("    ");
+        }
+        out.push_str(trimmed);
+        out.push('\n');
+
+        // Scan full line for brace delta outside strings and comments
+        let bytes = trimmed.as_bytes();
+        let mut i = 0usize;
+        let mut in_str = false;
+        let mut opens = 0usize;
+        let mut closes = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            let nxt = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+            if in_block_comment {
+                if b == b'*' && nxt == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if in_str {
+                if b == b'\\' {
+                    i += 2;
+                } else if b == b'"' {
+                    in_str = false;
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'/' && nxt == b'/' {
+                break;
+            }
+            if b == b'/' && nxt == b'*' {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = true;
+                i += 1;
+                continue;
+            }
+            if b == b'{' {
+                opens += 1;
+            } else if b == b'}' {
+                closes += 1;
+            }
+            i += 1;
+        }
+        indent = indent.saturating_add(opens).saturating_sub(closes);
+    }
+
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
+}
+
 /// Stateful, `#![no_std]` VSCode-grade DSL Editor Session.
 pub struct DslEditorSession {
     pub source: String,
@@ -288,10 +565,14 @@ pub struct DslEditorSession {
 
 impl DslEditorSession {
     pub fn from_source(src: String) -> Self {
+        Self::from_source_with_vm(src, true)
+    }
+
+    pub fn from_source_with_vm(src: String, run_vm: bool) -> Self {
         let compiled = compile_dsl(&src);
         let world = RuntimeWorld::from_bundle(compiled.clone());
         let last_ok = !compiled.has_errors();
-        let vm_rep = if !compiled.journeys.is_empty() && last_ok {
+        let vm_rep = if run_vm && !compiled.journeys.is_empty() && last_ok {
             Some(VectorUxTestVm::run_bundle_suites(&compiled))
         } else {
             None
@@ -417,13 +698,33 @@ impl DslEditorSession {
     }
 
     /// Recomputes VSCode-grade completions & parameter documentation at current cursor.
+    ///
+    /// Never opens the autocomplete popup unsolicited on plain cursor/arrow navigation
+    /// (`force_open == false`); popup opens strictly when explicitly requested (`Ctrl+Space`),
+    /// on trigger chars (`:` / `$`), or while actively filtering an already-open popup.
     pub fn refresh_intellisense(&mut self, force_open: bool) {
         let comp = complete_dsl(&self.source, self.cursor);
-        let should_open = force_open || (!comp.prefix.is_empty() && !comp.items.is_empty());
-        self.completion_open = should_open && !comp.items.is_empty();
+        self.completion_open = force_open && !comp.items.is_empty();
         self.completion_selected = 0;
         self.completion = Some(comp);
         self.signature = signature_help(&self.source, self.cursor);
+    }
+
+    /// Formats the current DSL source deterministically (`Shift+Alt+F`) and recompiles live.
+    pub fn format_source(&mut self) -> bool {
+        let formatted = format_dsl_source(&self.source);
+        if formatted == self.source {
+            self.status_banner = String::from("FORMAT: ALREADY CANONICAL");
+            return false;
+        }
+        self.push_undo();
+        self.source = formatted;
+        self.clamp_cursor_boundary();
+        self.completion_open = false;
+        self.recompile_live();
+        self.refresh_intellisense(false);
+        self.status_banner = String::from("FORMATTED DSL SOURCE");
+        true
     }
 
     /// Returns inline ghost-text suffix for the top-ranked autocomplete suggestion (VSCode inline hint!).
@@ -667,11 +968,14 @@ impl DslEditorSession {
             }
             printable if (32..=126).contains(&printable) => {
                 if let Some(ch) = char::from_u32(printable) {
+                    let was_open = self.completion_open;
                     let mut s = String::new();
                     s.push(ch);
                     self.insert_str(&s);
-                    let trigger_open = matches!(ch, ':' | '$' | '(' | '.' | ' ');
-                    self.refresh_intellisense(trigger_open && ch == ':');
+                    let keep_open = was_open
+                        && (ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || ch == '#');
+                    let trigger_open = matches!(ch, ':' | '$');
+                    self.refresh_intellisense(keep_open || trigger_open);
                 }
             }
             _ => {}
@@ -726,14 +1030,64 @@ impl DslEditorSession {
     }
 
     /// Handles a left-click on the live preview pane (in design-viewport coordinates).
-    pub fn preview_click(&mut self, vx: f64, vy: f64) {
+    /// Returns a bitmask: `1 = handled`, `2 = widget toggled/mutated`, `4 = route changed`.
+    pub fn preview_click_result(&mut self, vx: f64, vy: f64) -> u32 {
         self.context_menu_open = false;
+        self.completion_open = false;
+        let prev_vp = self.world.nav.pointer.viewport_id.clone();
+        let mut mask = 0u32;
         if let Some(eid) = self.world.hit_test_2d(vx, vy) {
-            let dom = self.world.entities[&eid].dom_id.clone();
+            mask |= 1;
+            let (dom, kind) = {
+                let e = &self.world.entities[&eid];
+                (e.dom_id.clone(), e.kind.clone())
+            };
+            if matches!(kind.as_str(), "switch" | "checkbox") {
+                if self.world.toggle_entity(eid).is_some() {
+                    mask |= 2;
+                }
+            } else if kind == "radio" {
+                if let Some(ent) = self.world.entities.get_mut(&eid)
+                    && ent.enabled
+                    && ent.visible
+                {
+                    let next = !ent
+                        .attrs
+                        .get("checked")
+                        .or_else(|| ent.attrs.get("selected"))
+                        .is_some_and(crate::ast::DslValue::as_bool);
+                    ent.attrs
+                        .insert(String::from("checked"), crate::ast::DslValue::Bool(next));
+                    ent.attrs
+                        .insert(String::from("selected"), crate::ast::DslValue::Bool(next));
+                    mask |= 2;
+                }
+            } else if kind == "slider" {
+                let segs = self.world.contour_segs();
+                let (rx, _, rw, _) = self.world.entities[&eid].rect_2d(segs);
+                let frac = ((vx - rx) / rw.max(1.0)).clamp(0.0, 1.0);
+                let min_v = self.world.entities[&eid]
+                    .attrs
+                    .get("min")
+                    .and_then(crate::ast::DslValue::as_f64)
+                    .unwrap_or(0.0);
+                let max_v = self.world.entities[&eid]
+                    .attrs
+                    .get("max")
+                    .and_then(crate::ast::DslValue::as_f64)
+                    .unwrap_or(1.0);
+                let val = min_v + frac * (max_v - min_v);
+                if self.world.set_slider_value(eid, val).is_some() {
+                    mask |= 2;
+                }
+            }
             let mut payload = BTreeMap::new();
             payload.insert(String::from("x"), crate::ast::DslValue::Number(vx));
             payload.insert(String::from("y"), crate::ast::DslValue::Number(vy));
             self.world.dispatch_event(EventKind::Click, Some(eid), payload);
+            if self.world.nav.pointer.viewport_id != prev_vp {
+                mask |= 4;
+            }
             self.status_banner = format!(
                 "CLICKED #{} | VP: {} | CRUMBS: {}",
                 dom,
@@ -746,6 +1100,12 @@ impl DslEditorSession {
                     .join(" > ")
             );
         }
+        mask
+    }
+
+    /// Handles a left-click on the live preview pane (in design-viewport coordinates).
+    pub fn preview_click(&mut self, vx: f64, vy: f64) {
+        let _ = self.preview_click_result(vx, vy);
     }
 
     /// Handles a right-click on the live preview pane, opening a 5-tier scope-aware context menu!

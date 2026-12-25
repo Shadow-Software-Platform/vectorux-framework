@@ -240,8 +240,11 @@ fn native_dsl_cross_isa_digest_deterministic() {
     println!("VUX_NATIVE_DSL_SHA256:{}", to_hex(&d1));
 }
 
+static DSL_IDE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn adv2_49_wasm_dsl_ide_utf8_truncation_empty_doc_and_valid_status_json() {
+    let _guard = DSL_IDE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     vux_wasm_shim::wasm_dsl_ide_init(0, 0);
     let cap = vux_wasm_shim::wasm_dsl_ide_src_cap() as usize;
     assert_eq!(cap, 65_536);
@@ -296,5 +299,204 @@ fn adv2_49_wasm_dsl_ide_utf8_truncation_empty_doc_and_valid_status_json() {
         "status JSON truncated mid-object! len={} tail={:?}",
         st_json.len(),
         &st_json[st_json.len().saturating_sub(40)..]
+    );
+}
+
+#[test]
+fn ide_v2_snapshot_abi_presets_persistence_formatter_and_banlist_clean() {
+    let _guard = DSL_IDE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    const BANNED_PORTAL_TERMS: [&str; 12] = [
+        "presentron",
+        "robco",
+        "fallout",
+        "bethesda",
+        "termlink",
+        "holotape",
+        "nukesweeper",
+        "vault-tec",
+        "lcars",
+        "star trek",
+        "okuda",
+        "javadoc",
+    ];
+
+    vux_wasm_shim::wasm_dsl_ide_init(0, 0);
+    assert_eq!(vux_wasm_shim::wasm_dsl_ide_get_preset_count(), 6);
+
+    // 1. All 6 presets emit valid snapshot JSON with ZERO banned portal terms;
+    //    Presets 0, 1, 2, 4, 5 compile cleanly with 0 errors and passing Equation VM suites!
+    for idx in 0..6u32 {
+        let errs = vux_wasm_shim::wasm_dsl_ide_load_preset(idx);
+        let snap_len = vux_wasm_shim::wasm_dsl_ide_sync_snapshot(0, -1, 0);
+        assert!(snap_len > 200, "preset {idx} snapshot too short: {snap_len}");
+        let snap = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes())
+            .expect("snapshot must be valid UTF-8");
+        let status = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_status_bytes())
+            .expect("status must be valid UTF-8");
+        let src = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_source_bytes())
+            .expect("source must be valid UTF-8");
+
+        assert!(
+            snap.starts_with('{') && snap.ends_with('}'),
+            "preset {idx} snapshot not balanced JSON"
+        );
+        for (label, txt) in [("snapshot", &snap), ("status", &status), ("source", &src)] {
+            let low = txt.to_ascii_lowercase();
+            for term in BANNED_PORTAL_TERMS {
+                assert!(
+                    !low.contains(term),
+                    "Preset {idx} {label} contains banned portal term '{term}'!"
+                );
+            }
+        }
+        if idx != 3 {
+            assert_eq!(errs, 0, "Preset {idx} must compile with 0 errors; snap={}", &snap[..snap.len().min(600)]);
+            assert!(snap.contains("\"ok\":true"), "Preset {idx} ok != true");
+            assert!(
+                snap.contains("\"ran\":true") && snap.contains("\"failed\":0"),
+                "Preset {idx} Equation VM must pass all suites: {}",
+                &snap[snap.find("\"vm\":").unwrap_or(0)..]
+            );
+            // Preset 2 (Salt) `(X) Certified Vector` radio MUST report checked:true!
+            if idx == 2 {
+                let rad_pos = snap.find("\"Certified Vector\"").expect("missing Certified Vector radio");
+                let rad_slice = &snap[rad_pos..(rad_pos + 360).min(snap.len())];
+                assert!(
+                    rad_slice.contains("\"checked\":true"),
+                    "Salt `(X) Certified Vector` radio must emit checked:true! slice={rad_slice}"
+                );
+            }
+        } else {
+            // Preset 3 (QuickFix Lab) must NOT leak Preset 2 (`salt_demo` / `login_wire`)
+            // and MUST report `using_last_good:false` on fresh preset load!
+            assert!(errs >= 1, "Preset 3 must start with intentional errors");
+            assert!(
+                snap.contains("\"using_last_good\":false"),
+                "Preset 3 fresh load falsely reported using_last_good:true! snap={}",
+                &snap[..snap.len().min(500)]
+            );
+            assert!(
+                !snap.contains("salt_demo") && !snap.contains("login_wire"),
+                "Preset 3 leaked stale Preset 2 preview! snap={}",
+                &snap[..snap.len().min(500)]
+            );
+            // Apply all fixes -> 0 errors & 0 warnings!
+            let changed = vux_wasm_shim::wasm_dsl_ide_exec_action(3, 0);
+            assert_eq!(changed, 1);
+            let snap_fixed = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes())
+                .expect("utf8");
+            assert!(
+                snap_fixed.contains("\"ok\":true") && snap_fixed.contains("\"error_count\":0"),
+                "Preset 3 apply_all_fixes failed: {}",
+                &snap_fixed[..snap_fixed.len().min(500)]
+            );
+        }
+    }
+
+    // 2. Preset 0: #orb cleanly inside #card_sdf & #ring cleanly inside #card_nav (0 overflow!)
+    {
+        let bundle = vux_dsl::compile_dsl(vux_dsl::PRESET_MISSION_DASHBOARD);
+        let world = vux_dsl::RuntimeWorld::from_bundle(bundle);
+        let segs = world.contour_segs();
+        let rect_of = |dom: &str| {
+            let ent = world.entity_by_dom_id(dom).unwrap_or_else(|| panic!("missing #{dom}"));
+            ent.rect_2d(segs)
+        };
+        let (cx, cy, cw, ch) = rect_of("card_sdf");
+        let (ox, oy, ow, oh) = rect_of("orb");
+        assert!(
+            ox >= cx && oy >= cy && ox + ow <= cx + cw && oy + oh <= cy + ch,
+            "#orb ({ox},{oy},{ow},{oh}) overflows #card_sdf ({cx},{cy},{cw},{ch})"
+        );
+        let (nx, ny, nw, nh) = rect_of("card_nav");
+        let (rx, ry, rw, rh) = rect_of("ring");
+        assert!(
+            rx >= nx && ry >= ny && rx + rw <= nx + nw && ry + rh <= ny + nh,
+            "#ring ({rx},{ry},{rw},{rh}) overflows #card_nav ({nx},{ny},{nw},{nh})"
+        );
+    }
+
+    // 3. Unsolicited autocomplete fix: ArrowDown x 40 from line 1 must reach line 41 freely!
+    {
+        let mut sess = vux_dsl::DslEditorSession::new_preset(0);
+        for _ in 0..40 {
+            sess.handle_key(vux_dsl::KEY_ARROW_DOWN);
+        }
+        let (ln, _) = sess.cursor_line_col();
+        assert!(
+            ln >= 40 && !sess.completion_open,
+            "ArrowDown trapped at line {ln} (completion_open={})",
+            sess.completion_open
+        );
+    }
+
+    // 4. Persistent #sw_live toggle across frames + reset_preview_state!
+    vux_wasm_shim::wasm_dsl_ide_load_preset(0);
+    let snap0 = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes()).unwrap();
+    assert!(snap0.contains("\"id\":\"sw_live\""));
+    // Find #sw_live exact center via RuntimeWorld
+    let (sw_cx, sw_cy) = {
+        let w = vux_dsl::RuntimeWorld::from_bundle(vux_dsl::compile_dsl(vux_dsl::PRESET_MISSION_DASHBOARD));
+        let ent = w.entity_by_dom_id("sw_live").unwrap();
+        let (x, y, rw, rh) = ent.rect_2d(w.contour_segs());
+        ((x + rw * 0.5) as f32, (y + rh * 0.5) as f32)
+    };
+    let mask = vux_wasm_shim::wasm_dsl_ide_preview_pointer(sw_cx, sw_cy, 800.0, 400.0, 0);
+    assert_eq!(mask & 3, 3, "clicking #sw_live must set handled|toggled bits, got {mask}");
+    // Subsequent sync_snapshot MUST preserve checked:false!
+    let _ = vux_wasm_shim::wasm_dsl_ide_sync_snapshot(0, -1, 0);
+    let snap_toggled = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes()).unwrap();
+    let sw_pos = snap_toggled.find("\"id\":\"sw_live\"").unwrap();
+    let sw_slice = &snap_toggled[sw_pos..(sw_pos + 380).min(snap_toggled.len())];
+    assert!(
+        sw_slice.contains("\"checked\":false"),
+        "#sw_live toggle did not persist across sync_snapshot: {sw_slice}"
+    );
+    // Reset preview state restores checked:true
+    assert_eq!(vux_wasm_shim::wasm_dsl_ide_exec_action(7, 0), 1);
+    let snap_reset = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes()).unwrap();
+    let sw_pos2 = snap_reset.find("\"id\":\"sw_live\"").unwrap();
+    let sw_slice2 = &snap_reset[sw_pos2..(sw_pos2 + 380).min(snap_reset.len())];
+    assert!(
+        sw_slice2.contains("\"checked\":true"),
+        "reset_preview_state did not restore #sw_live checked:true: {sw_slice2}"
+    );
+
+    // 5. Hover documentation + Formatter idempotence
+    let src0 = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_source_bytes()).unwrap();
+    let oklch_off = src0.find("oklch").unwrap() as i32;
+    let _ = vux_wasm_shim::wasm_dsl_ide_sync_snapshot(0, oklch_off, 0);
+    let snap_hover = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes()).unwrap();
+    assert!(
+        snap_hover.contains("\"hover\":{\"title\":\"oklch"),
+        "hover_at on oklch missing in snapshot"
+    );
+
+    let messy = "screen s {\npanel #p {\n  text #t \"hi\"\n}\n  }\n";
+    let fmt1 = vux_dsl::format_dsl_source(messy);
+    let fmt2 = vux_dsl::format_dsl_source(&fmt1);
+    assert_eq!(fmt1, fmt2, "format_dsl_source must be idempotent");
+    assert_eq!(
+        fmt1,
+        "screen s {\n    panel #p {\n        text #t \"hi\"\n    }\n}\n"
+    );
+    let mb = messy.as_bytes();
+    vux_wasm_shim::host_dsl_ide_stage_source_bytes(mb);
+    let _ = vux_wasm_shim::wasm_dsl_ide_set_source(mb.len() as u32, 0);
+    assert_eq!(vux_wasm_shim::wasm_dsl_ide_exec_action(5, 0), 1);
+    let after_fmt = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_source_bytes()).unwrap();
+    assert_eq!(after_fmt, fmt1);
+
+    // 6. Mid-keystroke syntax error after valid Preset 0 MUST report `using_last_good:true`!
+    vux_wasm_shim::wasm_dsl_ide_load_preset(0);
+    let broken = b"screen broken { panel #p ";
+    vux_wasm_shim::host_dsl_ide_stage_source_bytes(broken);
+    let _ = vux_wasm_shim::wasm_dsl_ide_set_source(broken.len() as u32, broken.len() as u32);
+    let _ = vux_wasm_shim::wasm_dsl_ide_sync_snapshot(broken.len() as u32, -1, 0);
+    let snap_broken = String::from_utf8(vux_wasm_shim::host_dsl_ide_read_snapshot_bytes()).unwrap();
+    assert!(
+        snap_broken.contains("\"using_last_good\":true"),
+        "Mid-keystroke error after valid Preset 0 must set using_last_good:true! snap={}",
+        &snap_broken[..snap_broken.len().min(500)]
     );
 }

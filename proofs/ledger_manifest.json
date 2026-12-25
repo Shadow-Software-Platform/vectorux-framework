@@ -1,12 +1,12 @@
 {
   "schema_version": "vux-ledger-v1",
   "total_files_sealed": 77,
-  "deterministic_ledger_root_sha256": "617b28ebc1ab5c11001eb3d184e6f71208de2c344ba4e42b947aa16771361586",
+  "deterministic_ledger_root_sha256": "788e638d0c54cfac4744dccf46a205f3c1d9fe1d1544de69a3df8a08d454db8a",
   "files": [
     {
       "path": "README.md",
-      "bytes": 14533,
-      "sha256": "503c2106ddfd00e1d867439487c77dbcd835260a066a093422c0ba4e157343ee"
+      "bytes": 15477,
+      "sha256": "2b085869a5f3e9fef965560a72d1306afb9717012377b36650470dbad855600f"
     },
     {
       "path": "docs/specs/01_DOMAIN_ANALYSIS_AND_SOTA.md",
@@ -41,7 +41,7 @@
     {
       "path": "docs/whitepaper/VECTORUX_WHITEPAPER.md",
       "bytes": 107174,
-      "sha256": "ed058b0095277aa0afe01c8bb7fdba76ee4ff929cb2c75ed0860420151f1cb87"
+      "sha256": "258a78d64b96a5888266caf57bdc3e4e2959df7886571f4fbd41c61a9d5cb086"
     },
     {
       "path": "docs/whitepaper/build_ieee_whitepaper.py",
@@ -245,8 +245,8 @@
     },
     {
       "path": "proofs/cross_isa/wasm32_parity.json",
-      "bytes": 7356,
-      "sha256": "5c7c6ce85f2fa9b735e1ffff116b1e47fc6c67d4fb45f059d9bd3055e7440f22"
+      "bytes": 7636,
+      "sha256": "2d62cc0b20bb2c16fe530053998b080408cbe33a2c46ee172ab1648f51031e32"
     },
     {
       "path": "proofs/junit.xml",
@@ -310,8 +310,8 @@
     },
     {
       "path": "proofs/renders/studio_02_occluded_wire.png",
-      "bytes": 205533,
-      "sha256": "1a77a941b7ff9c119d0cdb73b6d13e28e18daea5ae0043d8f67f997404cc4b04"
+      "bytes": 205550,
+      "sha256": "3061ed4b80f50174239feaa09f74c1f488e96923b16a25ae4e89603c13553104"
     },
     {
       "path": "proofs/renders/studio_03_xray_wire.png",
@@ -320,8 +320,8 @@
     },
     {
       "path": "proofs/renders/studio_04_occlusion_lab_wire.png",
-      "bytes": 147541,
-      "sha256": "638668f02f798c2fd4625ba71a58e4dcdaeaafcc1cd03d1724c1816dd6b9f201"
+      "bytes": 147552,
+      "sha256": "6f6de697b1a67108a84fae5e59346bcedd829d80ed9bb654445c8e9a715393ca"
     },
     {
       "path": "proofs/renders/studio_05_stiefel16d_solid.png",
@@ -330,8 +330,8 @@
     },
     {
       "path": "proofs/renders/studio_06_vuxfont_mode2_wire.png",
-      "bytes": 196890,
-      "sha256": "14a39a86add997b1adb5b0b409b24fb64c70fe596dce16e18421a588ee1edb32"
+      "bytes": 196869,
+      "sha256": "fe53c55853985e4474cade7195573a3e30ffb04186bceb8ab645aa2bcdb17314"
     },
     {
       "path": "proofs/renders/studio_07_webui_live_html_2d.png",
@@ -345,8 +345,8 @@
     },
     {
       "path": "proofs/renders/studio_09_cyber_crt_eurostile.png",
-      "bytes": 271227,
-      "sha256": "45f6789243bb9c286c34cd6d27edb6a584f395575d3dfe4379c68f153b434d98"
+      "bytes": 271215,
+      "sha256": "4413480987b21115ddd36371d4048026dcd09176c3fe91dea7e7710771fbb4bf"
     },
     {
       "path": "proofs/renders/studio_10_lumina_3dgs.png",
@@ -366,7 +366,7 @@
     {
       "path": "proofs/renders/studio_wasm32_webgl2_e2e.json",
       "bytes": 6190,
-      "sha256": "56059c2080ed83c5b2c99177890099b09dfa4ea0868fee1523ccfa8dc814cb7d"
+      "sha256": "a2beaf9436f73f85eccef938f0a006642d76db195105f3fbc15022c7f45ef9b1"
     },
     {
       "path": "proofs/whitepaper_pdf_build.json",

@@ -1,0 +1,59 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "VUX-SPEC-13-P1-SEO-BRAND-AUDIT",
+  "spec": "VUX-SPEC-13",
+  "phase": "P1",
+  "canonical_brand": "VUX (VectorUXFramework)",
+  "pages_base_url": "https://shadow-software-platform.github.io/vectorux-framework",
+  "cargo_keywords": [
+    "vector-ui",
+    "zero-dom",
+    "genui",
+    "gaussian-splatting",
+    "no-std"
+  ],
+  "cargo_keywords_count": 5,
+  "cargo_keywords_valid_crates_io": true,
+  "sitemap_url_count": 197,
+  "robots_txt_valid": true,
+  "desktop_routes_verified": 29,
+  "mobile_viewports_verified": 11,
+  "seo_routes_passed": 29,
+  "seo_routes_total": 29,
+  "compat_a11y_routes": {
+    "home": {
+      "conformance_tier": "compat",
+      "cert_code": "CERT-0001",
+      "projected_nodes": 32,
+      "rendered_dom_ui_pixels": 0,
+      "role_buttons": 18,
+      "role_links": 13,
+      "live_text_non_empty": true,
+      "ok": true
+    },
+    "guide": {
+      "conformance_tier": "compat",
+      "cert_code": "CERT-0001",
+      "projected_nodes": 35,
+      "rendered_dom_ui_pixels": 0,
+      "role_buttons": 21,
+      "role_links": 13,
+      "live_text_non_empty": true,
+      "ok": true
+    },
+    "ide": {
+      "conformance_tier": "compat",
+      "cert_code": "CERT-0001",
+      "projected_nodes": 21,
+      "rendered_dom_ui_pixels": 0,
+      "role_buttons": 20,
+      "role_links": 0,
+      "live_text_non_empty": true,
+      "ok": true
+    }
+  },
+  "failures_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "2a23eb99a8794e279fe642b8bec5160f32622c02caf049cda8a652262a6f406c"
+}

@@ -481,4 +481,31 @@ impl ChoreographyClock {
             Ok(1.0)
         }
     }
+
+    /// One-way K-P-4 motion profile synchronization into Tier-1 `vux_runtime::MotionController`
+    /// (`VUX-SPEC-13` §4.2.1; preserves the acyclic `vux-semantic -> vux-runtime -> vux-math` DAG).
+    pub fn sync_to_runtime_motion(&self, ctrl: &mut vux_runtime::MotionController) {
+        ctrl.app_profile = self.app_profile;
+        ctrl.ua_prefers_reduced = self.ua_prefers_reduced;
+        ctrl.override_profile = self.override_profile;
+    }
+}
+
+#[cfg(test)]
+mod p2_runtime_sync_tests {
+    use super::*;
+
+    #[test]
+    fn choreography_clock_syncs_kp4_profile_one_way_to_runtime_motion_controller() {
+        let mut clock = ChoreographyClock::new(MotionProfile::Full, true);
+        let mut ctrl = vux_runtime::MotionController::new();
+        assert_eq!(ctrl.effective_profile(), MotionProfile::Full);
+
+        clock.sync_to_runtime_motion(&mut ctrl);
+        assert_eq!(ctrl.effective_profile(), MotionProfile::Reduce);
+
+        clock.override_profile = Some(MotionProfile::Still);
+        clock.sync_to_runtime_motion(&mut ctrl);
+        assert_eq!(ctrl.effective_profile(), MotionProfile::Still);
+    }
 }

@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "VectorUX v2.0 Tier-1 Production Native UI Runtime: winit + wgpu + vello_cpu SIMD vector renderer, Taffy Flexbox/Grid layout, Parley HarfRust/OpenType multi-script text shaping, and AccessKit OS accessibility"
+description = "VUX (VectorUXFramework) Tier-1 Zero-DOM Native Pure-Vector UI Runtime: winit + wgpu 30 (0 B Z-buffer) + vello_cpu SIMD vector renderer, Taffy Flexbox/Grid, Parley HarfRust/OpenType multi-script text, and AccessKit OS accessibility"
 
 [features]
 default = ["native-window"]

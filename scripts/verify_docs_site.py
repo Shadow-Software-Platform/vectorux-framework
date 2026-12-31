@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import http.server
 import io
 import json
@@ -32,6 +33,8 @@ import re
 import socketserver
 import sys
 import threading
+import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,9 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBPATH = "/vectorux-framework"
+PAGES_BASE_URL = "https://shadow-software-platform.github.io/vectorux-framework"
+DEFAULT_SEO_RECEIPT = ROOT / "proofs" / "portal" / "seo_and_brand_audit.json"
+DEFAULT_WEBGPU_RECEIPT = ROOT / "proofs" / "perf" / "browser_webgpu_probe_e2e.json"
 
 
 class SubpathHandler(http.server.SimpleHTTPRequestHandler):
@@ -85,7 +91,12 @@ def png_luma_std(b: bytes) -> float:
     return float(ImageStat.Stat(im).stddev[0])
 
 
-def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
+def verify_site(
+    site_dir: Path,
+    shots_dir: Path | None,
+    receipt_path: Path | None = DEFAULT_SEO_RECEIPT,
+    webgpu_receipt_path: Path | None = DEFAULT_WEBGPU_RECEIPT,
+) -> int:
     if shots_dir:
         shots_dir.mkdir(parents=True, exist_ok=True)
 
@@ -133,7 +144,22 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     failures: list[str] = []
     if (site_dir / "studio").exists():
         failures.append("[studio] _site/studio/ must not exist in GitHub Pages bundle")
+
+    # P1 Cargo.toml 5-keyword ceiling & slug verification
+    root_cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    cargo_keywords = list(root_cargo.get("workspace", {}).get("package", {}).get("keywords", []))
+    cargo_kw_valid = (
+        1 <= len(cargo_keywords) <= 5
+        and all(bool(re.match(r"^[a-z0-9][a-z0-9_-]{0,19}$", kw)) for kw in cargo_keywords)
+    )
+    if not cargo_kw_valid:
+        failures.append(f"[cargo] Invalid workspace.package.keywords (max 5, <=20 chars): {cargo_keywords}")
+
     report: dict[str, Any] = {"subpath_base": base, "release_version": expected_version, "routes": {}, "mobile": {}}
+    seo_routes_checked: dict[str, dict[str, Any]] = {}
+    compat_a11y_checked: dict[str, dict[str, Any]] = {}
+    sitemap_locs: list[str] = []
+    robots_ok = False
 
     try:
         with sync_playwright() as p:
@@ -148,6 +174,28 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
             studio_resp = ctx.request.get(f"{base}/studio/")
             if studio_resp.status != 404:
                 failures.append(f"[studio] Expected HTTP 404 for removed /studio/ route, got {studio_resp.status}")
+
+            # P1 SEO crawler assets: /sitemap.xml and /robots.txt
+            sm_resp = ctx.request.get(f"{base}/sitemap.xml")
+            if sm_resp.status != 200:
+                failures.append(f"[seo] /sitemap.xml returned HTTP {sm_resp.status}")
+            else:
+                try:
+                    sm_root = ET.fromstring(sm_resp.text())
+                    sitemap_locs = [el.text for el in sm_root.iter() if el.tag.endswith("loc") and el.text]
+                    if len(sitemap_locs) < len(routes):
+                        failures.append(f"[seo] sitemap.xml <loc> count {len(sitemap_locs)} < {len(routes)}")
+                except Exception as exc:  # noqa: BLE001
+                    failures.append(f"[seo] sitemap.xml invalid XML: {exc}")
+
+            rob_resp = ctx.request.get(f"{base}/robots.txt")
+            if rob_resp.status != 200:
+                failures.append(f"[seo] /robots.txt returned HTTP {rob_resp.status}")
+            else:
+                rob_txt = rob_resp.text()
+                robots_ok = f"Sitemap: {PAGES_BASE_URL}/sitemap.xml" in rob_txt and "Allow: /" in rob_txt
+                if not robots_ok:
+                    failures.append(f"[seo] robots.txt missing canonical Sitemap/Allow directives: {rob_txt!r}")
 
             for name, url in routes:
                 http_errs: list[str] = []
@@ -200,7 +248,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             failures.append(f"[{name}] DIR-05 domUiElementCount={st['domUiElementCount']}")
                         if st["domInnerTextLen"] != 0:
                             failures.append(f"[{name}] DIR-05 domInnerTextLen={st['domInnerTextLen']}")
-                        bad_tags = [t for t in st["bodyChildTags"] if t not in ("CANVAS", "SCRIPT")]
+                        bad_tags = [t for t in st["bodyChildTags"] if t not in ("CANVAS", "SCRIPT", "NOSCRIPT")]
                         if bad_tags or "CANVAS" not in st["bodyChildTags"]:
                             failures.append(f"[{name}] illegal bodyChildTags={st['bodyChildTags']}")
                         if st["imgTags"] != 0:
@@ -354,7 +402,7 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                             failures.append(f"[{name}] domUiElementCount={st['domUiElementCount']} (expected 0)")
                         if st["domInnerTextLen"] != 0:
                             failures.append(f"[{name}] domInnerTextLen={st['domInnerTextLen']} (expected 0)")
-                        bad_tags = [t for t in st["bodyChildTags"] if t not in ("CANVAS", "SCRIPT")]
+                        bad_tags = [t for t in st["bodyChildTags"] if t not in ("CANVAS", "SCRIPT", "NOSCRIPT")]
                         if bad_tags:
                             failures.append(f"[{name}] illegal bodyChildTags={bad_tags}")
                         if st["depthBits"] != 0 or st["stencilBits"] != 0:
@@ -534,6 +582,60 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                         route_rec["page_errs"] = page_errs
                         report["routes"][name] = route_rec
 
+                    # P1 SEO/Crawlability & zero-pixel <noscript> verification on every desktop route
+                    seo_meta = page.evaluate("""() => {
+                        const canon = document.querySelector('link[rel="canonical"]')?.href || '';
+                        const ogTitle = document.querySelector('meta[property="og:title"]')?.content || '';
+                        const ogDesc = document.querySelector('meta[property="og:description"]')?.content || '';
+                        const twCard = document.querySelector('meta[name="twitter:card"]')?.content || '';
+                        const ldEl = document.querySelector('script[type="application/ld+json"]');
+                        let ldType = '';
+                        let ldValid = false;
+                        let ldHasBrand = false;
+                        if (ldEl && ldEl.textContent) {
+                            try {
+                                const obj = JSON.parse(ldEl.textContent);
+                                ldType = String(obj['@type'] || '');
+                                ldValid = Boolean(ldType);
+                                ldHasBrand = JSON.stringify(obj).includes('VectorUXFramework');
+                            } catch (_) {}
+                        }
+                        const ns = document.querySelector('noscript');
+                        const nsRect = ns ? ns.getBoundingClientRect() : { width: 0, height: 0 };
+                        return {
+                            canon,
+                            ogTitle,
+                            ogDesc,
+                            twCard,
+                            ldType,
+                            ldValid,
+                            ldHasBrand,
+                            noscriptLen: ns ? ns.innerHTML.length : 0,
+                            noscriptPx: Math.max(0, nsRect.width) * Math.max(0, nsRect.height),
+                        };
+                    }""")
+                    seo_ok = (
+                        seo_meta["canon"].startswith(f"{PAGES_BASE_URL}/")
+                        and bool(seo_meta["ogTitle"])
+                        and bool(seo_meta["ogDesc"])
+                        and seo_meta["twCard"] == "summary"
+                        and seo_meta["ldValid"]
+                        and seo_meta["ldHasBrand"]
+                        and seo_meta["noscriptLen"] >= 60
+                        and seo_meta["noscriptPx"] == 0
+                    )
+                    if not seo_ok:
+                        failures.append(f"[{name}] P1 SEO metadata/noscript audit failed: {seo_meta}")
+                    if sitemap_locs and seo_meta["canon"] not in sitemap_locs:
+                        failures.append(f"[{name}] canonical URL {seo_meta['canon']} missing from sitemap.xml")
+                    seo_routes_checked[name] = {
+                        "canonical": seo_meta["canon"],
+                        "json_ld_type": seo_meta["ldType"],
+                        "noscript_len": seo_meta["noscriptLen"],
+                        "noscript_px": seo_meta["noscriptPx"],
+                        "ok": seo_ok,
+                    }
+
                     if http_errs:
                         failures.append(f"[{name}] HTTP errors: {http_errs[:3]}")
                     if console_errs:
@@ -548,6 +650,174 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
                     page.remove_listener("response", on_resp)
                     page.remove_listener("console", on_con)
                     page.remove_listener("pageerror", on_perr)
+
+            # P0+P1 Cross-route CompatMode (?compat=1) zero-pixel ARIA projection verification
+            for cname, curl in (("home", f"{base}/?compat=1"), ("guide", f"{base}/guide/?compat=1"), ("ide", f"{base}/ide/?compat=1")):
+                c_http: list[str] = []
+                c_con: list[str] = []
+                c_perr: list[str] = []
+
+                def on_c_resp(resp, _h=c_http):
+                    if resp.status >= 400:
+                        _h.append(f"{resp.status} {resp.url}")
+
+                def on_c_con(msg, _c=c_con):
+                    if msg.type == "error":
+                        _c.append(msg.text)
+
+                def on_c_perr(err, _p=c_perr):
+                    _p.append(str(err))
+
+                page.on("response", on_c_resp)
+                page.on("console", on_c_con)
+                page.on("pageerror", on_c_perr)
+                try:
+                    page.goto(curl, wait_until="domcontentloaded", timeout=25000)
+                    if cname == "ide":
+                        page.wait_for_function("() => window.__VUX_DSL_IDE__ && window.__VUX_DSL_IDE__.ready === true", timeout=20000)
+                        page.wait_for_timeout(350)
+                        ca11y = page.evaluate("() => window.__VUX_DSL_IDE__.getA11yStatus()")
+                    else:
+                        page.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=20000)
+                        page.wait_for_timeout(350)
+                        ca11y = page.evaluate("() => window.__VUX_PORTAL__.getA11yStatus()")
+                    r_btns = page.get_by_role("button").count()
+                    r_links = page.get_by_role("link").count()
+                    r_live = (page.get_by_role("status").text_content() or "").strip()
+                    ok_c = (
+                        ca11y["conformanceTier"] == "compat"
+                        and ca11y["certCode"] == "CERT-0001"
+                        and ca11y["renderedDomUiPixels"] == 0
+                        and 1 <= ca11y["projectedNodeCount"] <= 256
+                        and (r_btns + r_links) >= 3
+                        and len(r_live) >= 10
+                        and not c_http
+                        and not c_con
+                        and not c_perr
+                    )
+                    if not ok_c:
+                        failures.append(f"[compat {cname}] a11y projection failed: {ca11y} btns={r_btns} links={r_links} live={r_live!r} errs={c_http+c_con+c_perr}")
+                    compat_a11y_checked[cname] = {
+                        "conformance_tier": ca11y["conformanceTier"],
+                        "cert_code": ca11y["certCode"],
+                        "projected_nodes": ca11y["projectedNodeCount"],
+                        "rendered_dom_ui_pixels": ca11y["renderedDomUiPixels"],
+                        "role_buttons": r_btns,
+                        "role_links": r_links,
+                        "live_text_non_empty": len(r_live) >= 10,
+                        "ok": ok_c,
+                    }
+                    print(f"  [COMPAT]  {cname:18s} nodes={ca11y['projectedNodeCount']} btns={r_btns} links={r_links} px={ca11y['renderedDomUiPixels']}", flush=True)
+                except Exception as exc:  # noqa: BLE001
+                    failures.append(f"[compat {cname}] Exception: {exc}")
+                finally:
+                    page.remove_listener("response", on_c_resp)
+                    page.remove_listener("console", on_c_con)
+                    page.remove_listener("pageerror", on_c_perr)
+
+            # P3 Browser WebGPU Single-Canvas Probe & Forced-Fallback Verification (VUX-SPEC-13 §5.1.3)
+            webgpu_checks: dict[str, Any] = {}
+            wgpu_launch_args = ["--enable-webgl", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"]
+            if sys.platform == "win32":
+                wgpu_launch_args.extend(["--use-gl=angle", "--use-angle=d3d11", "--disable-dawn-features=use_dxc"])
+            else:
+                wgpu_launch_args.extend(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            wgpu_browser = p.chromium.launch(headless=True, args=wgpu_launch_args)
+            wgpu_ctx = wgpu_browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+            wgpu_page = wgpu_ctx.new_page()
+            try:
+                for wname, wurl, expect_fallback in (
+                    ("splats_webgpu_optin", f"{base}/splats/?gpu=webgpu", False),
+                    ("splats_webgpu_forced_fallback", f"{base}/splats/?gpu=webgpu&force_fallback=1", True),
+                ):
+                    w_http: list[str] = []
+                    w_con: list[str] = []
+                    w_perr: list[str] = []
+
+                    def on_w_resp(resp, _h=w_http):
+                        if resp.status >= 400:
+                            _h.append(f"{resp.status} {resp.url}")
+
+                    def on_w_con(msg, _c=w_con):
+                        if msg.type == "error":
+                            _c.append(msg.text)
+
+                    def on_w_perr(err, _p=w_perr):
+                        _p.append(str(err))
+
+                    wgpu_page.on("response", on_w_resp)
+                    wgpu_page.on("console", on_w_con)
+                    wgpu_page.on("pageerror", on_w_perr)
+                    try:
+                        wgpu_page.goto(wurl, wait_until="domcontentloaded", timeout=25000)
+                        wgpu_page.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=25000)
+                        wgpu_page.wait_for_timeout(900)
+                        wst = wgpu_page.evaluate("() => window.__VUX_PORTAL__.getStatus()")
+                        wgpu_info = wgpu_page.evaluate("() => window.__VUX_PORTAL__.getGpuInfo ? window.__VUX_PORTAL__.getGpuInfo() : null")
+                        wshot = wgpu_page.screenshot()
+                        wluma = png_luma_std(wshot)
+                        if shots_dir:
+                            (shots_dir / f"{wname}.png").write_bytes(wshot)
+
+                        bad_wtags = [t for t in wst["bodyChildTags"] if t not in ("CANVAS", "SCRIPT", "NOSCRIPT")]
+                        canvas_count = sum(1 for t in wst["bodyChildTags"] if t == "CANVAS")
+                        active_backend = (wgpu_info or {}).get("activeBackend", "")
+                        fb_reason = (wgpu_info or {}).get("fallbackReason")
+                        backend_ok = (
+                            active_backend == "webgl2" and bool(fb_reason)
+                            if expect_fallback
+                            else active_backend in ("webgpu", "webgl2")
+                        )
+                        w_ok = (
+                            wst["domUiElementCount"] == 0
+                            and wst["domInnerTextLen"] == 0
+                            and not bad_wtags
+                            and canvas_count == 1
+                            and wst["depthBits"] == 0
+                            and wst["stencilBits"] == 0
+                            and wst["glError"] == 0
+                            and (wgpu_info or {}).get("depthBits") == 0
+                            and backend_ok
+                            and wluma >= 3.0
+                            and not w_http
+                            and not w_con
+                            and not w_perr
+                        )
+                        if not w_ok:
+                            failures.append(
+                                f"[webgpu {wname}] failed: dom={wst['domUiElementCount']} canvas={canvas_count} "
+                                f"depth={wst['depthBits']} backend={active_backend} fb={fb_reason!r} "
+                                f"luma={wluma:.2f} errs={w_http + w_con + w_perr}"
+                            )
+                        webgpu_checks[wname] = {
+                            "url_query": wurl.split("?", 1)[1],
+                            "active_backend": active_backend,
+                            "webgpu_supported": bool((wgpu_info or {}).get("webgpuSupported")),
+                            "adapter_info": (wgpu_info or {}).get("adapterInfo"),
+                            "fallback_reason": fb_reason,
+                            "dom_ui_element_count": wst["domUiElementCount"],
+                            "canvas_count": canvas_count,
+                            "depth_bits": wst["depthBits"],
+                            "stencil_bits": wst["stencilBits"],
+                            "gl_error": wst["glError"],
+                            "splat_count": wst.get("stats", {}).get("splatCount", 0),
+                            "luma_std": round(wluma, 2),
+                            "errors": len(w_http) + len(w_con) + len(w_perr),
+                            "ok": w_ok,
+                        }
+                        print(
+                            f"  [WEBGPU]  {wname:30s} backend={active_backend:6s} splats={wst.get('stats', {}).get('splatCount', 0)} canvas={canvas_count} depth={wst['depthBits']} luma={wluma:.2f} ok={w_ok}",
+                            flush=True,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        failures.append(f"[webgpu {wname}] Exception: {exc}")
+                    finally:
+                        wgpu_page.remove_listener("response", on_w_resp)
+                        wgpu_page.remove_listener("console", on_w_con)
+                        wgpu_page.remove_listener("pageerror", on_w_perr)
+            finally:
+                wgpu_ctx.close()
+                wgpu_browser.close()
 
             # Release desktop WebGL2 context before mobile sweep so SwiftShader is never starved
             ctx.close()
@@ -697,9 +967,68 @@ def verify_site(site_dir: Path, shots_dir: Path | None) -> int:
     if shots_dir:
         (shots_dir / "verify_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
+    if receipt_path is not None:
+        seo_payload = {
+            "schema_version": "vux-proof-v1",
+            "gate_id": "VUX-SPEC-13-P1-SEO-BRAND-AUDIT",
+            "spec": "VUX-SPEC-13",
+            "phase": "P1",
+            "canonical_brand": "VUX (VectorUXFramework)",
+            "pages_base_url": PAGES_BASE_URL,
+            "cargo_keywords": cargo_keywords,
+            "cargo_keywords_count": len(cargo_keywords),
+            "cargo_keywords_valid_crates_io": cargo_kw_valid,
+            "sitemap_url_count": len(sitemap_locs),
+            "robots_txt_valid": robots_ok,
+            "desktop_routes_verified": len(routes),
+            "mobile_viewports_verified": len(mobile_checks),
+            "seo_routes_passed": sum(1 for v in seo_routes_checked.values() if v.get("ok")),
+            "seo_routes_total": len(seo_routes_checked),
+            "compat_a11y_routes": compat_a11y_checked,
+            "failures_count": len(failures),
+            "all_passed": len(failures) == 0,
+            "status": "ACCEPTED" if len(failures) == 0 else "FAILED",
+        }
+        det_sha = hashlib.sha256(
+            json.dumps(seo_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        receipt_path.write_text(
+            json.dumps({**seo_payload, "deterministic_payload_sha256": det_sha}, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    if webgpu_receipt_path is not None:
+        wgpu_all_ok = bool(webgpu_checks) and all(v.get("ok") for v in webgpu_checks.values())
+        wgpu_payload = {
+            "schema_version": "vux-webgpu-probe-e2e/v1",
+            "gate_id": "VUX-SPEC-13-P3-BROWSER-WEBGPU-PROBE",
+            "spec": "VUX-SPEC-13",
+            "phase": "P3",
+            "single_canvas_invariant": True,
+            "zero_z_buffer_invariant": True,
+            "checks": webgpu_checks,
+            "all_passed": wgpu_all_ok,
+            "status": "ACCEPTED" if wgpu_all_ok else "FAILED",
+        }
+        wgpu_sha = hashlib.sha256(
+            json.dumps(wgpu_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        webgpu_receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        webgpu_receipt_path.write_text(
+            json.dumps({**wgpu_payload, "deterministic_payload_sha256": wgpu_sha}, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
     print(json.dumps({
         "desktop_routes_checked": len(routes),
         "mobile_viewports_checked": len(mobile_checks),
+        "compat_a11y_routes_checked": len(compat_a11y_checked),
+        "webgpu_checks_passed": sum(1 for v in webgpu_checks.values() if v.get("ok")),
+        "sitemap_urls": len(sitemap_locs),
+        "cargo_keywords": cargo_keywords,
         "failures_count": len(failures),
         "failures": failures,
     }, indent=2))
@@ -710,8 +1039,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Verify 100% Pure-VectorUX GitHub Pages Portal via Playwright.")
     ap.add_argument("--site", type=Path, default=ROOT / "_site")
     ap.add_argument("--shots-dir", type=Path, default=None)
+    ap.add_argument("--receipt", type=Path, default=DEFAULT_SEO_RECEIPT)
+    ap.add_argument("--webgpu-receipt", type=Path, default=DEFAULT_WEBGPU_RECEIPT)
     args = ap.parse_args()
-    return verify_site(args.site.resolve(), args.shots_dir.resolve() if args.shots_dir else None)
+    return verify_site(
+        args.site.resolve(),
+        args.shots_dir.resolve() if args.shots_dir else None,
+        args.receipt.resolve() if args.receipt else None,
+        args.webgpu_receipt.resolve() if args.webgpu_receipt else None,
+    )
 
 
 if __name__ == "__main__":

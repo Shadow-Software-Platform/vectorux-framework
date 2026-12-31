@@ -54,6 +54,7 @@ WORKSPACE = Path(__file__).resolve().parent.parent
 STUDIO_DIR = WORKSPACE / "studio"
 DSL_IDE_HTML = STUDIO_DIR / "dsl_ide.html"
 VUX_IDE_JS = WORKSPACE / "docs" / "portal" / "vux" / "vux-ide.js"
+VUX_A11Y_JS = WORKSPACE / "docs" / "portal" / "vux" / "vux-a11y.js"
 PROOFS_DSL = WORKSPACE / "proofs" / "dsl"
 RECEIPT_PATH = PROOFS_DSL / "dsl_ide_e2e.json"
 VUX_BIN = WORKSPACE / "target" / "release" / ("vux.exe" if os.name == "nt" else "vux")
@@ -164,11 +165,19 @@ def main():
 
     html_src = DSL_IDE_HTML.read_text(encoding="utf-8")
     js_src = VUX_IDE_JS.read_text(encoding="utf-8") if VUX_IDE_JS.is_file() else ""
+    a11y_src = VUX_A11Y_JS.read_text(encoding="utf-8") if VUX_A11Y_JS.is_file() else ""
     banned_hits = [f"dsl_ide.html:{tok}" for tok in BANNED_PATTERNS if tok in html_src]
     banned_hits += [f"vux-ide.js:{tok}" for tok in BANNED_PATTERNS if tok in js_src]
+    banned_hits += [f"vux-a11y.js:{tok}" for tok in BANNED_PATTERNS if tok in a11y_src]
     if not VUX_IDE_JS.is_file():
         banned_hits.append("missing:docs/portal/vux/vux-ide.js")
-    for fname, txt in (("dsl_ide.html", html_src.lower()), ("vux-ide.js", js_src.lower())):
+    if not VUX_A11Y_JS.is_file():
+        banned_hits.append("missing:docs/portal/vux/vux-a11y.js")
+    for fname, txt in (
+        ("dsl_ide.html", html_src.lower()),
+        ("vux-ide.js", js_src.lower()),
+        ("vux-a11y.js", a11y_src.lower()),
+    ):
         for term in BANNED_PORTAL_TERMS:
             if term in txt:
                 banned_hits.append(f"portal_term:{fname}:{term}")
@@ -756,6 +765,30 @@ def main():
             }""")
             page.set_viewport_size({"width": 1280, "height": 800})
 
+            # 24. Opt-in CompatMode (?compat=1) on /ide/: 0 rendered DOM UI px + Playwright getByRole + live text + IME commit (VUX-SPEC-13 P0)
+            page.goto(f"{base_url}/ide/?compat=1", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_function("() => window.__VUX_DSL_IDE__ && window.__VUX_DSL_IDE__.ready === true", timeout=20000)
+            page.wait_for_timeout(300)
+            compat_ide_a11y = page.evaluate("() => window.__VUX_DSL_IDE__.getA11yStatus()")
+            ide_role_btns = page.get_by_role("button").count()
+            ide_live_text = (page.get_by_role("status").text_content() or "").strip()
+            ide_ime_ok = page.evaluate("""() => {
+                const ime = document.getElementById("vux-compat-ime");
+                if (!ime) return false;
+                ime.dispatchEvent(new CompositionEvent("compositionstart", { data: "日" }));
+                ime.dispatchEvent(new CompositionEvent("compositionend", { data: "//日本語IME" }));
+                return window.__VUX_DSL_IDE__.getSource().includes("//日本語IME");
+            }""")
+            compat_ide_ok = (
+                compat_ide_a11y["conformanceTier"] == "compat"
+                and compat_ide_a11y["certCode"] == "CERT-0001"
+                and compat_ide_a11y["renderedDomUiPixels"] == 0
+                and 1 <= compat_ide_a11y["projectedNodeCount"] <= 256
+                and ide_role_btns >= 3
+                and "VUX-DSL IDE" in ide_live_text
+                and bool(ide_ime_ok)
+            )
+
             ctx.close()
             browser.close()
     finally:
@@ -799,6 +832,7 @@ def main():
         ("utf8_64k_boundary_truncation_preserves_user_doc", utf8_res["preserved"] and utf8_res["len"] <= 65536 and utf8_res["glError"] == 0),
         ("webgl_context_lost_and_restored_recovery", gl_recover["recovered"] and gl_recover["glError"] == 0),
         ("narrow_400x300_viewport_responsive_toolbar_bounds", narrow_res["fits"] and narrow_res["glError"] == 0),
+        ("compat_mode_a11y_zero_px_getbyrole_and_ime_commit", compat_ide_ok),
     ]
 
     passed_count = sum(1 for _, ok in checks if ok)

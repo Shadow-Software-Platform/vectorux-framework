@@ -150,6 +150,12 @@ pub fn reconcile_trees(old: &UiTree, next: &mut UiTree) {
                     sort_asc: nsa,
                     selected_row: nsr,
                     scroll_y: nsy,
+                    selected_rows: nsrs,
+                    focused_cell: nfc,
+                    editing_cell: nec,
+                    edit_buffer: neb,
+                    col_width_overrides: ncwo,
+                    filter_query: nfq,
                     ..
                 },
                 UiNodeKind::Table {
@@ -157,6 +163,12 @@ pub fn reconcile_trees(old: &UiTree, next: &mut UiTree) {
                     sort_asc: osa,
                     selected_row: osr,
                     scroll_y: osy,
+                    selected_rows: osrs,
+                    focused_cell: ofc,
+                    editing_cell: oec,
+                    edit_buffer: oeb,
+                    col_width_overrides: ocwo,
+                    filter_query: ofq,
                     ..
                 },
             ) => {
@@ -169,6 +181,41 @@ pub fn reconcile_trees(old: &UiTree, next: &mut UiTree) {
                 }
                 if *nsy == 0.0 {
                     *nsy = *osy;
+                }
+                if nsrs.is_empty() && !osrs.is_empty() {
+                    *nsrs = osrs.clone();
+                }
+                if nfc.is_none() {
+                    *nfc = *ofc;
+                }
+                if nec.is_none() && oec.is_some() {
+                    *nec = *oec;
+                    *neb = oeb.clone();
+                }
+                if ncwo.is_empty() && !ocwo.is_empty() {
+                    *ncwo = ocwo.clone();
+                }
+                if nfq.is_empty() && !ofq.is_empty() {
+                    *nfq = ofq.clone();
+                }
+            }
+            (
+                UiNodeKind::SlideToConfirm {
+                    progress: np,
+                    confirmed: nc,
+                    ..
+                },
+                UiNodeKind::SlideToConfirm {
+                    progress: op,
+                    confirmed: oc,
+                    ..
+                },
+            ) => {
+                if !*nc && *oc {
+                    *nc = true;
+                    *np = 1.0;
+                } else if *np == 0.0 && *op > 0.0 {
+                    *np = *op;
                 }
             }
             (
@@ -234,12 +281,24 @@ pub fn reconcile_trees(old: &UiTree, next: &mut UiTree) {
     for (id, sx) in restored_scroll_x {
         next.scroll_x_offsets.insert(id, sx);
     }
+    for (&new_id, new_node) in &next.nodes {
+        if let Some(&old_id) = old_by_key.get(new_node.key.as_str()) {
+            if let Some(&xf) = old.node_transforms.get(&old_id) {
+                next.node_transforms.entry(new_id).or_insert(xf);
+            }
+            if let Some(&sp) = old.node_spring_specs.get(&old_id) {
+                next.node_spring_specs.entry(new_id).or_insert(sp);
+            }
+        }
+    }
     next.hovered_node = restored_hover;
     next.active_node = restored_active;
     if let Some(fid) = restored_focus {
         let _ = next.set_focus(fid);
     }
     next.version = old.version.wrapping_add(1);
+    next.geometry_version = old.geometry_version.wrapping_add(1);
+    next.affine_version = old.affine_version;
 }
 
 #[cfg(test)]

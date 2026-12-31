@@ -34,6 +34,23 @@ ROOT = Path(__file__).resolve().parents[1]
 PORTAL_DIR = ROOT / "docs" / "portal"
 REPO_SLUG = "Shadow-Software-Platform/vectorux-framework"
 REPO_URL = f"https://github.com/{REPO_SLUG}"
+PAGES_BASE_URL = "https://shadow-software-platform.github.io/vectorux-framework"
+BRAND_SITE_NAME = "VUX (VectorUXFramework)"
+SEO_KEYWORDS = [
+    "VUX",
+    "VectorUXFramework",
+    "zero-DOM UI",
+    "Rust GUI",
+    "GenUI",
+    "A2UI",
+    "AG-UI",
+    "MCP Apps",
+    "Gaussian Splatting",
+    "AccessKit",
+    "no_std",
+    "WebGL2",
+    "ARM Cortex-M0+",
+]
 
 
 def resolve_release_version(cli_version: str | None = None) -> tuple[str, str]:
@@ -95,14 +112,14 @@ CRATE_SPECS = [
     ("vux-html", "vux_html", "Core", "no_std · 0 unsafe", "Complete 199-spec zero-raster WHATWG HTML + SVG 2.0 + MathML Core compiler & 87 HCI patterns"),
     ("vux-render", "vux_render", "Core", "no_std · 0 unsafe", "7 Zero-Z backends (WebGL2 SDF, RGB, 1-Bit Mono, Braille TTY, SVG, HPGL-2, Canvas2D) incl. splat_render, Screen SoR v2 + v1->v2 migration"),
     ("vux-dsl", "vux_dsl", "Core", "no_std · 0 unsafe", "Zero-unsafe VUX-DSL lexer, parser, cycle-safe import compiler, span-preserving ast_patch, bounded bytecode VM, NavFSM, IntelliSense & IDE"),
-    ("vux-runtime", "vux_runtime", "Engine", "std · 0 unsafe", "Production native UI runtime combining Taffy, Parley, Vello, AccessKit & 4-pass 0 B Z-buf wgpu 30 splat/UI compositor"),
+    ("vux-runtime", "vux_runtime", "Engine", "std · 0 unsafe", "Production native UI runtime (36 widgets, affine invalidation + BezPath cache, Tier-1 springs, RBAC/Optimistic, Taffy/Parley/Vello/AccessKit & 0 B Z-buf wgpu 30 compositor)"),
     ("vux-splat", "vux_splat", "Engine", "std · 0 external deps · 0 unsafe", "Clean-room .ply, .spz v1–v3, ratified KHR_gaussian_splatting .glb, RFC 1951/1952 gzip & 2DGS image fitter (.vux-gs2d)"),
-    ("vux-genui", "vux_genui", "Platform", "std · 0 unsafe", "A2UI v1.0 (SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
+    ("vux-genui", "vux_genui", "Platform", "std · 0 unsafe", "A2UI v1.0 (21 components incl. Table/TreeView/Tabs/Select/Combobox/SplatView + INV-SPLAT-01..04), AG-UI streaming + JSON-Patch, MCP Apps & Pre-Render Verification Gate"),
     ("vux-semantic", "vux_semantic", "Semantic", "std · 0 external deps · 0 unsafe", "Domain-agnostic responsive 8/12-col grids, constraint WizardFsm, CameraBasis + 3D projection, SpatialGraph, K-P-4 cinematics & pre-render gates"),
     ("vux-web", "vux_web", "Domain", "std · 0 external deps · 0 unsafe", "Domain 1 Web Replacement: Bootstrap-parity 8/12-col grid + nested subgrids, accessible wizard forms, real focus traps & CommandPalette"),
     ("vux-viz3d", "vux_viz3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 2 3D Visualization: Lambertian math surfaces/RK4 fields, 50k VUXB+Stiefel big data + SplatViewport, live 3D telemetry topology & flame bars"),
     ("vux-present3d", "vux_present3d", "Domain", "std · 0 external deps · 0 unsafe", "Domain 3 Sequenced 3D Presentation: multidimensional 3D slide constellation, diegetic 3D cards, embedded live 3D/widgets, Undo/Redo & JSON persistence"),
-    ("vux-studio-core", "vux_studio_core", "Platform", "std · 0 unsafe", "VUX-Studio multi-domain bridge: GenUI A2UI/AG-UI/MCP inspector + one-click repair loop, unified 5-target exporter, 13-HW matrix & R-09 sanitization"),
+    ("vux-studio-core", "vux_studio_core", "Platform", "std · 0 unsafe", "VUX-Studio multi-domain bridge: GenUI A2UI/AG-UI/MCP inspector + repair loop, VAF-style 3-way-merge codegen, 5-target exporter, 13-HW matrix & R-09 sanitization"),
     ("vux-platform", "vux_platform", "Platform", "std · 0 unsafe", "Local & SaaS platform daemon: .vuxproj/ SHA-256 WAL, .vuxbundle codec, Ed25519 RFC 8032 auth/RBAC, multiplayer LWW/WS sync, WASI/Firecracker sandboxed runners, quotas & SSRF/bomb hardening"),
     ("vux-cli", "vux", "Platform", "std · 0 unsafe", "Unified vux developer CLI (12 subcommands incl. platform, bundle, demo export-all, sim --all --json & splat), LSP 3.17 language server, hardware simulator & dev server"),
     ("vux-desktop", "vux_desktop", "Platform", "std · 0 unsafe", "Native desktop & Linux /dev/fb0 pure-vector OS compositor with 8 built-in apps"),
@@ -166,10 +183,10 @@ CLI_COMMANDS = [
     ("render", "vux render <in.html|showcase> --backend <braille|mono1bit|png|svg|hpgl|canvas2d|webgl2|all> [--out-dir <dir>]", "Render deterministic scenes across all 7 zero-Z display backends with SHA-256 receipts."),
     ("bsp", "vux bsp <compress|encode|decode|query|project|dump-datasets> [args]", "Build Tier-1 N-D VUXB BFOS rate-distortion trees, project via Stiefel Pade(13), and run compressed O(h) queries."),
     ("screen", "vux screen <list|inspect|validate|hash|project|render|export|export-preset|migrate> [args]", "Inspect Screen System-of-Record (SoR v2) frame telemetry, migrate v1->v2, and verify geometric invariants."),
-    ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|lsp> [args]", "Compile, check, autofix, test in headless VM, or launch JSON-RPC LSP 3.17 server for .vux programs."),
+    ("dsl", "vux dsl <compile|check|fix|complete|test|journey|render|codegen|lsp> [args]", "Compile, check, autofix, run headless VM, regenerate 3-way-merged Rust code (`codegen`), or launch JSON-RPC LSP 3.17 for .vuxdsl programs."),
     ("library", "vux library <catalog|template> [args]", "Enumerate built-in 64 atomic primitives, 48 artifacts, 24 layout templates, and 18 OKLCH themes."),
     ("sim", "vux sim <profiles|run|export-flipper> [--all --json] [args]", "Simulate single or all 13 hardware profiles (--all --json) with exact display axioms and 0 B Z-buffer."),
-    ("splat", "vux splat <convert|inspect|fit2d|bench> [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark wgpu 30 parity."),
+    ("splat", "vux splat <convert|inspect|fit2d|bench> [--warm-frames N] [args]", "Convert/inspect .ply/.spz/.glb/.vuxs, fit 2DGS analytical images, and benchmark warm steady-state wgpu 30 throughput."),
     ("serve", "vux serve [target.html|dir|showcase] [--port 8080] [--host 127.0.0.1] [--studio-dir studio]", "Launch local dev server for Pure-Vector Studio (/workbench, /studio/), Live GPU Slug VUX-DSL IDE (/ide/, /dsl), and CWE-22/59 confined /vux/* portal assets."),
     ("platform", "vux platform [init|verify-wal|verify-e2e] [--project dir] [--host 127.0.0.1] [--port 8787]", "Run local/SaaS VUX-Studio platform daemon (.vuxproj/ WAL, Ed25519/RBAC, LWW/WS sync, WASI/Firecracker sandboxes) or generate sealed E2E parity receipts."),
     ("bundle", "vux bundle <export|import|diff|push|pull> [args]", "Create, verify, diff, push, and pull deterministic bomb-safe/zip-slip-safe .vuxbundle project archives."),
@@ -249,6 +266,119 @@ FAVICON_DATA = (
 )
 
 
+def _canonical_url(canonical_path: str) -> str:
+    clean = canonical_path.lstrip("/")
+    if not clean or clean == "index.html":
+        return f"{PAGES_BASE_URL}/"
+    if clean.endswith("/index.html"):
+        return f"{PAGES_BASE_URL}/{clean[:-len('index.html')]}"
+    return f"{PAGES_BASE_URL}/{clean}"
+
+
+def _build_route_json_ld(*, title: str, description: str, route: str, canonical_url: str) -> str:
+    clean_title = scrub_text(title)
+    clean_desc = scrub_text(description)
+    if route in ("home", "reference", "api", "ide"):
+        doc: dict[str, Any] = {
+            "@context": "https://schema.org",
+            "@type": "SoftwareSourceCode",
+            "name": f"{clean_title} — {BRAND_SITE_NAME}",
+            "alternateName": ["VUX", "VectorUXFramework"],
+            "description": clean_desc,
+            "url": canonical_url,
+            "codeRepository": REPO_URL,
+            "programmingLanguage": "Rust",
+            "runtimePlatform": ["Native Desktop (wgpu 30 / AccessKit)", "WebAssembly (wasm32 WebGL2)", "ARM Cortex-M0+ (thumbv6m no_std)"],
+            "license": "https://spdx.org/licenses/MIT.html",
+            "version": VERSION,
+            "author": {"@type": "Person", "name": "Raul Astudillo Markoch"},
+            "keywords": SEO_KEYWORDS,
+        }
+    elif route in ("guide", "course", "whitepaper", "architecture", "diagram"):
+        doc = {
+            "@context": "https://schema.org",
+            "@type": "TechArticle",
+            "headline": f"{clean_title} — {BRAND_SITE_NAME}",
+            "description": clean_desc,
+            "url": canonical_url,
+            "isPartOf": {"@type": "SoftwareSourceCode", "name": BRAND_SITE_NAME, "codeRepository": REPO_URL},
+            "author": {"@type": "Person", "name": "Raul Astudillo Markoch"},
+            "keywords": SEO_KEYWORDS,
+        }
+    else:
+        doc = {
+            "@context": "https://schema.org",
+            "@type": "WebApplication",
+            "name": f"{clean_title} — {BRAND_SITE_NAME}",
+            "alternateName": ["VUX", "VectorUXFramework"],
+            "description": clean_desc,
+            "url": canonical_url,
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "WebGL2 / Cross-Platform",
+            "author": {"@type": "Person", "name": "Raul Astudillo Markoch"},
+            "keywords": SEO_KEYWORDS,
+        }
+    # Prevent </script> injection inside JSON-LD
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+
+
+def _build_route_noscript(*, title: str, description: str, route: str, root_prefix: str) -> str:
+    clean_title = html.escape(scrub_text(title))
+    clean_desc = html.escape(scrub_text(description))
+    disambig = (
+        "VUX (VectorUXFramework, Shadow-Software-Platform/vectorux-framework) is an open-source "
+        "MIT/Apache-2.0 Rust zero-DOM pure-vector UI, bare-metal embedded, and verified GenUI engine "
+        "(A2UI v1.0, AG-UI, MCP Apps, 0 B Z-buffer, AccessKit). Unrelated to vectorux.com or JingMatrix/Vector."
+    )
+    rp = html.escape(root_prefix, quote=True)
+    return (
+        f"<noscript><main>"
+        f"<h1>{clean_title} — {html.escape(BRAND_SITE_NAME)} v{html.escape(VERSION)}</h1>"
+        f"<p>{clean_desc}</p>"
+        f"<p>{html.escape(disambig)}</p>"
+        f"<ul>"
+        f"<li><a href=\"{rp}\">Overview</a></li>"
+        f"<li><a href=\"{rp}guide/\">Progressive Guide</a></li>"
+        f"<li><a href=\"{rp}reference/\">Crate &amp; CLI Reference</a></li>"
+        f"<li><a href=\"{rp}api/\">Rustdoc API Explorer</a></li>"
+        f"<li><a href=\"{rp}ide/\">Live VUX-DSL WebGL2 IDE</a></li>"
+        f"<li><a href=\"{rp}whitepaper/\">Scientific Whitepaper</a></li>"
+        f"<li><a href=\"{html.escape(REPO_URL, quote=True)}\">GitHub Repository</a></li>"
+        f"</ul>"
+        f"<p>Enable WebGL2 JavaScript to launch the interactive zero-DOM portal, or append <code>?compat=1</code> for opt-in screen-reader ARIA projection.</p>"
+        f"</main></noscript>"
+    )
+
+
+def enrich_ide_shell_for_pages(raw_html: str) -> str:
+    """Enrich packaged `_site/ide/index.html` with canonical/OG/Twitter/JSON-LD/<noscript> without touching local `studio/dsl_ide.html`."""
+    title = "Live VUX-DSL WebGL2 IDE"
+    desc = (
+        "Zero-DOM Lengyel/Slug GPU WebGL2 VUX-DSL IDE (0 B Z-buffer, 0-import wasm32, "
+        "live equation testing VM, QuickFix diagnostics, and multi-hardware previews)."
+    )
+    canon = _canonical_url("ide/")
+    json_ld = _build_route_json_ld(title=title, description=desc, route="ide", canonical_url=canon)
+    seo_head = (
+        f'  <meta name="description" content="{html.escape(desc, quote=True)}" />\n'
+        f'  <meta name="author" content="Raul Astudillo Markoch" />\n'
+        f'  <link rel="canonical" href="{html.escape(canon, quote=True)}" />\n'
+        f'  <meta property="og:type" content="website" />\n'
+        f'  <meta property="og:site_name" content="{html.escape(BRAND_SITE_NAME, quote=True)}" />\n'
+        f'  <meta property="og:title" content="{html.escape(title, quote=True)} — {html.escape(BRAND_SITE_NAME, quote=True)} v{html.escape(VERSION, quote=True)}" />\n'
+        f'  <meta property="og:description" content="{html.escape(desc, quote=True)}" />\n'
+        f'  <meta property="og:url" content="{html.escape(canon, quote=True)}" />\n'
+        f'  <meta name="twitter:card" content="summary" />\n'
+        f'  <meta name="twitter:title" content="{html.escape(title, quote=True)} — {html.escape(BRAND_SITE_NAME, quote=True)}" />\n'
+        f'  <meta name="twitter:description" content="{html.escape(desc, quote=True)}" />\n'
+        f'  <script type="application/ld+json">{json_ld}</script>\n'
+    )
+    noscript_block = _build_route_noscript(title=title, description=desc, route="ide", root_prefix="../")
+    out = raw_html.replace("</head>", f"{seo_head}</head>", 1)
+    out = out.replace("</body>", f"{noscript_block}\n</body>", 1)
+    return out
+
+
 def make_vux_shell(
     *,
     title: str,
@@ -256,6 +386,7 @@ def make_vux_shell(
     route: str,
     root_prefix: str,
     ledger_sha: str,
+    canonical_path: str = "",
     page_file: str = "",
     crate: str = "",
     module: str = "",
@@ -279,20 +410,35 @@ def make_vux_shell(
     if diagram:
         attrs.append(f'data-diagram="{html.escape(diagram, quote=True)}"')
     pre_html = "".join(f'\n  <script src="{s}"></script>' for s in (pre_scripts or []))
+    canon = _canonical_url(canonical_path)
+    full_title = f"{title} — {BRAND_SITE_NAME} v{VERSION}"
+    json_ld = _build_route_json_ld(title=title, description=description, route=route, canonical_url=canon)
+    noscript_block = _build_route_noscript(title=title, description=description, route=route, root_prefix=root_prefix)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>{html.escape(title, quote=True)} — VectorUX Framework v{VERSION}</title>
+  <title>{html.escape(full_title, quote=True)}</title>
   <meta name="description" content="{html.escape(description, quote=True)}" />
   <meta name="author" content="Raul Astudillo Markoch" />
+  <link rel="canonical" href="{html.escape(canon, quote=True)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="{html.escape(BRAND_SITE_NAME, quote=True)}" />
+  <meta property="og:title" content="{html.escape(full_title, quote=True)}" />
+  <meta property="og:description" content="{html.escape(description, quote=True)}" />
+  <meta property="og:url" content="{html.escape(canon, quote=True)}" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="{html.escape(title, quote=True)} — {html.escape(BRAND_SITE_NAME, quote=True)}" />
+  <meta name="twitter:description" content="{html.escape(description, quote=True)}" />
+  <script type="application/ld+json">{json_ld}</script>
   <link rel="icon" type="image/svg+xml" href="{FAVICON_DATA}" />
   <style>html,body{{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#04070f}}#vux-canvas{{display:block;width:100vw;height:100vh;touch-action:none}}</style>
 </head>
 <body>
-  <canvas id="vux-canvas" aria-label="VectorUX Pure-Vector WebGL2 Canvas"></canvas>{pre_html}
+  <canvas id="vux-canvas" aria-label="VUX (VectorUXFramework) Pure-Vector WebGL2 Canvas"></canvas>{pre_html}
   <script type="module" {" ".join(attrs)}></script>
+  {noscript_block}
 </body>
 </html>
 """
@@ -2622,25 +2768,69 @@ def sanitize_ledger_for_portal(raw_ledger: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+NOSCRIPT_ALLOWED_TAGS = frozenset({"main", "h1", "h2", "p", "ul", "li", "a", "code"})
+
+
 class _BodyTagCollector(HTMLParser):
-    """Strict HTML body tag collector that ignores `<script>` CDATA contents."""
+    """Strict HTML body tag collector tracking `<noscript>` nesting depth (`DIR-05` + P1 SEO)."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.tags: list[str] = []
+        self.outer_tags: list[str] = []
+        self.noscript_tags: list[str] = []
+        self.noscript_depth: int = 0
+        self.noscript_attr_violations: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.tags.append(tag.lower())
+        low = tag.lower()
+        if self.noscript_depth > 0:
+            self.noscript_tags.append(low)
+            for k, _ in attrs:
+                if k.lower() in ("style", "onclick", "onload", "onerror"):
+                    self.noscript_attr_violations.append(f"<{low} {k}=...>")
+            if low == "noscript":
+                self.noscript_depth += 1
+        else:
+            self.outer_tags.append(low)
+            if low == "noscript":
+                self.noscript_depth = 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "noscript" and self.noscript_depth > 0:
+            self.noscript_depth -= 1
 
 
 def assert_compliance_and_dir01(out_dir: Path) -> None:
     violations: list[str] = []
     if (out_dir / "studio").exists():
         violations.append("PAGES POLICY: _site/studio/ must not be published to GitHub Pages")
-    for req_rel in ("vux/vux-ide.js", "vux/vux-slug-fonts.vuxf", "ide/index.html", "ide/vux_wasm_shim.wasm"):
+    for req_rel in (
+        "vux/vux-ide.js",
+        "vux/vux-a11y.js",
+        "vux/vux-webgpu-probe.js",
+        "vux/vux-slug-fonts.vuxf",
+        "ide/index.html",
+        "ide/vux_wasm_shim.wasm",
+        "sitemap.xml",
+        "robots.txt",
+    ):
         if not (out_dir / req_rel).is_file():
-            violations.append(f"MISSING IDE ASSET: _site/{req_rel} not packaged")
-    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt"}
+            violations.append(f"MISSING PORTAL ASSET: _site/{req_rel} not packaged")
+    # Validate sitemap.xml and robots.txt
+    if (out_dir / "sitemap.xml").is_file():
+        try:
+            sm_root = ET.fromstring((out_dir / "sitemap.xml").read_text(encoding="utf-8"))
+            locs = [el.text for el in sm_root.iter() if el.tag.endswith("loc") and el.text]
+            if len(locs) < 29:
+                violations.append(f"SEO SITEMAP: expected >= 29 <loc> entries, got {len(locs)}")
+        except Exception as exc:  # noqa: BLE001
+            violations.append(f"SEO SITEMAP INVALID XML: {exc}")
+    if (out_dir / "robots.txt").is_file():
+        rob = (out_dir / "robots.txt").read_text(encoding="utf-8")
+        if f"Sitemap: {PAGES_BASE_URL}/sitemap.xml" not in rob:
+            violations.append("SEO ROBOTS: robots.txt missing canonical Sitemap pointer")
+
+    text_exts = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".xml"}
     for path in sorted(out_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in text_exts:
             continue
@@ -2664,11 +2854,35 @@ def assert_compliance_and_dir01(out_dir: Path) -> None:
                 else:
                     collector = _BodyTagCollector()
                     collector.feed(body_m.group(1))
-                    illegal = [t for t in collector.tags if t not in ("canvas", "script")]
-                    if illegal:
-                        violations.append(f"DIR-05 ZERO-DOM: {rel} contains illegal body tags {illegal}")
-                    if "canvas" not in collector.tags:
+                    illegal_outer = [t for t in collector.outer_tags if t not in ("canvas", "script", "noscript")]
+                    if illegal_outer:
+                        violations.append(f"DIR-05 ZERO-DOM: {rel} contains illegal body tags {illegal_outer}")
+                    if "canvas" not in collector.outer_tags:
                         violations.append(f"DIR-05 ZERO-DOM: {rel} missing <canvas> in <body>")
+                    illegal_ns = [t for t in collector.noscript_tags if t not in NOSCRIPT_ALLOWED_TAGS]
+                    if illegal_ns:
+                        violations.append(f"DIR-05 NOSCRIPT: {rel} contains forbidden <noscript> tags {illegal_ns}")
+                    if collector.noscript_attr_violations:
+                        violations.append(f"DIR-05 NOSCRIPT ATTR: {rel} has forbidden attrs {collector.noscript_attr_violations}")
+                # Enforce P1 SEO metadata on every published HTML route
+                if '<link rel="canonical"' not in raw:
+                    violations.append(f"SEO CANONICAL: {rel} missing <link rel=\"canonical\">")
+                if 'property="og:title"' not in raw or 'property="og:description"' not in raw:
+                    violations.append(f"SEO OG: {rel} missing OpenGraph og:title/og:description")
+                if 'name="twitter:card"' not in raw:
+                    violations.append(f"SEO TWITTER: {rel} missing twitter:card")
+                ld_m = re.search(r'<script\s+type="application/ld\+json">(.*?)</script>', raw, re.I | re.S)
+                if not ld_m:
+                    violations.append(f"SEO JSON-LD: {rel} missing application/ld+json")
+                else:
+                    try:
+                        ld_obj = json.loads(ld_m.group(1))
+                        if "VectorUXFramework" not in json.dumps(ld_obj):
+                            violations.append(f"SEO JSON-LD: {rel} missing VectorUXFramework identity")
+                    except Exception as exc:  # noqa: BLE001
+                        violations.append(f"SEO JSON-LD PARSE ERROR in {rel}: {exc}")
+                if "<noscript>" not in raw:
+                    violations.append(f"SEO NOSCRIPT: {rel} missing <noscript> crawler summary")
         # Guard against dead /studio/ portal links in generated Pages assets
         if rel.startswith(("vux/", "assets/pages/")) or rel == "assets/search-index.json":
             if re.search(r"""(?:["'](?:\.\./)?studio/["'])""", raw):
@@ -2724,6 +2938,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
                 route="diagram",
                 root_prefix="../",
                 ledger_sha=root_sha,
+                canonical_path=rel_href,
                 diagram=did,
             ),
         )
@@ -2751,7 +2966,8 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
 
     # 6. Pure-Vector DIR-05 Live VUX-DSL IDE (/ide/ + /vux/vux-ide.js) — Pure-Vector Studio is local-only via `vux serve`
     (out_dir / "ide").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "studio" / "dsl_ide.html", out_dir / "ide" / "index.html")
+    ide_raw = (ROOT / "studio" / "dsl_ide.html").read_text(encoding="utf-8")
+    write_utf8(out_dir / "ide" / "index.html", enrich_ide_shell_for_pages(ide_raw))
     shutil.copy2(ROOT / "studio" / "vux_wasm_shim.wasm", out_dir / "ide" / "vux_wasm_shim.wasm")
 
     # 7. Binary Emulator & Splat Dataset Assets (NO legacy HTML/CSS files!)
@@ -2810,6 +3026,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
                 route="api",
                 root_prefix="../../",
                 ledger_sha=root_sha,
+                canonical_path=f"api/{api['doc_name']}/",
                 crate=api["doc_name"],
             ),
         )
@@ -2824,6 +3041,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
                     route="api",
                     root_prefix="../../../",
                     ledger_sha=root_sha,
+                    canonical_path=f"api/{api['doc_name']}/{m['name']}/",
                     crate=api["doc_name"],
                     module=m["name"],
                 ),
@@ -2841,6 +3059,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
             route="api",
             root_prefix="../",
             ledger_sha=root_sha,
+            canonical_path="api/",
         ),
     )
 
@@ -2895,6 +3114,7 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
         ("lumina/index.html", "Lumina — 44,015 3DGS Optical Lens", "100% Zero-DOM 0-B Z-buf WebGL2 44,015-splat EWA bokeh optical lens with split-curtain ellipsoid X-Ray.", "lumina", "../", "", ["./kyoto_splats.js"]),
     ]
     for rel_out, title, desc, route, root_p, pfile, pre_s in route_shells:
+        canon_p = "" if rel_out == "index.html" else rel_out.removesuffix("index.html")
         write_utf8(
             out_dir / rel_out,
             make_vux_shell(
@@ -2903,12 +3123,29 @@ def build_site(doc_dir: Path, out_dir: Path) -> None:
                 route=route,
                 root_prefix=root_p,
                 ledger_sha=root_sha,
+                canonical_path=canon_p,
                 page_file=pfile,
                 pre_scripts=pre_s,
             ),
         )
 
-    # 11. Release Metadata, Global Search Index, .nojekyll, and Strict DIR-01/DIR-05 + Governance Audit
+    # 11. Release Metadata, Global Search Index, Sitemap, Robots, .nojekyll, and Strict DIR-01/DIR-05 + Governance Audit
+    sitemap_urls: list[str] = []
+    for html_file in sorted(out_dir.rglob("*.html")):
+        rel_posix = html_file.relative_to(out_dir).as_posix()
+        sitemap_urls.append(_canonical_url(rel_posix))
+    sitemap_lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for loc in sitemap_urls:
+        sitemap_lines.append(f"  <url><loc>{html.escape(loc)}</loc></url>")
+    sitemap_lines.append("</urlset>\n")
+    write_utf8(out_dir / "sitemap.xml", "\n".join(sitemap_lines))
+    write_utf8(
+        out_dir / "robots.txt",
+        f"User-agent: *\nAllow: /\nSitemap: {PAGES_BASE_URL}/sitemap.xml\n",
+    )
     write_utf8(
         out_dir / "assets" / "release.json",
         json.dumps(

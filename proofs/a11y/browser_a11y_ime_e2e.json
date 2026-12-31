@@ -1,0 +1,72 @@
+{
+  "schema_version": "vux-proof-v1",
+  "gate_id": "VUX-SPEC-13-P0-BROWSER-A11Y-IME",
+  "spec": "VUX-SPEC-13",
+  "phase": "P0",
+  "certified_default": {
+    "conformance_tier": "certified",
+    "cert_code": null,
+    "dom_ui_elements": 0,
+    "rendered_dom_ui_pixels": 0,
+    "depth_bits": 0,
+    "stencil_bits": 0,
+    "module_a_imports": 0
+  },
+  "compat_mode": {
+    "conformance_tier": "compat",
+    "cert_code": "CERT-0001",
+    "rendered_dom_ui_pixels": 0,
+    "projected_nodes": 13,
+    "max_node_budget": 256,
+    "overflow_400_capped_to": 256,
+    "playwright_role_buttons": 4,
+    "playwright_role_tabs": 7,
+    "keyboard_enter_switched_mode_to_play": true,
+    "keyboard_enter_switched_pane": true,
+    "live_region_text": "VUX-Studio Play mode, canvas pane, Solid rendering, 19 entities, 0 diagnostics",
+    "ime_composing_active_mid": true,
+    "ime_commit_count": 1,
+    "ime_reparse_delta": 0,
+    "ime_arena_delta_bytes": 0,
+    "ime_invalid_utf8_rc": -22
+  },
+  "checks": [
+    {
+      "name": "certified_zero_dom_and_zero_imports",
+      "passed": true
+    },
+    {
+      "name": "compat_zero_rendered_dom_ui_pixels",
+      "passed": true
+    },
+    {
+      "name": "compat_cert_0001_conformance_tag",
+      "passed": true
+    },
+    {
+      "name": "playwright_get_by_role_operability",
+      "passed": true
+    },
+    {
+      "name": "live_region_real_text_content",
+      "passed": true
+    },
+    {
+      "name": "ime_composition_multibyte_utf8_zero_leak",
+      "passed": true
+    },
+    {
+      "name": "ime_invalid_utf8_negative_control_rc_neg22",
+      "passed": true
+    },
+    {
+      "name": "a11y_budget_overflow_400_capped_256",
+      "passed": true
+    }
+  ],
+  "passed_count": 8,
+  "failed_count": 0,
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "1de9ab0434ff58f9141f1359418709d251050d32927ce52a90e998f3bf7db5a1"
+}

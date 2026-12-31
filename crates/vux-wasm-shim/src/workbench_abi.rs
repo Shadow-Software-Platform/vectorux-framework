@@ -37,6 +37,8 @@ pub const WB_RING_CAPACITY: usize = 256 * 1024;
 pub const WB_TLV_HEADER_BYTES: usize = 12;
 /// Maximum TLV payload length strictly bounded inside `WB_RING_CAPACITY`.
 pub const WB_MAX_TLV_PAYLOAD: usize = WB_RING_CAPACITY - WB_TLV_HEADER_BYTES;
+/// Maximum interactive/landmark ARIA nodes projected in one outbound TLV frame (`VUX-SPEC-13` P0).
+pub const MAX_A11Y_PROJECTED_NODES: usize = 256;
 
 // Inbound TLV packet kinds (host JS / CompatMode WebWorker -> Module A)
 pub const TLV_IN_SET_VIEWPORT: u16 = 0x0001;
@@ -47,16 +49,23 @@ pub const TLV_IN_SET_BUILDER_MODE: u16 = 0x0005;
 pub const TLV_IN_SELECT_PANE: u16 = 0x0006;
 pub const TLV_IN_COMPAT_DELTA_JSON: u16 = 0x0007;
 pub const TLV_IN_SET_DSL_SOURCE_UTF8: u16 = 0x0008;
+/// Payload: `[u8 phase (0=start, 1=update, 2=commit, 3=cancel)][utf8_bytes...]`
+pub const TLV_IN_IME_COMPOSITION_UTF8: u16 = 0x0009;
+/// Payload: `[u32 target_hit_id][u8 action (0=focus, 1=activate, 2=set_value)][optional utf8]`
+pub const TLV_IN_A11Y_ACTION: u16 = 0x000A;
 
 // Outbound TLV packet kinds (Module A -> host JS / CompatMode IME + ARIA)
 pub const TLV_OUT_FRAME_READY: u16 = 0x8001;
 pub const TLV_OUT_IME_CARET_RECT: u16 = 0x8002;
 pub const TLV_OUT_ARIA_SUMMARY_UTF8: u16 = 0x8003;
 pub const TLV_OUT_ERROR: u16 = 0x8004;
+/// Payload: Compact UTF-8 JSON `{ "focusedId": u32, "announcement": str, "nodes": [ ... <= 256 ] }`
+pub const TLV_OUT_A11Y_TREE_JSON: u16 = 0x8005;
 
 const MAX_WB_DSL_BYTES: usize = 64 * 1024;
 const MAX_WB_COMPAT_SUMMARY_BYTES: usize = 512;
 const MAX_WB_STATUS_JSON_BYTES: usize = 4096;
+const MAX_WB_IME_PREEDIT_BYTES: usize = 256;
 
 static INBOUND_EVENT_RING: [AtomicU8; WB_RING_CAPACITY] =
     [const { AtomicU8::new(0) }; WB_RING_CAPACITY];
@@ -72,6 +81,9 @@ static WB_COMPAT_SUMMARY_LEN: AtomicU32 = AtomicU32::new(0);
 static WB_STATUS_JSON_BUF: [AtomicU8; MAX_WB_STATUS_JSON_BYTES] =
     [const { AtomicU8::new(0) }; MAX_WB_STATUS_JSON_BYTES];
 static WB_STATUS_JSON_LEN: AtomicU32 = AtomicU32::new(0);
+static WB_IME_PREEDIT_BUF: [AtomicU8; MAX_WB_IME_PREEDIT_BYTES] =
+    [const { AtomicU8::new(0) }; MAX_WB_IME_PREEDIT_BYTES];
+static WB_IME_PREEDIT_LEN: AtomicU32 = AtomicU32::new(0);
 
 static WB_INITIALIZED: AtomicU32 = AtomicU32::new(0);
 static WB_MODE: AtomicU32 = AtomicU32::new(2); // Default: BuilderMode::Engineer
@@ -90,6 +102,11 @@ static WB_INCREMENTAL_TICKS: AtomicU32 = AtomicU32::new(0);
 static WB_COMPAT_DELTAS: AtomicU32 = AtomicU32::new(0);
 static WB_FRAME_SEQ: AtomicU32 = AtomicU32::new(0);
 static WB_DROPPED_PACKETS: AtomicU32 = AtomicU32::new(0);
+static WB_IME_ACTIVE: AtomicU32 = AtomicU32::new(0);
+static WB_IME_COMMIT_COUNT: AtomicU32 = AtomicU32::new(0);
+static WB_FOCUSED_HIT_ID: AtomicU32 = AtomicU32::new(0);
+static WB_A11Y_ACTION_COUNT: AtomicU32 = AtomicU32::new(0);
+static WB_A11Y_NODE_COUNT: AtomicU32 = AtomicU32::new(0);
 
 #[inline]
 fn wb_write_atomic_bytes(buf: &[AtomicU8], len_slot: &AtomicU32, src: &[u8]) {
@@ -484,6 +501,123 @@ pub extern "C" fn wasm_wb_push_tlv_frame(total_bytes: u32) -> i32 {
             };
             wb_compile_retained_dsl(dsl_src);
         }
+        TLV_IN_IME_COMPOSITION_UTF8 => {
+            if payload_len < 1 || payload_len > MAX_WB_IME_PREEDIT_BYTES + 1 {
+                WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                let mut err_pay = [0u8; 8];
+                err_pay[0..4].copy_from_slice(&WASM_ERR_INVALID_INPUT.to_le_bytes());
+                err_pay[4..8].copy_from_slice(&seq.to_le_bytes());
+                wb_emit_outbound_tlv(TLV_OUT_ERROR, 0, seq, &err_pay);
+                return WASM_ERR_INVALID_INPUT;
+            }
+            let phase = INBOUND_EVENT_RING[p_off].load(Ordering::Relaxed);
+            if phase > 3 {
+                WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                let mut err_pay = [0u8; 8];
+                err_pay[0..4].copy_from_slice(&WASM_ERR_INVALID_INPUT.to_le_bytes());
+                err_pay[4..8].copy_from_slice(&seq.to_le_bytes());
+                wb_emit_outbound_tlv(TLV_OUT_ERROR, 0, seq, &err_pay);
+                return WASM_ERR_INVALID_INPUT;
+            }
+            let text_len = payload_len - 1;
+            let mut raw = Vec::with_capacity(text_len);
+            for slot in &INBOUND_EVENT_RING[p_off + 1..p_off + payload_len] {
+                raw.push(slot.load(Ordering::Relaxed));
+            }
+            let Ok(txt) = core::str::from_utf8(&raw) else {
+                WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                let mut err_pay = [0u8; 8];
+                err_pay[0..4].copy_from_slice(&WASM_ERR_INVALID_INPUT.to_le_bytes());
+                err_pay[4..8].copy_from_slice(&seq.to_le_bytes());
+                wb_emit_outbound_tlv(TLV_OUT_ERROR, 0, seq, &err_pay);
+                return WASM_ERR_INVALID_INPUT;
+            };
+            match phase {
+                0 => {
+                    // compositionstart
+                    WB_IME_ACTIVE.store(1, Ordering::Relaxed);
+                    wb_write_atomic_bytes(&WB_IME_PREEDIT_BUF, &WB_IME_PREEDIT_LEN, txt.as_bytes());
+                }
+                1 => {
+                    // compositionupdate (preedit only, cursor column unchanged until commit)
+                    WB_IME_ACTIVE.store(1, Ordering::Relaxed);
+                    wb_write_atomic_bytes(&WB_IME_PREEDIT_BUF, &WB_IME_PREEDIT_LEN, txt.as_bytes());
+                }
+                2 => {
+                    // compositionend / input commit (0 full reparses, O(1) incremental tick)
+                    let cur_col = WB_CURSOR_COL.load(Ordering::Relaxed);
+                    WB_CURSOR_COL.store(
+                        cur_col.saturating_add(txt.chars().count() as u32).min(64),
+                        Ordering::Relaxed,
+                    );
+                    WB_IME_ACTIVE.store(0, Ordering::Relaxed);
+                    WB_IME_PREEDIT_LEN.store(0, Ordering::Relaxed);
+                    WB_IME_COMMIT_COUNT.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {
+                    // cancel
+                    WB_IME_ACTIVE.store(0, Ordering::Relaxed);
+                    WB_IME_PREEDIT_LEN.store(0, Ordering::Relaxed);
+                }
+            }
+            WB_INCREMENTAL_TICKS.fetch_add(1, Ordering::Relaxed);
+        }
+        TLV_IN_A11Y_ACTION => {
+            if payload_len < 5 {
+                WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                return WASM_ERR_INVALID_INPUT;
+            }
+            let target_id = wb_read_u32_le(&INBOUND_EVENT_RING, p_off);
+            let action = INBOUND_EVENT_RING[p_off + 4].load(Ordering::Relaxed);
+            if action > 2 {
+                WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                return WASM_ERR_INVALID_INPUT;
+            }
+            match action {
+                0 => {
+                    // Focus sync from browser AT
+                    WB_FOCUSED_HIT_ID.store(target_id, Ordering::Relaxed);
+                }
+                1 => {
+                    // Activate semantic control (exact parity with pointer hit-zone dispatch)
+                    WB_FOCUSED_HIT_ID.store(target_id, Ordering::Relaxed);
+                    if (WB_HIT_MODE_BASE..WB_HIT_MODE_BASE + 3).contains(&target_id) {
+                        WB_MODE.store(target_id - WB_HIT_MODE_BASE, Ordering::Relaxed);
+                    } else if (WB_HIT_PANE_BASE..WB_HIT_PANE_BASE + 7).contains(&target_id) {
+                        WB_ACTIVE_PANE.store(target_id - WB_HIT_PANE_BASE, Ordering::Relaxed);
+                    } else if target_id == WB_HIT_RENDER_BASE {
+                        let next = (WB_RENDER_MODE.load(Ordering::Relaxed) + 1) % 3;
+                        WB_RENDER_MODE.store(next, Ordering::Relaxed);
+                    }
+                }
+                _ => {
+                    // SetValue: validate UTF-8 strictly before mutating state
+                    let text_len = payload_len - 5;
+                    let mut raw = Vec::with_capacity(text_len);
+                    for slot in &INBOUND_EVENT_RING[p_off + 5..p_off + payload_len] {
+                        raw.push(slot.load(Ordering::Relaxed));
+                    }
+                    let Ok(txt) = core::str::from_utf8(&raw) else {
+                        WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+                        LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
+                        return WASM_ERR_INVALID_INPUT;
+                    };
+                    WB_FOCUSED_HIT_ID.store(target_id, Ordering::Relaxed);
+                    let cur_col = WB_CURSOR_COL.load(Ordering::Relaxed);
+                    WB_CURSOR_COL.store(
+                        cur_col.saturating_add(txt.chars().count() as u32).min(64),
+                        Ordering::Relaxed,
+                    );
+                }
+            }
+            WB_A11Y_ACTION_COUNT.fetch_add(1, Ordering::Relaxed);
+            WB_INCREMENTAL_TICKS.fetch_add(1, Ordering::Relaxed);
+        }
         _ => {
             WB_DROPPED_PACKETS.fetch_add(1, Ordering::Relaxed);
             LAST_ERROR_CODE.store(WASM_ERR_INVALID_INPUT, Ordering::Release);
@@ -531,7 +665,7 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
     let ptr_x = f32::from_bits(WB_PTR_X_BITS.load(Ordering::Relaxed));
     let ptr_y = f32::from_bits(WB_PTR_Y_BITS.load(Ordering::Relaxed));
 
-    let (written_tris, caret_rect, frame_sha) = {
+    let (written_tris, caret_rect, frame_sha, a11y_tree_json, a11y_node_count) = {
         let dsl_src = wb_read_atomic_string(&WB_DSL_BUF, &WB_DSL_LEN);
         let compat_summary = wb_read_atomic_string(&WB_COMPAT_SUMMARY_BUF, &WB_COMPAT_SUMMARY_LEN);
         let dsl_lines: Vec<&str> = dsl_src.lines().take(28).collect();
@@ -609,12 +743,107 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
             slot.store(word, Ordering::Relaxed);
         }
 
-        (written_ui_tris, frame.caret_rect, frame.frame_sha256)
+        // Build budgeted (<= MAX_A11Y_PROJECTED_NODES = 256) outbound ARIA tree JSON for TLV 0x8005
+        let focused_hit = WB_FOCUSED_HIT_ID.load(Ordering::Relaxed);
+        let render_lbl = match render_mode % 3 {
+            0 => "Solid",
+            1 => "Wireframe",
+            _ => "X-Ray",
+        };
+        let announcement = format!(
+            "VUX-Studio {:?} mode, {} pane, {} rendering, {} entities, {} diagnostics",
+            mode,
+            active_pane.slug(),
+            render_lbl,
+            entity_count,
+            diag_count,
+        );
+        let mut a11y_json = String::with_capacity(2048);
+        a11y_json.push_str(&format!("{{\"focusedId\":{},\"announcement\":\"", focused_hit));
+        vux_dsl::push_json_escaped(&mut a11y_json, &announcement);
+        a11y_json.push_str("\",\"nodes\":[");
+        let mut node_count: u32 = 0;
+        let max_hit_nodes = MAX_A11Y_PROJECTED_NODES.saturating_sub(2);
+        for (z, label) in frame.hit_zones.iter().take(max_hit_nodes) {
+            if node_count > 0 {
+                a11y_json.push(',');
+            }
+            let (role, name, pressed, selected) = if (WB_HIT_MODE_BASE..WB_HIT_MODE_BASE + 3)
+                .contains(&z.id)
+            {
+                let idx = z.id - WB_HIT_MODE_BASE;
+                (
+                    "button",
+                    format!("Mode: {label}"),
+                    idx == (mode as u32),
+                    false,
+                )
+            } else if (WB_HIT_PANE_BASE..WB_HIT_PANE_BASE + 7).contains(&z.id) {
+                let idx = z.id - WB_HIT_PANE_BASE;
+                (
+                    "tab",
+                    format!("Pane: {label}"),
+                    false,
+                    idx == (active_pane as u32),
+                )
+            } else if z.id == WB_HIT_RENDER_BASE {
+                (
+                    "button",
+                    format!("Render Mode: {render_lbl}"),
+                    render_mode != 0,
+                    false,
+                )
+            } else {
+                ("button", label.clone(), false, false)
+            };
+            let focused = focused_hit == z.id;
+            a11y_json.push_str(&format!("{{\"id\":{},\"role\":\"{}\",\"name\":\"", z.id, role));
+            vux_dsl::push_json_escaped(&mut a11y_json, &name);
+            a11y_json.push_str(&format!(
+                "\",\"pressed\":{},\"selected\":{},\"disabled\":false,\"focused\":{},\"bounds\":[{:.1},{:.1},{:.1},{:.1}]}}",
+                pressed, selected, focused, z.x, z.y, z.w, z.h
+            ));
+            node_count += 1;
+        }
+        // Append active pane landmark region + editor textbox within the <= 256 node budget
+        if (node_count as usize) < MAX_A11Y_PROJECTED_NODES {
+            if node_count > 0 {
+                a11y_json.push(',');
+            }
+            let region_name = format!("Active Pane: {}", active_pane.slug());
+            a11y_json.push_str("{\"id\":9001,\"role\":\"region\",\"name\":\"");
+            vux_dsl::push_json_escaped(&mut a11y_json, &region_name);
+            a11y_json.push_str(&format!(
+                "\",\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":false,\"bounds\":[0.0,44.0,{:.1},{:.1}]}}",
+                vw,
+                (vh - 44.0).max(1.0)
+            ));
+            node_count += 1;
+        }
+        if (node_count as usize) < MAX_A11Y_PROJECTED_NODES {
+            if node_count > 0 {
+                a11y_json.push(',');
+            }
+            a11y_json.push_str("{\"id\":9002,\"role\":\"textbox\",\"name\":\"VUX-DSL Editor Surface\"");
+            a11y_json.push_str(&format!(
+                ",\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":{},\"bounds\":[{:.1},{:.1},{:.1},{:.1}]}}",
+                focused_hit == 9002,
+                frame.caret_rect[0],
+                frame.caret_rect[1],
+                frame.caret_rect[2],
+                frame.caret_rect[3]
+            ));
+            node_count += 1;
+        }
+        a11y_json.push_str("]}");
+
+        (written_ui_tris, frame.caret_rect, frame.frame_sha256, a11y_json, node_count)
     };
 
     // Transient frame Vecs dropped above -> coalescing allocator reclaims naturally with 0 B leak!
     let seq = WB_FRAME_SEQ.fetch_add(1, Ordering::Relaxed).saturating_add(1);
     let head_now = arena_mark() as u32;
+    WB_A11Y_NODE_COUNT.store(a11y_node_count, Ordering::Relaxed);
     STUDIO_META_WORDS[51].store(seq, Ordering::Relaxed);
     STUDIO_META_WORDS[53].store(head_now, Ordering::Relaxed);
 
@@ -638,22 +867,46 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
     }
     wb_emit_outbound_tlv(TLV_OUT_IME_CARET_RECT, 0, seq, &caret_pay);
 
-    // Emit Outbound TLV 0x8003 AriaSummaryUtf8 & status JSON
+    // Emit Outbound TLV 0x8003 AriaSummaryUtf8 (enriched with human-readable announcement)
     let mut sha_hex = String::with_capacity(16);
     for &b in &frame_sha[..8] {
         sha_hex.push_str(&format!("{b:02x}"));
     }
-    let aria_json = format!(
-        "{{\"role\":\"application\",\"name\":\"VUX-Studio\",\"mode\":\"{:?}\",\"pane\":\"{}\",\"entities\":{},\"diags\":{},\"zBufferBytes\":0}}",
+    let render_lbl = match render_mode % 3 {
+        0 => "Solid",
+        1 => "Wireframe",
+        _ => "X-Ray",
+    };
+    let announcement = format!(
+        "VUX-Studio {:?} mode, {} pane, {} rendering, {} entities, {} diagnostics",
+        mode,
+        active_pane.slug(),
+        render_lbl,
+        entity_count,
+        diag_count,
+    );
+    let mut aria_json = format!(
+        "{{\"role\":\"application\",\"name\":\"VUX-Studio\",\"mode\":\"{:?}\",\"pane\":\"{}\",\"entities\":{},\"diags\":{},\"zBufferBytes\":0,\"announcement\":\"",
         mode,
         active_pane.slug(),
         entity_count,
         diag_count,
     );
+    vux_dsl::push_json_escaped(&mut aria_json, &announcement);
+    aria_json.push_str("\"}");
     wb_emit_outbound_tlv(TLV_OUT_ARIA_SUMMARY_UTF8, 0, seq, aria_json.as_bytes());
 
+    // Emit Outbound TLV 0x8005 A11yTreeJson (budgeted <= 256 nodes)
+    if a11y_tree_json.len() <= WB_MAX_TLV_PAYLOAD {
+        wb_emit_outbound_tlv(TLV_OUT_A11Y_TREE_JSON, 0, seq, a11y_tree_json.as_bytes());
+    }
+
+    let ime_active = WB_IME_ACTIVE.load(Ordering::Relaxed) != 0;
+    let ime_commit_count = WB_IME_COMMIT_COUNT.load(Ordering::Relaxed);
+    let focused_hit_id = WB_FOCUSED_HIT_ID.load(Ordering::Relaxed);
+    let a11y_action_count = WB_A11Y_ACTION_COUNT.load(Ordering::Relaxed);
     let status_json = format!(
-        "{{\"frameSeq\":{},\"tris\":{},\"arenaHead\":{},\"fullReparses\":{},\"incrementalTicks\":{},\"compatDeltas\":{},\"droppedPackets\":{},\"mode\":{},\"pane\":\"{}\",\"renderMode\":{},\"entities\":{},\"diags\":{},\"caret\":[{:.1},{:.1},{:.1},{:.1}],\"frameShaPrefix\":\"{}\",\"zBufferBytes\":0}}",
+        "{{\"frameSeq\":{},\"tris\":{},\"arenaHead\":{},\"fullReparses\":{},\"incrementalTicks\":{},\"compatDeltas\":{},\"droppedPackets\":{},\"mode\":{},\"pane\":\"{}\",\"renderMode\":{},\"entities\":{},\"diags\":{},\"caret\":[{:.1},{:.1},{:.1},{:.1}],\"frameShaPrefix\":\"{}\",\"zBufferBytes\":0,\"imeActive\":{},\"imeCommitCount\":{},\"focusedHitId\":{},\"a11yActionCount\":{},\"a11yNodeCount\":{}}}",
         seq,
         written_tris,
         head_now,
@@ -671,6 +924,11 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
         caret_rect[2],
         caret_rect[3],
         sha_hex,
+        ime_active,
+        ime_commit_count,
+        focused_hit_id,
+        a11y_action_count,
+        a11y_node_count,
     );
     wb_write_atomic_bytes(
         &WB_STATUS_JSON_BUF,
@@ -709,4 +967,61 @@ pub extern "C" fn wasm_wb_alloc_stress_cycles(cycles: u32) -> i32 {
     }
     let after = arena_mark();
     after.saturating_sub(before).min(i32::MAX as usize) as i32
+}
+
+/// Safe host-side parity helper staging a single TLV frame into `INBOUND_EVENT_RING`
+/// and invoking `wasm_wb_push_tlv_frame` (`0` unsafe blocks, `host_parity` tests only).
+#[cfg(feature = "host_parity")]
+pub fn host_wb_stage_tlv(kind: u16, seq: u32, payload: &[u8]) -> i32 {
+    let total = WB_TLV_HEADER_BYTES.saturating_add(payload.len());
+    if total > WB_RING_CAPACITY {
+        return WASM_ERR_INVALID_INPUT;
+    }
+    let mut hdr = [0u8; WB_TLV_HEADER_BYTES];
+    hdr[0..2].copy_from_slice(&kind.to_le_bytes());
+    hdr[2..4].copy_from_slice(&0u16.to_le_bytes());
+    hdr[4..8].copy_from_slice(&seq.to_le_bytes());
+    hdr[8..12].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    for (slot, &b) in INBOUND_EVENT_RING[..WB_TLV_HEADER_BYTES]
+        .iter()
+        .zip(hdr.iter())
+    {
+        slot.store(b, Ordering::Relaxed);
+    }
+    for (slot, &b) in INBOUND_EVENT_RING[WB_TLV_HEADER_BYTES..total]
+        .iter()
+        .zip(payload.iter())
+    {
+        slot.store(b, Ordering::Relaxed);
+    }
+    wasm_wb_push_tlv_frame(total as u32)
+}
+
+/// Safe host-side parity helper decoding all outbound TLV packets from `OUTBOUND_CMD_RING`.
+#[cfg(feature = "host_parity")]
+pub fn host_wb_read_outbound_packets() -> Vec<(u16, u32, Vec<u8>)> {
+    let len = (OUTBOUND_LEN.load(Ordering::Relaxed) as usize).min(WB_RING_CAPACITY);
+    let mut out = Vec::new();
+    let mut off = 0usize;
+    while off + WB_TLV_HEADER_BYTES <= len {
+        let kind = wb_read_u16_le(&OUTBOUND_CMD_RING, off);
+        let seq = wb_read_u32_le(&OUTBOUND_CMD_RING, off + 4);
+        let plen = wb_read_u32_le(&OUTBOUND_CMD_RING, off + 8) as usize;
+        if off + WB_TLV_HEADER_BYTES + plen > len {
+            break;
+        }
+        let mut pay = Vec::with_capacity(plen);
+        for slot in &OUTBOUND_CMD_RING[off + WB_TLV_HEADER_BYTES..off + WB_TLV_HEADER_BYTES + plen] {
+            pay.push(slot.load(Ordering::Relaxed));
+        }
+        out.push((kind, seq, pay));
+        off += WB_TLV_HEADER_BYTES + plen;
+    }
+    out
+}
+
+/// Safe host-side parity helper reading the retained workbench status JSON.
+#[cfg(feature = "host_parity")]
+pub fn host_wb_read_status_json() -> String {
+    wb_read_atomic_string(&WB_STATUS_JSON_BUF, &WB_STATUS_JSON_LEN)
 }

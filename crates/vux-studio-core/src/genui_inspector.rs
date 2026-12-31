@@ -553,7 +553,9 @@ impl GenUiInspectorSession {
                                     A2uiCatalogKind::Button { label, .. }
                                     | A2uiCatalogKind::CheckBox { label, .. }
                                     | A2uiCatalogKind::Switch { label, .. }
-                                    | A2uiCatalogKind::Slider { label, .. } => {
+                                    | A2uiCatalogKind::Slider { label, .. }
+                                    | A2uiCatalogKind::Select { label, .. }
+                                    | A2uiCatalogKind::Combobox { label, .. } => {
                                         *label = A2uiTextValue::Literal(fallback.clone());
                                     }
                                     A2uiCatalogKind::TextField { placeholder, .. } => {
@@ -831,6 +833,69 @@ fn summarize_component(comp: &A2uiComponent) -> (&'static str, Vec<String>, Vec<
             let n3 = inline_splats_3d.as_ref().map_or(0, Vec::len);
             let n2 = inline_splats_2d.as_ref().map_or(0, Vec::len);
             ("SplatView", overlay_children.clone(), ptrs, n3 + n2)
+        }
+        A2uiCatalogKind::Table {
+            rows,
+            rows_path,
+            ..
+        } => {
+            if let Some(p) = rows_path {
+                ptrs.push(p.clone());
+            }
+            for row in rows {
+                for cell in row {
+                    push_text_binding(cell, &mut ptrs);
+                }
+            }
+            ("Table", Vec::new(), ptrs, 0)
+        }
+        A2uiCatalogKind::TreeView {
+            items,
+            selected_path,
+            ..
+        } => {
+            if let Some(p) = selected_path {
+                ptrs.push(p.clone());
+            }
+            for it in items {
+                push_text_binding(&it.label, &mut ptrs);
+            }
+            ("TreeView", Vec::new(), ptrs, 0)
+        }
+        A2uiCatalogKind::Tabs {
+            tabs,
+            active_path,
+            ..
+        } => {
+            if let Some(p) = active_path {
+                ptrs.push(p.clone());
+            }
+            for t in tabs {
+                push_text_binding(t, &mut ptrs);
+            }
+            ("Tabs", Vec::new(), ptrs, 0)
+        }
+        A2uiCatalogKind::Select {
+            label,
+            selected_path,
+            ..
+        } => {
+            push_text_binding(label, &mut ptrs);
+            if let Some(p) = selected_path {
+                ptrs.push(p.clone());
+            }
+            ("Select", Vec::new(), ptrs, 0)
+        }
+        A2uiCatalogKind::Combobox {
+            label,
+            query_path,
+            ..
+        } => {
+            push_text_binding(label, &mut ptrs);
+            if let Some(p) = query_path {
+                ptrs.push(p.clone());
+            }
+            ("Combobox", Vec::new(), ptrs, 0)
         }
     }
 }

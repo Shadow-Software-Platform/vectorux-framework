@@ -589,6 +589,7 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                 size,
                 stroke_width,
                 color,
+                ..
             } => {
                 let s = (*size as f64) / 24.0;
                 let ox = rect.x as f64 + (rect.w as f64 - *size as f64) * 0.5;
@@ -1057,6 +1058,58 @@ pub fn lower_ui_tree_to_tier0(tree: &UiTree, layout: &ComputedLayout) -> Tier0Ve
                 let kx = tx0 + (tx1 - tx0) * t;
                 b.push_line(dom, tx0, ty, kx, ty, [56, 189, 248, 255], 4.0, z + 2.0e-5);
                 b.push_circle(dom, kx, ty, 6.5, Some([245, 248, 255, 255]), None, 0.0, z + 3.0e-5);
+            }
+            UiNodeKind::SlideToConfirm {
+                progress,
+                confirmed,
+                ..
+            } => {
+                let p = if *confirmed {
+                    1.0
+                } else if progress.is_finite() {
+                    progress.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let thumb_d = (rect.h - 8.0).clamp(36.0, rect.h.max(36.0));
+                let span = (rect.w - thumb_d - 8.0).max(1.0);
+                let tx = rect.x + 4.0 + span * p;
+                let ty = rect.y + (rect.h - thumb_d) * 0.5;
+                let fill_col = if *confirmed {
+                    [44, 184, 132, 255]
+                } else {
+                    [58, 134, 255, 255]
+                };
+                if p > 0.01 {
+                    b.push_rect(
+                        dom,
+                        LayoutRect {
+                            x: rect.x + 2.0,
+                            y: rect.y + 2.0,
+                            w: ((tx - rect.x) + thumb_d * 0.5).clamp(thumb_d * 0.5, rect.w - 4.0),
+                            h: (rect.h - 4.0).max(4.0),
+                        },
+                        (rect.h * 0.5).max(8.0),
+                        Some(fill_col),
+                        None,
+                        0.0,
+                        z + 1.0e-5,
+                    );
+                }
+                b.push_rect(
+                    dom,
+                    LayoutRect {
+                        x: tx,
+                        y: ty,
+                        w: thumb_d,
+                        h: thumb_d,
+                    },
+                    thumb_d * 0.5,
+                    Some([242, 246, 255, 255]),
+                    Some(fill_col),
+                    1.5,
+                    z + 2.0e-5,
+                );
             }
             UiNodeKind::Progress { value, max } => {
                 let t = if *max > 0.0 {

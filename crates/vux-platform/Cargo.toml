@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "VectorUX Local & SaaS Platform Daemon: .vuxproj/ SHA-256 hash-chained WAL, deterministic .vuxbundle codec, hardened HTTP/1.1 + CSWSH WebSocket relay, multiplayer LWW sync & Ed25519 RBAC"
+description = "VUX (VectorUXFramework) Local & SaaS Zero-DOM UI Platform Daemon: .vuxproj/ SHA-256 hash-chained WAL, deterministic .vuxbundle codec, hardened HTTP/1.1 + CSWSH WebSocket relay, multiplayer LWW sync, WASI/Firecracker sandboxes & Ed25519 RBAC"
 
 [dependencies]
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }

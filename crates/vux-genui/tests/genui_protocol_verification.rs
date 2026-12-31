@@ -254,7 +254,12 @@ fn genui_01_agui_streaming_json_patch_partial_chunks_and_png_proof() {
     assert!(catalog.iter().any(|v| v == "SplatView"));
     assert!(catalog.iter().any(|v| v == "ScrollView"));
     assert!(catalog.iter().any(|v| v == "Switch"));
-    assert_eq!(catalog.len(), 16);
+    assert!(catalog.iter().any(|v| v == "Table"));
+    assert!(catalog.iter().any(|v| v == "TreeView"));
+    assert!(catalog.iter().any(|v| v == "Tabs"));
+    assert!(catalog.iter().any(|v| v == "Select"));
+    assert!(catalog.iter().any(|v| v == "Combobox"));
+    assert_eq!(catalog.len(), 21);
 }
 
 #[test]
@@ -690,7 +695,7 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     assert_eq!(r1.uri, "ui://ns/foo%2Fbar");
     assert_eq!(r1.capabilities.supported_mime_types, vec!["application/vnd.vectorux.a2ui+json"]);
 
-    // 4. Schema covers ALL 6 message variants & ALL 16 component oneOf branches (incl. ScrollView, Switch, SplatView) with additionalProperties: false
+    // 4. Schema covers ALL 6 message variants & ALL 21 component oneOf branches (incl. ScrollView, Switch, SplatView, Table, TreeView, Tabs, Select, Combobox) with additionalProperties: false
     let schema = export_a2ui_json_schema();
     assert_eq!(schema["properties"]["messages"]["items"]["oneOf"].as_array().unwrap().len(), 6);
     let comp_enum = schema["$defs"]["component"]["properties"]["component"]["enum"]
@@ -699,8 +704,13 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     assert!(comp_enum.iter().any(|v| v == "SplatView"));
     assert!(comp_enum.iter().any(|v| v == "ScrollView"));
     assert!(comp_enum.iter().any(|v| v == "Switch"));
+    assert!(comp_enum.iter().any(|v| v == "Table"));
+    assert!(comp_enum.iter().any(|v| v == "TreeView"));
+    assert!(comp_enum.iter().any(|v| v == "Tabs"));
+    assert!(comp_enum.iter().any(|v| v == "Select"));
+    assert!(comp_enum.iter().any(|v| v == "Combobox"));
     let one_of = schema["$defs"]["component"]["oneOf"].as_array().unwrap();
-    assert_eq!(one_of.len(), 16);
+    assert_eq!(one_of.len(), 21);
     assert!(one_of.iter().all(|b| b["additionalProperties"] == json!(false)));
 }
 

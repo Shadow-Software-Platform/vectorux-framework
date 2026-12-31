@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "VectorUX v2.0 Verified GenUI Protocol Layer: Google A2UI v1.0, CopilotKit AG-UI streaming + RFC 6902 JSON-Patch, MCP Apps ui:// manifests, constrained-decoding JSON Schema, and Pre-Render Equation Verification Gate"
+description = "VUX (VectorUXFramework) Verified GenUI Protocol Layer: Google A2UI v1.0, CopilotKit AG-UI streaming + RFC 6902 JSON-Patch, MCP Apps ui:// manifests, Draft 2020-12 constrained-decoding JSON Schema, AccessKit, and Pre-Render Equation Verification Gate"
 
 [dependencies]
 vux-math = { path = "../vux-math", default-features = false, features = ["f64", "alloc"] }

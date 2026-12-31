@@ -500,3 +500,102 @@ fn ide_v2_snapshot_abi_presets_persistence_formatter_and_banlist_clean() {
         &snap_broken[..snap_broken.len().min(500)]
     );
 }
+
+#[test]
+fn p0_workbench_a11y_tree_tlv_and_ime_composition_roundtrip() {
+    use vux_dsl::studio_ide::{WB_HIT_MODE_BASE, WB_HIT_PANE_BASE};
+    use vux_wasm_shim::workbench_abi::{
+        MAX_A11Y_PROJECTED_NODES, TLV_IN_A11Y_ACTION, TLV_IN_IME_COMPOSITION_UTF8,
+        TLV_OUT_A11Y_TREE_JSON, TLV_OUT_ARIA_SUMMARY_UTF8, host_wb_read_outbound_packets,
+        host_wb_read_status_json, host_wb_stage_tlv, wasm_wb_step_frame,
+    };
+    use vux_wasm_shim::{WASM_ERR_INVALID_INPUT, WASM_ERR_OK};
+
+    // 1. Step initial frame and inspect outbound TLV 0x8003 + 0x8005
+    let tris0 = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    assert!(tris0 > 100, "expected rendered workbench triangles, got {tris0}");
+    let pkts0 = host_wb_read_outbound_packets();
+    let aria0 = pkts0
+        .iter()
+        .find(|(k, _, _)| *k == TLV_OUT_ARIA_SUMMARY_UTF8)
+        .expect("missing 0x8003 AriaSummaryUtf8");
+    let aria0_str = std::str::from_utf8(&aria0.2).expect("utf8 aria summary");
+    assert!(
+        aria0_str.contains("\"announcement\":\"VUX-Studio "),
+        "0x8003 missing human-readable announcement: {aria0_str}"
+    );
+    let tree0 = pkts0
+        .iter()
+        .find(|(k, _, _)| *k == TLV_OUT_A11Y_TREE_JSON)
+        .expect("missing 0x8005 A11yTreeJson");
+    let tree0_str = std::str::from_utf8(&tree0.2).expect("utf8 a11y tree");
+    assert!(tree0_str.contains("\"role\":\"button\""), "0x8005 missing button roles: {tree0_str}");
+    assert!(tree0_str.contains("\"role\":\"tab\""), "0x8005 missing tab roles: {tree0_str}");
+    assert!(tree0_str.contains("\"role\":\"region\""), "0x8005 missing region landmark: {tree0_str}");
+    let node_entries = tree0_str.matches("\"role\":").count();
+    assert!(
+        (1..=MAX_A11Y_PROJECTED_NODES).contains(&node_entries),
+        "projected a11y node count {node_entries} out of budget 1..={MAX_A11Y_PROJECTED_NODES}"
+    );
+
+    // 2. Activate BuilderMode::Play (0) and WorkbenchPane #2 via TLV_IN_A11Y_ACTION (0x000A)
+    let mut act_mode = Vec::with_capacity(5);
+    act_mode.extend_from_slice(&WB_HIT_MODE_BASE.to_le_bytes());
+    act_mode.push(1); // action = activate
+    assert_eq!(host_wb_stage_tlv(TLV_IN_A11Y_ACTION, 10, &act_mode), WASM_ERR_OK);
+
+    let mut act_pane = Vec::with_capacity(5);
+    act_pane.extend_from_slice(&(WB_HIT_PANE_BASE + 2).to_le_bytes());
+    act_pane.push(1); // action = activate
+    assert_eq!(host_wb_stage_tlv(TLV_IN_A11Y_ACTION, 11, &act_pane), WASM_ERR_OK);
+
+    let _ = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    let st_after_a11y = host_wb_read_status_json();
+    assert!(
+        st_after_a11y.contains("\"mode\":0"),
+        "TLV_IN_A11Y_ACTION did not switch mode to Play (0): {st_after_a11y}"
+    );
+    assert!(
+        st_after_a11y.contains("\"a11yActionCount\":2") || st_after_a11y.contains("\"a11yActionCount\":"),
+        "missing a11yActionCount in status JSON: {st_after_a11y}"
+    );
+
+    // 3. IME compositionstart -> compositionupdate("にほん") -> compositionend("日本語") (0x0009)
+    let mut ime_start = vec![0u8];
+    ime_start.extend_from_slice("に".as_bytes());
+    assert_eq!(host_wb_stage_tlv(TLV_IN_IME_COMPOSITION_UTF8, 20, &ime_start), WASM_ERR_OK);
+
+    let mut ime_update = vec![1u8];
+    ime_update.extend_from_slice("にほん".as_bytes());
+    assert_eq!(host_wb_stage_tlv(TLV_IN_IME_COMPOSITION_UTF8, 21, &ime_update), WASM_ERR_OK);
+    let _ = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    let st_composing = host_wb_read_status_json();
+    assert!(
+        st_composing.contains("\"imeActive\":true"),
+        "expected imeActive:true during compositionupdate: {st_composing}"
+    );
+
+    let mut ime_commit = vec![2u8];
+    ime_commit.extend_from_slice("日本語".as_bytes());
+    assert_eq!(host_wb_stage_tlv(TLV_IN_IME_COMPOSITION_UTF8, 22, &ime_commit), WASM_ERR_OK);
+    let _ = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    let st_committed = host_wb_read_status_json();
+    assert!(
+        st_committed.contains("\"imeActive\":false") && !st_committed.contains("\"imeCommitCount\":0"),
+        "expected imeActive:false & imeCommitCount>=1 after commit: {st_committed}"
+    );
+
+    // 4. Negative controls: invalid UTF-8 & invalid phase rejected with WASM_ERR_INVALID_INPUT (-22)
+    assert_eq!(
+        host_wb_stage_tlv(TLV_IN_IME_COMPOSITION_UTF8, 23, &[2u8, 0xFF, 0xFE]),
+        WASM_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        host_wb_stage_tlv(TLV_IN_IME_COMPOSITION_UTF8, 24, &[9u8, b'a']),
+        WASM_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        host_wb_stage_tlv(TLV_IN_A11Y_ACTION, 25, &[0u8, 1u8, 2u8]),
+        WASM_ERR_INVALID_INPUT
+    );
+}

@@ -9,7 +9,9 @@ use std::time::Instant;
 use vux_bsp::{DecodeBudget, VuxsView, encode_vuxs};
 use vux_math::{Camera3D, GaussianSplat3D, LinearRgba, OklchColor, SplatRenderMode, Vec3, Viewport};
 use vux_render::{CameraRig, SplatRenderInput, encode_rgba8_png, render_splats_rgba8};
-use vux_runtime::{SplatCamera, WgpuSplatRenderInput, render_splats_wgpu_offscreen};
+use vux_runtime::{
+    SplatCamera, SplatGpuCompositor, WgpuSplatRenderInput, render_splats_wgpu_offscreen,
+};
 use vux_splat::{
     CoordSystem, SplatCloud, VUX_GS2D_MAGIC_VERSION, compute_psnr_rgba8, decode_vux_gs2d_rgba8,
     deserialize_vux_gs2d, encode_vux_gs2d, parse_glb_khr_gaussian_splatting, parse_ply, parse_spz,
@@ -44,7 +46,7 @@ fn print_splat_usage() {
            vux splat convert <in.{{ply|spz|glb|vuxs}}> -o <out.{{ply|spz|glb|vuxs}}> [--coord rub|rdf]\n\
            vux splat inspect <in.{{ply|spz|glb|vuxs|vuxb}}>\n\
            vux splat fit2d [<in.ppm|in.rgba> | --synthetic] -o <out.vuxb> [--width W] [--height H] [--max-splats N] [--iters I] [--preview-png <out.png>]\n\
-           vux splat bench [--splats N] [--width W] [--height H] [--out <report.json>]"
+           vux splat bench [--splats N] [--width W] [--height H] [--warm-frames N] [-o|--out <report.json>] [--json]"
     );
 }
 
@@ -79,6 +81,7 @@ fn positional_arg(args: &[String]) -> Option<&str> {
                 | "--max-splats"
                 | "--iters"
                 | "--splats"
+                | "--warm-frames"
                 | "--preview-png"
         ) {
             i += 2;
@@ -494,8 +497,133 @@ fn cmd_bench(args: &[String]) -> Result<u8, String> {
     let h: u32 = find_flag(args, &["--height"])
         .and_then(|s| s.parse().ok())
         .unwrap_or(120);
+    let warm_frames: Option<u32> = find_flag(args, &["--warm-frames"])
+        .and_then(|s| s.parse().ok());
+    let want_json = args.iter().any(|a| a == "--json");
 
     let splats = make_deterministic_splats(count, 0x5655_5853_504c_4154);
+
+    if let Some(wf) = warm_frames
+        && wf > 0
+    {
+        let receipt = SplatGpuCompositor::bench_warm_throughput(&splats, w, h, 5, wf)?;
+        let mut obj = BTreeMap::new();
+        obj.insert(
+            String::from("schema_version"),
+            JsonVal::str_val(&receipt.schema_version),
+        );
+        obj.insert(
+            String::from("gate_id"),
+            JsonVal::str_val("VUX-SPEC-13-P3-SPLAT-100K-WARM-THROUGHPUT"),
+        );
+        obj.insert(
+            String::from("adapter_name"),
+            JsonVal::str_val(&receipt.adapter_name),
+        );
+        obj.insert(
+            String::from("backend"),
+            JsonVal::str_val(&receipt.backend),
+        );
+        obj.insert(
+            String::from("splat_count"),
+            JsonVal::Uint(receipt.splat_count as u64),
+        );
+        obj.insert(String::from("width"), JsonVal::Uint(receipt.width as u64));
+        obj.insert(String::from("height"), JsonVal::Uint(receipt.height as u64));
+        obj.insert(
+            String::from("warmup_frames"),
+            JsonVal::Uint(receipt.warmup_frames as u64),
+        );
+        obj.insert(
+            String::from("measure_frames"),
+            JsonVal::Uint(receipt.measure_frames as u64),
+        );
+        obj.insert(
+            String::from("cold_init_ms"),
+            JsonVal::Float((receipt.cold_init_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("upload_ms"),
+            JsonVal::Float((receipt.upload_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("warm_p50_ms"),
+            JsonVal::Float((receipt.warm_p50_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("warm_p95_ms"),
+            JsonVal::Float((receipt.warm_p95_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("warm_p99_ms"),
+            JsonVal::Float((receipt.warm_p99_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("warm_mean_ms"),
+            JsonVal::Float((receipt.warm_mean_ms * 1000.0).round() / 1000.0),
+        );
+        obj.insert(
+            String::from("effective_fps_p50"),
+            JsonVal::Float((receipt.effective_fps_p50 * 100.0).round() / 100.0),
+        );
+        obj.insert(
+            String::from("effective_fps_p95"),
+            JsonVal::Float((receipt.effective_fps_p95 * 100.0).round() / 100.0),
+        );
+        obj.insert(
+            String::from("radix_dispatches"),
+            JsonVal::Uint(receipt.radix_dispatches as u64),
+        );
+        obj.insert(
+            String::from("z_buffer_bytes"),
+            JsonVal::Uint(receipt.z_buffer_bytes as u64),
+        );
+        obj.insert(
+            String::from("final_non_bg_pixels"),
+            JsonVal::Uint(receipt.final_non_bg_pixels),
+        );
+        obj.insert(
+            String::from("final_frame_sha256"),
+            JsonVal::str_val(&receipt.final_frame_sha256),
+        );
+        obj.insert(String::from("passed"), JsonVal::Bool(receipt.passed));
+        let json_str = JsonVal::from_obj(obj)
+            .to_pretty_json()
+            .map_err(|e| format!("json serialize error: {e:?}"))?;
+
+        if let Some(out_json) = find_flag(args, &["-o", "--out"]) {
+            let p = Path::new(out_json);
+            if let Some(parent) = p.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+            }
+            fs::write(p, json_str.as_bytes())
+                .map_err(|e| format!("failed writing '{out_json}': {e}"))?;
+        }
+        if want_json {
+            print!("{json_str}");
+        } else {
+            println!(
+                "vux splat bench (warm): {} splats @ {}x{} | adapter={} ({}) | cold_init={:.2} ms upload={:.2} ms | warm p50={:.3} ms ({:.1} FPS) p95={:.3} ms ({:.1} FPS) p99={:.3} ms | radix={} z_buf=0 B non_bg_px={}",
+                receipt.splat_count,
+                receipt.width,
+                receipt.height,
+                receipt.adapter_name,
+                receipt.backend,
+                receipt.cold_init_ms,
+                receipt.upload_ms,
+                receipt.warm_p50_ms,
+                receipt.effective_fps_p50,
+                receipt.warm_p95_ms,
+                receipt.effective_fps_p95,
+                receipt.warm_p99_ms,
+                receipt.radix_dispatches,
+                receipt.final_non_bg_pixels,
+            );
+        }
+        return Ok(if receipt.passed { 0 } else { 1 });
+    }
     let cam = Camera3D {
         eye: Vec3::new(0.0, 0.4, 4.2),
         target: Vec3::ZERO,

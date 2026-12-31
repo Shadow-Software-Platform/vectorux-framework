@@ -2,6 +2,7 @@
 //! text shaping & UAX #14 line wrapping (`parley` 0.14).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Instant;
 
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, FontWeight, Layout, LayoutContext,
@@ -14,7 +15,7 @@ use vux_math::{srgb8_to_oklch, wcag_contrast_ratio};
 
 use crate::scene::{
     AlignMode, Direction, JustifyMode, LayoutStyle, SizeLength, TextAlignMode, TextStyle, UiNode,
-    UiNodeId, UiNodeKind, UiTree,
+    UiNodeId, UiNodeKind, UiTree, effective_table_col_widths, table_visible_row_indices,
 };
 use crate::text_edit::byte_index_from_parley_point;
 
@@ -89,6 +90,7 @@ pub enum OverlayHitAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuredHit {
     TableHeader { col: usize },
+    TableColumnResize { col: usize },
     TableRow { row: usize },
     TreeItem { index: usize, on_chevron: bool },
     FileEntry { index: usize },
@@ -174,16 +176,31 @@ pub struct ComputedLayout {
     pub normal_paint_order: Vec<UiNodeId>,
     /// Open modal roots rendered strictly AFTER normal nodes (eliminating text bleed-through).
     pub modal_roots: Vec<UiNodeId>,
+    /// Viewport-visible subset of `normal_paint_order` enabling O(visible) pointer hit-testing.
+    pub(crate) visible_paint_order: Vec<UiNodeId>,
+    /// Column `ScrollView`s verified to have monotonically non-decreasing child Y bounds,
+    /// enabling O(log N + visible) binary-search child culling in `VelloVectorRenderer`.
+    pub(crate) monotonic_y_scrollviews: BTreeSet<UiNodeId>,
 }
 
 impl ComputedLayout {
-    fn hit_test_single(&self, tree: &UiTree, nid: UiNodeId, x: f32, y: f32) -> Option<(UiNodeId, f64)> {
-        let node = tree.get(nid)?;
+    fn hit_test_single(
+        &self,
+        tree: &UiTree,
+        nid: UiNodeId,
+        x: f32,
+        y: f32,
+        scope_verified: bool,
+    ) -> Option<(UiNodeId, f64)> {
         let rect = self.rects.get(&nid)?;
+        if !rect.contains(x, y) {
+            return None;
+        }
+        let node = tree.get(nid)?;
         if !node.visible || node.a11y.disabled || !node.is_interactive() {
             return None;
         }
-        if !rect.contains(x, y) || !tree.is_in_active_scope(nid) {
+        if !scope_verified && !tree.is_in_active_scope(nid) {
             return None;
         }
         // Enforce clipping ancestor bounds so off-screen scrolled widgets never receive ghost clicks!
@@ -198,6 +215,12 @@ impl ComputedLayout {
                 let tx1 = (rect.x + rect.w - 10.0).max(rect.x + 20.0);
                 let span = (tx1 - tx0).max(1.0);
                 ((x - tx0) / span) as f64
+            }
+            UiNodeKind::SlideToConfirm { .. } => {
+                let thumb_d = (rect.h - 8.0).clamp(36.0, rect.h.max(36.0));
+                let tx0 = rect.x + 4.0 + thumb_d * 0.5;
+                let tx1 = (rect.x + rect.w - 4.0 - thumb_d * 0.5).max(tx0 + 1.0);
+                ((x - tx0) / (tx1 - tx0)) as f64
             }
             _ => {
                 if rect.w > 1.0 {
@@ -221,15 +244,20 @@ impl ComputedLayout {
             let mut visited = BTreeSet::new();
             collect_subtree_same_layer(tree, modal_root, &mut modal_nodes, &mut visited);
             for &nid in modal_nodes.iter().rev() {
-                if let Some(hit) = self.hit_test_single(tree, nid, x, y) {
+                if let Some(hit) = self.hit_test_single(tree, nid, x, y, true) {
                     return Some(hit);
                 }
             }
             return None;
         }
 
-        for &nid in self.normal_paint_order.iter().rev() {
-            if let Some(hit) = self.hit_test_single(tree, nid, x, y) {
+        let order = if !self.visible_paint_order.is_empty() {
+            &self.visible_paint_order
+        } else {
+            &self.normal_paint_order
+        };
+        for &nid in order.iter().rev() {
+            if let Some(hit) = self.hit_test_single(tree, nid, x, y, true) {
                 return Some(hit);
             }
         }
@@ -458,6 +486,8 @@ impl ComputedLayout {
                 rows,
                 scroll_y,
                 row_height,
+                col_width_overrides,
+                filter_query,
                 ..
             } => {
                 let header_h = 32.0f32;
@@ -467,12 +497,18 @@ impl ComputedLayout {
                     28.0
                 };
                 if y <= rect.y + header_h {
+                    let widths = effective_table_col_widths(columns, col_width_overrides, rect.w);
                     let mut cx = rect.x;
-                    let total_w: f32 = columns.iter().map(|c| c.width.max(40.0)).sum::<f32>().max(1.0);
-                    let scale = rect.w / total_w;
-                    for (ci, col) in columns.iter().enumerate() {
-                        let cw = col.width.max(40.0) * scale;
-                        if x <= cx + cw || ci + 1 == columns.len() {
+                    for (ci, &cw) in widths.iter().enumerate() {
+                        let divider_x = cx + cw;
+                        if (x - divider_x).abs() <= 4.0 {
+                            return Some(StructuredHit::TableColumnResize { col: ci });
+                        }
+                        cx = divider_x;
+                    }
+                    let mut cx = rect.x;
+                    for (ci, &cw) in widths.iter().enumerate() {
+                        if x <= cx + cw || ci + 1 == widths.len() {
                             return Some(StructuredHit::TableHeader { col: ci });
                         }
                         cx += cw;
@@ -480,12 +516,12 @@ impl ComputedLayout {
                     None
                 } else {
                     let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
-                    let ridx = (((y - rect.y - header_h + sy) / rh).floor() as isize).max(0) as usize;
-                    if ridx < rows.len() {
-                        Some(StructuredHit::TableRow { row: ridx })
-                    } else {
-                        None
-                    }
+                    let vis_idx =
+                        (((y - rect.y - header_h + sy) / rh).floor() as isize).max(0) as usize;
+                    let vis = table_visible_row_indices(rows, filter_query);
+                    vis.get(vis_idx)
+                        .copied()
+                        .map(|orig_row| StructuredHit::TableRow { row: orig_row })
                 }
             }
             UiNodeKind::TreeView {
@@ -518,6 +554,57 @@ impl ComputedLayout {
             }
             _ => None,
         }
+    }
+
+    /// Resolves exact `(orig_row, col)` cell coordinates inside a [`UiNodeKind::Table`] body at `(x, y)`.
+    pub fn hit_test_table_cell(
+        &self,
+        tree: &UiTree,
+        nid: UiNodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize)> {
+        let node = tree.get(nid)?;
+        let rect = self.rects.get(&nid)?;
+        if !rect.contains(x, y) {
+            return None;
+        }
+        let UiNodeKind::Table {
+            columns,
+            rows,
+            scroll_y,
+            row_height,
+            col_width_overrides,
+            filter_query,
+            ..
+        } = &node.kind
+        else {
+            return None;
+        };
+        let header_h = 32.0f32;
+        if y <= rect.y + header_h || columns.is_empty() {
+            return None;
+        }
+        let rh = if row_height.is_finite() && *row_height >= 18.0 {
+            *row_height
+        } else {
+            28.0
+        };
+        let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+        let vis_idx = (((y - rect.y - header_h + sy) / rh).floor() as isize).max(0) as usize;
+        let vis = table_visible_row_indices(rows, filter_query);
+        let orig_row = *vis.get(vis_idx)?;
+        let widths = effective_table_col_widths(columns, col_width_overrides, rect.w);
+        let mut cx = rect.x;
+        let mut hit_col = widths.len() - 1;
+        for (ci, &cw) in widths.iter().enumerate() {
+            if x <= cx + cw {
+                hit_col = ci;
+                break;
+            }
+            cx += cw;
+        }
+        Some((orig_row, hit_col))
     }
 
     /// Returns the topmost visible node under `(x, y)` (for hover tooltips and dynamic OS cursors).
@@ -1238,20 +1325,54 @@ fn node_layout_fingerprint(tree: &UiTree, node: &UiNode, in_col_scroll: bool, sp
             }
             22
         }
+        UiNodeKind::SlideToConfirm { .. } => 23,
         _ => 0,
     };
     fnv_u64(h, &[ktag])
 }
 
+/// Deterministic telemetry counters tracking affine fast-path vs full Taffy geometry solves
+/// (`VUX-SPEC-13` §5.1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LayoutStats {
+    pub full_taffy_solves: u64,
+    pub affine_fast_paths: u64,
+    pub last_compute_us: u64,
+}
+
+struct CachedScrollParent {
+    node_id: UiNodeId,
+    base_scroll_x: f32,
+    base_scroll_y: f32,
+    descendants: Vec<UiNodeId>,
+    has_nested_clipper: bool,
+}
+
 /// Reusable Taffy + Parley layout engine owning font database, shaping scratch buffers,
-/// retained incremental `TaffyTree` dirty-tracking, and Parley measurement/shaping caches
-/// (`VUX-STRESS-03` < 8.33 ms live warm frames!).
+/// retained incremental `TaffyTree` dirty-tracking, affine-vs-geometry invalidation fast-path,
+/// and Parley measurement/shaping caches (`VUX-STRESS-03`, `VUX-SPEC-13` §5.1.1).
 pub struct TaffyLayoutEngine {
     pub font_cx: FontContext,
     pub layout_cx: LayoutContext<[u8; 4]>,
     measure_cache: HashMap<TextCacheKey, (f32, f32)>,
     shape_cache: HashMap<TextCacheKey, Layout<[u8; 4]>>,
     retained: Option<RetainedTaffy>,
+    stats: LayoutStats,
+    last_tree_instance_id: u64,
+    last_geometry_version: u64,
+    last_nodes_len: usize,
+    last_viewport: (f32, f32),
+    last_root_id: UiNodeId,
+    last_had_open_modals: bool,
+    cached_base_rects: BTreeMap<UiNodeId, LayoutRect>,
+    cached_base_subtree_bounds: BTreeMap<UiNodeId, LayoutRect>,
+    cached_base_clip_rects: BTreeMap<UiNodeId, LayoutRect>,
+    cached_scroll_max_y: BTreeMap<UiNodeId, f32>,
+    cached_scroll_max_x: BTreeMap<UiNodeId, f32>,
+    cached_normal_paint_order: Vec<UiNodeId>,
+    cached_paint_rank: HashMap<UiNodeId, usize>,
+    cached_monotonic_y_scrollviews: BTreeSet<UiNodeId>,
+    cached_scroll_parents: Vec<CachedScrollParent>,
 }
 
 impl Default for TaffyLayoutEngine {
@@ -1268,7 +1389,33 @@ impl TaffyLayoutEngine {
             measure_cache: HashMap::new(),
             shape_cache: HashMap::new(),
             retained: None,
+            stats: LayoutStats::default(),
+            last_tree_instance_id: 0,
+            last_geometry_version: 0,
+            last_nodes_len: 0,
+            last_viewport: (-1.0, -1.0),
+            last_root_id: 0,
+            last_had_open_modals: false,
+            cached_base_rects: BTreeMap::new(),
+            cached_base_subtree_bounds: BTreeMap::new(),
+            cached_base_clip_rects: BTreeMap::new(),
+            cached_scroll_max_y: BTreeMap::new(),
+            cached_scroll_max_x: BTreeMap::new(),
+            cached_normal_paint_order: Vec::new(),
+            cached_paint_rank: HashMap::new(),
+            cached_monotonic_y_scrollviews: BTreeSet::new(),
+            cached_scroll_parents: Vec::new(),
         }
+    }
+
+    /// Returns cumulative geometry vs affine fast-path counters (`VUX-SPEC-13` §5.1.1).
+    pub fn stats(&self) -> LayoutStats {
+        self.stats
+    }
+
+    /// Resets `LayoutStats` counters without dropping retained caches.
+    pub fn reset_stats(&mut self) {
+        self.stats = LayoutStats::default();
     }
 
     /// Clears retained text and layout caches (e.g., after dynamic font loading).
@@ -1276,11 +1423,28 @@ impl TaffyLayoutEngine {
         self.measure_cache.clear();
         self.shape_cache.clear();
         self.retained = None;
+        self.last_tree_instance_id = 0;
+        self.last_geometry_version = 0;
+        self.last_nodes_len = 0;
+        self.last_viewport = (-1.0, -1.0);
+        self.last_root_id = 0;
+        self.last_had_open_modals = false;
+        self.cached_base_rects.clear();
+        self.cached_base_subtree_bounds.clear();
+        self.cached_base_clip_rects.clear();
+        self.cached_scroll_max_y.clear();
+        self.cached_scroll_max_x.clear();
+        self.cached_normal_paint_order.clear();
+        self.cached_paint_rank.clear();
+        self.cached_monotonic_y_scrollviews.clear();
+        self.cached_scroll_parents.clear();
     }
 
     /// Computes full Flexbox/Grid layout via `taffy::TaffyTree` with real bottom-up `parley`
-    /// multi-script text measurement (supporting Arabic, CJK, Emoji, BiDi, and UAX #14 wrapping).
+    /// multi-script text measurement, or executes the zero-Taffy-solve affine fast path when
+    /// `tree.geometry_version` and viewport dimensions are unchanged (`VUX-SPEC-13` §5.1.1).
     pub fn compute(&mut self, tree: &UiTree, viewport_w: f32, viewport_h: f32) -> ComputedLayout {
+        let t0 = Instant::now();
         let safe_vw = if viewport_w.is_finite() && viewport_w > 0.0 {
             viewport_w
         } else {
@@ -1291,6 +1455,98 @@ impl TaffyLayoutEngine {
         } else {
             1.0
         };
+
+        let open_modals = tree.open_modal_roots();
+        let can_affine_fast_path = self.retained.is_some()
+            && tree.tree_instance_id != 0
+            && self.last_tree_instance_id == tree.tree_instance_id
+            && self.last_root_id == tree.root
+            && self.last_nodes_len == tree.nodes.len()
+            && self.last_geometry_version != 0
+            && tree.geometry_version == self.last_geometry_version
+            && (safe_vw - self.last_viewport.0).abs() <= 1e-3
+            && (safe_vh - self.last_viewport.1).abs() <= 1e-3
+            && !self.last_had_open_modals
+            && open_modals.is_empty();
+
+        if can_affine_fast_path {
+            let mut rects = self.cached_base_rects.clone();
+            let mut subtree_bounds = self.cached_base_subtree_bounds.clone();
+            let mut clip_rects = self.cached_base_clip_rects.clone();
+            let mut any_nested_clip_moved = false;
+
+            for sp in &self.cached_scroll_parents {
+                let max_x = self
+                    .cached_scroll_max_x
+                    .get(&sp.node_id)
+                    .copied()
+                    .unwrap_or(0.0);
+                let max_y = self
+                    .cached_scroll_max_y
+                    .get(&sp.node_id)
+                    .copied()
+                    .unwrap_or(0.0);
+                let live_sx = tree.scroll_x(sp.node_id).clamp(0.0, max_x);
+                let live_sy = match tree.get(sp.node_id).map(|n| &n.kind) {
+                    Some(UiNodeKind::ScrollView { scroll_y }) if scroll_y.is_finite() => {
+                        scroll_y.clamp(0.0, max_y)
+                    }
+                    _ => 0.0,
+                };
+                let dx = -(live_sx - sp.base_scroll_x);
+                let dy = -(live_sy - sp.base_scroll_y);
+                if dx.abs() > 1e-5 || dy.abs() > 1e-5 {
+                    shift_sorted_ids_in_map(&mut rects, &sp.descendants, dx, dy);
+                    shift_sorted_ids_in_map(&mut subtree_bounds, &sp.descendants, dx, dy);
+                    if sp.has_nested_clipper {
+                        any_nested_clip_moved = true;
+                    }
+                }
+            }
+
+            if any_nested_clip_moved {
+                clip_rects.clear();
+                let mut visited = BTreeSet::new();
+                recompute_clip_rects_from_positions(
+                    tree,
+                    tree.root,
+                    None,
+                    &rects,
+                    &mut clip_rects,
+                    &mut visited,
+                );
+            }
+
+            let (text_layouts, visible_paint_order) = Self::build_visible_text_and_order(
+                &mut self.font_cx,
+                &mut self.layout_cx,
+                &mut self.shape_cache,
+                tree,
+                safe_vw,
+                safe_vh,
+                &rects,
+                &clip_rects,
+                &[],
+                Some(&self.cached_paint_rank),
+            );
+            self.stats.affine_fast_paths = self.stats.affine_fast_paths.saturating_add(1);
+            self.stats.last_compute_us = t0.elapsed().as_micros() as u64;
+
+            return ComputedLayout {
+                viewport_w,
+                viewport_h,
+                rects,
+                subtree_bounds,
+                clip_rects,
+                scroll_max_y: self.cached_scroll_max_y.clone(),
+                scroll_max_x: self.cached_scroll_max_x.clone(),
+                text_layouts,
+                normal_paint_order: self.cached_normal_paint_order.clone(),
+                modal_roots: Vec::new(),
+                visible_paint_order,
+                monotonic_y_scrollviews: self.cached_monotonic_y_scrollviews.clone(),
+            };
+        }
 
         let mut normal_paint_order = Vec::with_capacity(tree.nodes.len());
         let mut discovered_modals = Vec::new();
@@ -1593,8 +1849,156 @@ impl TaffyLayoutEngine {
             }
         }
 
-        // Build final shaped Parley layouts pinned to each visible node's exact computed inner width
-        // (skips off-screen clipped descendants for O(visible) warm-frame scaling + uses shape_cache!)
+        let mut paint_rank = HashMap::with_capacity(normal_paint_order.len());
+        for (idx, &nid) in normal_paint_order.iter().enumerate() {
+            paint_rank.insert(nid, idx);
+        }
+
+        // Build final shaped Parley layouts + O(visible) paint order pinned to viewport bounds
+        let (text_layouts, visible_paint_order) = Self::build_visible_text_and_order(
+            &mut self.font_cx,
+            &mut self.layout_cx,
+            &mut self.shape_cache,
+            tree,
+            safe_vw,
+            safe_vh,
+            &rects,
+            &clip_rects,
+            &modal_roots,
+            Some(&paint_rank),
+        );
+
+        // Identify Column ScrollViews whose child subtree_bounds are monotonically non-decreasing in Y
+        let mut monotonic_y_scrollviews = BTreeSet::new();
+        for &nid in &normal_paint_order {
+            if let Some(node) = tree.get(nid)
+                && matches!(node.kind, UiNodeKind::ScrollView { .. })
+                && matches!(node.layout.direction, Direction::Column)
+                && !node.layout.wrap
+                && node.children.len() >= 16
+            {
+                let mut prev_top = f32::NEG_INFINITY;
+                let mut prev_bot = f32::NEG_INFINITY;
+                let mut is_mono = true;
+                for &cid in &node.children {
+                    if let Some(sb) = subtree_bounds.get(&cid) {
+                        if !sb.is_finite()
+                            || sb.y < prev_top - 0.5
+                            || (sb.y + sb.h) < prev_bot - 0.5
+                        {
+                            is_mono = false;
+                            break;
+                        }
+                        prev_top = sb.y;
+                        prev_bot = sb.y + sb.h;
+                    } else {
+                        is_mono = false;
+                        break;
+                    }
+                }
+                if is_mono {
+                    monotonic_y_scrollviews.insert(nid);
+                }
+            }
+        }
+
+        // Cache geometry baseline for O(dirty_subtrees + visible) affine fast-path frames.
+        self.cached_scroll_parents.clear();
+        if modal_roots.is_empty() {
+            for &nid in &normal_paint_order {
+                if let Some(node) = tree.get(nid)
+                    && let UiNodeKind::ScrollView { scroll_y } = node.kind
+                {
+                    let max_x = scroll_max_x.get(&nid).copied().unwrap_or(0.0);
+                    let max_y = scroll_max_y.get(&nid).copied().unwrap_or(0.0);
+                    let base_scroll_x = tree.scroll_x(nid).clamp(0.0, max_x);
+                    let base_scroll_y = if scroll_y.is_finite() {
+                        scroll_y.clamp(0.0, max_y)
+                    } else {
+                        0.0
+                    };
+                    let mut descendants = Vec::new();
+                    let mut visited_desc = BTreeSet::new();
+                    let mut has_nested_clipper = false;
+                    collect_scroll_descendants(
+                        tree,
+                        nid,
+                        &mut descendants,
+                        &mut visited_desc,
+                        &mut has_nested_clipper,
+                    );
+                    descendants.sort_unstable();
+                    self.cached_scroll_parents.push(CachedScrollParent {
+                        node_id: nid,
+                        base_scroll_x,
+                        base_scroll_y,
+                        descendants,
+                        has_nested_clipper,
+                    });
+                }
+            }
+            self.cached_base_rects = rects.clone();
+            self.cached_base_subtree_bounds = subtree_bounds.clone();
+            self.cached_base_clip_rects = clip_rects.clone();
+            self.cached_scroll_max_y = scroll_max_y.clone();
+            self.cached_scroll_max_x = scroll_max_x.clone();
+            self.cached_normal_paint_order = normal_paint_order.clone();
+            self.cached_paint_rank = paint_rank;
+            self.cached_monotonic_y_scrollviews = monotonic_y_scrollviews.clone();
+        } else {
+            self.cached_base_rects.clear();
+            self.cached_base_subtree_bounds.clear();
+            self.cached_base_clip_rects.clear();
+            self.cached_scroll_max_y.clear();
+            self.cached_scroll_max_x.clear();
+            self.cached_normal_paint_order.clear();
+            self.cached_paint_rank.clear();
+            self.cached_monotonic_y_scrollviews.clear();
+        }
+        self.last_tree_instance_id = tree.tree_instance_id;
+        self.last_geometry_version = tree.geometry_version;
+        self.last_nodes_len = tree.nodes.len();
+        self.last_viewport = (safe_vw, safe_vh);
+        self.last_root_id = tree.root;
+        self.last_had_open_modals = !modal_roots.is_empty();
+        self.stats.full_taffy_solves = self.stats.full_taffy_solves.saturating_add(1);
+        self.stats.last_compute_us = t0.elapsed().as_micros() as u64;
+
+        ComputedLayout {
+            viewport_w,
+            viewport_h,
+            rects,
+            subtree_bounds,
+            clip_rects,
+            scroll_max_y,
+            scroll_max_x,
+            text_layouts,
+            normal_paint_order,
+            modal_roots,
+            visible_paint_order,
+            monotonic_y_scrollviews,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_visible_text_and_order(
+        font_cx: &mut FontContext,
+        layout_cx: &mut LayoutContext<[u8; 4]>,
+        shape_cache: &mut HashMap<TextCacheKey, Layout<[u8; 4]>>,
+        tree: &UiTree,
+        safe_vw: f32,
+        safe_vh: f32,
+        rects: &BTreeMap<UiNodeId, LayoutRect>,
+        clip_rects: &BTreeMap<UiNodeId, LayoutRect>,
+        modal_roots: &[UiNodeId],
+        paint_rank: Option<&HashMap<UiNodeId, usize>>,
+    ) -> (BTreeMap<UiNodeId, Layout<[u8; 4]>>, Vec<UiNodeId>) {
+        let vp_strict = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            w: safe_vw,
+            h: safe_vh,
+        };
         let vp_rect = LayoutRect {
             x: -64.0,
             y: -64.0,
@@ -1602,14 +2006,21 @@ impl TaffyLayoutEngine {
             h: safe_vh + 128.0,
         };
         let mut text_layouts: BTreeMap<UiNodeId, Layout<[u8; 4]>> = BTreeMap::new();
-        for (&nid, rect) in &rects {
+        let mut vis_ranked: Vec<(usize, UiNodeId)> = Vec::with_capacity(64);
+        let has_modals = !modal_roots.is_empty();
+
+        for (&nid, rect) in rects {
+            let is_focused = tree.focused_node == Some(nid);
+            let in_vp = rect.intersects_strict(&vp_rect, 0.0);
+            if !in_vp && !is_focused && !has_modals {
+                continue;
+            }
             let Some(node) = tree.get(nid) else {
                 continue;
             };
-            let is_focused = tree.focused_node == Some(nid);
             let is_modal = matches!(node.kind, UiNodeKind::Modal { .. });
             if !is_focused && !is_modal {
-                if !rect.intersects_strict(&vp_rect, 0.0) {
+                if !in_vp {
                     continue;
                 }
                 if let Some(clip) = clip_rects.get(&nid) {
@@ -1622,7 +2033,21 @@ impl TaffyLayoutEngine {
                     if !rect.intersects_strict(&padded_clip, 0.0) {
                         continue;
                     }
+                    if rect.intersects_strict(clip, 0.0)
+                        && rect.intersects_strict(&vp_strict, 0.0)
+                        && let Some(&rank) = paint_rank.and_then(|m| m.get(&nid))
+                    {
+                        vis_ranked.push((rank, nid));
+                    }
+                } else if rect.intersects_strict(&vp_strict, 0.0)
+                    && let Some(&rank) = paint_rank.and_then(|m| m.get(&nid))
+                {
+                    vis_ranked.push((rank, nid));
                 }
+            } else if rect.intersects_strict(&vp_strict, 0.0)
+                && let Some(&rank) = paint_rank.and_then(|m| m.get(&nid))
+            {
+                vis_ranked.push((rank, nid));
             }
             let owned_visual: Option<String> = match &node.kind {
                 UiNodeKind::Input { placeholder, .. } => {
@@ -1672,38 +2097,28 @@ impl TaffyLayoutEngine {
                     None
                 };
                 let key = TextCacheKey::from_params(&txt, &node.text_style, wrap_w);
-                let pl = if let Some(cached) = self.shape_cache.get(&key) {
+                let pl = if let Some(cached) = shape_cache.get(&key) {
                     cached.clone()
                 } else {
                     let built = shape_parley_text(
                         &txt,
                         &node.text_style,
                         wrap_w,
-                        &mut self.font_cx,
-                        &mut self.layout_cx,
+                        font_cx,
+                        layout_cx,
                     );
-                    if self.shape_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
-                        self.shape_cache.clear();
+                    if shape_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
+                        shape_cache.clear();
                     }
-                    self.shape_cache.insert(key, built.clone());
+                    shape_cache.insert(key, built.clone());
                     built
                 };
                 text_layouts.insert(nid, pl);
             }
         }
-
-        ComputedLayout {
-            viewport_w,
-            viewport_h,
-            rects,
-            subtree_bounds,
-            clip_rects,
-            scroll_max_y,
-            scroll_max_x,
-            text_layouts,
-            normal_paint_order,
-            modal_roots,
-        }
+        vis_ranked.sort_unstable_by_key(|&(rank, _)| rank);
+        let visible_paint_order = vis_ranked.into_iter().map(|(_, nid)| nid).collect();
+        (text_layouts, visible_paint_order)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2441,7 +2856,10 @@ fn collect_rects(
                     });
                 }
                 UiNodeKind::Table {
-                    rows, row_height, ..
+                    rows,
+                    row_height,
+                    filter_query,
+                    ..
                 } => {
                     clips_children = true;
                     let rh = if row_height.is_finite() && *row_height >= 18.0 {
@@ -2449,7 +2867,8 @@ fn collect_rects(
                     } else {
                         28.0
                     };
-                    let content_h = 32.0 + (rows.len() as f32) * rh;
+                    let vis_count = table_visible_row_indices(rows, filter_query).len();
+                    let content_h = 32.0 + (vis_count as f32) * rh;
                     scroll_max_y_out.insert(uid, (content_h - rect.h).max(0.0));
                     child_clip = Some(match clip_rect {
                         Some(cr) => cr.intersect(&rect),
@@ -2521,6 +2940,162 @@ fn collect_rects(
         subtree_bounds_out.insert(uid, bounds);
     }
     Some(bounds)
+}
+
+/// Linear O(N) sequential cursor translation over sorted `UiNodeId` keys (zero B-tree binary searches).
+fn shift_sorted_ids_in_map(
+    map: &mut BTreeMap<UiNodeId, LayoutRect>,
+    sorted_ids: &[UiNodeId],
+    dx: f32,
+    dy: f32,
+) {
+    if sorted_ids.is_empty() {
+        return;
+    }
+    let first = sorted_ids[0];
+    let last = sorted_ids[sorted_ids.len() - 1];
+    let mut k = 0usize;
+    for (&nid, rect) in map.range_mut(first..=last) {
+        while k < sorted_ids.len() && sorted_ids[k] < nid {
+            k += 1;
+        }
+        if k >= sorted_ids.len() {
+            break;
+        }
+        if sorted_ids[k] == nid {
+            rect.x += dx;
+            rect.y += dy;
+            k += 1;
+        }
+    }
+}
+
+/// Collects all visible non-modal descendants of a `ScrollView` for O(descendants) affine scroll updates.
+fn collect_scroll_descendants(
+    tree: &UiTree,
+    sv_id: UiNodeId,
+    out: &mut Vec<UiNodeId>,
+    visited: &mut BTreeSet<UiNodeId>,
+    has_nested_clipper: &mut bool,
+) {
+    fn walk(
+        tree: &UiTree,
+        nid: UiNodeId,
+        out: &mut Vec<UiNodeId>,
+        visited: &mut BTreeSet<UiNodeId>,
+        has_nested_clipper: &mut bool,
+    ) {
+        if !visited.insert(nid) {
+            return;
+        }
+        let Some(n) = tree.get(nid) else {
+            return;
+        };
+        if !n.visible
+            || matches!(
+                n.kind,
+                UiNodeKind::Modal { .. }
+                    | UiNodeKind::ContextMenu { .. }
+                    | UiNodeKind::Popover { .. }
+                    | UiNodeKind::Tooltip { .. }
+                    | UiNodeKind::ToastStack { .. }
+            )
+        {
+            return;
+        }
+        out.push(nid);
+        if n.layout.clip_overflow
+            || matches!(
+                n.kind,
+                UiNodeKind::ScrollView { .. }
+                    | UiNodeKind::Table { .. }
+                    | UiNodeKind::TreeView { .. }
+                    | UiNodeKind::FileBrowser { .. }
+                    | UiNodeKind::Textarea { .. }
+            )
+        {
+            *has_nested_clipper = true;
+        }
+        let collapse_children = matches!(
+            n.kind,
+            UiNodeKind::Accordion {
+                expanded: false,
+                ..
+            }
+        );
+        if !collapse_children {
+            for &c in &n.children {
+                walk(tree, c, out, visited, has_nested_clipper);
+            }
+        }
+    }
+    if let Some(sv) = tree.get(sv_id) {
+        for &c in &sv.children {
+            walk(tree, c, out, visited, has_nested_clipper);
+        }
+    }
+}
+
+/// Recomputes accumulated clip rectangles from already-shifted node positions when a nested clipper moved.
+fn recompute_clip_rects_from_positions(
+    tree: &UiTree,
+    nid: UiNodeId,
+    active_clip: Option<LayoutRect>,
+    rects: &BTreeMap<UiNodeId, LayoutRect>,
+    clip_out: &mut BTreeMap<UiNodeId, LayoutRect>,
+    visited: &mut BTreeSet<UiNodeId>,
+) {
+    if !visited.insert(nid) {
+        return;
+    }
+    let Some(node) = tree.get(nid) else {
+        return;
+    };
+    if !node.visible
+        || matches!(
+            node.kind,
+            UiNodeKind::Modal { .. }
+                | UiNodeKind::ContextMenu { .. }
+                | UiNodeKind::Popover { .. }
+                | UiNodeKind::Tooltip { .. }
+                | UiNodeKind::ToastStack { .. }
+        )
+    {
+        return;
+    }
+    if let Some(c) = active_clip {
+        clip_out.insert(nid, c);
+    }
+    let child_clip = if let Some(&r) = rects.get(&nid)
+        && (node.layout.clip_overflow
+            || matches!(
+                node.kind,
+                UiNodeKind::ScrollView { .. }
+                    | UiNodeKind::Table { .. }
+                    | UiNodeKind::TreeView { .. }
+                    | UiNodeKind::FileBrowser { .. }
+                    | UiNodeKind::Textarea { .. }
+            ))
+    {
+        Some(match active_clip {
+            Some(c) => c.intersect(&r),
+            None => r,
+        })
+    } else {
+        active_clip
+    };
+    let collapse_children = matches!(
+        node.kind,
+        UiNodeKind::Accordion {
+            expanded: false,
+            ..
+        }
+    );
+    if !collapse_children {
+        for &cid in &node.children {
+            recompute_clip_rects_from_positions(tree, cid, child_clip, rects, clip_out, visited);
+        }
+    }
 }
 
 /// Collects nodes belonging strictly to `root_id`'s stacking layer (stops before nested `Modal` overlays).
@@ -2650,6 +3225,11 @@ fn node_has_finite_style(n: &UiNode) -> bool {
         UiNodeKind::Slider {
             value, min, max, ..
         } => value.is_finite() && min.is_finite() && max.is_finite(),
+        UiNodeKind::SlideToConfirm {
+            progress,
+            threshold,
+            ..
+        } => progress.is_finite() && threshold.is_finite(),
         UiNodeKind::NumberInput {
             value,
             min,
@@ -2664,11 +3244,13 @@ fn node_has_finite_style(n: &UiNode) -> bool {
             scroll_y,
             row_height,
             ref columns,
+            ref col_width_overrides,
             ..
         } => {
             scroll_y.is_finite()
                 && row_height.is_finite()
                 && columns.iter().all(|col| col.width.is_finite())
+                && col_width_overrides.values().all(|w| w.is_finite())
         }
         UiNodeKind::TreeView { scroll_y, .. } | UiNodeKind::FileBrowser { scroll_y, .. } => {
             scroll_y.is_finite()
@@ -2690,8 +3272,11 @@ fn node_has_finite_style(n: &UiNode) -> bool {
         } => anchor_x.is_finite() && anchor_y.is_finite(),
         UiNodeKind::Spinner { phase_rad, .. } => phase_rad.is_finite(),
         UiNodeKind::VectorIcon {
-            size, stroke_width, ..
-        } => size.is_finite() && stroke_width.is_finite(),
+            size,
+            stroke_width,
+            anim,
+            ..
+        } => size.is_finite() && stroke_width.is_finite() && anim.progress.is_finite(),
         UiNodeKind::VectorChart { ref series, .. } => series.iter().all(|v| v.is_finite()),
         UiNodeKind::Progress { value, max } => value.is_finite() && max.is_finite(),
         UiNodeKind::SplatViewport {

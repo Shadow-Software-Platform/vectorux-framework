@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "VectorUXFramework CLI, hardened LSP server, dev server, and empirical verification suite"
+description = "VUX (VectorUXFramework) CLI, zero-dep LSP 3.17 server, zero-DOM WebGL2 studio dev server, Gaussian splat benchmark/codec suite, and empirical verification runner"
 
 [[bin]]
 name = "vux"

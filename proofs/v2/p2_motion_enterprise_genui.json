@@ -1,0 +1,43 @@
+{
+  "deterministic_payload_sha256": "3bcb8b6e7b4c738365e4d277817458f9a2d0706b1d7f43c6edd08714285dd2f9",
+  "payload": {
+    "a2ui_catalog_components": 21,
+    "a2ui_new_enterprise_components": [
+      "Table",
+      "TreeView",
+      "Tabs",
+      "Select",
+      "Combobox"
+    ],
+    "a2ui_schema_all_additional_properties_false": true,
+    "animated_icon_modes": [
+      "StrokeTrim",
+      "Pulse",
+      "Spin",
+      "MorphTo"
+    ],
+    "enterprise_table_filter_orig_indices": [
+      1,
+      2
+    ],
+    "motion_full_settle_ticks": 60,
+    "motion_geometry_version_unchanged": true,
+    "motion_still_settled_in_1_tick": true,
+    "optimistic_rollback_verified": true,
+    "optimistic_timeout_ms": 5000,
+    "phase": "P2",
+    "rbac_max_layout_delta_px": 0.0,
+    "skill_pack_files": [
+      ".agents/skills/vux-genui/SKILL.md",
+      ".agents/skills/vux-genui/references/rbac-and-optimistic.md",
+      ".agents/skills/vux-genui/references/numeric-state-space-audit.md",
+      ".agents/skills/vux-genui/references/anti-patterns-checklist.md"
+    ],
+    "slide_to_confirm_accesskit_role": "Slider",
+    "slide_to_confirm_confirmed_numeric_value": 100.0,
+    "spec": "VUX-SPEC-13",
+    "status": "ACCEPTED",
+    "ui_node_kind_variants": 36,
+    "vux_bridge_spring_valid_diagnostics": 0
+  }
+}

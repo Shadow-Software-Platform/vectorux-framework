@@ -14,6 +14,12 @@ import { ObservatoryVectorApp } from './vux-observatory.js';
 import { LuminaVectorApp } from './vux-lumina.js';
 import { ApiVectorReader } from './vux-api-reader.js';
 import { VuxSplatOptics } from './vux-splat-fx.js';
+import {
+  VuxBrowserA11yBridge,
+  isCompatA11yRequested,
+  computeRenderedDomUiPixels,
+} from './vux-a11y.js';
+import { VuxWebGpuSplatStage, probeWebGpuCapability } from './vux-webgpu-probe.js';
 
 const BANNED_UI_SELECTOR = 'div,span,p,h1,h2,h3,h4,h5,h6,button,input,select,textarea,svg,label,form,table,ul,ol,li,a,img,header,nav,main,section,article,aside,footer,iframe';
 
@@ -205,6 +211,36 @@ async function boot() {
   canvas.style.height = '100vh';
   canvas.style.outline = 'none';
   canvas.tabIndex = 0;
+
+  // Optional Pre-WebGL2 Single-Canvas WebGPU Fast-Path (VUX-SPEC-13 §5.1.3, DIR-05)
+  // Executes strictly BEFORE WebGL2 context acquisition on #vux-canvas (zero second <canvas>).
+  const urlParams = new URLSearchParams(window.location.search || '');
+  const gpuParam = (urlParams.get('gpu') || '').toLowerCase();
+  const forceFallback = urlParams.get('force_fallback') === '1';
+  let webgpuFallbackReason = null;
+
+  if (gpuParam === 'webgpu' && (cfg.route === 'splats' || cfg.route === 'lumina')) {
+    if (forceFallback) {
+      webgpuFallbackReason = 'forced fallback via force_fallback=1';
+    } else {
+      const { stage, reason } = await VuxWebGpuSplatStage.tryBoot(canvas, cfg);
+      if (stage) {
+        return;
+      }
+      webgpuFallbackReason = reason || 'webgpu initialization unavailable';
+    }
+  }
+
+  let gpuInfo = {
+    webgpuSupported: false,
+    adapterInfo: null,
+    activeBackend: 'webgl2',
+    depthBits: 0,
+    fallbackReason: webgpuFallbackReason,
+  };
+  probeWebGpuCapability(webgpuFallbackReason).then((info) => {
+    gpuInfo = info;
+  });
 
   const fontBank = await new VuxFontBank().load(`${cfg.rootPrefix}vux/vux-slug-fonts.vuxf`);
   const gl = new VuxWebGlEngine(canvas, fontBank);
@@ -747,6 +783,23 @@ async function boot() {
     }
   }
 
+  // Opt-in DIR-07 Browser Semantic Accessibility Projection (strictly ?compat=1 / ?a11y=1; 0 DOM in Certified default)
+  const compatA11yOn = isCompatA11yRequested();
+  const a11yBridge = compatA11yOn
+    ? new VuxBrowserA11yBridge({
+        onAction: (id, actionKind, value) => {
+          const z = shell.namedZones.get(id);
+          if (!z) return;
+          if (actionKind === 1) {
+            if (z.onClick) z.onClick({ ctrlKey: false, metaKey: false, button: 0 }, z.x + z.w * 0.5, z.y + z.h * 0.5);
+            else if (z.onDrag) z.onDrag(z.x + z.w * 0.5, z.y + z.h * 0.5, 0, 0);
+          } else if (actionKind === 2 && z.inputSpec) {
+            z.inputSpec.setValue(String(value || ''));
+          }
+        },
+      }).mount(document.body)
+    : null;
+
   // Expose deterministic E2E & visual verification hook
   window.__VUX_PORTAL__ = {
     ready: true,
@@ -757,10 +810,15 @@ async function boot() {
       return {
         ready: true,
         route: cfg.route,
+        conformanceTier: a11yBridge ? 'compat' : 'certified',
+        certCode: a11yBridge ? a11yBridge.certCode : null,
         version: shell.version,
         releaseTag: shell.releaseTag,
         domUiElementCount: uiCount,
         domInnerTextLen: (document.body.innerText || '').trim().length,
+        renderedDomUiPixels: computeRenderedDomUiPixels(),
+        a11yNodeCount: a11yBridge ? a11yBridge.projectedCount : 0,
+        a11yLiveText: a11yBridge ? a11yBridge.lastAnnouncement : '',
         bodyChildTags,
         depthBits: gl.depthBits,
         stencilBits: gl.stencilBits,
@@ -777,6 +835,19 @@ async function boot() {
         hitZoneIds: Array.from(shell.namedZones.keys()),
       };
     },
+    getGpuInfo: () => ({ ...gpuInfo }),
+    getA11yStatus: () => (a11yBridge ? a11yBridge.getStatus() : {
+      conformanceTier: 'certified',
+      certCode: null,
+      projectedNodeCount: 0,
+      maxNodes: 256,
+      liveText: '',
+      imeMounted: false,
+      imeComposing: false,
+      imeCommitCount: 0,
+      actionCount: 0,
+      renderedDomUiPixels: computeRenderedDomUiPixels(),
+    }),
     setXray: (on, pct) => {
       shell.setXray(on, pct, true);
     },
@@ -1068,6 +1139,29 @@ async function boot() {
     // Persistent Topbar (with Toggle + Reveal Slider), Split Curtain Handle, Search Modal, Mobile Drawer & Scrollbar
     shell.drawChrome(timeSec);
     gl.endFrame();
+
+    // Sync opt-in DIR-07 0-pixel ARIA projection (strictly no-op in Certified default)
+    if (a11yBridge) {
+      const descs = [];
+      for (const [id, z] of shell.namedZones.entries()) {
+        if (!z) continue;
+        const role = z.inputSpec ? 'textbox' : (z.href ? 'link' : 'button');
+        const name = z.ariaLabel || z.label || id;
+        descs.push({
+          id,
+          role,
+          name,
+          href: z.href,
+          pressed: z.pressed,
+          selected: z.selected,
+          value: z.inputSpec ? z.inputSpec.getValue?.() : undefined,
+        });
+      }
+      a11yBridge.syncNodes(descs);
+      a11yBridge.announce(
+        `VectorUX Portal ${cfg.route} route, ${shell.theme} theme, ${shell.xrayOn ? `X-Ray ${Math.round(shell.revealPct)}%` : 'Seamless Solid'}, 0-byte Z-buffer`
+      );
+    }
 
     requestAnimationFrame(frame);
   }

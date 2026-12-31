@@ -19,12 +19,14 @@ pub mod a11y;
 pub mod app;
 pub mod bridge_tier0;
 pub mod builder;
+pub mod enterprise;
 pub mod harness;
 pub mod http_sse;
 pub mod icons;
 pub mod io;
 pub mod keymap;
 pub mod layout;
+pub mod motion;
 pub mod reconcile;
 pub mod renderer;
 pub mod scene;
@@ -45,12 +47,19 @@ pub use app::{
 };
 pub use bridge_tier0::{Tier0VectorScene, lower_ui_tree_to_tier0};
 pub use builder::Element;
+pub use enterprise::{
+    DEFAULT_OPTIMISTIC_TIMEOUT_MS, Optimistic, OptimisticRollback, PendingOptimistic,
+    PermissionPolicy,
+};
 pub use harness::AppTestHarness;
 pub use http_sse::{
     HttpMethod, HttpPort, HttpRequest, HttpResponse, MockHttpClient, SseEvent, SseParser,
     StdHttpClient,
 };
-pub use icons::{IconCmd, VectorIconName, icon_commands, icon_to_bezpath};
+pub use icons::{
+    IconAnimKind, IconAnimation, IconCmd, VectorIconName, animated_icon_to_bezpath, icon_commands,
+    icon_to_bezpath, trim_bezpath,
+};
 #[cfg(feature = "native-window")]
 pub use io::NativeClipboard;
 pub use io::{
@@ -60,8 +69,12 @@ pub use io::{
 };
 pub use keymap::{CursorHint, KeyBinding, KeyChord, KeyCode, KeyMap, Modifiers};
 pub use layout::{
-    ComputedLayout, LayoutRect, OverlayHitAction, StructuredHit, TaffyLayoutEngine, UxAuditReport,
-    UxViolation, UxViolationKind,
+    ComputedLayout, LayoutRect, LayoutStats, OverlayHitAction, StructuredHit, TaffyLayoutEngine,
+    UxAuditReport, UxViolation, UxViolationKind,
+};
+pub use motion::{
+    AnimProperty, MotionController, NodeEasingTransition, NodeSpringDriver, RenderTransform2D,
+    RuntimeSpringSpec,
 };
 pub use reconcile::reconcile_trees;
 pub use renderer::{
@@ -72,14 +85,15 @@ pub use scene::{
     GradientPaint, JustifyMode, LayoutStyle, MenuItemSpec, MenuSpec, PaintSpec, SizeLength,
     SplatAccessibilitySummary, SplatCamera, SplatClusterLandmark, SplatSourceRef, TableColumn,
     TextAlignMode, TextStyle, ToastItem, ToastLevel, TreeItem, UiEvent, UiNode, UiNodeId,
-    UiNodeKind, UiTree, VectorChartKind, VectorDrawCmd, oklch_to_srgb_u8,
+    UiNodeKind, UiTree, VectorChartKind, VectorDrawCmd, effective_table_col_widths,
+    oklch_to_srgb_u8, table_visible_row_indices,
 };
 #[cfg(feature = "native-window")]
 pub use splat_gpu::{
     GPU_RADIX_SORT_DISPATCHES, GPU_RADIX_SORT_PASSES, GpuSplatPacked, SplatAssetCache,
-    SplatGpuCompositor, WgpuAdapterInfo, WgpuCompositorOutput, WgpuSplatRenderInput,
-    WgpuSplatRenderOutput, gpu_sort_dispatch_count, render_compositor_wgpu_offscreen,
-    render_splats_wgpu_offscreen,
+    SplatGpuCompositor, WarmSplatBenchReceipt, WgpuAdapterInfo, WgpuCompositorOutput,
+    WgpuSplatRenderInput, WgpuSplatRenderOutput, gpu_sort_dispatch_count,
+    render_compositor_wgpu_offscreen, render_splats_wgpu_offscreen,
 };
 pub use text_edit::{
     EditSnapshot, ImePreedit, MAX_UNDO_DEPTH, TextBuffer, build_ime_wavy_underline,
@@ -101,17 +115,24 @@ pub mod prelude {
         Element, accordion, badge, button, button_danger, button_ghost, button_secondary, card,
         checkbox, col, color_picker, combobox, context_menu, divider, file_browser, grid, heading,
         input, menu_bar, modal, number_input, password_input, popover, progress, radio_group, row,
-        scroll_view, select, slider, spinner, splat_viewport, split_pane, switch, table, tabs,
-        text, textarea, toast_stack, tooltip, tree_view, vector_canvas, vector_chart, vector_icon,
+        scroll_view, select, slide_to_confirm, slider, spinner, splat_viewport, split_pane, switch,
+        table, tabs, text, textarea, toast_stack, tooltip, tree_view, vector_canvas, vector_chart,
+        vector_icon,
+    };
+    pub use crate::enterprise::{
+        Optimistic, OptimisticRollback, PermissionPolicy,
     };
     pub use crate::harness::AppTestHarness;
     pub use crate::http_sse::{HttpMethod, HttpPort, HttpRequest, HttpResponse, SseEvent};
-    pub use crate::icons::VectorIconName;
+    pub use crate::icons::{IconAnimKind, IconAnimation, VectorIconName};
     pub use crate::io::{
         AppStorage, ClipboardPort, CloseDecision, FileSystemPort, LocalFileSystem,
         MemoryFileSystem, WindowCommand,
     };
     pub use crate::keymap::{CursorHint, KeyChord, KeyCode, KeyMap, Modifiers};
+    pub use crate::motion::{
+        AnimProperty, MotionController, NodeEasingTransition, RenderTransform2D, RuntimeSpringSpec,
+    };
     pub use crate::renderer::RenderMode;
     pub use crate::scene::{
         AlignMode, Direction, FileBrowserEntry, JustifyMode, MenuItemSpec, MenuSpec, SizeLength,

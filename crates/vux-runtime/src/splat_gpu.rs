@@ -12,10 +12,12 @@
 
 use std::collections::BTreeMap;
 use std::sync::mpsc;
+use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
 use vux_math::splat::{GaussianSplat2D, GaussianSplat3D, SplatRenderMode};
 use vux_math::{
-    Camera3D, LinearRgba, OKLCH_CYLINDER_C0, OklchColor, Srgb8, Vec3, VuxError,
+    Camera3D, LinearRgba, OKLCH_CYLINDER_C0, OklchColor, Sha256Hasher, Srgb8, Vec3, VuxError,
     linear_to_srgb_channel, oklch_cylinder_chroma_env, oklch_to_linear_srgb_clamped,
     require_finite, srgb_to_linear_channel, srgb8_to_linear_srgb, tan_f64,
 };
@@ -2045,7 +2047,7 @@ impl SplatGpuCompositor {
             device,
             "vux-splat-uniforms",
             &uniform_bytes,
-            wgpu::BufferUsages::UNIFORM,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
 
         let mut splat_bytes = Vec::with_capacity((splat_count.max(1) as usize) * 64);
@@ -2470,6 +2472,347 @@ impl PreparedViewportJob {
             rpass.set_bind_group(1, &comp.pass_filter_bgl_groups[side_filter_idx], &[]);
             rpass.draw(0..6, 0..self.splat_count);
         }
+    }
+}
+
+/// Honest steady-state GPU throughput receipt isolating cold device/pipeline initialization
+/// and one-time storage-buffer upload from warm per-frame cull + 16-dispatch LSD radix sort +
+/// EWA rasterization (`VUX-SPEC-13` §5.1.2, `0 B` hardware Z-buffer).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WarmSplatBenchReceipt {
+    pub schema_version: String,
+    pub adapter_name: String,
+    pub backend: String,
+    pub splat_count: u32,
+    pub width: u32,
+    pub height: u32,
+    pub warmup_frames: u32,
+    pub measure_frames: u32,
+    pub cold_init_ms: f64,
+    pub upload_ms: f64,
+    pub warm_p50_ms: f64,
+    pub warm_p95_ms: f64,
+    pub warm_p99_ms: f64,
+    pub warm_mean_ms: f64,
+    pub effective_fps_p50: f64,
+    pub effective_fps_p95: f64,
+    pub radix_dispatches: u32,
+    pub z_buffer_bytes: usize,
+    pub final_non_bg_pixels: u64,
+    pub final_frame_sha256: String,
+    pub passed: bool,
+}
+
+impl SplatGpuCompositor {
+    /// Measures steady-state GPU Gaussian splat throughput (`VUX-SPEC-13` §5.1.2):
+    /// 1. One-time `wgpu 30` offscreen device & pipeline creation (`cold_init_ms`).
+    /// 2. One-time `splats` camera-relative packing & storage-buffer upload (`upload_ms`).
+    /// 3. `warmup_frames` + `measure_frames` live camera-orientation sweep frames updating only
+    ///    the 176 B uniform buffer and executing the full cull + 16-dispatch `O(N)` GPU LSD radix
+    ///    sort + EWA raster + resolve pass (`depth_stencil: None`, `z_buffer_bytes == 0`), synced
+    ///    via `device.poll(Wait)` with zero per-frame CPU readback stall.
+    /// 4. One final RGBA8 readback verifying non-blank rendered output and deterministic SHA-256.
+    pub fn bench_warm_throughput(
+        splats: &[GaussianSplat3D],
+        width: u32,
+        height: u32,
+        warmup_frames: u32,
+        measure_frames: u32,
+    ) -> Result<WarmSplatBenchReceipt, String> {
+        if width < 2 || height < 2 {
+            return Err(format!(
+                "bench_warm_throughput requires >= 2x2 viewport, got {width}x{height}"
+            ));
+        }
+        if splats.is_empty() {
+            return Err(String::from("bench_warm_throughput requires >= 1 splat"));
+        }
+        let measure_n = measure_frames.max(1);
+        let total_frames = warmup_frames.saturating_add(measure_n);
+
+        let t_init = Instant::now();
+        let (device, queue, adapter, mut comp) = SplatGpuCompositor::new_offscreen()?;
+        SplatGpuCompositor::ensure_tex(
+            &device,
+            &mut comp.comp_tex,
+            "vux-warm-comp",
+            width,
+            height,
+            comp.comp_format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        SplatGpuCompositor::ensure_tex(
+            &device,
+            &mut comp.accum_tex,
+            "vux-warm-accum",
+            width,
+            height,
+            comp.accum_format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        SplatGpuCompositor::ensure_tex(
+            &device,
+            &mut comp.resolve_tex,
+            "vux-warm-resolve",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let cold_init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+
+        let bg = LinearRgba::new(0.02, 0.03, 0.05, 1.0);
+        let base_eye = [0.0f64, 0.4, 4.2];
+        let base_cam = SplatCamera {
+            eye: base_eye,
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            fov_y_rad: core::f64::consts::FRAC_PI_3,
+            z_near: 0.1,
+            z_far: 100.0,
+            orthographic: false,
+        };
+
+        let t_upload = Instant::now();
+        let job = comp.prepare_viewport_job(
+            &device,
+            splats,
+            &[],
+            &[],
+            SplatRenderMode::Radiance3D,
+            &base_cam,
+            width,
+            height,
+            bg,
+            false,
+            2.0,
+            0,
+            &[],
+            None,
+            splats.len() as u32,
+            [0, 0, width, height],
+        )?;
+        let dummy_uniform = create_default_uniform_buf(
+            &device,
+            width,
+            height,
+            [bg.r, bg.g, bg.b, bg.a],
+        )?;
+        let comp_view = &comp.comp_tex.as_ref().expect("comp_tex").3;
+        let accum_view = &comp.accum_tex.as_ref().expect("accum_tex").3;
+        let rview = &comp.resolve_tex.as_ref().expect("resolve_tex").3;
+        let present_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vux-warm-present-bg"),
+            layout: &comp.resolve_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(comp_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&comp.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: dummy_uniform.as_entire_binding(),
+                },
+            ],
+        });
+        // Flush one-time upload queue before measuring warm frames
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("wgpu upload poll failed: {e:?}"))?;
+        let upload_ms = t_upload.elapsed().as_secs_f64() * 1000.0;
+
+        let bg_premul = wgpu::Color {
+            r: bg.r * bg.a,
+            g: bg.g * bg.a,
+            b: bg.b * bg.a,
+            a: bg.a,
+        };
+        let aspect = (width as f64) / (height as f64);
+        let eye_v = Vec3::new(base_eye[0], base_eye[1], base_eye[2]);
+        let up_world = Vec3::new(0.0, 1.0, 0.0);
+
+        let mut samples_ms = Vec::with_capacity(measure_n as usize);
+        for frame_idx in 0..total_frames {
+            let phase = ((frame_idx as f64) / (total_frames.max(1) as f64)) * 0.44 - 0.22;
+            let target_v = Vec3::new(phase.sin() * 1.1, (phase * 2.0).sin() * 0.22, 0.0);
+            let to_target = target_v - eye_v;
+            let focus_dist = to_target.length();
+            let forward = to_target
+                .try_normalize()
+                .map_err(|e| format!("camera forward singular: {e:?}"))?;
+            let right = forward
+                .cross(up_world)
+                .try_normalize()
+                .map_err(|e| format!("camera right singular: {e:?}"))?;
+            let up = right
+                .cross(forward)
+                .try_normalize()
+                .map_err(|e| format!("camera up singular: {e:?}"))?;
+            let fov = core::f64::consts::FRAC_PI_3 * (1.0 + 0.04 * (phase * 3.0).cos());
+            let half_h = tan_f64(0.5 * fov);
+            let half_w = half_h * aspect;
+            let ortho_h = focus_dist.max(1.0) * half_h;
+            let ortho_w = ortho_h * aspect;
+
+            let uniforms = SplatUniformsData {
+                cam_right: [right.x as f32, right.y as f32, right.z as f32, 0.0],
+                cam_up: [up.x as f32, up.y as f32, up.z as f32, 0.0],
+                cam_forward: [forward.x as f32, forward.y as f32, forward.z as f32, 0.0],
+                cam_proj: [
+                    half_w as f32,
+                    half_h as f32,
+                    ortho_w as f32,
+                    ortho_h as f32,
+                ],
+                cam_meta: [
+                    base_cam.z_near as f32,
+                    base_cam.z_far as f32,
+                    0.0,
+                    (SplatRenderMode::Radiance3D as u8) as f32,
+                ],
+                viewport: [width as f32, height as f32, 0.0, 2.0],
+                viewport_origin: [0.0, 0.0, 0.0, 0.0],
+                slice_plane: [0.0, 0.0, 0.0, 0.0],
+                background_lin: [bg.r as f32, bg.g as f32, bg.b as f32, bg.a as f32],
+                counts: [
+                    job.splat_count,
+                    job.padded_count,
+                    (SplatRenderMode::Radiance3D as u8) as u32,
+                    0,
+                ],
+                iso_contours: [0.0; 4],
+            };
+
+            let tf = Instant::now();
+            queue.write_buffer(&job.uniform_buf, 0, &uniforms.to_bytes());
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vux-warm-splat-enc"),
+            });
+            job.encode_compute_sort(&comp, &mut encoder);
+            {
+                let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("vux-warm-clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: comp_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(bg_premul),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                    multiview_mask: None,
+                });
+            }
+            job.encode_draw_side(
+                &comp,
+                &device,
+                &mut encoder,
+                comp_view,
+                accum_view,
+                2,
+                "vux-warm-splat-pass",
+            );
+            {
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("vux-warm-resolve-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: rview,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                    multiview_mask: None,
+                });
+                rpass.set_pipeline(&comp.present_rgba8_pipeline);
+                rpass.set_bind_group(0, &present_bg, &[]);
+                rpass.draw(0..3, 0..1);
+            }
+            queue.submit(Some(encoder.finish()));
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| format!("wgpu warm frame poll failed: {e:?}"))?;
+            let frame_ms = tf.elapsed().as_secs_f64() * 1000.0;
+            if frame_idx >= warmup_frames {
+                samples_ms.push(frame_ms);
+            }
+        }
+
+        // One final RGBA8 readback to prove non-blank rendered output
+        let rgba8 = comp.readback_resolve_rgba8(&device, &queue, width, height)?;
+        let bg_r = (linear_to_srgb_channel(bg.r).clamp(0.0, 1.0) * 255.0).round() as i32;
+        let bg_g = (linear_to_srgb_channel(bg.g).clamp(0.0, 1.0) * 255.0).round() as i32;
+        let bg_b = (linear_to_srgb_channel(bg.b).clamp(0.0, 1.0) * 255.0).round() as i32;
+        let mut non_bg_pixels = 0u64;
+        for px in rgba8.as_chunks::<4>().0 {
+            if (px[0] as i32 - bg_r).abs() > 3
+                || (px[1] as i32 - bg_g).abs() > 3
+                || (px[2] as i32 - bg_b).abs() > 3
+            {
+                non_bg_pixels += 1;
+            }
+        }
+        let mut h = Sha256Hasher::new();
+        h.update(&rgba8);
+        let digest = h.finalize();
+        let mut sha_hex = String::with_capacity(64);
+        for b in digest {
+            use std::fmt::Write;
+            let _ = write!(&mut sha_hex, "{b:02x}");
+        }
+
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        let pct = |p: f64| -> f64 {
+            let idx = (((samples_ms.len() - 1) as f64) * p).round() as usize;
+            samples_ms[idx.min(samples_ms.len() - 1)]
+        };
+        let warm_p50_ms = pct(0.50);
+        let warm_p95_ms = pct(0.95);
+        let warm_p99_ms = pct(0.99);
+        let warm_mean_ms = samples_ms.iter().sum::<f64>() / (samples_ms.len() as f64);
+        let effective_fps_p50 = 1000.0 / warm_p50_ms.max(1.0e-6);
+        let effective_fps_p95 = 1000.0 / warm_p95_ms.max(1.0e-6);
+        let radix_dispatches = gpu_sort_dispatch_count(job.splat_count);
+        let passed = non_bg_pixels > 0
+            && radix_dispatches == GPU_RADIX_SORT_DISPATCHES
+            && job.splat_count == splats.len() as u32;
+
+        Ok(WarmSplatBenchReceipt {
+            schema_version: String::from("vux-splat-warm-bench/v1"),
+            adapter_name: adapter.name,
+            backend: adapter.backend,
+            splat_count: job.splat_count,
+            width,
+            height,
+            warmup_frames,
+            measure_frames: measure_n,
+            cold_init_ms,
+            upload_ms,
+            warm_p50_ms,
+            warm_p95_ms,
+            warm_p99_ms,
+            warm_mean_ms,
+            effective_fps_p50,
+            effective_fps_p95,
+            radix_dispatches,
+            z_buffer_bytes: 0,
+            final_non_bg_pixels: non_bg_pixels,
+            final_frame_sha256: sha_hex,
+            passed,
+        })
     }
 }
 

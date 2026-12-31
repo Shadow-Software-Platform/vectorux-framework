@@ -17,6 +17,8 @@ use vux_render::{
     audit_js_banlist, project_screen,
 };
 
+use vux_studio_core::{CodegenReport, run_3way_codegen};
+
 use crate::codec_io::{JsonVal, bytes_to_hex};
 use crate::dsl_lsp::run_stdio_lsp;
 use crate::showcase::BackendTarget;
@@ -34,6 +36,7 @@ pub fn run_dsl_cli(args: &[String]) -> Result<u8, String> {
         "test" => cmd_dsl_test(&args[1..]),
         "journey" => cmd_dsl_journey(&args[1..]),
         "render" => cmd_dsl_render(&args[1..]),
+        "codegen" => cmd_dsl_codegen(&args[1..]),
         "lsp" => run_stdio_lsp(),
         other => Err(format!("unknown dsl subcommand '{}'", other)),
     }
@@ -51,6 +54,7 @@ fn print_dsl_usage() {
            vux dsl test <file.vuxdsl|preset:NAME> [--mode <mode>] [--junit <report.xml>] [--json <report.json>]\n\
            vux dsl journey <file.vuxdsl|preset:NAME> [--mode <mode>] [--json]\n\
            vux dsl render <file.vuxdsl|preset:NAME> [--screen <id>] [--backend <all|svg|png|braille|mono1bit|hpgl|canvas2d|webgl2>] [--out-dir <dir>] [-o <file>]\n\
+           vux dsl codegen <file.vuxdsl|preset:NAME> --out-dir <dir> [--check] [--json]\n\
            vux dsl lsp\n\
          \n\
          PRESETS:\n\
@@ -636,4 +640,91 @@ fn cmd_dsl_render(args: &[String]) -> Result<u8, String> {
     }
 
     Ok(0)
+}
+
+// ============================================================================
+// 8. vux dsl codegen (VAF-Style Deterministic 3-Way-Merge Codegen)
+// ============================================================================
+
+fn codegen_report_to_json(label: &str, out_dir: &Path, report: &CodegenReport) -> JsonVal {
+    let mut obj = JsonVal::obj();
+    obj.insert("source".into(), JsonVal::str_val(label));
+    obj.insert(
+        "out_dir".into(),
+        JsonVal::str_val(out_dir.to_string_lossy().into_owned()),
+    );
+    obj.insert(
+        "schema_version".into(),
+        JsonVal::str_val(&report.schema_version),
+    );
+    obj.insert("dsl_sha256".into(), JsonVal::str_val(&report.dsl_sha256));
+    obj.insert(
+        "generated_files".into(),
+        JsonVal::Arr(
+            report
+                .generated_files
+                .iter()
+                .map(JsonVal::str_val)
+                .collect(),
+        ),
+    );
+    obj.insert(
+        "clean_merges".into(),
+        JsonVal::Uint(report.clean_merges as u64),
+    );
+    obj.insert(
+        "conflicts".into(),
+        JsonVal::Arr(report.conflicts.iter().map(JsonVal::str_val).collect()),
+    );
+    obj.insert(
+        "deterministic_payload_sha256".into(),
+        JsonVal::str_val(&report.deterministic_payload_sha256),
+    );
+    obj.insert(
+        "exit_code".into(),
+        JsonVal::Uint(if report.conflicts.is_empty() { 0 } else { 2 }),
+    );
+    JsonVal::from_obj(obj)
+}
+
+fn cmd_dsl_codegen(args: &[String]) -> Result<u8, String> {
+    if args.is_empty() {
+        return Err(
+            "usage: vux dsl codegen <file.vuxdsl|preset:NAME> --out-dir <dir> [--check] [--json]"
+                .into(),
+        );
+    }
+    let (label, src) = load_dsl_source(&args[0])?;
+    let out_dir_str = find_flag(args, &["--out-dir", "-o"])
+        .ok_or("`vux dsl codegen` requires --out-dir <dir>")?;
+    let check_only = has_flag(args, "--check");
+    let want_json = has_flag(args, "--json");
+    let out_dir = PathBuf::from(out_dir_str);
+
+    let report = run_3way_codegen(&src, &out_dir, check_only)?;
+    if want_json {
+        let txt = codegen_report_to_json(&label, &out_dir, &report)
+            .to_pretty_json()
+            .map_err(|e| format!("json serialize error: {e:?}"))?;
+        print!("{txt}");
+    } else if report.conflicts.is_empty() {
+        println!(
+            "OK: codegen '{}' -> '{}' ({} files, {} clean merges, 0 conflicts, sha256={})",
+            label,
+            out_dir.display(),
+            report.generated_files.len(),
+            report.clean_merges,
+            &report.deterministic_payload_sha256[..16],
+        );
+    } else {
+        eprintln!(
+            "CONFLICT: codegen '{}' -> '{}' encountered {} merge conflict(s): {}",
+            label,
+            out_dir.display(),
+            report.conflicts.len(),
+            report.conflicts.join(", "),
+        );
+    }
+
+    Ok(if report.conflicts.is_empty() { 0 } else { 2 })
 }

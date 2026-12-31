@@ -6,7 +6,40 @@
 //! - `vux_math::PathCmd` / polylines (Tier-0 `SceneGraph` lowering for SVG, HP-GL/2, 1-bit Flipper, Braille).
 
 use serde::{Deserialize, Serialize};
-use vello_cpu::kurbo::{BezPath, Circle, Shape};
+use vello_cpu::kurbo::{
+    Affine, BezPath, Circle, ParamCurve, ParamCurveArclen, PathSeg, Point, Shape,
+};
+use vux_math::MotionProfile;
+
+/// Pure-vector icon micro-animation kind (`VUX-SPEC-13` §4.2.2, zero raster assets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum IconAnimKind {
+    #[default]
+    None,
+    StrokeTrim,
+    Pulse,
+    Spin,
+    MorphTo(VectorIconName),
+}
+
+/// Animated vector icon state (`progress` in `[0.0, 1.0]`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct IconAnimation {
+    pub kind: IconAnimKind,
+    /// Normalized animation progress in `[0.0, 1.0]`.
+    pub progress: f32,
+    pub loop_mode: bool,
+}
+
+impl Default for IconAnimation {
+    fn default() -> Self {
+        Self {
+            kind: IconAnimKind::None,
+            progress: 1.0,
+            loop_mode: false,
+        }
+    }
+}
 
 /// Built-in pure-vector icon catalog (`36` standard UI icons, 0 raster assets).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -461,6 +494,197 @@ pub fn icon_to_bezpath(icon: VectorIconName, ox: f64, oy: f64, size: f64) -> Bez
     path
 }
 
+/// Analytical arclength sub-path trimmer on `kurbo::BezPath` (0 raster assets, Wireframe-compatible).
+pub fn trim_bezpath(path: &BezPath, start: f64, end: f64) -> BezPath {
+    let s = if start.is_finite() {
+        start.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let e = if end.is_finite() {
+        end.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if e <= s + 1.0e-9 {
+        return BezPath::new();
+    }
+    if s <= 1.0e-9 && e >= 1.0 - 1.0e-9 {
+        return path.clone();
+    }
+
+    let segs: Vec<(PathSeg, f64)> = path
+        .segments()
+        .map(|seg| (seg, seg.arclen(1.0e-3).max(0.0)))
+        .collect();
+    let total_len: f64 = segs.iter().map(|(_, l)| *l).sum();
+    if !total_len.is_finite() || total_len <= 1.0e-9 {
+        return BezPath::new();
+    }
+
+    let start_len = s * total_len;
+    let end_len = e * total_len;
+    let mut out = BezPath::new();
+    let mut cursor = 0.0;
+    let mut last_pt: Option<Point> = None;
+
+    for (seg, len) in segs {
+        let seg_start = cursor;
+        let seg_end = cursor + len;
+        cursor = seg_end;
+        if len <= 1.0e-9 || seg_end <= start_len || seg_start >= end_len {
+            continue;
+        }
+        let t0 = ((start_len - seg_start) / len).clamp(0.0, 1.0);
+        let t1 = ((end_len - seg_start) / len).clamp(0.0, 1.0);
+        if t1 <= t0 + 1.0e-9 {
+            continue;
+        }
+        let sub = seg.subsegment(t0..t1);
+        let sub_start = sub.start();
+        let need_move = match last_pt {
+            Some(prev) => (prev - sub_start).hypot() > 1.0e-3,
+            None => true,
+        };
+        if need_move {
+            out.move_to(sub_start);
+        }
+        match sub {
+            PathSeg::Line(l) => out.line_to(l.p1),
+            PathSeg::Quad(q) => out.quad_to(q.p1, q.p2),
+            PathSeg::Cubic(c) => out.curve_to(c.p1, c.p2, c.p3),
+        }
+        last_pt = Some(sub.end());
+    }
+    out
+}
+
+fn sample_bezpath_uniform(path: &BezPath, n: usize) -> Vec<Point> {
+    let segs: Vec<(PathSeg, f64)> = path
+        .segments()
+        .map(|seg| (seg, seg.arclen(1.0e-3).max(0.0)))
+        .collect();
+    let total_len: f64 = segs.iter().map(|(_, l)| *l).sum();
+    if segs.is_empty() || total_len <= 1.0e-9 {
+        return Vec::new();
+    }
+    let count = n.max(2);
+    let mut pts = Vec::with_capacity(count);
+    for i in 0..count {
+        let target = (i as f64 / ((count - 1) as f64)) * total_len;
+        let mut acc = 0.0;
+        let mut chosen = segs[segs.len() - 1].0.end();
+        for &(seg, len) in &segs {
+            if len <= 1.0e-9 {
+                continue;
+            }
+            if target <= acc + len || (acc + len - total_len).abs() <= 1.0e-9 {
+                let t = ((target - acc) / len).clamp(0.0, 1.0);
+                chosen = seg.eval(t);
+                break;
+            }
+            acc += len;
+        }
+        pts.push(chosen);
+    }
+    pts
+}
+
+/// Deterministic animated icon path generator (`StrokeTrim`, `Pulse`, `Spin`, `MorphTo`).
+///
+/// Under [`MotionProfile::Still`], deterministically resolves to static endpoint (`progress = 1.0`).
+pub fn animated_icon_to_bezpath(
+    icon: VectorIconName,
+    anim: IconAnimation,
+    ox: f64,
+    oy: f64,
+    size: f64,
+    profile: MotionProfile,
+) -> BezPath {
+    let s = if size.is_finite() && size > 0.0 {
+        size
+    } else {
+        24.0
+    };
+    let p = if profile == MotionProfile::Still {
+        1.0
+    } else if anim.progress.is_finite() {
+        (anim.progress as f64).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let cx = ox + s * 0.5;
+    let cy = oy + s * 0.5;
+
+    match anim.kind {
+        IconAnimKind::None => icon_to_bezpath(icon, ox, oy, s),
+        IconAnimKind::StrokeTrim => {
+            let base = icon_to_bezpath(icon, ox, oy, s);
+            trim_bezpath(&base, 0.0, p)
+        }
+        IconAnimKind::Pulse => {
+            let mut base = icon_to_bezpath(icon, ox, oy, s);
+            if profile == MotionProfile::Still {
+                return base;
+            }
+            let amp = if profile == MotionProfile::Reduce {
+                0.06
+            } else {
+                0.14
+            };
+            let scale = 1.0 + amp * (p * core::f64::consts::PI).sin();
+            let xform = Affine::translate((cx, cy))
+                * Affine::scale(scale)
+                * Affine::translate((-cx, -cy));
+            base.apply_affine(xform);
+            base
+        }
+        IconAnimKind::Spin => {
+            let mut base = icon_to_bezpath(icon, ox, oy, s);
+            if profile == MotionProfile::Still {
+                return base;
+            }
+            let angle = if profile == MotionProfile::Reduce {
+                0.0
+            } else {
+                p * core::f64::consts::TAU
+            };
+            if angle.abs() > 1.0e-9 {
+                let xform = Affine::translate((cx, cy))
+                    * Affine::rotate(angle)
+                    * Affine::translate((-cx, -cy));
+                base.apply_affine(xform);
+            }
+            base
+        }
+        IconAnimKind::MorphTo(target) => {
+            if p >= 0.999 {
+                return icon_to_bezpath(target, ox, oy, s);
+            }
+            if p <= 0.001 {
+                return icon_to_bezpath(icon, ox, oy, s);
+            }
+            let a = icon_to_bezpath(icon, ox, oy, s);
+            let b = icon_to_bezpath(target, ox, oy, s);
+            let pts_a = sample_bezpath_uniform(&a, 24);
+            let pts_b = sample_bezpath_uniform(&b, 24);
+            if pts_a.len() != pts_b.len() || pts_a.is_empty() {
+                return b;
+            }
+            let mut morphed = BezPath::new();
+            for (i, (pa, pb)) in pts_a.iter().zip(pts_b.iter()).enumerate() {
+                let pt = Point::new(pa.x + (pb.x - pa.x) * p, pa.y + (pb.y - pa.y) * p);
+                if i == 0 {
+                    morphed.move_to(pt);
+                } else {
+                    morphed.line_to(pt);
+                }
+            }
+            morphed
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +701,53 @@ mod tests {
                 "icon {icon:?} produced non-finite bounds"
             );
         }
+    }
+
+    #[test]
+    fn animated_icon_stroke_trim_and_still_profile_are_deterministic() {
+        let full = icon_to_bezpath(VectorIconName::Check, 0.0, 0.0, 24.0);
+        let half = animated_icon_to_bezpath(
+            VectorIconName::Check,
+            IconAnimation {
+                kind: IconAnimKind::StrokeTrim,
+                progress: 0.5,
+                loop_mode: false,
+            },
+            0.0,
+            0.0,
+            24.0,
+            MotionProfile::Full,
+        );
+        let still = animated_icon_to_bezpath(
+            VectorIconName::Check,
+            IconAnimation {
+                kind: IconAnimKind::StrokeTrim,
+                progress: 0.25,
+                loop_mode: false,
+            },
+            0.0,
+            0.0,
+            24.0,
+            MotionProfile::Still,
+        );
+        let full_len: f64 = full.segments().map(|s| s.arclen(1e-3)).sum();
+        let half_len: f64 = half.segments().map(|s| s.arclen(1e-3)).sum();
+        let still_len: f64 = still.segments().map(|s| s.arclen(1e-3)).sum();
+        assert!((half_len - full_len * 0.5).abs() < 0.5);
+        assert!((still_len - full_len).abs() < 1e-4);
+
+        let morphed = animated_icon_to_bezpath(
+            VectorIconName::Plus,
+            IconAnimation {
+                kind: IconAnimKind::MorphTo(VectorIconName::Close),
+                progress: 0.5,
+                loop_mode: false,
+            },
+            4.0,
+            4.0,
+            24.0,
+            MotionProfile::Full,
+        );
+        assert!(!morphed.elements().is_empty());
     }
 }

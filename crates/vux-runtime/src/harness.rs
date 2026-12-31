@@ -23,14 +23,16 @@ use crate::keymap::{KeyChord, KeyCode, Modifiers};
 use crate::layout::{
     ComputedLayout, LayoutRect, OverlayHitAction, StructuredHit, TaffyLayoutEngine, UxAuditReport,
 };
+use crate::motion::MotionController;
 use crate::renderer::{RenderFrame, RenderMode, VelloVectorRenderer};
-use crate::scene::{UiEvent, UiTree};
+use crate::scene::{UiEvent, UiNodeKind, UiTree, effective_table_col_widths};
 
 /// Deterministic headless runner for any [`VuxApp`].
 pub struct AppTestHarness<A: VuxApp> {
     pub mounted: MountedApp<A>,
     pub layout_engine: TaffyLayoutEngine,
     pub renderer: VelloVectorRenderer,
+    pub motion: MotionController,
     pub clipboard: MemoryClipboard,
     pub fs: Arc<MemoryFileSystem>,
     pub http: MockHttpClient,
@@ -38,6 +40,7 @@ pub struct AppTestHarness<A: VuxApp> {
     pub timers: TimerScheduler,
     pub last_layout: ComputedLayout,
     pub window_commands: Vec<WindowCommand>,
+    pub dispatched_events: Vec<UiEvent>,
     pub title: String,
     timer_callbacks: BTreeMap<u64, Box<dyn FnOnce() -> A::Message + Send>>,
 }
@@ -53,6 +56,7 @@ impl<A: VuxApp> AppTestHarness<A> {
             mounted,
             layout_engine,
             renderer: VelloVectorRenderer::new(),
+            motion: MotionController::new(),
             clipboard: MemoryClipboard::default(),
             fs: Arc::new(MemoryFileSystem::new()),
             http: MockHttpClient::new(),
@@ -60,9 +64,17 @@ impl<A: VuxApp> AppTestHarness<A> {
             timers: TimerScheduler::new(),
             last_layout,
             window_commands: Vec::new(),
+            dispatched_events: Vec::new(),
             title: String::from("VectorUX Headless Harness"),
             timer_callbacks: BTreeMap::new(),
         }
+    }
+
+    /// Attaches persisted tree spring specs and advances Tier-1 [`MotionController`] by `dt_s`.
+    pub fn step_motion(&mut self, dt_s: f64) -> usize {
+        self.renderer.motion_profile = self.motion.effective_profile();
+        let _ = self.motion.attach_from_tree(&self.mounted.tree, dt_s);
+        self.motion.step(&mut self.mounted.tree, dt_s)
     }
 
     pub fn app(&self) -> &A {
@@ -113,6 +125,7 @@ impl<A: VuxApp> AppTestHarness<A> {
 
     /// Dispatches a raw [`UiEvent`] through `on_ui_event()` and drains resulting commands.
     pub fn dispatch_ui_event(&mut self, ev: UiEvent) {
+        self.dispatched_events.push(ev.clone());
         let mut q = CommandQueue::new();
         self.mounted.dispatch_ui_event(ev, &mut q);
         self.process_commands(q);
@@ -129,6 +142,11 @@ impl<A: VuxApp> AppTestHarness<A> {
 
     /// Clicks logical screen coordinate `(x, y)` using full Pass 4 overlay -> Pass 2 interactive hit-testing.
     pub fn click_at(&mut self, x: f32, y: f32) -> bool {
+        self.click_at_with_mods(x, y, Modifiers::NONE)
+    }
+
+    /// Clicks logical screen coordinate `(x, y)` with explicit modifier keys (e.g. `Ctrl` / `Shift` Table multi-select).
+    pub fn click_at_with_mods(&mut self, x: f32, y: f32, mods: Modifiers) -> bool {
         self.recompute_layout();
         if let Some(overlay_hit) = self
             .last_layout
@@ -174,22 +192,62 @@ impl<A: VuxApp> AppTestHarness<A> {
             .hit_test_structured_widget(&self.mounted.tree, nid, x, y)
         {
             self.mounted.tree.set_focus(nid);
-            let ev = match sh {
+            match sh {
                 StructuredHit::TableHeader { col } => {
-                    self.mounted.tree.sort_table_by_column(nid, col)
+                    if let Some(e) = self.mounted.tree.sort_table_by_column(nid, col) {
+                        self.dispatch_ui_event(e);
+                    } else {
+                        self.recompute_layout();
+                    }
                 }
-                StructuredHit::TableRow { row } => self.mounted.tree.select_table_row(nid, row),
+                StructuredHit::TableColumnResize { col } => {
+                    let orig_w = self
+                        .last_layout
+                        .rects
+                        .get(&nid)
+                        .and_then(|r| {
+                            self.mounted.tree.get(nid).and_then(|n| match &n.kind {
+                                UiNodeKind::Table {
+                                    columns,
+                                    col_width_overrides,
+                                    ..
+                                } => effective_table_col_widths(columns, col_width_overrides, r.w)
+                                    .get(col)
+                                    .copied(),
+                                _ => None,
+                            })
+                        })
+                        .unwrap_or(120.0);
+                    self.mounted.tree.active_node = Some(nid);
+                    self.mounted.tree.pending_table_col_resize = Some((nid, col, x, orig_w));
+                }
+                StructuredHit::TableRow { row } => {
+                    let evs = self
+                        .mounted
+                        .tree
+                        .select_table_row_with_modifiers(nid, row, mods);
+                    if evs.is_empty() {
+                        self.recompute_layout();
+                    } else {
+                        for e in evs {
+                            self.dispatch_ui_event(e);
+                        }
+                    }
+                }
                 StructuredHit::TreeItem { index, on_chevron } => {
-                    self.mounted.tree.click_tree_item(nid, index, on_chevron)
+                    if let Some(e) = self.mounted.tree.click_tree_item(nid, index, on_chevron) {
+                        self.dispatch_ui_event(e);
+                    } else {
+                        self.recompute_layout();
+                    }
                 }
                 StructuredHit::FileEntry { index } => {
-                    self.mounted.tree.click_file_entry(nid, index, false)
+                    if let Some(e) = self.mounted.tree.click_file_entry(nid, index, false) {
+                        self.dispatch_ui_event(e);
+                    } else {
+                        self.recompute_layout();
+                    }
                 }
-            };
-            if let Some(e) = ev {
-                self.dispatch_ui_event(e);
-            } else {
-                self.recompute_layout();
             }
             return true;
         }
@@ -206,7 +264,8 @@ impl<A: VuxApp> AppTestHarness<A> {
         true
     }
 
-    /// Double-clicks at `(x, y)` (word-selects in text editors, opens dirs in `FileBrowser`, or emits `DoubleClick`).
+    /// Double-clicks at `(x, y)` (word-selects in text editors, starts inline cell edit in `Table`,
+    /// opens dirs in `FileBrowser`, or emits `DoubleClick`).
     pub fn double_click_at(&mut self, x: f32, y: f32) -> bool {
         self.recompute_layout();
         let Some((nid, _, _, caret_byte)) =
@@ -215,6 +274,18 @@ impl<A: VuxApp> AppTestHarness<A> {
         else {
             return false;
         };
+        if let Some((orig_row, col)) = self
+            .last_layout
+            .hit_test_table_cell(&self.mounted.tree, nid, x, y)
+        {
+            self.mounted.tree.set_focus(nid);
+            if let Some(ev) = self.mounted.tree.start_table_cell_edit(nid, orig_row, col) {
+                self.dispatch_ui_event(ev);
+            } else {
+                self.recompute_layout();
+            }
+            return true;
+        }
         if let Some(StructuredHit::FileEntry { index }) = self
             .last_layout
             .hit_test_structured_widget(&self.mounted.tree, nid, x, y)
@@ -246,10 +317,20 @@ impl<A: VuxApp> AppTestHarness<A> {
         true
     }
 
-    /// Drags from `(x0, y0)` to `(x1, y1)` with active pointer capture (`Slider`, `SplitPane`, `ColorPicker`, text selection).
+    /// Drags from `(x0, y0)` to `(x1, y1)` with active pointer capture (`Slider`, `SlideToConfirm`,
+    /// `Table` column divider resize, `SplitPane`, `ColorPicker`, text selection).
     pub fn drag(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
         if !self.click_at(x0, y0) {
             return false;
+        }
+        if let Some((tid, col, start_x, orig_w)) = self.mounted.tree.pending_table_col_resize.take()
+        {
+            let new_w = orig_w + (x1 - start_x);
+            if let Some(ev) = self.mounted.tree.resize_table_column(tid, col, new_w) {
+                self.dispatch_ui_event(ev);
+            }
+            self.mounted.tree.active_node = None;
+            return true;
         }
         let Some(active) = self.mounted.tree.active_node else {
             return false;
@@ -257,7 +338,17 @@ impl<A: VuxApp> AppTestHarness<A> {
         let Some(rect) = self.last_layout.rects.get(&active).copied() else {
             return false;
         };
-        let rel_x = if rect.w > 1.0 {
+        let is_slide_to_confirm = self
+            .mounted
+            .tree
+            .get(active)
+            .is_some_and(|n| matches!(n.kind, UiNodeKind::SlideToConfirm { .. }));
+        let rel_x = if is_slide_to_confirm {
+            let thumb_d = (rect.h - 8.0).clamp(36.0, rect.h.max(36.0));
+            let tx0 = rect.x + 4.0 + thumb_d * 0.5;
+            let tx1 = (rect.x + rect.w - 4.0 - thumb_d * 0.5).max(tx0 + 1.0);
+            ((x1 - tx0) / (tx1 - tx0)).clamp(0.0, 1.0) as f64
+        } else if rect.w > 1.0 {
             ((x1 - rect.x) / rect.w) as f64
         } else {
             0.5
@@ -274,7 +365,7 @@ impl<A: VuxApp> AppTestHarness<A> {
             .mounted
             .tree
             .get(active)
-            .is_some_and(|n| matches!(n.kind, crate::scene::UiNodeKind::VectorCanvas { .. }));
+            .is_some_and(|n| matches!(n.kind, UiNodeKind::VectorCanvas { .. }));
         if let Some(ev) = self
             .mounted
             .tree
@@ -290,6 +381,14 @@ impl<A: VuxApp> AppTestHarness<A> {
                 rel_x,
                 rel_y,
             });
+        } else if let Some(ev) = self.mounted.tree.release_pointer_on_with_motion(
+            active,
+            &mut self.motion,
+            1.0 / 60.0,
+        ) {
+            self.dispatch_ui_event(ev);
+        } else {
+            self.recompute_layout();
         }
         self.mounted.tree.active_node = None;
         true
@@ -399,6 +498,34 @@ impl<A: VuxApp> AppTestHarness<A> {
                 }
                 _ => {}
             }
+        }
+
+        // 2.5 Enterprise Table keyboard grid navigation & inline cell edit keys
+        if let Some(fid) = self.mounted.tree.focused_node
+            && self
+                .mounted
+                .tree
+                .get(fid)
+                .is_some_and(|n| matches!(n.kind, UiNodeKind::Table { .. }))
+            && !matches!(key, KeyCode::Tab)
+        {
+            let body_h = self
+                .last_layout
+                .rects
+                .get(&fid)
+                .map_or(180.0, |r| (r.h - 32.0).max(28.0));
+            let evs = self
+                .mounted
+                .tree
+                .handle_table_grid_key(fid, key, mods, body_h);
+            if evs.is_empty() {
+                self.recompute_layout();
+            } else {
+                for e in evs {
+                    self.dispatch_ui_event(e);
+                }
+            }
+            return;
         }
 
         // 3. Structural navigation & editing keys

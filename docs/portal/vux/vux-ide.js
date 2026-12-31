@@ -14,6 +14,11 @@ import {
 } from './vux-fonts.js';
 import { VuxWebGlEngine } from './vux-gl.js';
 import { getPalette, lerpCol } from './vux-ui.js';
+import {
+  VuxBrowserA11yBridge,
+  isCompatA11yRequested,
+  computeRenderedDomUiPixels,
+} from './vux-a11y.js';
 
 const DOM_UI_SELECTOR =
   'div,span,p,h1,h2,h3,h4,h5,h6,button,input,textarea,select,label,form,nav,header,footer,aside,main,section,article,ul,ol,li,table,svg,a,img,iframe';
@@ -860,6 +865,30 @@ class VectorUxDslIdeApp {
     this.hits = [];
     this.layout = null;
     this.previewStage = { x: 0, y: 0, w: 640, h: 520, originX: 0, scale: 1, designW: 640, designH: 520 };
+
+    // Opt-in DIR-07 Browser Semantic Accessibility & IME Bridge (?compat=1 / ?a11y=1 only)
+    this.compatA11y = isCompatA11yRequested();
+    this.a11yBridge = null;
+    if (this.compatA11y) {
+      this.a11yBridge = new VuxBrowserA11yBridge({
+        onAction: (id, actionKind, value) => {
+          if (actionKind === 2 && id === 'ide-editor-input') {
+            if (value) this.insertText(String(value), 'type');
+            return;
+          }
+          const hit = this.hits.find((h) => String(h.id) === String(id));
+          if (!hit) return;
+          if (actionKind === 1 && typeof hit.onClick === 'function') {
+            hit.onClick({ ctrlKey: false, metaKey: false, button: 0 }, hit.x + hit.w * 0.5, hit.y + hit.h * 0.5);
+          }
+        },
+        onIme: ({ phase, text }) => {
+          if (phase === 2 && text) {
+            this.insertText(String(text), 'type');
+          }
+        },
+      }).mount(document.body);
+    }
   }
 
   async init() {
@@ -1753,6 +1782,34 @@ class VectorUxDslIdeApp {
 
     this.gl.endFrame();
     this.gl.noXrayOverlay = false;
+
+    if (this.a11yBridge) {
+      const descs = [];
+      for (const h of this.hits) {
+        if (!h || !h.label) continue;
+        if (h.id === HIT_EDITOR_AREA || h.id === HIT_PREVIEW_AREA) continue;
+        descs.push({
+          id: h.id,
+          role: 'button',
+          name: String(h.label),
+          pressed: h.active !== undefined ? Boolean(h.active) : undefined,
+        });
+      }
+      descs.push({
+        id: 'ide-editor-input',
+        role: 'textbox',
+        name: 'VUX-DSL Code Editor',
+      });
+      this.a11yBridge.syncNodes(descs);
+      const snap = this.snapshot || {};
+      const tel = snap.telemetry || {};
+      this.a11yBridge.announce(
+        `VUX-DSL IDE Preset ${this.presetIndex}, ${this.themeName} theme, ${tel.entity_count ?? 0} entities, ${tel.error_count ?? 0} errors`
+      );
+      if (this.layout?.editor) {
+        this.a11yBridge.positionImeCaret(this.layout.editor.x + 12, this.layout.editor.y + 12);
+      }
+    }
 
     this.frameCount++;
     this.lastUiTris = this.gl.stats.vecTris + this.gl.stats.glyphCount * 2;
@@ -4317,6 +4374,11 @@ class VectorUxDslIdeApp {
       diagnostics: snap.diagnostics || [],
       domUiElementCount: document.querySelectorAll(DOM_UI_SELECTOR).length,
       domInnerTextLen: (document.body.innerText || '').trim().length,
+      renderedDomUiPixels: computeRenderedDomUiPixels(),
+      conformanceTier: this.a11yBridge ? 'compat' : 'certified',
+      certCode: this.a11yBridge ? this.a11yBridge.certCode : null,
+      a11yNodeCount: this.a11yBridge ? this.a11yBridge.projectedCount : 0,
+      a11yLiveText: this.a11yBridge ? this.a11yBridge.lastAnnouncement : '',
       bodyChildTags: Array.from(document.body.children).map((el) => el.tagName),
       glError: glErr,
       glContextLost: this.glContextLost,
@@ -4336,6 +4398,18 @@ class VectorUxDslIdeApp {
     window.__VUX_DSL_IDE__ = {
       ready: true,
       getStatus: () => this.getStatus(),
+      getA11yStatus: () => (this.a11yBridge ? this.a11yBridge.getStatus() : {
+        conformanceTier: 'certified',
+        certCode: null,
+        projectedNodeCount: 0,
+        maxNodes: 256,
+        liveText: '',
+        imeMounted: false,
+        imeComposing: false,
+        imeCommitCount: 0,
+        actionCount: 0,
+        renderedDomUiPixels: computeRenderedDomUiPixels(),
+      }),
       getSnapshot: () => this.snapshot,
       getVmReport: () => this.snapshot?.vm || null,
       getLayout: () => ({

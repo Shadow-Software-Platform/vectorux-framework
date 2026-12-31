@@ -3,11 +3,12 @@
 //! Cuts native VectorUX application boilerplate by `> 70%` while remaining 100% pure analytical
 //! vectors, OKLCH-themed, WCAG 2.1 AA compliant, and state-preserving via [`crate::reconcile`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use vux_math::OklchColor;
 
-use crate::icons::VectorIconName;
+use crate::enterprise::PermissionPolicy;
+use crate::icons::{IconAnimation, VectorIconName};
 use crate::keymap::CursorHint;
 use crate::scene::{
     A11yProps, AlignMode, Direction, FileBrowserEntry, JustifyMode, LayoutStyle, MenuItemSpec,
@@ -40,6 +41,7 @@ pub struct Element {
     pub paint: PaintSpec,
     pub text_style: TextStyle,
     pub a11y: A11yProps,
+    pub permission: PermissionPolicy,
     pub children: Vec<Element>,
     pub masked_input: bool,
     pub indeterminate: bool,
@@ -65,6 +67,7 @@ impl Element {
             paint: tmp.paint,
             text_style: tmp.text_style,
             a11y: tmp.a11y,
+            permission: PermissionPolicy::Allowed,
             children: Vec::new(),
             masked_input: false,
             indeterminate: false,
@@ -288,6 +291,24 @@ impl Element {
         self
     }
 
+    /// Attaches an RBAC [`PermissionPolicy`] enforcing `0.0 px` layout invariance (`VUX-SPEC-13` §4.2.3).
+    pub fn permission(mut self, policy: PermissionPolicy) -> Self {
+        self.permission = policy;
+        self
+    }
+
+    /// Convenience RBAC helper: `Allowed` when `allowed == true`, otherwise `ReadOnly { reason }`.
+    pub fn permission_aware(mut self, allowed: bool, reason: impl Into<String>) -> Self {
+        self.permission = if allowed {
+            PermissionPolicy::Allowed
+        } else {
+            PermissionPolicy::ReadOnly {
+                reason: reason.into(),
+            }
+        };
+        self
+    }
+
     pub fn aria_label(mut self, label: impl Into<String>) -> Self {
         self.a11y.label = Some(label.into());
         self
@@ -337,6 +358,7 @@ impl Element {
                 root.paint = self.paint.clone();
                 root.visible = self.visible;
                 root.a11y = self.a11y.clone();
+                root.permission = self.permission.clone();
             }
             for ch in self.children {
                 mount_element(&mut tree, root_id, ch, theme, &mut auto_idx, &mut key_counts);
@@ -377,6 +399,7 @@ fn mount_element(
         node.paint = el.paint;
         node.text_style = el.text_style;
         node.a11y = el.a11y;
+        node.permission = el.permission;
     }
     if el.masked_input {
         tree.set_input_masked(id, el.masked_input);
@@ -479,7 +502,8 @@ fn apply_theme_defaults(el: &mut Element, theme: &Theme) {
         | UiNodeKind::MenuBar { .. }
         | UiNodeKind::ColorPicker { .. }
         | UiNodeKind::VectorChart { .. }
-        | UiNodeKind::FileBrowser { .. } => {
+        | UiNodeKind::FileBrowser { .. }
+        | UiNodeKind::SlideToConfirm { .. } => {
             el.paint.background = Some(theme.surface);
             el.paint.border_color = Some(theme.border);
             el.text_style.color = theme.ink;
@@ -641,6 +665,22 @@ pub fn slider(label: impl Into<String>, value: f64, min: f64, max: f64) -> Eleme
     })
 }
 
+/// High-intent slide-to-confirm micro-interaction (`VUX-SPEC-13` §4.2.2).
+pub fn slide_to_confirm(
+    label: impl Into<String>,
+    confirm_label: impl Into<String>,
+    action_id: impl Into<String>,
+) -> Element {
+    Element::new(UiNodeKind::SlideToConfirm {
+        label: label.into(),
+        confirm_label: confirm_label.into(),
+        action_id: action_id.into(),
+        progress: 0.0,
+        threshold: 0.85,
+        confirmed: false,
+    })
+}
+
 pub fn select<I, S>(
     label: impl Into<String>,
     options: I,
@@ -712,6 +752,13 @@ pub fn table(columns: Vec<TableColumn>, rows: Vec<Vec<String>>) -> Element {
         selected_row: None,
         scroll_y: 0.0,
         row_height: 30.0,
+        selected_rows: BTreeSet::new(),
+        focused_cell: None,
+        editing_cell: None,
+        edit_buffer: None,
+        col_width_overrides: BTreeMap::new(),
+        filter_query: String::new(),
+        editable: false,
     })
 }
 
@@ -816,6 +863,7 @@ pub fn vector_icon(icon: VectorIconName, size: f32, color: [u8; 4]) -> Element {
         size,
         stroke_width: 1.8,
         color,
+        anim: IconAnimation::default(),
     })
 }
 

@@ -230,16 +230,20 @@
     {
       "name": "narrow_400x300_viewport_responsive_toolbar_bounds",
       "passed": true
+    },
+    {
+      "name": "compat_mode_a11y_zero_px_getbyrole_and_ime_commit",
+      "passed": true
     }
   ],
-  "passed_count": 27,
+  "passed_count": 28,
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "2b2b5ec9aaf9f80336fb9e4ef31740c3a3b99e333038641e3d69031432b1ebdc",
+  "deterministic_payload_sha256": "06eb57e3b9aed46778820a91dba72a9ae2043b10b0a6c350ca0b0560d130a577",
   "run_metadata": {
-    "timestamp_utc": "2026-12-25T21:59:12Z",
-    "wall_clock_ms": 12812.24,
+    "timestamp_utc": "2026-12-31T20:20:16Z",
+    "wall_clock_ms": 13466.17,
     "http_errors": [],
     "console_errors": [],
     "page_errors": [],
@@ -247,6 +251,7 @@
     "seen_200_paths": [
       "/ide/",
       "/ide/vux_wasm_shim.wasm",
+      "/vux/vux-a11y.js",
       "/vux/vux-fonts.js",
       "/vux/vux-gl.js",
       "/vux/vux-ide.js",

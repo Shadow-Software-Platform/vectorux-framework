@@ -6,6 +6,7 @@
 //! `vux-genui`, `vux-dsl`, and `vux-render` without touching Ring-0 `TIER0_KERNEL_CRATES`
 //! or bare-metal ARMv6-M Flash budgets.
 
+pub mod codegen_merge;
 pub mod compat_bridge;
 #[cfg(feature = "native_runtime")]
 pub mod domain_pipeline;
@@ -13,6 +14,9 @@ pub mod domain_pipeline;
 pub mod genui_inspector;
 pub mod sanitize;
 
+pub use codegen_merge::{
+    CODEGEN_SCHEMA_VERSION, CodegenReport, MergeOutcome, run_3way_codegen, three_way_merge_lines,
+};
 pub use compat_bridge::{
     CompatDeltaResponse, CompatDeltaStatus, process_compat_delta_json,
 };

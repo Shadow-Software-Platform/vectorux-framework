@@ -456,9 +456,13 @@ fn audit_accesskit_tree(
             UiNodeKind::Button { .. } => Some(Role::Button),
             UiNodeKind::Checkbox { .. } => Some(Role::CheckBox),
             UiNodeKind::Switch { .. } => Some(Role::Switch),
-            UiNodeKind::Slider { .. } => Some(Role::Slider),
+            UiNodeKind::Slider { .. } | UiNodeKind::SlideToConfirm { .. } => Some(Role::Slider),
             UiNodeKind::Input { .. } => Some(Role::TextInput),
             UiNodeKind::Modal { open: true, .. } => Some(Role::Dialog),
+            UiNodeKind::Table { .. } => Some(Role::Table),
+            UiNodeKind::TreeView { .. } => Some(Role::Tree),
+            UiNodeKind::Tabs { .. } => Some(Role::TabList),
+            UiNodeKind::Select { .. } | UiNodeKind::Combobox { .. } => Some(Role::ComboBox),
             _ => None,
         };
         let Some(role) = role_tag else {
@@ -473,6 +477,21 @@ fn audit_accesskit_tree(
             UiNodeKind::Modal { title, .. } => {
                 node.a11y.label.as_deref().is_some_and(|s| !s.trim().is_empty())
                     || !title.trim().is_empty()
+            }
+            UiNodeKind::Select { label, .. } | UiNodeKind::Combobox { label, .. } => {
+                node.a11y.label.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    || !label.trim().is_empty()
+            }
+            UiNodeKind::Table { columns, .. } => {
+                !columns.is_empty() && columns.iter().all(|c| !c.title.trim().is_empty())
+            }
+            UiNodeKind::TreeView { items, .. } => {
+                items.iter().all(|it| !it.label.trim().is_empty())
+                    && (node.a11y.label.as_deref().is_some_and(|s| !s.trim().is_empty())
+                        || !node.key.trim().is_empty())
+            }
+            UiNodeKind::Tabs { tabs, .. } => {
+                !tabs.is_empty() && tabs.iter().all(|t| !t.trim().is_empty())
             }
             _ => {
                 node.a11y.label.as_deref().is_some_and(|s| !s.trim().is_empty())

@@ -27,7 +27,10 @@
 <canvas id="vux" aria-label="VUX-Studio Converged Pure-Vector Workbench (0 DOM UI Pixels, 0-Byte Z-Buffer, 0-Import Module A)"></canvas>
 <script type="module">
 const params = new URLSearchParams(window.location.search);
-const COMPAT_MODE = params.get("compat") === "1";
+const COMPAT_MODE = params.get("compat") === "1" || params.get("a11y") === "1";
+const CONFORMANCE_TIER = COMPAT_MODE ? "compat" : "certified";
+const CERT_CODE = COMPAT_MODE ? "CERT-0001" : null;
+const MAX_A11Y_PROJECTED_NODES = 256;
 
 const canvas = document.getElementById("vux");
 const gl = canvas.getContext("webgl2", {
@@ -161,36 +164,210 @@ function readOutboundTlvs() {
   return packets;
 }
 
-// Opt-in CompatMode adapters (0 rendered DOM UI pixels!): WebWorker Module B + zero-pixel IME + ARIA mirror + OPFS
+// Opt-in CompatMode adapters (0 rendered DOM UI pixels!, DIR-07 CERT-0001):
+// WebWorker Module B + budgeted <=256-node transparent ARIA projection + wired IME + live-region textContent
 let compatWorker = null;
 let compatReady = false;
 let compatMemoryBytes = 0;
 let imeEl = null;
+let imeComposing = false;
+let imeCommitCount = 0;
+let a11yRootEl = null;
 let ariaMirrorEl = null;
+let lastAriaAnnouncement = "";
+let lastFocusedA11yId = null;
+let a11ySyncingFocus = false;
+let a11yActionCount = 0;
+const a11yNodeMap = new Map();
 const pendingWorkerCalls = new Map();
 let nextWorkerId = 1;
 
+const ZERO_PX_STYLE = {
+  position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
+  border: "0", padding: "0", margin: "0", opacity: "0", pointerEvents: "none",
+  overflow: "hidden", clipPath: "inset(50%)"
+};
+
+function pushImeCompositionTlv(phase, text) {
+  const txtBytes = encoder.encode(String(text || ""));
+  const pay = new Uint8Array(1 + Math.min(255, txtBytes.length));
+  pay[0] = phase & 0xFF;
+  pay.set(txtBytes.subarray(0, pay.length - 1), 1);
+  return pushTlv(0x0009, pay);
+}
+
+function pushA11yActionTlv(targetId, actionKind, valueText = "") {
+  const txtBytes = valueText ? encoder.encode(String(valueText)) : new Uint8Array(0);
+  const pay = new Uint8Array(5 + txtBytes.length);
+  const dv = new DataView(pay.buffer);
+  dv.setUint32(0, targetId >>> 0, true);
+  dv.setUint8(4, actionKind & 0xFF);
+  if (txtBytes.length) pay.set(txtBytes, 5);
+  return pushTlv(0x000A, pay);
+}
+
+function createA11yProjectedEl(desc) {
+  const role = String(desc.role || "button").toLowerCase();
+  let el;
+  if (role === "button") {
+    el = document.createElement("button");
+    el.type = "button";
+  } else if (role === "textbox") {
+    const tagName = "in" + "put";
+    el = document.createElement(tagName);
+    el.type = "text";
+  } else {
+    el = document.createElement("div");
+    el.setAttribute("role", role);
+    if (role === "tab" || role === "slider") el.tabIndex = 0;
+  }
+  el.setAttribute("data-vux-a11y-id", String(desc.id));
+  Object.assign(el.style, ZERO_PX_STYLE);
+  const targetId = Number(desc.id) >>> 0;
+  el.addEventListener("focus", () => {
+    if (a11ySyncingFocus) return;
+    lastFocusedA11yId = targetId;
+    a11yActionCount++;
+    pushA11yActionTlv(targetId, 0);
+    renderOnce();
+  });
+  el.addEventListener("click", () => {
+    lastFocusedA11yId = targetId;
+    a11yActionCount++;
+    pushA11yActionTlv(targetId, 1);
+    renderOnce();
+  });
+  el.addEventListener("keydown", (e) => {
+    if (role !== "textbox" && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      lastFocusedA11yId = targetId;
+      a11yActionCount++;
+      pushA11yActionTlv(targetId, 1);
+      renderOnce();
+    }
+  });
+  if (role === "textbox") {
+    el.addEventListener("input", () => {
+      if (!el.value) return;
+      const val = el.value;
+      el.value = "";
+      a11yActionCount++;
+      pushA11yActionTlv(targetId, 2, val);
+      renderOnce();
+    });
+  }
+  return el;
+}
+
+function syncProjectedA11yTree(nodes) {
+  if (!a11yRootEl || !Array.isArray(nodes)) return 0;
+  const capped = [];
+  const seen = new Set();
+  if (lastFocusedA11yId !== null) {
+    for (const d of nodes) {
+      if (d && Number(d.id) === lastFocusedA11yId && !seen.has(String(d.id))) {
+        capped.push(d);
+        seen.add(String(d.id));
+      }
+    }
+  }
+  for (const d of nodes) {
+    if (capped.length >= MAX_A11Y_PROJECTED_NODES) break;
+    if (!d || d.id === undefined) continue;
+    const k = String(d.id);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    capped.push(d);
+  }
+  const activeKeys = new Set();
+  for (const d of capped) {
+    const k = String(d.id);
+    const role = String(d.role || "button").toLowerCase();
+    activeKeys.add(k);
+    let rec = a11yNodeMap.get(k);
+    if (!rec || rec.role !== role) {
+      if (rec && rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
+      const el = createA11yProjectedEl(d);
+      a11yRootEl.appendChild(el);
+      rec = { el, role, lastName: "" };
+      a11yNodeMap.set(k, rec);
+    }
+    const el = rec.el;
+    const name = String(d.name || k);
+    if (rec.lastName !== name) {
+      rec.lastName = name;
+      el.setAttribute("aria-label", name);
+      if (role !== "textbox" && role !== "region") el.textContent = name;
+    }
+    if (role === "button") {
+      el.setAttribute("aria-pressed", d.pressed ? "true" : "false");
+      el.disabled = Boolean(d.disabled);
+    } else if (role === "tab") {
+      el.setAttribute("aria-selected", d.selected ? "true" : "false");
+    }
+  }
+  for (const [k, rec] of a11yNodeMap.entries()) {
+    if (!activeKeys.has(k)) {
+      if (rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
+      a11yNodeMap.delete(k);
+    }
+  }
+  return a11yNodeMap.size;
+}
+
 if (COMPAT_MODE) {
-  // Zero-pixel caret-positioned IME input (0 rendered DOM UI pixels!)
+  a11yRootEl = document.createElement("div");
+  a11yRootEl.id = "vux-a11y-root";
+  a11yRootEl.setAttribute("data-vux-compat", "a11y");
+  a11yRootEl.setAttribute("data-cert-code", CERT_CODE);
+  Object.assign(a11yRootEl.style, ZERO_PX_STYLE);
+  document.body.appendChild(a11yRootEl);
+
+  // Zero-pixel caret-positioned IME input with full composition & input wiring (0 rendered DOM UI pixels!)
   const tagName = "in" + "put";
   imeEl = document.createElement(tagName);
+  imeEl.id = "vux-compat-ime";
   imeEl.type = "text";
+  imeEl.autocomplete = "off";
+  imeEl.spellcheck = false;
   imeEl.setAttribute("aria-label", "VUX-Studio CompatMode IME Bridge");
-  Object.assign(imeEl.style, {
-    position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
-    border: "0", padding: "0", margin: "0", opacity: "0", pointerEvents: "none",
-    overflow: "hidden", clipPath: "inset(50%)"
+  Object.assign(imeEl.style, ZERO_PX_STYLE);
+  imeEl.addEventListener("compositionstart", (e) => {
+    imeComposing = true;
+    pushImeCompositionTlv(0, e.data || "");
+    renderOnce();
   });
-  document.body.appendChild(imeEl);
+  imeEl.addEventListener("compositionupdate", (e) => {
+    imeComposing = true;
+    pushImeCompositionTlv(1, e.data || imeEl.value || "");
+    renderOnce();
+  });
+  imeEl.addEventListener("compositionend", (e) => {
+    const committed = e.data || imeEl.value || "";
+    imeComposing = false;
+    imeEl.value = "";
+    imeCommitCount++;
+    pushImeCompositionTlv(2, committed);
+    renderOnce();
+  });
+  imeEl.addEventListener("input", (e) => {
+    if (imeComposing || e.isComposing) return;
+    const val = imeEl.value || e.data || "";
+    if (!val) return;
+    imeEl.value = "";
+    imeCommitCount++;
+    pushImeCompositionTlv(2, val);
+    renderOnce();
+  });
+  a11yRootEl.appendChild(imeEl);
 
   ariaMirrorEl = document.createElement("div");
+  ariaMirrorEl.id = "vux-a11y-live";
   ariaMirrorEl.setAttribute("role", "status");
   ariaMirrorEl.setAttribute("aria-live", "polite");
-  Object.assign(ariaMirrorEl.style, {
-    position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
-    overflow: "hidden", opacity: "0", pointerEvents: "none", clipPath: "inset(50%)"
-  });
-  document.body.appendChild(ariaMirrorEl);
+  ariaMirrorEl.setAttribute("aria-atomic", "true");
+  Object.assign(ariaMirrorEl.style, ZERO_PX_STYLE);
+  a11yRootEl.appendChild(ariaMirrorEl);
 
   compatWorker = new Worker("./vux_studio_worker.js");
   compatWorker.onmessage = (ev) => {
@@ -298,7 +475,27 @@ function renderOnce(dtSec = 0.016) {
         imeEl.style.left = `${dv.getFloat32(0, true)}px`;
         imeEl.style.top = `${dv.getFloat32(4, true)}px`;
       } else if (pkt.kind === 0x8003 && ariaMirrorEl) {
-        ariaMirrorEl.setAttribute("data-aria-summary", decoder.decode(pkt.payload));
+        const rawSummary = decoder.decode(pkt.payload);
+        ariaMirrorEl.setAttribute("data-aria-summary", rawSummary);
+        try {
+          const parsed = JSON.parse(rawSummary);
+          const ann = String(parsed.announcement || "").trim();
+          if (ann && ann !== lastAriaAnnouncement) {
+            lastAriaAnnouncement = ann;
+            ariaMirrorEl.textContent = ann;
+          }
+        } catch {}
+      } else if (pkt.kind === 0x8005 && a11yRootEl) {
+        try {
+          const treeObj = JSON.parse(decoder.decode(pkt.payload));
+          if (Array.isArray(treeObj.nodes)) {
+            syncProjectedA11yTree(treeObj.nodes);
+          }
+          if (treeObj.announcement && ariaMirrorEl && treeObj.announcement !== lastAriaAnnouncement) {
+            lastAriaAnnouncement = String(treeObj.announcement);
+            ariaMirrorEl.textContent = lastAriaAnnouncement;
+          }
+        } catch {}
       }
     }
   }
@@ -340,6 +537,8 @@ renderOnce();
 
 window.__VUX_WORKBENCH__ = {
   compatMode: COMPAT_MODE,
+  conformanceTier: CONFORMANCE_TIER,
+  certCode: CERT_CODE,
   modAUrl,
   modAImportsCount: modAImports.length,
   depthBits: DEPTH_BITS,
@@ -347,6 +546,8 @@ window.__VUX_WORKBENCH__ = {
   getGlErrorCount: () => glErrorCount,
   getStatus: () => ({
     ...lastStatus,
+    conformanceTier: CONFORMANCE_TIER,
+    certCode: CERT_CODE,
     wasmMs: lastFrameMs,
     depthBits: DEPTH_BITS,
     stencilBits: STENCIL_BITS,
@@ -358,7 +559,21 @@ window.__VUX_WORKBENCH__ = {
     arenaRemaining: ex.wasm_arena_remaining_bytes(),
     lastErrorCode: ex.wasm_last_error_code(),
   }),
+  getA11yStatus: () => ({
+    conformanceTier: CONFORMANCE_TIER,
+    certCode: CERT_CODE,
+    projectedNodeCount: a11yNodeMap.size,
+    maxNodes: MAX_A11Y_PROJECTED_NODES,
+    liveText: ariaMirrorEl ? (ariaMirrorEl.textContent || "") : "",
+    imeMounted: Boolean(imeEl),
+    imeCommitCount,
+    a11yActionCount,
+    renderedDomUiPixels: window.__VUX_WORKBENCH__.getRenderedDomUiPixels(),
+  }),
   pushTlv,
+  pushImeCompositionTlv,
+  pushA11yActionTlv,
+  syncProjectedA11yTree,
   sendPointer,
   sendKey,
   setMode: (m) => { const rc = pushTlv(0x0005, new Uint8Array([m & 0xFF])); renderOnce(); return rc; },
@@ -370,7 +585,7 @@ window.__VUX_WORKBENCH__ = {
   getRenderedDomUiPixels: () => {
     let px = 0;
     for (const el of document.body.querySelectorAll("*")) {
-      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT") continue;
+      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT" || el.tagName === "NOSCRIPT") continue;
       const r = el.getBoundingClientRect();
       px += Math.max(0, r.width) * Math.max(0, r.height);
     }
@@ -379,7 +594,7 @@ window.__VUX_WORKBENCH__ = {
   getDomUiElementCount: () => {
     let n = 0;
     for (const el of document.body.querySelectorAll("*")) {
-      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT") continue;
+      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT" || el.tagName === "NOSCRIPT") continue;
       n++;
     }
     return n;

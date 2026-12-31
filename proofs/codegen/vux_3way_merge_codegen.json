@@ -1,0 +1,52 @@
+{
+  "deterministic_receipt_sha256": "c45d149fa62c4182f4ea3cd5d47a677f94c11f73f096b5ec8ba1dae31ca6f526",
+  "receipt": {
+    "gate_id": "VUX-SPEC-13-P3-3WAY-MERGE-CODEGEN",
+    "passed": true,
+    "schema_version": "vux-codegen-3way/v1",
+    "security_negative_controls": {
+      "invalid_dsl_refused": true,
+      "parent_dir_traversal_refused": true
+    },
+    "v1_initial": {
+      "clean_merges": 0,
+      "conflicts": [],
+      "deterministic_payload_sha256": "fd7de8d224613f17bbb8e48189eaf6afcf76b60eefd5df4e58a826eb416c96fc",
+      "dsl_sha256": "2c57cc9f1ef238fcc0d5242d8b178e55ed9eb3476f3a3fe25b7e09b8234fed60",
+      "generated_files": [
+        "src-gen/mod.rs",
+        "src-gen/ops_console_generated.rs",
+        "src/handlers.rs",
+        "src/state.rs",
+        "tests/ops_console_generated_tests.rs"
+      ]
+    },
+    "v2_disjoint_clean_merge": {
+      "check_only_zero_disk_mutation": true,
+      "clean_merges": 3,
+      "conflicts": [],
+      "deterministic_payload_sha256": "e6b18d9001c16b0c1c3ace995bf6a7680b932101327b7bef4a567694ca7ef619",
+      "dsl_sha256": "d1f5d0fc25f67e0da849d8927ef63e195eeb1f3624eb1fd5dfd968e44dfdf5a4",
+      "generated_files": [
+        "src-gen/mod.rs",
+        "src-gen/ops_console_generated.rs",
+        "src/handlers.rs",
+        "src/state.rs",
+        "tests/ops_console_generated_tests.rs"
+      ],
+      "new_handler_merged": true,
+      "new_test_stub_merged": true,
+      "user_handler_preserved": true,
+      "user_state_preserved": true
+    },
+    "v3_overlapping_conflict": {
+      "conflict_markers_emitted": true,
+      "conflicts": [
+        "src/handlers.rs"
+      ],
+      "deterministic_payload_sha256": "27f386101edffcbea797f38f7bbc51231f347dec68d14a6af3036895f5bf9935",
+      "dsl_sha256": "07a72b7930cd8b12ace924ee12c9f501bd5b5c2b6b66f7da7d77d7fccdee2ed0",
+      "expected_cli_exit_code": 2
+    }
+  }
+}

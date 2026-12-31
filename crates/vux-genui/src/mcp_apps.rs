@@ -96,7 +96,7 @@ pub fn mcp_resource_for_surface(namespace: &str, surface: &A2uiSurface) -> McpAp
 }
 
 /// Exports a complete, strict **JSON Schema Draft 2020-12** for the VectorUX A2UI v1.0 catalog
-/// covering ALL 6 `A2uiMessage` types and ALL 16 `A2uiCatalogKind` component variants with
+/// covering ALL 6 `A2uiMessage` types and ALL 21 `A2uiCatalogKind` component variants with
 /// `additionalProperties: false` per branch so constrained-decoding LLMs cannot hallucinate fields.
 pub fn export_a2ui_json_schema() -> Value {
     let message_variants = vec![
@@ -430,6 +430,116 @@ pub fn export_a2ui_json_schema() -> Value {
                 "layout": { "$ref": "#/$defs/layoutOverride" }
             }
         }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "columns"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "Table" },
+                "columns": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": { "$ref": "#/$defs/tableColumn" }
+                },
+                "rows": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "items": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": { "$ref": "#/$defs/textValue" }
+                    }
+                },
+                "rowsPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "editable": { "type": "boolean" },
+                "filterQuery": { "type": "string", "maxLength": 1024 },
+                "rowHeight": { "type": "number", "minimum": 18, "maximum": 120 },
+                "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "items"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "TreeView" },
+                "items": {
+                    "type": "array",
+                    "maxItems": 1024,
+                    "items": { "$ref": "#/$defs/treeItem" }
+                },
+                "selected": { "type": "string", "maxLength": 16384 },
+                "selectedPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "tabs"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "Tabs" },
+                "tabs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": { "$ref": "#/$defs/textValue" }
+                },
+                "active": { "type": "integer", "minimum": 0, "maximum": 31 },
+                "activePath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "label", "options"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "Select" },
+                "label": { "$ref": "#/$defs/textValue" },
+                "options": {
+                    "type": "array",
+                    "maxItems": 256,
+                    "items": { "type": "string", "maxLength": 16384 }
+                },
+                "selected": { "type": "integer", "minimum": 0, "maximum": 255 },
+                "selectedPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "placeholder": { "type": "string", "maxLength": 16384 },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component", "label", "options"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "component": { "const": "Combobox" },
+                "label": { "$ref": "#/$defs/textValue" },
+                "options": {
+                    "type": "array",
+                    "maxItems": 256,
+                    "items": { "type": "string", "maxLength": 16384 }
+                },
+                "selected": { "type": "integer", "minimum": 0, "maximum": 255 },
+                "query": { "type": "string", "maxLength": 16384 },
+                "queryPath": { "type": "string", "pattern": "^(/([^~/]|~[01])*)*$" },
+                "placeholder": { "type": "string", "maxLength": 16384 },
+                "visible": { "type": "boolean" },
+                "layout": { "$ref": "#/$defs/layoutOverride" }
+            }
+        }),
     ];
 
     json!({
@@ -532,6 +642,28 @@ pub fn export_a2ui_json_schema() -> Value {
                     "orthographic": { "type": "boolean" }
                 }
             },
+            "tableColumn": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title"],
+                "properties": {
+                    "title": { "type": "string", "minLength": 1, "maxLength": 16384 },
+                    "width": { "type": "number", "minimum": 40, "maximum": 1200 },
+                    "sortable": { "type": "boolean" }
+                }
+            },
+            "treeItem": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "label"],
+                "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 16384 },
+                    "label": { "$ref": "#/$defs/textValue" },
+                    "depth": { "type": "integer", "minimum": 0, "maximum": 32 },
+                    "hasChildren": { "type": "boolean" },
+                    "expanded": { "type": "boolean" }
+                }
+            },
             "component": {
                 "type": "object",
                 "required": ["id", "component"],
@@ -541,7 +673,8 @@ pub fn export_a2ui_json_schema() -> Value {
                         "enum": [
                             "Column", "Row", "ScrollView", "Grid", "Card", "Text", "Badge",
                             "Button", "CheckBox", "Switch", "TextField", "Slider",
-                            "Progress", "Divider", "Modal", "SplatView"
+                            "Progress", "Divider", "Modal", "SplatView",
+                            "Table", "TreeView", "Tabs", "Select", "Combobox"
                         ]
                     },
                     "visible": { "type": "boolean" },

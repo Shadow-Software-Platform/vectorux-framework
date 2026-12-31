@@ -19,8 +19,9 @@ use crate::http_sse::{HttpPort, StdHttpClient};
 use crate::io::{ClipboardPort, CloseDecision, NativeClipboard, TaskExecutor, WindowCommand};
 use crate::keymap::{CursorHint, KeyChord, KeyCode, Modifiers};
 use crate::layout::{ComputedLayout, OverlayHitAction, StructuredHit, TaffyLayoutEngine};
+use crate::motion::MotionController;
 use crate::renderer::{CompositorLayersFrame, MAX_RENDER_DIM, RenderMode, VelloVectorRenderer};
-use crate::scene::{UiEvent, UiNodeId, UiTree};
+use crate::scene::{UiEvent, UiNodeId, UiNodeKind, UiTree, effective_table_col_widths};
 use crate::splat_gpu::{SplatAssetCache, SplatGpuCompositor};
 use crate::theme::ThemeKind;
 
@@ -585,52 +586,99 @@ fn handle_pointer_down_common(
     cx: f32,
     cy: f32,
     streak: u8,
-) -> Option<UiEvent> {
+    mods: Modifiers,
+) -> Vec<UiEvent> {
     if let Some(overlay_hit) = layout.hit_test_overlay_action(tree, cx, cy) {
         return match overlay_hit {
-            OverlayHitAction::SelectOption { node_id, index } => tree.select_option(node_id, index),
+            OverlayHitAction::SelectOption { node_id, index } => {
+                tree.select_option(node_id, index).into_iter().collect()
+            }
             OverlayHitAction::MenuItem { node_id, action_id } => {
                 tree.close_floating_overlays();
-                Some(UiEvent::MenuAction { node_id, action_id })
+                vec![UiEvent::MenuAction { node_id, action_id }]
             }
             OverlayHitAction::ToastDismiss { node_id, toast_id } => {
-                tree.dismiss_toast(node_id, &toast_id)
+                tree.dismiss_toast(node_id, &toast_id).into_iter().collect()
             }
             OverlayHitAction::CloseOverlays => {
                 tree.close_floating_overlays();
-                None
+                Vec::new()
             }
         };
     }
 
-    let (nid, rel_x, rel_y, caret_byte) = layout.hit_test_interactive_2d(tree, cx, cy)?;
+    let Some((nid, rel_x, rel_y, caret_byte)) = layout.hit_test_interactive_2d(tree, cx, cy) else {
+        return Vec::new();
+    };
 
     if streak >= 3 {
         tree.handle_triple_click_at(nid, caret_byte);
-        return None;
+        return Vec::new();
     }
     if streak == 2 {
+        if let Some((orig_row, col)) = layout.hit_test_table_cell(tree, nid, cx, cy) {
+            tree.set_focus(nid);
+            return tree
+                .start_table_cell_edit(nid, orig_row, col)
+                .into_iter()
+                .collect();
+        }
         if let Some(StructuredHit::FileEntry { index }) =
             layout.hit_test_structured_widget(tree, nid, cx, cy)
         {
-            return tree.click_file_entry(nid, index, true);
+            return tree
+                .click_file_entry(nid, index, true)
+                .into_iter()
+                .collect();
         }
-        return tree.handle_double_click_at(nid, caret_byte);
+        return tree
+            .handle_double_click_at(nid, caret_byte)
+            .into_iter()
+            .collect();
     }
 
     if let Some(sh) = layout.hit_test_structured_widget(tree, nid, cx, cy) {
         tree.set_focus(nid);
         return match sh {
-            StructuredHit::TableHeader { col } => tree.sort_table_by_column(nid, col),
-            StructuredHit::TableRow { row } => tree.select_table_row(nid, row),
-            StructuredHit::TreeItem { index, on_chevron } => {
-                tree.click_tree_item(nid, index, on_chevron)
+            StructuredHit::TableHeader { col } => {
+                tree.sort_table_by_column(nid, col).into_iter().collect()
             }
-            StructuredHit::FileEntry { index } => tree.click_file_entry(nid, index, false),
+            StructuredHit::TableColumnResize { col } => {
+                let orig_w = layout
+                    .rects
+                    .get(&nid)
+                    .and_then(|r| {
+                        tree.get(nid).and_then(|n| match &n.kind {
+                            UiNodeKind::Table {
+                                columns,
+                                col_width_overrides,
+                                ..
+                            } => effective_table_col_widths(columns, col_width_overrides, r.w)
+                                .get(col)
+                                .copied(),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or(120.0);
+                tree.active_node = Some(nid);
+                tree.pending_table_col_resize = Some((nid, col, cx, orig_w));
+                Vec::new()
+            }
+            StructuredHit::TableRow { row } => tree.select_table_row_with_modifiers(nid, row, mods),
+            StructuredHit::TreeItem { index, on_chevron } => tree
+                .click_tree_item(nid, index, on_chevron)
+                .into_iter()
+                .collect(),
+            StructuredHit::FileEntry { index } => tree
+                .click_file_entry(nid, index, false)
+                .into_iter()
+                .collect(),
         };
     }
 
     tree.handle_click_on_2d(nid, rel_x, rel_y, caret_byte)
+        .into_iter()
+        .collect()
 }
 
 fn handle_pointer_move_common(
@@ -640,9 +688,23 @@ fn handle_pointer_move_common(
     cy: f32,
     dragging: bool,
 ) -> (Option<UiEvent>, CursorHint) {
+    if dragging
+        && let Some((tid, col, start_x, orig_w)) = tree.pending_table_col_resize
+    {
+        let ev = tree.resize_table_column(tid, col, orig_w + (cx - start_x));
+        return (ev, CursorHint::ColResize);
+    }
     if dragging && let Some(active) = tree.active_node {
         let ev = if let Some(rect) = layout.rects.get(&active) {
-            let rel_x = if rect.w > 1.0 {
+            let is_slide = tree
+                .get(active)
+                .is_some_and(|n| matches!(n.kind, UiNodeKind::SlideToConfirm { .. }));
+            let rel_x = if is_slide {
+                let thumb_d = (rect.h - 8.0).clamp(36.0, rect.h.max(36.0));
+                let tx0 = rect.x + 4.0 + thumb_d * 0.5;
+                let tx1 = (rect.x + rect.w - 4.0 - thumb_d * 0.5).max(tx0 + 1.0);
+                ((cx - tx0) / (tx1 - tx0)).clamp(0.0, 1.0) as f64
+            } else if rect.w > 1.0 {
                 ((cx - rect.x) / rect.w) as f64
             } else {
                 0.5
@@ -668,11 +730,12 @@ fn handle_pointer_move_common(
 
 fn handle_keyboard_common(
     tree: &mut UiTree,
+    layout: Option<&ComputedLayout>,
     clipboard: &NativeClipboard,
     logical_key: &Key,
     text: Option<&str>,
     mods: Modifiers,
-) -> Option<UiEvent> {
+) -> Vec<UiEvent> {
     let vux_key = winit_key_to_vux(logical_key);
     if tree.has_text_focus() && mods.any_command()
         && let Some(k) = vux_key
@@ -682,26 +745,59 @@ fn handle_keyboard_common(
                 if let Some(sel) = tree.copy_focused_selection() {
                     let _ = clipboard.set_text(&sel);
                 }
-                return None;
+                return Vec::new();
             }
             KeyCode::Char('x') => {
                 if let Some((sel, ev)) = tree.cut_focused_selection() {
                     let _ = clipboard.set_text(&sel);
-                    return Some(ev);
+                    return vec![ev];
                 }
-                return None;
+                return Vec::new();
             }
             KeyCode::Char('v') => {
                 if let Ok(clip) = clipboard.get_text() {
-                    return tree.handle_edit_key(k, mods, Some(clip.as_str()));
+                    return tree
+                        .handle_edit_key(k, mods, Some(clip.as_str()))
+                        .into_iter()
+                        .collect();
                 }
-                return None;
+                return Vec::new();
             }
             _ => {}
         }
     }
 
-    match vux_key {
+    if let Some(fid) = tree.focused_node
+        && tree
+            .get(fid)
+            .is_some_and(|n| matches!(n.kind, UiNodeKind::Table { .. }))
+        && let Some(k) = vux_key
+        && matches!(
+            k,
+            KeyCode::ArrowUp
+                | KeyCode::ArrowDown
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Space
+                | KeyCode::Enter
+                | KeyCode::Escape
+                | KeyCode::F(2)
+        )
+    {
+        let is_editing = tree
+            .get(fid)
+            .is_some_and(|n| matches!(n.kind, UiNodeKind::Table { editing_cell: Some(_), .. }));
+        if !is_editing || matches!(k, KeyCode::Enter | KeyCode::Escape) {
+            let body_h = layout
+                .and_then(|l| l.rects.get(&fid))
+                .map_or(180.0, |r| (r.h - 32.0).max(28.0));
+            return tree.handle_table_grid_key(fid, k, mods, body_h);
+        }
+    }
+
+    let single = match vux_key {
         Some(KeyCode::Tab) => {
             tree.focus_next(mods.shift);
             None
@@ -735,13 +831,27 @@ fn handle_keyboard_common(
                 text.and_then(|t| tree.handle_text_input(t))
             }
         }
-    }
+    };
+    single.into_iter().collect()
 }
 
 fn handle_accesskit_action_common(tree: &mut UiTree, req: ActionRequest) -> Option<UiEvent> {
     let nid: UiNodeId = req.target_node.0;
     match req.action {
-        Action::Click => tree.handle_click_on(nid, 0.5),
+        Action::Click => {
+            if tree
+                .get(nid)
+                .is_some_and(|n| matches!(n.kind, UiNodeKind::SlideToConfirm { .. }))
+            {
+                if tree.set_focus(nid) {
+                    tree.activate_focused()
+                } else {
+                    None
+                }
+            } else {
+                tree.handle_click_on(nid, 0.5)
+            }
+        }
         Action::Focus => {
             tree.set_focus(nid);
             None
@@ -781,6 +891,8 @@ struct NativeRunner<H: NativeAppHandler> {
     a11y_adapter: Option<accesskit_winit::Adapter>,
     layout_engine: TaffyLayoutEngine,
     renderer: VelloVectorRenderer,
+    motion: MotionController,
+    last_motion_tick: Instant,
     clipboard: NativeClipboard,
     last_layout: Option<ComputedLayout>,
     scale_factor: f64,
@@ -974,11 +1086,18 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 self.left_pressed = true;
                 let (cx, cy) = self.cursor_logical;
                 let streak = self.update_click_streak((cx, cy));
-                if let Some(layout) = &self.last_layout
-                    && let Some(ev) =
-                        handle_pointer_down_common(self.handler.tree_mut(), layout, cx, cy, streak)
-                {
-                    self.handler.on_event(ev);
+                let mods = winit_mods_to_vux(self.modifiers);
+                if let Some(layout) = &self.last_layout {
+                    for ev in handle_pointer_down_common(
+                        self.handler.tree_mut(),
+                        layout,
+                        cx,
+                        cy,
+                        streak,
+                        mods,
+                    ) {
+                        self.handler.on_event(ev);
+                    }
                 }
                 if let Some(w) = &self.window {
                     sync_window_ime(w, self.handler.tree(), self.last_layout.as_ref());
@@ -991,7 +1110,21 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 ..
             } => {
                 self.left_pressed = false;
-                self.handler.tree_mut().active_node = None;
+                if let Some(active) = self.handler.tree_mut().active_node.take()
+                    && let Some(ev) = self.handler.tree_mut().release_pointer_on_with_motion(
+                        active,
+                        &mut self.motion,
+                        1.0 / 60.0,
+                    )
+                {
+                    self.handler.on_event(ev);
+                }
+                self.handler.tree_mut().pending_table_col_resize = None;
+                if self.motion.has_active_motion()
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -1067,8 +1200,9 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let mods = winit_mods_to_vux(self.modifiers);
-                if let Some(ev) = handle_keyboard_common(
+                for ev in handle_keyboard_common(
                     self.handler.tree_mut(),
+                    self.last_layout.as_ref(),
                     &self.clipboard,
                     &event.logical_key,
                     event.text.as_deref(),
@@ -1107,6 +1241,16 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                 let sf = sanitize_scale_factor(self.scale_factor);
                 let logical_w = (phys_w as f64 / sf).max(1.0) as f32;
                 let logical_h = (phys_h as f64 / sf).max(1.0) as f32;
+
+                let now = Instant::now();
+                let dt_s = now
+                    .duration_since(self.last_motion_tick)
+                    .as_secs_f64()
+                    .clamp(1.0 / 240.0, 0.05);
+                self.last_motion_tick = now;
+                self.renderer.motion_profile = self.motion.effective_profile();
+                let _ = self.motion.attach_from_tree(self.handler.tree(), dt_s);
+                let _ = self.motion.step(self.handler.tree_mut(), dt_s);
 
                 let computed = self
                     .layout_engine
@@ -1203,6 +1347,11 @@ impl<H: NativeAppHandler> ApplicationHandler<accesskit_winit::Event> for NativeR
                     return;
                 }
                 self.last_layout = Some(computed);
+                if self.motion.has_active_motion()
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
+                }
             }
             _ => {}
         }
@@ -1227,6 +1376,8 @@ pub fn run_native_window<H: NativeAppHandler + 'static>(
         a11y_adapter: None,
         layout_engine: TaffyLayoutEngine::new(),
         renderer: VelloVectorRenderer::new(),
+        motion: MotionController::new(),
+        last_motion_tick: Instant::now(),
         clipboard: NativeClipboard::new(),
         last_layout: None,
         scale_factor: 1.0,
@@ -1272,6 +1423,8 @@ struct VuxAppRunner<A: VuxApp> {
     a11y_adapter: Option<accesskit_winit::Adapter>,
     layout_engine: TaffyLayoutEngine,
     renderer: VelloVectorRenderer,
+    motion: MotionController,
+    last_motion_tick: Instant,
     clipboard: Arc<NativeClipboard>,
     executor: TaskExecutor,
     last_layout: Option<ComputedLayout>,
@@ -1610,11 +1763,19 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                 self.left_pressed = true;
                 let (cx, cy) = self.cursor_logical;
                 let streak = self.update_click_streak((cx, cy));
-                if let Some(layout) = &self.last_layout
-                    && let Some(ev) =
-                        handle_pointer_down_common(&mut self.mounted.tree, layout, cx, cy, streak)
-                {
-                    self.dispatch_ui_event(ev, event_loop);
+                let mods = winit_mods_to_vux(self.modifiers);
+                if let Some(layout) = &self.last_layout {
+                    let evs = handle_pointer_down_common(
+                        &mut self.mounted.tree,
+                        layout,
+                        cx,
+                        cy,
+                        streak,
+                        mods,
+                    );
+                    for ev in evs {
+                        self.dispatch_ui_event(ev, event_loop);
+                    }
                 }
                 if let Some(w) = &self.window {
                     sync_window_ime(w, &self.mounted.tree, self.last_layout.as_ref());
@@ -1627,39 +1788,57 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                 ..
             } => {
                 self.left_pressed = false;
-                if let Some(active) = self.mounted.tree.active_node.take()
-                    && let Some(node) = self.mounted.tree.get(active)
-                    && matches!(node.kind, crate::scene::UiNodeKind::VectorCanvas { .. })
-                {
-                    let (cx, cy) = self.cursor_logical;
-                    let (rel_x, rel_y) = self
-                        .last_layout
-                        .as_ref()
-                        .and_then(|l| l.rects.get(&active))
-                        .map(|r| {
-                            (
-                                if r.w > 1.0 {
-                                    ((cx - r.x) / r.w) as f64
-                                } else {
-                                    0.5
-                                },
-                                if r.h > 1.0 {
-                                    ((cy - r.y) / r.h) as f64
-                                } else {
-                                    0.5
-                                },
-                            )
-                        })
-                        .unwrap_or((0.5, 0.5));
-                    self.dispatch_ui_event(
-                        UiEvent::CanvasPointerUp {
-                            node_id: active,
-                            rel_x,
-                            rel_y,
-                        },
-                        event_loop,
-                    );
-                    if let Some(w) = &self.window {
+                self.mounted.tree.pending_table_col_resize = None;
+                if let Some(active) = self.mounted.tree.active_node.take() {
+                    if self
+                        .mounted
+                        .tree
+                        .get(active)
+                        .is_some_and(|node| matches!(node.kind, UiNodeKind::VectorCanvas { .. }))
+                    {
+                        let (cx, cy) = self.cursor_logical;
+                        let (rel_x, rel_y) = self
+                            .last_layout
+                            .as_ref()
+                            .and_then(|l| l.rects.get(&active))
+                            .map(|r| {
+                                (
+                                    if r.w > 1.0 {
+                                        ((cx - r.x) / r.w) as f64
+                                    } else {
+                                        0.5
+                                    },
+                                    if r.h > 1.0 {
+                                        ((cy - r.y) / r.h) as f64
+                                    } else {
+                                        0.5
+                                    },
+                                )
+                            })
+                            .unwrap_or((0.5, 0.5));
+                        self.dispatch_ui_event(
+                            UiEvent::CanvasPointerUp {
+                                node_id: active,
+                                rel_x,
+                                rel_y,
+                            },
+                            event_loop,
+                        );
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                    } else if let Some(ev) = self.mounted.tree.release_pointer_on_with_motion(
+                        active,
+                        &mut self.motion,
+                        1.0 / 60.0,
+                    ) {
+                        self.dispatch_ui_event(ev, event_loop);
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                    } else if self.motion.has_active_motion()
+                        && let Some(w) = &self.window
+                    {
                         w.request_redraw();
                     }
                 }
@@ -1762,13 +1941,15 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                         return;
                     }
                 }
-                if let Some(ev) = handle_keyboard_common(
+                let evs = handle_keyboard_common(
                     &mut self.mounted.tree,
+                    self.last_layout.as_ref(),
                     &self.clipboard,
                     &event.logical_key,
                     event.text.as_deref(),
                     mods,
-                ) {
+                );
+                for ev in evs {
                     self.dispatch_ui_event(ev, event_loop);
                 }
                 if let Some(w) = &self.window {
@@ -1804,6 +1985,16 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                 let logical_h = (phys_h as f64 / sf).max(1.0) as f32;
                 self.mounted.viewport_w = logical_w;
                 self.mounted.viewport_h = logical_h;
+
+                let now = Instant::now();
+                let dt_s = now
+                    .duration_since(self.last_motion_tick)
+                    .as_secs_f64()
+                    .clamp(1.0 / 240.0, 0.05);
+                self.last_motion_tick = now;
+                self.renderer.motion_profile = self.motion.effective_profile();
+                let _ = self.motion.attach_from_tree(&self.mounted.tree, dt_s);
+                let _ = self.motion.step(&mut self.mounted.tree, dt_s);
 
                 let computed = self
                     .layout_engine
@@ -1900,6 +2091,11 @@ impl<A: VuxApp> ApplicationHandler<VuxRuntimeEvent<A::Message>> for VuxAppRunner
                     return;
                 }
                 self.last_layout = Some(computed);
+                if self.motion.has_active_motion()
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
+                }
             }
             _ => {}
         }
@@ -1923,6 +2119,8 @@ pub fn run_vux_app<A: VuxApp>(config: WindowConfig, app: A) -> Result<(), String
         a11y_adapter: None,
         layout_engine: TaffyLayoutEngine::new(),
         renderer: VelloVectorRenderer::new(),
+        motion: MotionController::new(),
+        last_motion_tick: Instant::now(),
         clipboard: Arc::new(NativeClipboard::new()),
         executor: TaskExecutor::new(4),
         last_layout: None,

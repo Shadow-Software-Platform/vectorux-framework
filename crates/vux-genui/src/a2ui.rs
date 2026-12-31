@@ -14,13 +14,24 @@ use serde_json::Value;
 use vux_math::{GaussianSplat2D, GaussianSplat3D, OklchColor, SplatRenderMode, Vec2, Vec3};
 use vux_runtime::{
     AlignMode, Direction, GradientPaint, JustifyMode, SizeLength, SplatAccessibilitySummary,
-    SplatCamera, SplatSourceRef, UiNodeKind, UiTree, scene::UiNodeId,
+    SplatCamera, SplatSourceRef, TableColumn, TextAlignMode, TreeItem, UiNodeKind, UiTree,
+    scene::UiNodeId,
 };
 
 /// Maximum nesting depth of an A2UI component tree (prevents stack exhaustion).
 pub const MAX_TREE_DEPTH: usize = 64;
 /// Maximum lowered `UiTree` nodes per A2UI surface (prevents exponential expansion DoS).
 pub const MAX_LOWERED_NODES: usize = 4_096;
+/// Maximum columns permitted on an A2UI `Table` component (`VUX-SPEC-13` §4.2.5).
+pub const MAX_A2UI_TABLE_COLUMNS: usize = 32;
+/// Maximum rows permitted on an A2UI `Table` component (`VUX-SPEC-13` §4.2.5).
+pub const MAX_A2UI_TABLE_ROWS: usize = 4_096;
+/// Maximum items permitted on an A2UI `TreeView` component (`VUX-SPEC-13` §4.2.5).
+pub const MAX_A2UI_TREE_ITEMS: usize = 1_024;
+/// Maximum tabs permitted on an A2UI `Tabs` component (`VUX-SPEC-13` §4.2.5).
+pub const MAX_A2UI_TABS: usize = 32;
+/// Maximum options permitted on an A2UI `Select` or `Combobox` component (`VUX-SPEC-13` §4.2.5).
+pub const MAX_A2UI_SELECT_OPTIONS: usize = 256;
 /// Maximum inline Gaussian splats permitted inside a single A2UI `SplatView` payload.
 pub const MAX_INLINE_A2UI_SPLATS: usize = 4_096;
 /// Maximum Class 3 splat count permitted per `SplatView` surface (`INV-SPLAT-02`).
@@ -345,8 +356,36 @@ fn default_cam_near() -> f64 {
 fn default_cam_far() -> f64 {
     100.0
 }
+fn default_col_width() -> f32 {
+    140.0
+}
 
-/// Strictly bounded A2UI v1.0 standard component catalog (no raw HTML/JS injection possible!).
+/// Column specification DTO for A2UI `Table` (`VUX-SPEC-13` §4.2.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiTableColumn {
+    pub title: String,
+    #[serde(default = "default_col_width")]
+    pub width: f32,
+    #[serde(default = "default_true")]
+    pub sortable: bool,
+}
+
+/// Hierarchical item DTO for A2UI `TreeView` (`VUX-SPEC-13` §4.2.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiTreeItem {
+    pub id: String,
+    pub label: A2uiTextValue,
+    #[serde(default)]
+    pub depth: u16,
+    #[serde(default, alias = "has_children")]
+    pub has_children: bool,
+    #[serde(default)]
+    pub expanded: bool,
+}
+
+/// Strictly bounded A2UI v1.0 standard component catalog (`21` components, no raw HTML/JS injection possible!).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "component", rename_all = "PascalCase")]
 pub enum A2uiCatalogKind {
@@ -516,6 +555,59 @@ pub enum A2uiCatalogKind {
         overlay_scrim_color: Option<[u8; 4]>,
         #[serde(default, rename = "peakLumaEstimate", alias = "peak_luma_estimate", skip_serializing_if = "Option::is_none")]
         peak_luma_estimate: Option<f32>,
+    },
+    Table {
+        columns: Vec<A2uiTableColumn>,
+        #[serde(default)]
+        rows: Vec<Vec<A2uiTextValue>>,
+        #[serde(default, rename = "rowsPath", alias = "rows_path", skip_serializing_if = "Option::is_none")]
+        rows_path: Option<String>,
+        #[serde(default)]
+        editable: bool,
+        #[serde(default, rename = "filterQuery", alias = "filter_query", skip_serializing_if = "Option::is_none")]
+        filter_query: Option<String>,
+        #[serde(default, rename = "rowHeight", alias = "row_height", skip_serializing_if = "Option::is_none")]
+        row_height: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f32>,
+    },
+    TreeView {
+        items: Vec<A2uiTreeItem>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<String>,
+        #[serde(default, rename = "selectedPath", alias = "selected_path", skip_serializing_if = "Option::is_none")]
+        selected_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f32>,
+    },
+    Tabs {
+        tabs: Vec<A2uiTextValue>,
+        #[serde(default)]
+        active: usize,
+        #[serde(default, rename = "activePath", alias = "active_path", skip_serializing_if = "Option::is_none")]
+        active_path: Option<String>,
+    },
+    Select {
+        label: A2uiTextValue,
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<usize>,
+        #[serde(default, rename = "selectedPath", alias = "selected_path", skip_serializing_if = "Option::is_none")]
+        selected_path: Option<String>,
+        #[serde(default)]
+        placeholder: String,
+    },
+    Combobox {
+        label: A2uiTextValue,
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default, rename = "queryPath", alias = "query_path", skip_serializing_if = "Option::is_none")]
+        query_path: Option<String>,
+        #[serde(default)]
+        placeholder: String,
     },
 }
 
@@ -1327,6 +1419,329 @@ impl A2uiSurface {
                     n.paint.border_color = Some(self.theme.border);
                     if !resolved_summary.trim().is_empty() {
                         n.a11y.label = Some(resolved_summary);
+                    }
+                }
+                id
+            }
+            A2uiCatalogKind::Table {
+                columns,
+                rows,
+                rows_path,
+                editable,
+                filter_query,
+                row_height,
+                height,
+            } => {
+                if columns.is_empty() || columns.len() > MAX_A2UI_TABLE_COLUMNS {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "Table.columns length must be in 1..={MAX_A2UI_TABLE_COLUMNS}, got {}",
+                            columns.len()
+                        ),
+                    ));
+                }
+                let mut lowered_cols = Vec::with_capacity(columns.len());
+                for (ci, col) in columns.iter().enumerate() {
+                    let w = self.check_pos_f32(&comp.id, &format!("columns[{ci}].width"), col.width)?;
+                    lowered_cols.push(TableColumn {
+                        title: truncate_utf8(&col.title, MAX_RESOLVED_TEXT_BYTES),
+                        width: w.clamp(40.0, 1200.0),
+                        sortable: col.sortable,
+                        align: TextAlignMode::Start,
+                    });
+                }
+                let rh = match row_height {
+                    Some(v) => self.check_pos_f32(&comp.id, "rowHeight", *v)?.clamp(18.0, 120.0),
+                    None => 30.0,
+                };
+                let explicit_h = match height {
+                    Some(v) => Some(self.check_pos_f32(&comp.id, "height", *v)?),
+                    None => None,
+                };
+                let resolved_rows: Vec<Vec<String>> = if let Some(path) = rows_path.as_deref()
+                    && let Some(Value::Array(arr)) = resolve_json_pointer(&self.data_model, path)
+                {
+                    if arr.len() > MAX_A2UI_TABLE_ROWS {
+                        ctx.active_stack.remove(comp_id);
+                        return Err(self.prop_err(
+                            &comp.id,
+                            format!(
+                                "Table rows from '{path}' ({}) exceed MAX_A2UI_TABLE_ROWS ({MAX_A2UI_TABLE_ROWS})",
+                                arr.len()
+                            ),
+                        ));
+                    }
+                    arr.iter()
+                        .map(|r| match r {
+                            Value::Array(cells) => cells
+                                .iter()
+                                .take(MAX_A2UI_TABLE_COLUMNS)
+                                .map(|c| json_value_to_display_bounded(c, MAX_RESOLVED_TEXT_BYTES).0)
+                                .collect(),
+                            other => vec![json_value_to_display_bounded(other, MAX_RESOLVED_TEXT_BYTES).0],
+                        })
+                        .collect()
+                } else {
+                    if rows.len() > MAX_A2UI_TABLE_ROWS {
+                        ctx.active_stack.remove(comp_id);
+                        return Err(self.prop_err(
+                            &comp.id,
+                            format!(
+                                "Table.rows length ({}) exceeds MAX_A2UI_TABLE_ROWS ({MAX_A2UI_TABLE_ROWS})",
+                                rows.len()
+                            ),
+                        ));
+                    }
+                    rows.iter()
+                        .map(|r| {
+                            r.iter()
+                                .take(MAX_A2UI_TABLE_COLUMNS)
+                                .map(|c| c.resolve(&self.data_model))
+                                .collect()
+                        })
+                        .collect()
+                };
+                let fq = filter_query
+                    .as_deref()
+                    .map(|q| interpolate_json_pointers(q, &self.data_model))
+                    .unwrap_or_default();
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::Table {
+                        columns: lowered_cols,
+                        rows: resolved_rows,
+                        sort_col: None,
+                        sort_asc: true,
+                        selected_row: None,
+                        scroll_y: 0.0,
+                        row_height: rh,
+                        selected_rows: BTreeSet::new(),
+                        focused_cell: None,
+                        editing_cell: None,
+                        edit_buffer: None,
+                        col_width_overrides: BTreeMap::new(),
+                        filter_query: fq,
+                        editable: *editable,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.background = Some(self.theme.surface);
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                    n.text_style.color = self.theme.text;
+                    if let Some(h) = explicit_h {
+                        n.layout.height = SizeLength::Px(h);
+                        n.layout.min_height = SizeLength::Px(h.min(180.0));
+                    }
+                }
+                id
+            }
+            A2uiCatalogKind::TreeView {
+                items,
+                selected,
+                selected_path,
+                height,
+            } => {
+                if items.len() > MAX_A2UI_TREE_ITEMS {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "TreeView.items length ({}) exceeds MAX_A2UI_TREE_ITEMS ({MAX_A2UI_TREE_ITEMS})",
+                            items.len()
+                        ),
+                    ));
+                }
+                let explicit_h = match height {
+                    Some(v) => Some(self.check_pos_f32(&comp.id, "height", *v)?),
+                    None => None,
+                };
+                let lowered_items: Vec<TreeItem> = items
+                    .iter()
+                    .map(|it| TreeItem {
+                        id: truncate_utf8(&it.id, MAX_RESOLVED_TEXT_BYTES),
+                        label: it.label.resolve(&self.data_model),
+                        depth: it.depth.min(32),
+                        has_children: it.has_children,
+                        expanded: it.expanded,
+                        icon: None,
+                    })
+                    .collect();
+                let resolved_sel = selected_path
+                    .as_deref()
+                    .and_then(|p| resolve_json_pointer(&self.data_model, p))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .or_else(|| selected.clone());
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::TreeView {
+                        items: lowered_items,
+                        selected: resolved_sel,
+                        scroll_y: 0.0,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.background = Some(self.theme.surface);
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                    n.text_style.color = self.theme.text;
+                    if let Some(h) = explicit_h {
+                        n.layout.height = SizeLength::Px(h);
+                        n.layout.min_height = SizeLength::Px(h.min(140.0));
+                    }
+                }
+                id
+            }
+            A2uiCatalogKind::Tabs {
+                tabs,
+                active,
+                active_path,
+            } => {
+                if tabs.is_empty() || tabs.len() > MAX_A2UI_TABS {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "Tabs.tabs length must be in 1..={MAX_A2UI_TABS}, got {}",
+                            tabs.len()
+                        ),
+                    ));
+                }
+                let resolved_tabs: Vec<String> =
+                    tabs.iter().map(|t| t.resolve(&self.data_model)).collect();
+                let resolved_active = active_path
+                    .as_deref()
+                    .and_then(|p| resolve_json_pointer(&self.data_model, p))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .unwrap_or(*active)
+                    .min(resolved_tabs.len() - 1);
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::Tabs {
+                        tabs: resolved_tabs,
+                        active: resolved_active,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.background = Some(self.theme.surface);
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                    n.text_style.color = self.theme.text;
+                }
+                id
+            }
+            A2uiCatalogKind::Select {
+                label,
+                options,
+                selected,
+                selected_path,
+                placeholder,
+            } => {
+                if options.len() > MAX_A2UI_SELECT_OPTIONS {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "Select.options length ({}) exceeds MAX_A2UI_SELECT_OPTIONS ({MAX_A2UI_SELECT_OPTIONS})",
+                            options.len()
+                        ),
+                    ));
+                }
+                let resolved_label = label.resolve(&self.data_model);
+                let resolved_sel = selected_path
+                    .as_deref()
+                    .and_then(|p| resolve_json_pointer(&self.data_model, p))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .or(*selected)
+                    .filter(|&i| i < options.len());
+                let bounded_opts: Vec<String> = options
+                    .iter()
+                    .map(|o| truncate_utf8(o, MAX_RESOLVED_TEXT_BYTES))
+                    .collect();
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::Select {
+                        label: resolved_label.clone(),
+                        options: bounded_opts,
+                        selected: resolved_sel,
+                        placeholder: truncate_utf8(placeholder, MAX_RESOLVED_TEXT_BYTES),
+                        open: false,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.background = Some(self.theme.surface);
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                    n.text_style.color = self.theme.text;
+                    if !resolved_label.trim().is_empty() {
+                        n.a11y.label = Some(resolved_label);
+                    }
+                }
+                id
+            }
+            A2uiCatalogKind::Combobox {
+                label,
+                options,
+                selected,
+                query,
+                query_path,
+                placeholder,
+            } => {
+                if options.len() > MAX_A2UI_SELECT_OPTIONS {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "Combobox.options length ({}) exceeds MAX_A2UI_SELECT_OPTIONS ({MAX_A2UI_SELECT_OPTIONS})",
+                            options.len()
+                        ),
+                    ));
+                }
+                let resolved_label = label.resolve(&self.data_model);
+                let resolved_query = query_path
+                    .as_deref()
+                    .and_then(|p| resolve_json_pointer(&self.data_model, p))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .or_else(|| {
+                        query
+                            .as_deref()
+                            .map(|q| interpolate_json_pointers(q, &self.data_model))
+                    })
+                    .unwrap_or_default();
+                let resolved_sel = (*selected).filter(|&i| i < options.len());
+                let bounded_opts: Vec<String> = options
+                    .iter()
+                    .map(|o| truncate_utf8(o, MAX_RESOLVED_TEXT_BYTES))
+                    .collect();
+                let id = tree.add_node(
+                    parent,
+                    &comp.id,
+                    UiNodeKind::Combobox {
+                        label: resolved_label.clone(),
+                        options: bounded_opts,
+                        selected: resolved_sel,
+                        query: truncate_utf8(&resolved_query, MAX_RESOLVED_TEXT_BYTES),
+                        placeholder: truncate_utf8(placeholder, MAX_RESOLVED_TEXT_BYTES),
+                        open: false,
+                    },
+                );
+                if let Some(n) = tree.get_mut(id) {
+                    n.paint.background = Some(self.theme.surface);
+                    n.paint.border_color = Some([112, 134, 170, 255]);
+                    n.paint.border_width = 1.5;
+                    n.text_style.color = self.theme.text;
+                    if !resolved_label.trim().is_empty() {
+                        n.a11y.label = Some(resolved_label);
                     }
                 }
                 id

@@ -19,8 +19,10 @@ Verifies live in headless Playwright Chromium served by real zero-dependency `vu
   7. Writes deterministic receipt to `proofs/renders/studio_unified_workbench_e2e.json`.
 """
 
+import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -31,6 +33,7 @@ from playwright.sync_api import sync_playwright
 WORKSPACE = Path(__file__).resolve().parent.parent
 VUX_BIN = WORKSPACE / "target" / "release" / ("vux.exe" if os.name == "nt" else "vux")
 RECEIPT_PATH = WORKSPACE / "proofs" / "renders" / "studio_unified_workbench_e2e.json"
+A11Y_RECEIPT_PATH = WORKSPACE / "proofs" / "a11y" / "browser_a11y_ime_e2e.json"
 
 
 def pick_free_port() -> int:
@@ -92,11 +95,12 @@ def main() -> int:
 
             assert dom_px == 0, f"expected 0 rendered DOM UI pixels, got {dom_px}"
             assert dom_cnt == 0, f"expected 0 DOM UI elements in CertifiedFullVector, got {dom_cnt}"
+            assert st0["conformanceTier"] == "certified" and st0["certCode"] is None, f"Certified tier mismatch: {st0}"
             assert st0["depthBits"] == 0 and st0["stencilBits"] == 0, f"non-zero Z/stencil: {st0}"
             assert st0["modAImportsCount"] == 0, f"Module A imports != 0: {st0}"
             assert gl_errs == 0, f"GL error count={gl_errs}"
             assert st0["tris"] > 100, f"expected rendered workbench triangles, got {st0['tris']}"
-            assert set(st0["outboundPacketKinds"]) >= {0x8001, 0x8002, 0x8003}, f"missing outbound TLVs: {st0}"
+            assert set(st0["outboundPacketKinds"]) >= {0x8001, 0x8002, 0x8003, 0x8005}, f"missing outbound TLVs: {st0}"
 
             # 2. Switch across all 3 BuilderModes and 7 panes
             for mode in (0, 1, 2):
@@ -180,7 +184,7 @@ def main() -> int:
             assert neg2["arenaDelta"] == 0, f"500 incremental frames leaked: {neg2}"
             assert neg2["reparseDelta"] == 0, f"500 incremental frames triggered re-parse: {neg2}"
 
-            # 6. Opt-in CompatMode (?compat=1): Module B WebWorker -> Module A delta projection + 0 DOM UI pixels
+            # 6. Opt-in CompatMode (?compat=1): Module B WebWorker + P0 Browser A11y & IME Projection + 0 DOM UI pixels
             page.goto(f"http://127.0.0.1:{port}/vux_studio.html?compat=1", wait_until="domcontentloaded", timeout=30000)
             page.wait_for_function("() => window.__VUX_WORKBENCH__ && window.__VUX_WORKBENCH__.getStatus().compatReady", timeout=15000)
             compat_res = page.evaluate("""async () => {
@@ -191,6 +195,7 @@ def main() -> int:
                     okRes: r,
                     badRes: rBad,
                     status: wb.getStatus(),
+                    a11y: wb.getA11yStatus(),
                     renderedDomUiPixels: wb.getRenderedDomUiPixels(),
                 };
             }""")
@@ -199,6 +204,83 @@ def main() -> int:
             assert compat_res["status"]["compatDeltas"] >= 1, f"Module A did not apply Module B delta: {compat_res}"
             assert compat_res["status"]["compatMemoryBytes"] <= 128 * 1024 * 1024
             assert compat_res["renderedDomUiPixels"] == 0, f"CompatMode rendered non-zero DOM UI pixels: {compat_res}"
+            assert compat_res["a11y"]["conformanceTier"] == "compat", f"expected compat tier: {compat_res['a11y']}"
+            assert compat_res["a11y"]["certCode"] == "CERT-0001", f"expected CERT-0001: {compat_res['a11y']}"
+            assert 1 <= compat_res["a11y"]["projectedNodeCount"] <= 256, f"a11y node budget out of range: {compat_res['a11y']}"
+
+            # 7. Real Playwright getByRole() operability, keyboard activation & live-region textContent (VUX-SPEC-13 P0)
+            role_btn_count = page.get_by_role("button").count()
+            role_tab_count = page.get_by_role("tab").count()
+            assert role_btn_count >= 3, f"expected >= 3 accessible buttons via getByRole, got {role_btn_count}"
+            assert role_tab_count >= 7, f"expected >= 7 accessible pane tabs via getByRole, got {role_tab_count}"
+            play_btn = page.get_by_role("button", name=re.compile(r"Mode:\s*PLAY", re.I))
+            assert play_btn.count() == 1, f"missing Mode: PLAY button via getByRole (count={play_btn.count()})"
+            play_btn.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(80)
+            st_after_play = page.evaluate("() => window.__VUX_WORKBENCH__.getStatus()")
+            live_text_after_play = (page.get_by_role("status").text_content() or "").strip()
+            assert st_after_play["mode"] == 0, f"keyboard Enter on projected Play button did not switch mode to 0: {st_after_play}"
+            assert st_after_play["a11yActionCount"] >= 1, f"expected a11yActionCount >= 1: {st_after_play}"
+            assert "Play mode" in live_text_after_play, f"role=status live text did not reflect Play mode: {live_text_after_play!r}"
+
+            # Activate a projected pane tab via keyboard Enter
+            second_tab = page.get_by_role("tab").nth(2)
+            second_tab.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(80)
+            st_after_tab = page.evaluate("() => window.__VUX_WORKBENCH__.getStatus()")
+            assert st_after_tab["pane"] != "canvas", f"projected tab Enter did not switch pane: {st_after_tab}"
+
+            # 8. Real IME compositionstart -> compositionupdate("にほん") -> compositionend("日本語") round-trip + invalid UTF-8 negative control
+            ime_res = page.evaluate("""() => {
+                const wb = window.__VUX_WORKBENCH__;
+                const s0 = wb.getStatus();
+                const head0 = s0.arenaHead;
+                const reparse0 = s0.fullReparses;
+                const ime = document.getElementById("vux-compat-ime");
+                if (!ime) return { ok: false, error: "missing #vux-compat-ime" };
+                ime.dispatchEvent(new CompositionEvent("compositionstart", { data: "に" }));
+                ime.dispatchEvent(new CompositionEvent("compositionupdate", { data: "にほん" }));
+                const activeMid = wb.getStatus().imeActive;
+                ime.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語" }));
+                const s1 = wb.getStatus();
+                // Negative control: malformed UTF-8 into TLV 0x0009 -> -22 & 0 B arena delta
+                const badRc = wb.pushTlv(0x0009, new Uint8Array([0x02, 0xFF, 0xFE]));
+                const s2 = wb.getStatus();
+                return {
+                    ok: true,
+                    activeMid,
+                    imeCommitCount: s1.imeCommitCount,
+                    reparseDelta: s1.fullReparses - reparse0,
+                    arenaDelta: Math.max(0, s2.arenaHead - head0),
+                    badRc,
+                    renderedDomUiPixels: wb.getRenderedDomUiPixels(),
+                };
+            }""")
+            assert ime_res["ok"] is True, f"IME check error: {ime_res}"
+            assert ime_res["activeMid"] is True, f"IME compositionupdate did not set imeActive: {ime_res}"
+            assert ime_res["imeCommitCount"] >= 1, f"IME compositionend did not commit: {ime_res}"
+            assert ime_res["reparseDelta"] == 0, f"IME commit triggered full reparse: {ime_res}"
+            assert ime_res["arenaDelta"] == 0, f"IME round-trip leaked arena bytes: {ime_res}"
+            assert ime_res["badRc"] == -22, f"Malformed UTF-8 IME payload not rejected with -22: {ime_res}"
+            assert ime_res["renderedDomUiPixels"] == 0, f"IME bridge rendered non-zero pixels: {ime_res}"
+
+            # 9. Budget truncation negative control: 400 candidate nodes strictly capped at <= 256
+            budget_res = page.evaluate("""() => {
+                const wb = window.__VUX_WORKBENCH__;
+                const synth = [];
+                for (let i = 0; i < 400; i++) {
+                    synth.push({ id: 5000 + i, role: "button", name: `Synthetic Node ${i}`, pressed: false, disabled: false });
+                }
+                const count = wb.syncProjectedA11yTree(synth);
+                return {
+                    count,
+                    renderedDomUiPixels: wb.getRenderedDomUiPixels(),
+                };
+            }""")
+            assert budget_res["count"] == 256, f"400-node overflow was not capped to 256: {budget_res}"
+            assert budget_res["renderedDomUiPixels"] == 0, f"256-node projection rendered non-zero pixels: {budget_res}"
 
             browser.close()
 
@@ -224,6 +306,13 @@ def main() -> int:
             "neg_arena_delta_bytes": neg1["arenaDelta"],
             "compat_deltas_applied": compat_res["status"]["compatDeltas"],
             "compat_rendered_dom_ui_pixels": compat_res["renderedDomUiPixels"],
+            "compat_a11y_projected_nodes": compat_res["a11y"]["projectedNodeCount"],
+            "compat_a11y_role_buttons": role_btn_count,
+            "compat_a11y_role_tabs": role_tab_count,
+            "compat_a11y_live_text_non_empty": len(live_text_after_play) > 0,
+            "compat_ime_commits": ime_res["imeCommitCount"],
+            "compat_ime_bad_utf8_rc": ime_res["badRc"],
+            "compat_a11y_budget_cap_400_to": budget_res["count"],
             "console_errors": 0,
             "page_errors": 0,
             "http_errors": 0,
@@ -232,6 +321,60 @@ def main() -> int:
         }
         RECEIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
         RECEIPT_PATH.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+        a11y_payload = {
+            "schema_version": "vux-proof-v1",
+            "gate_id": "VUX-SPEC-13-P0-BROWSER-A11Y-IME",
+            "spec": "VUX-SPEC-13",
+            "phase": "P0",
+            "certified_default": {
+                "conformance_tier": st0["conformanceTier"],
+                "cert_code": st0["certCode"],
+                "dom_ui_elements": dom_cnt,
+                "rendered_dom_ui_pixels": dom_px,
+                "depth_bits": st0["depthBits"],
+                "stencil_bits": st0["stencilBits"],
+                "module_a_imports": st0["modAImportsCount"],
+            },
+            "compat_mode": {
+                "conformance_tier": compat_res["a11y"]["conformanceTier"],
+                "cert_code": compat_res["a11y"]["certCode"],
+                "rendered_dom_ui_pixels": compat_res["renderedDomUiPixels"],
+                "projected_nodes": compat_res["a11y"]["projectedNodeCount"],
+                "max_node_budget": 256,
+                "overflow_400_capped_to": budget_res["count"],
+                "playwright_role_buttons": role_btn_count,
+                "playwright_role_tabs": role_tab_count,
+                "keyboard_enter_switched_mode_to_play": st_after_play["mode"] == 0,
+                "keyboard_enter_switched_pane": st_after_tab["pane"] != "canvas",
+                "live_region_text": live_text_after_play,
+                "ime_composing_active_mid": ime_res["activeMid"],
+                "ime_commit_count": ime_res["imeCommitCount"],
+                "ime_reparse_delta": ime_res["reparseDelta"],
+                "ime_arena_delta_bytes": ime_res["arenaDelta"],
+                "ime_invalid_utf8_rc": ime_res["badRc"],
+            },
+            "checks": [
+                {"name": "certified_zero_dom_and_zero_imports", "passed": dom_cnt == 0 and dom_px == 0 and st0["modAImportsCount"] == 0},
+                {"name": "compat_zero_rendered_dom_ui_pixels", "passed": compat_res["renderedDomUiPixels"] == 0 and budget_res["renderedDomUiPixels"] == 0},
+                {"name": "compat_cert_0001_conformance_tag", "passed": compat_res["a11y"]["conformanceTier"] == "compat" and compat_res["a11y"]["certCode"] == "CERT-0001"},
+                {"name": "playwright_get_by_role_operability", "passed": role_btn_count >= 3 and role_tab_count >= 7 and st_after_play["mode"] == 0 and st_after_tab["pane"] != "canvas"},
+                {"name": "live_region_real_text_content", "passed": "Play mode" in live_text_after_play},
+                {"name": "ime_composition_multibyte_utf8_zero_leak", "passed": ime_res["activeMid"] and ime_res["imeCommitCount"] >= 1 and ime_res["reparseDelta"] == 0 and ime_res["arenaDelta"] == 0},
+                {"name": "ime_invalid_utf8_negative_control_rc_neg22", "passed": ime_res["badRc"] == -22},
+                {"name": "a11y_budget_overflow_400_capped_256", "passed": budget_res["count"] == 256},
+            ],
+            "passed_count": 8,
+            "failed_count": 0,
+            "all_passed": True,
+            "status": "ACCEPTED",
+        }
+        a11y_sha = hashlib.sha256(
+            json.dumps(a11y_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        a11y_receipt = {**a11y_payload, "deterministic_payload_sha256": a11y_sha}
+        A11Y_RECEIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        A11Y_RECEIPT_PATH.write_text(json.dumps(a11y_receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(json.dumps(receipt, indent=2))
         return 0
     finally:

@@ -12,6 +12,7 @@
 //! zero native OS widget bitmaps).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use parley::{
@@ -22,16 +23,17 @@ use vello_cpu::color::AlphaColor;
 use vello_cpu::kurbo::{Affine, BezPath, Cap, Circle, Join, Point, Rect, RoundedRect, Shape, Stroke};
 use vello_cpu::peniko::{ColorStop, ColorStops, Extend, Gradient, LinearGradientPosition};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
-use vux_math::OklchColor;
+use vux_math::{MotionProfile, OklchColor};
 
-use crate::icons::{VectorIconName, icon_to_bezpath};
+use crate::icons::{IconAnimKind, VectorIconName, animated_icon_to_bezpath, icon_to_bezpath};
 use crate::layout::{
     ComputedLayout, LayoutRect, context_menu_overlay_rect, menubar_overlay_rect,
     select_overlay_rect, toast_overlay_rect,
 };
 use crate::scene::{
     SplatCamera, SplatSourceRef, TextAlignMode, ToastLevel, UiNode, UiNodeId, UiNodeKind, UiTree,
-    VectorChartKind, VectorDrawCmd, oklch_to_srgb_u8,
+    VectorChartKind, VectorDrawCmd, effective_table_col_widths, oklch_to_srgb_u8,
+    table_visible_row_indices,
 };
 use crate::text_edit::build_ime_wavy_underline;
 
@@ -116,18 +118,35 @@ struct InlineLabelKey {
     max_w_q: Option<u32>,
 }
 
-const MAX_INLINE_LABEL_CACHE: usize = 2048;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GeomPathKey {
+    RoundedRect {
+        w_q4: u32,
+        h_q4: u32,
+        rad_q4: u32,
+    },
+    Icon {
+        icon_disc: u16,
+        size_q4: u32,
+    },
+}
 
-/// Reusable `vello_cpu` SIMD + multithreaded pure-vector renderer with inline Parley label cache
-/// and persistent framebuffer reuse (`VUX-STRESS-03` zero-allocation hot frames).
+const MAX_INLINE_LABEL_CACHE: usize = 2048;
+const MAX_PATH_CACHE: usize = 4096;
+
+/// Reusable `vello_cpu` SIMD + multithreaded pure-vector renderer with inline Parley label cache,
+/// geometry-keyed `BezPath` cache (`VUX-SPEC-13` §5.1.1), and persistent framebuffer reuse
+/// (`VUX-STRESS-03` zero-allocation hot frames).
 pub struct VelloVectorRenderer {
     resources: Resources,
     cached_ctx: Option<(u16, u16, RenderContext)>,
     cached_pixmap: Option<(u16, u16, Pixmap)>,
     render_mode: RenderMode,
+    pub motion_profile: MotionProfile,
     inline_font_cx: FontContext,
     inline_layout_cx: LayoutContext<[u8; 4]>,
     inline_labels: BTreeMap<InlineLabelKey, Layout<[u8; 4]>>,
+    path_cache: BTreeMap<GeomPathKey, Arc<BezPath>>,
 }
 
 impl Default for VelloVectorRenderer {
@@ -143,9 +162,82 @@ impl VelloVectorRenderer {
             cached_ctx: None,
             cached_pixmap: None,
             render_mode: RenderMode::Solid,
+            motion_profile: MotionProfile::Full,
             inline_font_cx: FontContext::new(),
             inline_layout_cx: LayoutContext::new(),
             inline_labels: BTreeMap::new(),
+            path_cache: BTreeMap::new(),
+        }
+    }
+
+    /// Number of cached local-origin vector `BezPath`s currently resident in `path_cache`.
+    pub fn path_cache_len(&self) -> usize {
+        self.path_cache.len()
+    }
+
+    /// Clears the geometry-keyed `BezPath` cache deterministically.
+    pub fn clear_path_cache(&mut self) {
+        self.path_cache.clear();
+    }
+
+    fn cached_rounded_rect_path(&mut self, w: f64, h: f64, rad: f64) -> Arc<BezPath> {
+        let key = GeomPathKey::RoundedRect {
+            w_q4: (w.max(0.0) * 16.0).round() as u32,
+            h_q4: (h.max(0.0) * 16.0).round() as u32,
+            rad_q4: (rad.max(0.0) * 16.0).round() as u32,
+        };
+        if let Some(p) = self.path_cache.get(&key) {
+            return Arc::clone(p);
+        }
+        if self.path_cache.len() >= MAX_PATH_CACHE {
+            self.path_cache.clear();
+        }
+        let path = Arc::new(RoundedRect::from_rect(Rect::new(0.0, 0.0, w, h), rad).to_path(0.1));
+        self.path_cache.insert(key, Arc::clone(&path));
+        path
+    }
+
+    fn cached_icon_path(&mut self, icon: VectorIconName, size: f64) -> Arc<BezPath> {
+        let key = GeomPathKey::Icon {
+            icon_disc: icon as u16,
+            size_q4: (size.max(0.0) * 16.0).round() as u32,
+        };
+        if let Some(p) = self.path_cache.get(&key) {
+            return Arc::clone(p);
+        }
+        if self.path_cache.len() >= MAX_PATH_CACHE {
+            self.path_cache.clear();
+        }
+        let path = Arc::new(icon_to_bezpath(icon, 0.0, 0.0, size));
+        self.path_cache.insert(key, Arc::clone(&path));
+        path
+    }
+
+    fn fill_rounded_cached(&mut self, ctx: &mut RenderContext, cur_xf: Affine, r: Rect, rad: f64) {
+        if rad <= 0.25 {
+            ctx.fill_rect(&r);
+        } else {
+            let path = self.cached_rounded_rect_path(r.width(), r.height(), rad);
+            ctx.set_transform(cur_xf * Affine::translate((r.x0, r.y0)));
+            ctx.fill_path(&path);
+            ctx.set_transform(cur_xf);
+        }
+    }
+
+    fn stroke_rounded_cached(
+        &mut self,
+        ctx: &mut RenderContext,
+        cur_xf: Affine,
+        r: Rect,
+        rad: f64,
+    ) {
+        if rad <= 0.25 {
+            ctx.stroke_rect(&r);
+        } else {
+            let path = self.cached_rounded_rect_path(r.width(), r.height(), rad);
+            ctx.set_transform(cur_xf * Affine::translate((r.x0, r.y0)));
+            ctx.stroke_path(&path);
+            ctx.set_transform(cur_xf);
         }
     }
 
@@ -232,7 +324,8 @@ impl VelloVectorRenderer {
         ctx.set_paint(rgba_color(bg));
         ctx.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
 
-        ctx.set_transform(Affine::scale(sf));
+        let base_xf = Affine::scale(sf);
+        ctx.set_transform(base_xf);
 
         // Pass 2: Normal document subtree with viewport/clip culling
         let mut visited = BTreeSet::new();
@@ -244,6 +337,7 @@ impl VelloVectorRenderer {
             false,
             false,
             vp_clip,
+            base_xf,
             &mut visited,
             &mut nodes_drawn,
             &mut glyphs_drawn,
@@ -292,6 +386,7 @@ impl VelloVectorRenderer {
                     true,
                     false,
                     vp_clip,
+                    base_xf,
                     &mut m_visited,
                     &mut nodes_drawn,
                     &mut glyphs_drawn,
@@ -369,7 +464,8 @@ impl VelloVectorRenderer {
         };
         ctx.set_paint(rgba_color(bg));
         ctx.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
-        ctx.set_transform(Affine::scale(sf));
+        let base_xf = Affine::scale(sf);
+        ctx.set_transform(base_xf);
 
         let mut visited = BTreeSet::new();
         self.render_subtree(
@@ -380,6 +476,7 @@ impl VelloVectorRenderer {
             false,
             false,
             vp_clip,
+            base_xf,
             &mut visited,
             &mut nodes_drawn,
             &mut glyphs_drawn,
@@ -426,6 +523,7 @@ impl VelloVectorRenderer {
                     true,
                     false,
                     vp_clip,
+                    base_xf,
                     &mut m_visited,
                     &mut nodes_drawn,
                     &mut glyphs_drawn,
@@ -534,7 +632,8 @@ impl VelloVectorRenderer {
             }
             _ => RenderContext::new(w, h),
         };
-        ctx.set_transform(Affine::scale(sf));
+        let base_xf = Affine::scale(sf);
+        ctx.set_transform(base_xf);
         let mut visited = BTreeSet::new();
         self.render_subtree(
             &mut ctx,
@@ -544,6 +643,7 @@ impl VelloVectorRenderer {
             false,
             true,
             vp_clip,
+            base_xf,
             &mut visited,
             &mut nodes_drawn,
             &mut glyphs_drawn,
@@ -578,7 +678,7 @@ impl VelloVectorRenderer {
 
         if !splat_viewports.is_empty() {
             ctx.reset();
-            ctx.set_transform(Affine::scale(sf));
+            ctx.set_transform(base_xf);
             for sv in &splat_viewports {
                 let mut sv_visited = BTreeSet::new();
                 self.render_subtree(
@@ -589,6 +689,7 @@ impl VelloVectorRenderer {
                     false,
                     false,
                     vp_clip,
+                    base_xf,
                     &mut sv_visited,
                     &mut nodes_drawn,
                     &mut glyphs_drawn,
@@ -606,7 +707,7 @@ impl VelloVectorRenderer {
         let mut modal_layer_rgba8 = vec![0u8; (w as usize) * (h as usize) * 4];
         if !live_modals.is_empty() {
             ctx.reset();
-            ctx.set_transform(Affine::scale(sf));
+            ctx.set_transform(base_xf);
             for &modal_id in &computed.modal_roots {
                 if !live_modals.contains(&modal_id)
                     || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
@@ -633,6 +734,7 @@ impl VelloVectorRenderer {
                         true,
                         false,
                         vp_clip,
+                        base_xf,
                         &mut m_visited,
                         &mut nodes_drawn,
                         &mut glyphs_drawn,
@@ -673,6 +775,7 @@ impl VelloVectorRenderer {
         allow_modal: bool,
         skip_splat_viewports: bool,
         active_clip: LayoutRect,
+        parent_xf: Affine,
         visited: &mut BTreeSet<UiNodeId>,
         nodes_drawn: &mut usize,
         glyphs_drawn: &mut usize,
@@ -723,19 +826,43 @@ impl VelloVectorRenderer {
             );
         // Viewport & scroll-clip culling: O(visible) rendering even for 10,000-node ScrollViews!
         let sub_bounds = computed.subtree_bounds.get(&node_id).copied().unwrap_or(rect);
-        if !sub_bounds.intersects_strict(&active_clip, 0.0) {
+        let node_xf_spec = tree
+            .node_transforms
+            .get(&node_id)
+            .copied()
+            .map(|t| t.sanitized());
+        let has_affine_motion = node_xf_spec.is_some_and(|t| !t.is_identity());
+        if !has_affine_motion && !sub_bounds.intersects_strict(&active_clip, 0.0) {
             return;
         }
-        let visible_in_clip = rect.intersects_strict(&active_clip, 0.0);
+        let visible_in_clip = has_affine_motion || rect.intersects_strict(&active_clip, 0.0);
         if !visible_in_clip && (node.children.is_empty() || pushes_clip) {
             return;
         }
 
-        let op = if node.paint.opacity.is_finite() {
+        let local_xf = if let Some(t) = node_xf_spec
+            && !t.is_identity()
+        {
+            let cx = rect.x as f64 + rect.w as f64 * 0.5;
+            let cy = rect.y as f64 + rect.h as f64 * 0.5;
+            let local = Affine::translate((cx + t.tx as f64, cy + t.ty as f64))
+                * Affine::scale_non_uniform(t.sx as f64, t.sy as f64)
+                * Affine::translate((-cx, -cy));
+            let combined = parent_xf * local;
+            ctx.set_transform(combined);
+            combined
+        } else {
+            parent_xf
+        };
+
+        let base_op = if node.paint.opacity.is_finite() {
             node.paint.opacity.clamp(0.0, 1.0)
         } else {
             1.0
         };
+        let xf_op = node_xf_spec.map_or(1.0, |t| t.opacity);
+        let perm_op = if node.permission.is_denied() { 0.62 } else { 1.0 };
+        let op = (base_op * xf_op * perm_op).clamp(0.0, 1.0);
         let pushed_opacity = op < 0.999;
         if pushed_opacity {
             ctx.push_opacity_layer(op);
@@ -743,9 +870,9 @@ impl VelloVectorRenderer {
 
         if visible_in_clip {
             if is_splat_vp {
-                self.draw_node_border_only(ctx, tree, node, rect);
+                self.draw_node_border_only(ctx, local_xf, tree, node, rect);
             } else {
-                self.draw_node_chrome(ctx, tree, node, rect);
+                self.draw_node_chrome(ctx, local_xf, tree, node, rect);
             }
             *nodes_drawn += 1;
         }
@@ -794,6 +921,7 @@ impl VelloVectorRenderer {
 
             self.draw_widget_details(
                 ctx,
+                local_xf,
                 tree,
                 computed,
                 node,
@@ -811,19 +939,58 @@ impl VelloVectorRenderer {
             }
         );
         if !skip_children {
-            for &cid in &node.children {
-                self.render_subtree(
-                    ctx,
-                    tree,
-                    computed,
-                    cid,
-                    false,
-                    skip_splat_viewports,
-                    next_clip,
-                    visited,
-                    nodes_drawn,
-                    glyphs_drawn,
-                );
+            let can_bsearch_y = computed.monotonic_y_scrollviews.contains(&node_id)
+                && !tree
+                    .node_transforms
+                    .keys()
+                    .any(|k| computed.clip_rects.contains_key(k));
+            if can_bsearch_y {
+                let clip_top = next_clip.y;
+                let clip_bot = next_clip.y + next_clip.h;
+                let start = node.children.partition_point(|&cid| {
+                    computed
+                        .subtree_bounds
+                        .get(&cid)
+                        .is_some_and(|sb| sb.y + sb.h <= clip_top)
+                });
+                for &cid in &node.children[start..] {
+                    if computed
+                        .subtree_bounds
+                        .get(&cid)
+                        .is_some_and(|sb| sb.y >= clip_bot)
+                    {
+                        break;
+                    }
+                    self.render_subtree(
+                        ctx,
+                        tree,
+                        computed,
+                        cid,
+                        false,
+                        skip_splat_viewports,
+                        next_clip,
+                        local_xf,
+                        visited,
+                        nodes_drawn,
+                        glyphs_drawn,
+                    );
+                }
+            } else {
+                for &cid in &node.children {
+                    self.render_subtree(
+                        ctx,
+                        tree,
+                        computed,
+                        cid,
+                        false,
+                        skip_splat_viewports,
+                        next_clip,
+                        local_xf,
+                        visited,
+                        nodes_drawn,
+                        glyphs_drawn,
+                    );
+                }
             }
         }
 
@@ -838,17 +1005,21 @@ impl VelloVectorRenderer {
             ctx.pop_clip();
             if visible_in_clip && (is_vector_canvas || is_splat_vp) {
                 // Re-stroke container frame on top so inner geometry never overpaints rounded borders.
-                self.draw_node_border_only(ctx, tree, node, rect);
+                self.draw_node_border_only(ctx, local_xf, tree, node, rect);
             }
         }
         if pushed_opacity {
             ctx.pop_layer();
         }
+        if has_affine_motion {
+            ctx.set_transform(parent_xf);
+        }
     }
 
     fn draw_node_chrome(
-        &self,
+        &mut self,
         ctx: &mut RenderContext,
+        cur_xf: Affine,
         tree: &UiTree,
         node: &UiNode,
         r: LayoutRect,
@@ -872,7 +1043,7 @@ impl VelloVectorRenderer {
             let w = if node.a11y.focused { 1.8 } else { 1.0 };
             ctx.set_paint(rgba_color(col));
             ctx.set_stroke(Stroke::new(w));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
             return;
         }
 
@@ -899,36 +1070,58 @@ impl VelloVectorRenderer {
                 0.0
             };
             let angle = angle_deg.to_radians();
-            let cx = (kr.x0 + kr.x1) * 0.5;
-            let cy = (kr.y0 + kr.y1) * 0.5;
             let half_dx = (kr.width() * 0.5) * angle.cos();
             let half_dy = (kr.height() * 0.5) * angle.sin();
-            let gradient = Gradient {
-                kind: LinearGradientPosition {
-                    start: Point::new(cx - half_dx, cy - half_dy),
-                    end: Point::new(cx + half_dx, cy + half_dy),
-                }
-                .into(),
-                stops: ColorStops::from(
-                    &[
-                        ColorStop::from((0.0f32, rgba_color(grad.start))),
-                        ColorStop::from((1.0f32, rgba_color(grad.end))),
-                    ][..],
-                ),
-                extend: Extend::Pad,
-                ..Default::default()
-            };
-            ctx.set_paint(gradient);
-            fill_rounded(ctx, kr, rad);
+            if rad <= 0.25 {
+                let cx = (kr.x0 + kr.x1) * 0.5;
+                let cy = (kr.y0 + kr.y1) * 0.5;
+                let gradient = Gradient {
+                    kind: LinearGradientPosition {
+                        start: Point::new(cx - half_dx, cy - half_dy),
+                        end: Point::new(cx + half_dx, cy + half_dy),
+                    }
+                    .into(),
+                    stops: ColorStops::from(
+                        &[
+                            ColorStop::from((0.0f32, rgba_color(grad.start))),
+                            ColorStop::from((1.0f32, rgba_color(grad.end))),
+                        ][..],
+                    ),
+                    extend: Extend::Pad,
+                    ..Default::default()
+                };
+                ctx.set_paint(gradient);
+                ctx.fill_rect(&kr);
+            } else {
+                let cx = kr.width() * 0.5;
+                let cy = kr.height() * 0.5;
+                let gradient = Gradient {
+                    kind: LinearGradientPosition {
+                        start: Point::new(cx - half_dx, cy - half_dy),
+                        end: Point::new(cx + half_dx, cy + half_dy),
+                    }
+                    .into(),
+                    stops: ColorStops::from(
+                        &[
+                            ColorStop::from((0.0f32, rgba_color(grad.start))),
+                            ColorStop::from((1.0f32, rgba_color(grad.end))),
+                        ][..],
+                    ),
+                    extend: Extend::Pad,
+                    ..Default::default()
+                };
+                ctx.set_paint(gradient);
+                self.fill_rounded_cached(ctx, cur_xf, kr, rad);
+            }
         } else if let Some(bg) = node.paint.background {
             ctx.set_paint(rgba_color(bg));
-            fill_rounded(ctx, kr, rad);
+            self.fill_rounded_cached(ctx, cur_xf, kr, rad);
         }
 
         // Subtle interactive hover highlight sheen
         if tree.hovered_node == Some(node.id) && node.is_interactive() && !node.a11y.disabled {
             ctx.set_paint(rgba_color([255, 255, 255, 18]));
-            fill_rounded(ctx, kr, rad);
+            self.fill_rounded_cached(ctx, cur_xf, kr, rad);
         }
 
         // 3. Crisp vector border stroke (or visible keyboard focus ring)
@@ -947,17 +1140,41 @@ impl VelloVectorRenderer {
             };
             ctx.set_paint(rgba_color(stroke_col));
             ctx.set_stroke(Stroke::new(bw as f64));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
         } else if node.a11y.focused && node.is_interactive() {
             ctx.set_paint(rgba_color([108, 168, 255, 255]));
             ctx.set_stroke(Stroke::new(2.0));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
+        }
+
+        // Pure-vector RBAC lock indicator painted strictly inside existing bounds (0.0 px layout delta)
+        if !node.permission.allows_mutation() && node.is_interactive() && r.w >= 24.0 && r.h >= 24.0 {
+            let lx = (r.x + r.w - 13.0) as f64;
+            let ly = (r.y + 6.0) as f64;
+            let col = if node.permission.is_denied() {
+                [235, 118, 128, 225]
+            } else {
+                [172, 192, 224, 215]
+            };
+            let mut shackle = BezPath::new();
+            shackle.move_to((lx + 2.0, ly + 4.0));
+            shackle.quad_to((lx + 4.5, ly - 0.5), (lx + 7.0, ly + 4.0));
+            ctx.set_paint(rgba_color(col));
+            ctx.set_stroke(Stroke::new(1.3).with_caps(Cap::Round));
+            ctx.stroke_path(&shackle);
+            let body = Rect::new(lx + 1.0, ly + 4.0, lx + 8.0, ly + 9.5);
+            if self.render_mode == RenderMode::Wireframe {
+                self.stroke_rounded_cached(ctx, cur_xf, body, 1.5);
+            } else {
+                self.fill_rounded_cached(ctx, cur_xf, body, 1.5);
+            }
         }
     }
 
     fn draw_node_border_only(
-        &self,
+        &mut self,
         ctx: &mut RenderContext,
+        cur_xf: Affine,
         tree: &UiTree,
         node: &UiNode,
         r: LayoutRect,
@@ -972,7 +1189,7 @@ impl VelloVectorRenderer {
         if self.render_mode == RenderMode::Wireframe {
             ctx.set_paint(rgba_color([120, 255, 180, 220]));
             ctx.set_stroke(Stroke::new(1.5));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
             return;
         }
         let bw = if node.paint.border_width.is_finite() {
@@ -990,11 +1207,11 @@ impl VelloVectorRenderer {
             };
             ctx.set_paint(rgba_color(stroke_col));
             ctx.set_stroke(Stroke::new(bw as f64));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
         } else if node.a11y.focused {
             ctx.set_paint(rgba_color([108, 168, 255, 255]));
             ctx.set_stroke(Stroke::new(2.0));
-            stroke_rounded(ctx, kr, rad);
+            self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
         }
     }
 
@@ -1046,7 +1263,8 @@ impl VelloVectorRenderer {
             | UiNodeKind::Spinner { .. }
             | UiNodeKind::Badge { .. }
             | UiNodeKind::Checkbox { .. }
-            | UiNodeKind::Switch { .. } => ((rect.h - pl.height()) * 0.5).max(pad_top_raw),
+            | UiNodeKind::Switch { .. }
+            | UiNodeKind::SlideToConfirm { .. } => ((rect.h - pl.height()) * 0.5).max(pad_top_raw),
             UiNodeKind::Accordion { .. } => 9.0,
             _ => pad_top_raw,
         };
@@ -1154,6 +1372,7 @@ impl VelloVectorRenderer {
     fn draw_widget_details(
         &mut self,
         ctx: &mut RenderContext,
+        cur_xf: Affine,
         tree: &UiTree,
         computed: &ComputedLayout,
         node: &UiNode,
@@ -1252,6 +1471,82 @@ impl VelloVectorRenderer {
                     ctx.set_paint(rgba_color([245, 248, 255, 255]));
                     ctx.fill_path(&thumb);
                 }
+            }
+            UiNodeKind::SlideToConfirm {
+                progress,
+                confirmed,
+                ..
+            } => {
+                let p = if *confirmed {
+                    1.0
+                } else if progress.is_finite() {
+                    progress.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let thumb_d = ((r.h - 8.0) as f64).clamp(36.0, (r.h as f64).max(36.0));
+                let span = ((r.w as f64) - thumb_d - 8.0).max(1.0);
+                let tx = (r.x as f64) + 4.0 + span * (p as f64);
+                let ty = (r.y as f64) + ((r.h as f64) - thumb_d) * 0.5;
+                let fill_col = if *confirmed {
+                    [44, 184, 132, 255]
+                } else {
+                    [58, 134, 255, 255]
+                };
+                if p > 0.01 {
+                    let fill_rect = Rect::new(
+                        (r.x + 2.0) as f64,
+                        (r.y + 2.0) as f64,
+                        (tx + thumb_d * 0.5).min((r.x + r.w - 2.0) as f64),
+                        (r.y + r.h - 2.0) as f64,
+                    );
+                    let frad = ((r.h - 4.0) * 0.5).max(4.0) as f64;
+                    if wf {
+                        ctx.set_paint(rgba_color([120, 255, 180, 220]));
+                        ctx.set_stroke(Stroke::new(1.2));
+                        stroke_rounded(ctx, fill_rect, frad);
+                    } else {
+                        ctx.set_paint(rgba_color([
+                            fill_col[0],
+                            fill_col[1],
+                            fill_col[2],
+                            140,
+                        ]));
+                        fill_rounded(ctx, fill_rect, frad);
+                    }
+                }
+                let thumb_rect = Rect::new(tx, ty, tx + thumb_d, ty + thumb_d);
+                let trad = thumb_d * 0.5;
+                if wf {
+                    ctx.set_paint(rgba_color([255, 196, 64, 255]));
+                    ctx.set_stroke(Stroke::new(1.5));
+                    stroke_rounded(ctx, thumb_rect, trad);
+                } else {
+                    ctx.set_paint(rgba_color([244, 248, 255, 255]));
+                    fill_rounded(ctx, thumb_rect, trad);
+                    ctx.set_paint(rgba_color(fill_col));
+                    ctx.set_stroke(Stroke::new(1.6));
+                    stroke_rounded(ctx, thumb_rect, trad);
+                }
+                let ico = if *confirmed {
+                    VectorIconName::Check
+                } else {
+                    VectorIconName::ChevronRight
+                };
+                let ico_sz = (thumb_d * 0.5).clamp(14.0, 22.0);
+                let ico_path = icon_to_bezpath(
+                    ico,
+                    tx + (thumb_d - ico_sz) * 0.5,
+                    ty + (thumb_d - ico_sz) * 0.5,
+                    ico_sz,
+                );
+                ctx.set_paint(rgba_color(if wf {
+                    [255, 255, 255, 255]
+                } else {
+                    [22, 32, 52, 255]
+                }));
+                ctx.set_stroke(Stroke::new(2.0).with_caps(Cap::Round).with_join(Join::Round));
+                ctx.stroke_path(&ico_path);
             }
             UiNodeKind::Progress { value, max } => {
                 let t = if value.is_finite() && max.is_finite() && *max > 0.0 {
@@ -1562,6 +1857,13 @@ impl VelloVectorRenderer {
                 selected_row,
                 scroll_y,
                 row_height,
+                selected_rows,
+                focused_cell,
+                editing_cell,
+                edit_buffer,
+                col_width_overrides,
+                filter_query,
+                ..
             } => {
                 let header_h = 32.0f32;
                 let rh = if row_height.is_finite() && *row_height >= 18.0 {
@@ -1584,16 +1886,11 @@ impl VelloVectorRenderer {
                     ctx.set_paint(rgba_color([26, 34, 52, 255]));
                     ctx.fill_rect(&hr);
                 }
-                let total_w: f32 = columns
-                    .iter()
-                    .map(|c| c.width.max(40.0))
-                    .sum::<f32>()
-                    .max(1.0);
-                let scale = r.w / total_w;
+                let widths = effective_table_col_widths(columns, col_width_overrides, r.w);
                 let mut col_x = Vec::with_capacity(columns.len());
                 let mut cx = r.x;
                 for (ci, col) in columns.iter().enumerate() {
-                    let cw = col.width.max(40.0) * scale;
+                    let cw = widths.get(ci).copied().unwrap_or(100.0);
                     col_x.push((cx, cw));
                     self.draw_inline_label(
                         ctx,
@@ -1617,16 +1914,33 @@ impl VelloVectorRenderer {
                         ctx.set_stroke(Stroke::new(1.8).with_caps(Cap::Round));
                         ctx.stroke_path(&p);
                     }
+                    // Column divider grip line
+                    let div_x = (cx + cw) as f64;
+                    let mut dpath = BezPath::new();
+                    dpath.move_to((div_x, (r.y + 6.0) as f64));
+                    dpath.line_to((div_x, (r.y + header_h - 6.0) as f64));
+                    ctx.set_paint(rgba_color([72, 88, 120, 180]));
+                    ctx.set_stroke(Stroke::new(1.0));
+                    ctx.stroke_path(&dpath);
                     cx += cw;
                 }
-                // Virtualized visible rows O(visible_rows) even for 10,000+ rows!
+                // Virtualized visible rows O(visible_rows) honoring filter_query!
+                let visible_indices = table_visible_row_indices(rows, filter_query);
                 let body_h = (r.h - header_h).max(0.0);
                 let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
-                let first_row = ((sy / rh).floor() as usize).min(rows.len());
+                let first_vis = ((sy / rh).floor() as usize).min(visible_indices.len());
                 let visible_count = ((body_h / rh).ceil() as usize) + 2;
-                let last_row = (first_row + visible_count).min(rows.len());
-                for (ridx, row) in rows.iter().enumerate().take(last_row).skip(first_row) {
-                    let ry = r.y + header_h + (ridx as f32) * rh - sy;
+                let last_vis = (first_vis + visible_count).min(visible_indices.len());
+                for (vis_idx, &orig_row) in visible_indices
+                    .iter()
+                    .enumerate()
+                    .take(last_vis)
+                    .skip(first_vis)
+                {
+                    let Some(row) = rows.get(orig_row) else {
+                        continue;
+                    };
+                    let ry = r.y + header_h + (vis_idx as f32) * rh - sy;
                     if ry + rh < r.y + header_h || ry > r.y + r.h {
                         continue;
                     }
@@ -1636,11 +1950,13 @@ impl VelloVectorRenderer {
                         (r.x + r.w - 8.0) as f64,
                         (ry + rh) as f64,
                     );
+                    let is_selected =
+                        *selected_row == Some(orig_row) || selected_rows.contains(&orig_row);
                     if !wf {
-                        if *selected_row == Some(ridx) {
+                        if is_selected {
                             ctx.set_paint(rgba_color([46, 86, 158, 170]));
                             ctx.fill_rect(&row_rect);
-                        } else if ridx % 2 == 1 {
+                        } else if vis_idx % 2 == 1 {
                             ctx.set_paint(rgba_color([255, 255, 255, 10]));
                             ctx.fill_rect(&row_rect);
                         }
@@ -1649,19 +1965,57 @@ impl VelloVectorRenderer {
                         ctx.set_stroke(Stroke::new(0.8));
                         ctx.stroke_rect(&row_rect);
                     }
-                    for (ci, cell) in row.iter().enumerate() {
-                        if let Some(&(ccx, ccw)) = col_x.get(ci) {
+                    for (ci, &(ccx, ccw)) in col_x.iter().enumerate() {
+                        let cell_rect = Rect::new(
+                            (ccx + 2.0) as f64,
+                            (ry + 2.0) as f64,
+                            (ccx + ccw - 2.0).max(ccx + 6.0) as f64,
+                            (ry + rh - 2.0).max(ry + 6.0) as f64,
+                        );
+                        let is_editing = *editing_cell == Some((orig_row, ci));
+                        let is_focused = *focused_cell == Some((orig_row, ci));
+                        if is_editing {
+                            if !wf {
+                                ctx.set_paint(rgba_color([16, 22, 36, 255]));
+                                fill_rounded(ctx, cell_rect, 4.0);
+                            }
+                            ctx.set_paint(rgba_color([96, 174, 255, 255]));
+                            ctx.set_stroke(Stroke::new(1.5));
+                            stroke_rounded(ctx, cell_rect, 4.0);
+                            let edit_txt = edit_buffer
+                                .as_ref()
+                                .map(|b| b.value.as_str())
+                                .unwrap_or("");
                             self.draw_inline_label(
                                 ctx,
-                                cell,
-                                ccx + 10.0,
+                                edit_txt,
+                                ccx + 8.0,
                                 ry + (rh - 16.0) * 0.5,
                                 13.0,
-                                400.0,
-                                node.text_style.color,
-                                Some((ccw - 16.0).max(20.0)),
+                                500.0,
+                                [248, 251, 255, 255],
+                                Some((ccw - 14.0).max(20.0)),
                                 glyphs_drawn,
                             );
+                        } else {
+                            if is_focused {
+                                ctx.set_paint(rgba_color([108, 168, 255, 220]));
+                                ctx.set_stroke(Stroke::new(1.2));
+                                stroke_rounded(ctx, cell_rect, 3.0);
+                            }
+                            if let Some(cell) = row.get(ci) {
+                                self.draw_inline_label(
+                                    ctx,
+                                    cell,
+                                    ccx + 10.0,
+                                    ry + (rh - 16.0) * 0.5,
+                                    13.0,
+                                    400.0,
+                                    node.text_style.color,
+                                    Some((ccw - 16.0).max(20.0)),
+                                    glyphs_drawn,
+                                );
+                            }
                         }
                     }
                 }
@@ -1819,13 +2173,13 @@ impl VelloVectorRenderer {
                 size,
                 stroke_width,
                 color,
+                anim,
             } => {
                 let s = (if size.is_finite() { *size } else { 20.0 })
                     .min(r.w.min(r.h))
                     .max(8.0) as f64;
                 let ox = (r.x as f64) + ((r.w as f64) - s) * 0.5;
                 let oy = (r.y as f64) + ((r.h as f64) - s) * 0.5;
-                let path = icon_to_bezpath(*icon, ox, oy, s);
                 let col = if wf { [120, 255, 180, 255] } else { *color };
                 ctx.set_paint(rgba_color(col));
                 ctx.set_stroke(
@@ -1833,7 +2187,16 @@ impl VelloVectorRenderer {
                         .with_caps(Cap::Round)
                         .with_join(Join::Round),
                 );
-                ctx.stroke_path(&path);
+                if anim.kind == IconAnimKind::None {
+                    let cached = self.cached_icon_path(*icon, s);
+                    ctx.set_transform(cur_xf * Affine::translate((ox, oy)));
+                    ctx.stroke_path(&cached);
+                    ctx.set_transform(cur_xf);
+                } else {
+                    let path =
+                        animated_icon_to_bezpath(*icon, *anim, ox, oy, s, self.motion_profile);
+                    ctx.stroke_path(&path);
+                }
             }
             UiNodeKind::VectorChart {
                 kind,

@@ -1,0 +1,55 @@
+{
+  "schema_version": "vux-webgpu-probe-e2e/v1",
+  "gate_id": "VUX-SPEC-13-P3-BROWSER-WEBGPU-PROBE",
+  "spec": "VUX-SPEC-13",
+  "phase": "P3",
+  "single_canvas_invariant": true,
+  "zero_z_buffer_invariant": true,
+  "checks": {
+    "splats_webgpu_optin": {
+      "url_query": "gpu=webgpu",
+      "active_backend": "webgpu",
+      "webgpu_supported": true,
+      "adapter_info": {
+        "vendor": "nvidia",
+        "architecture": "lovelace",
+        "device": "",
+        "description": ""
+      },
+      "fallback_reason": null,
+      "dom_ui_element_count": 0,
+      "canvas_count": 1,
+      "depth_bits": 0,
+      "stencil_bits": 0,
+      "gl_error": 0,
+      "splat_count": 100000,
+      "luma_std": 73.95,
+      "errors": 0,
+      "ok": true
+    },
+    "splats_webgpu_forced_fallback": {
+      "url_query": "gpu=webgpu&force_fallback=1",
+      "active_backend": "webgl2",
+      "webgpu_supported": true,
+      "adapter_info": {
+        "vendor": "nvidia",
+        "architecture": "lovelace",
+        "device": "",
+        "description": ""
+      },
+      "fallback_reason": "forced fallback via force_fallback=1",
+      "dom_ui_element_count": 0,
+      "canvas_count": 1,
+      "depth_bits": 0,
+      "stencil_bits": 0,
+      "gl_error": 0,
+      "splat_count": 1695,
+      "luma_std": 47.97,
+      "errors": 0,
+      "ok": true
+    }
+  },
+  "all_passed": true,
+  "status": "ACCEPTED",
+  "deterministic_payload_sha256": "3f5a879ca58988761e4186e22e5be3b9d1b97deb47a0e406c92b3da5cdb672ab"
+}

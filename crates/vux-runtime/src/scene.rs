@@ -9,10 +9,59 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use vux_math::splat::{GaussianSplat2D, GaussianSplat3D, SplatRenderMode};
 use vux_math::{Camera3D, OklchColor, Vec2, Vec3, linear_srgb_to_srgb8, oklch_to_linear_srgb_clamped};
 
-use crate::icons::VectorIconName;
+use crate::enterprise::PermissionPolicy;
+use crate::icons::{IconAnimation, VectorIconName};
 use crate::keymap::{CursorHint, KeyCode, Modifiers};
+use crate::motion::{AnimProperty, MotionController, RenderTransform2D, RuntimeSpringSpec};
 use crate::text_edit::{TextBuffer, char_index_to_byte};
 use crate::theme::ThemeKind;
+
+/// Returns original row indices visible under case-insensitive substring `filter_query`.
+/// Empty/whitespace `filter_query` returns `0..rows.len()`.
+pub fn table_visible_row_indices(rows: &[Vec<String>], filter_query: &str) -> Vec<usize> {
+    let trimmed = filter_query.trim();
+    if trimmed.is_empty() {
+        return (0..rows.len()).collect();
+    }
+    let needle = trimmed.to_ascii_lowercase();
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.iter().any(|cell| cell.to_ascii_lowercase().contains(&needle)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Computes effective column pixel widths for a [`UiNodeKind::Table`], honoring user resize
+/// overrides (`col_width_overrides`, clamped to `40.0..=1200.0`) while preserving proportional
+/// scaling when no explicit override is active.
+pub fn effective_table_col_widths(
+    columns: &[TableColumn],
+    overrides: &BTreeMap<usize, f32>,
+    total_rect_w: f32,
+) -> Vec<f32> {
+    if columns.is_empty() {
+        return Vec::new();
+    }
+    let raw: Vec<f32> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            overrides
+                .get(&i)
+                .copied()
+                .filter(|w| w.is_finite())
+                .unwrap_or(if c.width.is_finite() { c.width } else { 120.0 })
+                .clamp(40.0, 1200.0)
+        })
+        .collect();
+    if overrides.is_empty() && total_rect_w.is_finite() && total_rect_w > 1.0 {
+        let sum: f32 = raw.iter().sum::<f32>().max(1.0);
+        let scale = total_rect_w / sum;
+        raw.into_iter().map(|w| w * scale).collect()
+    } else {
+        raw
+    }
+}
 
 /// Unique node identifier within a [`UiTree`].
 pub type UiNodeId = u64;
@@ -661,6 +710,21 @@ pub enum UiNodeKind {
         selected_row: Option<usize>,
         scroll_y: f32,
         row_height: f32,
+        // --- VUX-SPEC-13 P2 Enterprise Extensions ---
+        #[serde(default)]
+        selected_rows: BTreeSet<usize>,
+        #[serde(default)]
+        focused_cell: Option<(usize, usize)>,
+        #[serde(default)]
+        editing_cell: Option<(usize, usize)>,
+        #[serde(default)]
+        edit_buffer: Option<TextBuffer>,
+        #[serde(default)]
+        col_width_overrides: BTreeMap<usize, f32>,
+        #[serde(default)]
+        filter_query: String,
+        #[serde(default)]
+        editable: bool,
     },
     TreeView {
         items: Vec<TreeItem>,
@@ -719,6 +783,8 @@ pub enum UiNodeKind {
         size: f32,
         stroke_width: f32,
         color: [u8; 4],
+        #[serde(default)]
+        anim: IconAnimation,
     },
     VectorChart {
         kind: VectorChartKind,
@@ -761,6 +827,17 @@ pub enum UiNodeKind {
         semantics: SplatAccessibilitySummary,
         clusters: Vec<SplatClusterLandmark>,
     },
+    /// High-intent slide-to-confirm micro-interaction (`VUX-SPEC-13` §4.2.2, 36th `UiNodeKind`).
+    SlideToConfirm {
+        label: String,
+        confirm_label: String,
+        action_id: String,
+        /// Clamped thumb progress in `[0.0, 1.0]`.
+        progress: f32,
+        /// Activation threshold in `[0.5, 0.99]`, default `0.85`.
+        threshold: f32,
+        confirmed: bool,
+    },
 }
 
 /// A retained UI node in [`UiTree`].
@@ -775,6 +852,8 @@ pub struct UiNode {
     pub paint: PaintSpec,
     pub text_style: TextStyle,
     pub a11y: A11yProps,
+    #[serde(default)]
+    pub permission: PermissionPolicy,
     pub children: Vec<UiNodeId>,
 }
 
@@ -819,6 +898,19 @@ impl UiNode {
                 layout.min_height = SizeLength::Px(42.0);
                 layout.min_width = SizeLength::Px(180.0);
                 layout.padding = [4.0, 8.0, 6.0, 8.0];
+            }
+            UiNodeKind::SlideToConfirm { .. } => {
+                layout.min_height = SizeLength::Px(44.0);
+                layout.min_width = SizeLength::Px(220.0);
+                layout.padding = [4.0, 14.0, 4.0, 46.0];
+                paint.background = Some([24, 31, 46, 255]);
+                paint.border_color = Some([76, 98, 138, 255]);
+                paint.border_width = 1.5;
+                paint.corner_radius = 22.0;
+                text_style.weight = 600.0;
+                text_style.align = TextAlignMode::Center;
+                text_style.color = [238, 244, 255, 255];
+                text_style.wrap = false;
             }
             UiNodeKind::Progress { .. } => {
                 layout.height = SizeLength::Px(12.0);
@@ -1060,6 +1152,7 @@ impl UiNode {
             paint,
             text_style,
             a11y: A11yProps::default(),
+            permission: PermissionPolicy::Allowed,
             children: Vec::new(),
         }
     }
@@ -1075,6 +1168,7 @@ impl UiNode {
                 | UiNodeKind::Switch { .. }
                 | UiNodeKind::RadioGroup { .. }
                 | UiNodeKind::Slider { .. }
+                | UiNodeKind::SlideToConfirm { .. }
                 | UiNodeKind::Select { .. }
                 | UiNodeKind::Combobox { .. }
                 | UiNodeKind::ColorPicker { .. }
@@ -1094,7 +1188,13 @@ impl UiNode {
     pub fn is_text_editable(&self) -> bool {
         matches!(
             self.kind,
-            UiNodeKind::Input { .. } | UiNodeKind::Textarea { .. } | UiNodeKind::Combobox { .. }
+            UiNodeKind::Input { .. }
+                | UiNodeKind::Textarea { .. }
+                | UiNodeKind::Combobox { .. }
+                | UiNodeKind::Table {
+                    editing_cell: Some(_),
+                    ..
+                }
         )
     }
 
@@ -1117,6 +1217,18 @@ impl UiNode {
             | UiNodeKind::Slider { label, .. }
             | UiNodeKind::Badge { label }
             | UiNodeKind::Spinner { label, .. } => Some(label.as_str()),
+            UiNodeKind::SlideToConfirm {
+                label,
+                confirm_label,
+                confirmed,
+                ..
+            } => {
+                if *confirmed {
+                    Some(confirm_label.as_str())
+                } else {
+                    Some(label.as_str())
+                }
+            }
             UiNodeKind::Input { value, placeholder, .. } => {
                 if value.is_empty() {
                     Some(placeholder.as_str())
@@ -1220,6 +1332,19 @@ pub enum UiEvent {
     CanvasPointerDrag { node_id: UiNodeId, rel_x: f64, rel_y: f64 },
     CanvasPointerUp { node_id: UiNodeId, rel_x: f64, rel_y: f64 },
     CanvasWheel { node_id: UiNodeId, rel_x: f64, rel_y: f64, delta_x: f32, delta_y: f32 },
+    // --- VUX-SPEC-13 P2 Motion, Micro-Interaction & Enterprise Events ---
+    SlideConfirmed { node_id: UiNodeId, action_id: String },
+    SlideProgressChanged { node_id: UiNodeId, progress: f32 },
+    PermissionDenied { node_id: UiNodeId, reason: String },
+    TableSelectionChanged { node_id: UiNodeId, rows: Vec<usize> },
+    TableColumnResized { node_id: UiNodeId, col: usize, width: f32 },
+    TableCellEdited {
+        node_id: UiNodeId,
+        row: usize,
+        col: usize,
+        old_value: String,
+        new_value: String,
+    },
 }
 
 /// Retained arena-backed UI tree with deterministic `BTreeMap` indexing and interactive mutations.
@@ -1249,11 +1374,33 @@ pub struct UiTree {
     /// Optional explicit cursor hints attached to any widget node.
     #[serde(default)]
     pub node_cursors: BTreeMap<UiNodeId, CursorHint>,
+    /// Per-node pure 2D affine render transforms (driven by [`MotionController`] without layout rebuild).
+    #[serde(default)]
+    pub node_transforms: BTreeMap<UiNodeId, RenderTransform2D>,
+    /// Persisted Tier-1 spring specifications (populated by `VUX-DSL` bridge or widget snap-back).
+    #[serde(default)]
+    pub node_spring_specs: BTreeMap<UiNodeId, RuntimeSpringSpec>,
+    /// Active column divider resize drag state `(table_id, col_idx, start_x, orig_width)`.
+    #[serde(skip)]
+    pub pending_table_col_resize: Option<(UiNodeId, usize, f32, f32)>,
     /// Monotonic structural/state version counter enabling O(1) layout/text cache validation.
     #[serde(default)]
     pub version: u64,
+    /// Monotonic geometry-affecting version counter (NOT bumped on pure affine motion steps).
+    #[serde(default)]
+    pub geometry_version: u64,
+    /// Monotonic affine/motion version counter bumped on transform/spring steps.
+    #[serde(default)]
+    pub affine_version: u64,
+    /// Globally unique instance identity distinguishing distinct `UiTree` instances even when
+    /// their initial `geometry_version` counters happen to match (`0` when deserialized).
+    #[serde(skip)]
+    pub tree_instance_id: u64,
     next_id: UiNodeId,
 }
+
+static NEXT_TREE_INSTANCE_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
 
 impl UiTree {
     pub fn new(background: [u8; 4]) -> Self {
@@ -1264,6 +1411,8 @@ impl UiTree {
         root_node.layout.gap = 12.0;
         let mut nodes = BTreeMap::new();
         nodes.insert(1, root_node);
+        let tree_instance_id =
+            NEXT_TREE_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             root: 1,
             background,
@@ -1276,7 +1425,13 @@ impl UiTree {
             indeterminate_checkboxes: BTreeSet::new(),
             node_tooltips: BTreeMap::new(),
             node_cursors: BTreeMap::new(),
+            node_transforms: BTreeMap::new(),
+            node_spring_specs: BTreeMap::new(),
+            pending_table_col_resize: None,
             version: 1,
+            geometry_version: 1,
+            affine_version: 1,
+            tree_instance_id,
             next_id: 2,
         }
     }
@@ -1284,6 +1439,43 @@ impl UiTree {
     #[inline]
     pub fn bump_version(&mut self) {
         self.version = self.version.wrapping_add(1);
+        self.geometry_version = self.geometry_version.wrapping_add(1);
+    }
+
+    /// Bumps ONLY `affine_version` (and `version`) without invalidating Taffy layout geometry.
+    #[inline]
+    pub fn bump_affine_version(&mut self) {
+        self.affine_version = self.affine_version.wrapping_add(1);
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// Updates a node's pure 2D affine render transform without triggering layout invalidation.
+    pub fn set_node_transform(&mut self, id: UiNodeId, transform: RenderTransform2D) {
+        let clean = transform.sanitized();
+        if clean.is_identity() {
+            self.node_transforms.remove(&id);
+        } else {
+            self.node_transforms.insert(id, clean);
+        }
+        self.bump_affine_version();
+    }
+
+    /// Checks whether mutating `node_id` is blocked by [`PermissionPolicy`], returning
+    /// `Some(UiEvent::PermissionDenied)` when mutation is disallowed.
+    pub fn permission_denial_event(&self, node_id: UiNodeId) -> Option<UiEvent> {
+        let node = self.nodes.get(&node_id)?;
+        if node.permission.allows_mutation() {
+            None
+        } else {
+            Some(UiEvent::PermissionDenied {
+                node_id,
+                reason: node
+                    .permission
+                    .denial_reason()
+                    .unwrap_or("mutation denied by permission policy")
+                    .to_string(),
+            })
+        }
     }
 
     pub fn add_node(&mut self, parent: UiNodeId, key: impl Into<String>, kind: UiNodeKind) -> UiNodeId {
@@ -1380,7 +1572,7 @@ impl UiTree {
         let Some(node) = self.nodes.get(&nid) else {
             return CursorHint::Default;
         };
-        if node.a11y.disabled {
+        if node.a11y.disabled || node.permission.is_denied() {
             return CursorHint::NotAllowed;
         }
         match node.kind {
@@ -1394,7 +1586,9 @@ impl UiTree {
                     CursorHint::RowResize
                 }
             }
-            UiNodeKind::Slider { .. } | UiNodeKind::ColorPicker { .. } => {
+            UiNodeKind::Slider { .. }
+            | UiNodeKind::SlideToConfirm { .. }
+            | UiNodeKind::ColorPicker { .. } => {
                 if self.active_node == Some(nid) {
                     CursorHint::Grabbing
                 } else {
@@ -1510,6 +1704,15 @@ impl UiTree {
     /// Uses layer-FIFO ordering matching `TaffyLayoutEngine` and halts strictly on any
     /// invisible node OR closed modal (`open == false`) so hidden/closed modals never leak.
     pub fn open_modal_roots(&self) -> Vec<UiNodeId> {
+        // Fast zero-allocation pre-check: 99% of frames have zero open modals, avoiding an O(N log N)
+        // BTreeSet traversal of the entire document tree on every scroll, layout, hit-test, and paint.
+        let any_open_modal = self
+            .nodes
+            .values()
+            .any(|n| n.visible && matches!(n.kind, UiNodeKind::Modal { open: true, .. }));
+        if !any_open_modal {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut processed = BTreeSet::new();
         let mut queue = std::collections::VecDeque::new();
@@ -1565,7 +1768,16 @@ impl UiTree {
     /// Returns `true` iff `target` is reachable inside the active interaction scope (either the
     /// topmost open modal's subtree when a modal is open, or the visible root tree otherwise).
     pub fn is_in_active_scope(&self, target: UiNodeId) -> bool {
+        let Some(t_node) = self.nodes.get(&target) else {
+            return false;
+        };
+        if !t_node.visible {
+            return false;
+        }
         let scope_root = self.active_modal_root().unwrap_or(self.root);
+        if target == scope_root {
+            return true;
+        }
         let mut visited = BTreeSet::new();
         self.subtree_contains_visible(scope_root, target, scope_root, &mut visited)
     }
@@ -1725,11 +1937,57 @@ impl UiTree {
                 | UiNodeKind::Select { .. }
                 | UiNodeKind::Combobox { .. },
             ) => self.handle_click_on(fid, 0.5),
-            Some(UiNodeKind::Input { value, .. }) => Some(UiEvent::TextSubmitted {
-                node_id: fid,
-                value: value.clone(),
-            }),
+            Some(UiNodeKind::SlideToConfirm { .. }) => {
+                if let Some(denial) = self.permission_denial_event(fid) {
+                    return Some(denial);
+                }
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::SlideToConfirm {
+                    action_id,
+                    progress,
+                    confirmed,
+                    ..
+                } = &mut node.kind
+                {
+                    if *confirmed {
+                        return None;
+                    }
+                    *progress = 1.0;
+                    *confirmed = true;
+                    let aid = action_id.clone();
+                    self.node_spring_specs.remove(&fid);
+                    self.bump_version();
+                    return Some(UiEvent::SlideConfirmed {
+                        node_id: fid,
+                        action_id: aid,
+                    });
+                }
+                None
+            }
+            Some(UiNodeKind::Table {
+                editing_cell,
+                focused_cell,
+                ..
+            }) => {
+                if editing_cell.is_some() {
+                    return self.commit_table_cell_edit(fid);
+                }
+                let (r, c) = focused_cell.unwrap_or((0, 0));
+                self.start_table_cell_edit(fid, r, c)
+            }
+            Some(UiNodeKind::Input { value, .. }) => {
+                if let Some(denial) = self.permission_denial_event(fid) {
+                    return Some(denial);
+                }
+                Some(UiEvent::TextSubmitted {
+                    node_id: fid,
+                    value: value.clone(),
+                })
+            }
             Some(UiNodeKind::Textarea { .. }) => {
+                if let Some(denial) = self.permission_denial_event(fid) {
+                    return Some(denial);
+                }
                 if let Some(node) = self.nodes.get_mut(&fid)
                     && let UiNodeKind::Textarea { buffer, .. } = &mut node.kind
                     && buffer.insert_newline()
@@ -1747,7 +2005,7 @@ impl UiTree {
         }
     }
 
-    /// Nudges a focused `Slider`, `NumberInput`, `RadioGroup`, `Tabs`, `Select`, or text caret.
+    /// Nudges a focused `Slider`, `SlideToConfirm`, `NumberInput`, `RadioGroup`, `Tabs`, `Select`, or text caret.
     pub fn nudge_focused(&mut self, dir: i32) -> Option<UiEvent> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
@@ -1769,6 +2027,20 @@ impl UiTree {
             return None;
         }
 
+        if matches!(
+            self.nodes.get(&fid).map(|n| &n.kind),
+            Some(
+                UiNodeKind::Slider { .. }
+                    | UiNodeKind::SlideToConfirm { .. }
+                    | UiNodeKind::NumberInput { .. }
+                    | UiNodeKind::RadioGroup { .. }
+                    | UiNodeKind::Select { .. }
+            )
+        ) && let Some(denial) = self.permission_denial_event(fid)
+        {
+            return Some(denial);
+        }
+
         let node = self.nodes.get_mut(&fid)?;
         if node.a11y.disabled || !node.visible {
             return None;
@@ -1785,6 +2057,46 @@ impl UiTree {
                     node_id: fid,
                     value: *value,
                 })
+            }
+            UiNodeKind::SlideToConfirm {
+                action_id,
+                progress,
+                threshold,
+                confirmed,
+                ..
+            } => {
+                if *confirmed {
+                    return None;
+                }
+                let thr = if threshold.is_finite() {
+                    threshold.clamp(0.5, 0.99)
+                } else {
+                    0.85
+                };
+                if dir < 0 {
+                    *progress = 0.0;
+                    Some(UiEvent::SlideProgressChanged {
+                        node_id: fid,
+                        progress: 0.0,
+                    })
+                } else {
+                    let cur = if progress.is_finite() { *progress } else { 0.0 };
+                    let next = (cur + 0.2).clamp(0.0, 1.0);
+                    if next >= thr {
+                        *progress = 1.0;
+                        *confirmed = true;
+                        Some(UiEvent::SlideConfirmed {
+                            node_id: fid,
+                            action_id: action_id.clone(),
+                        })
+                    } else {
+                        *progress = next;
+                        Some(UiEvent::SlideProgressChanged {
+                            node_id: fid,
+                            progress: next,
+                        })
+                    }
+                }
             }
             UiNodeKind::NumberInput {
                 value,
@@ -1878,8 +2190,31 @@ impl UiTree {
         ev
     }
 
-    /// Closes open floating popups first; if none were open, closes ONLY the topmost open modal.
+    /// Closes active inline edits, resets in-progress `SlideToConfirm`, closes floating popups,
+    /// or closes ONLY the topmost open modal.
     pub fn close_topmost_modal(&mut self) -> Option<UiEvent> {
+        if let Some(fid) = self.focused_node {
+            if self.cancel_table_cell_edit(fid) {
+                return None;
+            }
+            if let Some(node) = self.nodes.get_mut(&fid)
+                && let UiNodeKind::SlideToConfirm {
+                    progress,
+                    confirmed,
+                    ..
+                } = &mut node.kind
+                && !*confirmed
+                && *progress > 0.0
+            {
+                *progress = 0.0;
+                self.node_spring_specs.remove(&fid);
+                self.bump_version();
+                return Some(UiEvent::SlideProgressChanged {
+                    node_id: fid,
+                    progress: 0.0,
+                });
+            }
+        }
         if self.close_floating_overlays() {
             return None;
         }
@@ -1998,6 +2333,28 @@ impl UiTree {
             0.5
         };
 
+        // RBAC PermissionPolicy gate: block mutating interactions on ReadOnly / Denied controls
+        // without changing layout geometry (0.0 px delta).
+        let is_mutating_click = self.nodes.get(&node_id).is_some_and(|n| {
+            matches!(
+                n.kind,
+                UiNodeKind::Button { .. }
+                    | UiNodeKind::Checkbox { .. }
+                    | UiNodeKind::Switch { .. }
+                    | UiNodeKind::Slider { .. }
+                    | UiNodeKind::SlideToConfirm { .. }
+                    | UiNodeKind::NumberInput { .. }
+                    | UiNodeKind::RadioGroup { .. }
+                    | UiNodeKind::Select { .. }
+                    | UiNodeKind::Combobox { .. }
+                    | UiNodeKind::ColorPicker { .. }
+            )
+        });
+        if is_mutating_click && let Some(denial) = self.permission_denial_event(node_id) {
+            self.active_node = None;
+            return Some(denial);
+        }
+
         let node = self.nodes.get_mut(&node_id)?;
         node.a11y.focused = true;
 
@@ -2021,6 +2378,21 @@ impl UiTree {
                 Some(UiEvent::SliderChanged {
                     node_id,
                     value: *value,
+                })
+            }
+            UiNodeKind::SlideToConfirm {
+                progress,
+                confirmed,
+                ..
+            } => {
+                if *confirmed {
+                    return None;
+                }
+                *progress = (rx as f32).clamp(0.0, 1.0);
+                let p = *progress;
+                Some(UiEvent::SlideProgressChanged {
+                    node_id,
+                    progress: p,
                 })
             }
             UiNodeKind::NumberInput {
@@ -2205,6 +2577,23 @@ impl UiTree {
         if node.a11y.disabled || !node.visible {
             return None;
         }
+        if !node.permission.allows_mutation()
+            && matches!(
+                node.kind,
+                UiNodeKind::Slider { .. }
+                    | UiNodeKind::SlideToConfirm { .. }
+                    | UiNodeKind::ColorPicker { .. }
+            )
+        {
+            return Some(UiEvent::PermissionDenied {
+                node_id,
+                reason: node
+                    .permission
+                    .denial_reason()
+                    .unwrap_or("mutation denied by permission policy")
+                    .to_string(),
+            });
+        }
         let ev = match &mut node.kind {
             UiNodeKind::Slider { value, min, max, .. } => {
                 if !min.is_finite() || !max.is_finite() || *max <= *min {
@@ -2214,6 +2603,21 @@ impl UiTree {
                 Some(UiEvent::SliderChanged {
                     node_id,
                     value: *value,
+                })
+            }
+            UiNodeKind::SlideToConfirm {
+                progress,
+                confirmed,
+                ..
+            } => {
+                if *confirmed {
+                    return None;
+                }
+                *progress = (rx as f32).clamp(0.0, 1.0);
+                let p = *progress;
+                Some(UiEvent::SlideProgressChanged {
+                    node_id,
+                    progress: p,
                 })
             }
             UiNodeKind::ColorPicker {
@@ -2272,10 +2676,99 @@ impl UiTree {
         ev
     }
 
+    /// Completes an active pointer drag release on `node_id` (latching `SlideToConfirm` at
+    /// `progress >= threshold` or queuing a `SpringStepperQ30` snap-back to `0.0`).
+    pub fn release_pointer_on(&mut self, node_id: UiNodeId) -> Option<UiEvent> {
+        self.pending_table_col_resize = None;
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        if let Some(denial) = self.permission_denial_event(node_id)
+            && matches!(
+                self.nodes.get(&node_id).map(|n| &n.kind),
+                Some(UiNodeKind::SlideToConfirm { .. })
+            )
+        {
+            return Some(denial);
+        }
+        let mut queue_snapback = false;
+        let mut confirmed_action: Option<String> = None;
+        if let Some(node) = self.nodes.get_mut(&node_id)
+            && let UiNodeKind::SlideToConfirm {
+                action_id,
+                progress,
+                threshold,
+                confirmed,
+                ..
+            } = &mut node.kind
+        {
+            if *confirmed {
+                return None;
+            }
+            let thr = if threshold.is_finite() {
+                threshold.clamp(0.5, 0.99)
+            } else {
+                0.85
+            };
+            let cur = if progress.is_finite() {
+                progress.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if cur >= thr {
+                *progress = 1.0;
+                *confirmed = true;
+                confirmed_action = Some(action_id.clone());
+            } else if cur > 0.0 {
+                queue_snapback = true;
+            }
+        }
+        if let Some(action_id) = confirmed_action {
+            self.node_spring_specs.remove(&node_id);
+            self.bump_version();
+            return Some(UiEvent::SlideConfirmed { node_id, action_id });
+        }
+        if queue_snapback {
+            let snap_params = vux_math::SpringParams {
+                omega0: 28.0,
+                zeta: 1.0,
+                eps_pos: 1.0e-3,
+                eps_vel: 1.0e-3,
+            };
+            self.node_spring_specs.insert(
+                node_id,
+                RuntimeSpringSpec::from_spring_params(AnimProperty::SlideProgress, snap_params, 0.0),
+            );
+            self.bump_affine_version();
+        }
+        None
+    }
+
+    /// Completes pointer release and synchronizes any queued snap-back spring into `motion`
+    /// (snapping immediately in 1 tick under `MotionProfile::Still`).
+    pub fn release_pointer_on_with_motion(
+        &mut self,
+        node_id: UiNodeId,
+        motion: &mut MotionController,
+        dt_s: f64,
+    ) -> Option<UiEvent> {
+        let ev = self.release_pointer_on(node_id);
+        if self.node_spring_specs.contains_key(&node_id) {
+            let _ = motion.attach_from_tree(self, dt_s);
+            if motion.effective_profile() == vux_math::MotionProfile::Still {
+                let _ = motion.step(self, dt_s);
+            }
+        }
+        ev
+    }
+
     /// Selects an option inside a `Select` or `Combobox` dropdown and closes the overlay.
     pub fn select_option(&mut self, node_id: UiNodeId, index: usize) -> Option<UiEvent> {
         if !self.is_in_active_scope(node_id) {
             return None;
+        }
+        if let Some(denial) = self.permission_denial_event(node_id) {
+            return Some(denial);
         }
         let node = self.nodes.get_mut(&node_id)?;
         if node.a11y.disabled || !node.visible {
@@ -2369,14 +2862,18 @@ impl UiTree {
         })
     }
 
-    /// Selects a row in [`UiNodeKind::Table`].
+    /// Selects a single row in [`UiNodeKind::Table`] (plain click semantics).
     pub fn select_table_row(&mut self, node_id: UiNodeId, row: usize) -> Option<UiEvent> {
         if !self.is_in_active_scope(node_id) {
             return None;
         }
         let node = self.nodes.get_mut(&node_id)?;
         let UiNodeKind::Table {
-            rows, selected_row, ..
+            rows,
+            selected_row,
+            selected_rows,
+            focused_cell,
+            ..
         } = &mut node.kind
         else {
             return None;
@@ -2385,8 +2882,397 @@ impl UiTree {
             return None;
         }
         *selected_row = Some(row);
+        selected_rows.clear();
+        selected_rows.insert(row);
+        let col = focused_cell.map_or(0, |(_, c)| c);
+        *focused_cell = Some((row, col));
         self.bump_version();
         Some(UiEvent::TableRowSelected { node_id, row })
+    }
+
+    /// Multi-row selection handler for [`UiNodeKind::Table`] supporting plain click,
+    /// `Ctrl/Cmd+Click` toggle, and `Shift+Click` inclusive visible range over filtered indices.
+    pub fn select_table_row_with_modifiers(
+        &mut self,
+        node_id: UiNodeId,
+        orig_row: usize,
+        mods: Modifiers,
+    ) -> Vec<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return Vec::new();
+        }
+        let Some(node) = self.nodes.get_mut(&node_id) else {
+            return Vec::new();
+        };
+        let UiNodeKind::Table {
+            rows,
+            selected_row,
+            selected_rows,
+            focused_cell,
+            filter_query,
+            ..
+        } = &mut node.kind
+        else {
+            return Vec::new();
+        };
+        if orig_row >= rows.len() {
+            return Vec::new();
+        }
+        let vis = table_visible_row_indices(rows, filter_query);
+        if mods.shift {
+            let anchor_orig = selected_row.unwrap_or(orig_row);
+            let a_pos = vis.iter().position(|&r| r == anchor_orig);
+            let b_pos = vis.iter().position(|&r| r == orig_row);
+            if let (Some(ai), Some(bi)) = (a_pos, b_pos) {
+                let (lo, hi) = if ai <= bi { (ai, bi) } else { (bi, ai) };
+                for &r in &vis[lo..=hi] {
+                    selected_rows.insert(r);
+                }
+            } else {
+                selected_rows.insert(orig_row);
+            }
+            *selected_row = Some(orig_row);
+        } else if mods.any_command() {
+            if !selected_rows.remove(&orig_row) {
+                selected_rows.insert(orig_row);
+                *selected_row = Some(orig_row);
+            } else if *selected_row == Some(orig_row) {
+                *selected_row = selected_rows.iter().next().copied();
+            }
+        } else {
+            selected_rows.clear();
+            selected_rows.insert(orig_row);
+            *selected_row = Some(orig_row);
+        }
+        let col = focused_cell.map_or(0, |(_, c)| c);
+        *focused_cell = Some((orig_row, col));
+        let sel_vec: Vec<usize> = selected_rows.iter().copied().collect();
+        self.bump_version();
+        vec![
+            UiEvent::TableRowSelected {
+                node_id,
+                row: orig_row,
+            },
+            UiEvent::TableSelectionChanged {
+                node_id,
+                rows: sel_vec,
+            },
+        ]
+    }
+
+    /// Updates a [`UiNodeKind::Table`] case-insensitive row filter query.
+    pub fn set_table_filter(&mut self, node_id: UiNodeId, query: impl Into<String>) -> bool {
+        let Some(node) = self.nodes.get_mut(&node_id) else {
+            return false;
+        };
+        if let UiNodeKind::Table {
+            filter_query,
+            scroll_y,
+            ..
+        } = &mut node.kind
+        {
+            *filter_query = query.into();
+            *scroll_y = 0.0;
+            self.bump_version();
+            return true;
+        }
+        false
+    }
+
+    /// Resizes column `col` of [`UiNodeKind::Table`], clamping width to `40.0..=1200.0`.
+    pub fn resize_table_column(
+        &mut self,
+        node_id: UiNodeId,
+        col: usize,
+        new_width: f32,
+    ) -> Option<UiEvent> {
+        if !new_width.is_finite() || !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::Table {
+            columns,
+            col_width_overrides,
+            ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        if col >= columns.len() {
+            return None;
+        }
+        let clamped = new_width.clamp(40.0, 1200.0);
+        col_width_overrides.insert(col, clamped);
+        self.bump_version();
+        Some(UiEvent::TableColumnResized {
+            node_id,
+            col,
+            width: clamped,
+        })
+    }
+
+    /// Begins permission-gated inline editing on cell `(orig_row, col)` of an editable [`UiNodeKind::Table`].
+    pub fn start_table_cell_edit(
+        &mut self,
+        node_id: UiNodeId,
+        orig_row: usize,
+        col: usize,
+    ) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let is_editable_table = self.nodes.get(&node_id).is_some_and(|n| {
+            matches!(n.kind, UiNodeKind::Table { editable: true, .. })
+        });
+        if !is_editable_table {
+            return None;
+        }
+        if let Some(denial) = self.permission_denial_event(node_id) {
+            return Some(denial);
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::Table {
+            columns,
+            rows,
+            focused_cell,
+            editing_cell,
+            edit_buffer,
+            editable,
+            ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        if !*editable || orig_row >= rows.len() || col >= columns.len() {
+            return None;
+        }
+        let current = rows[orig_row].get(col).cloned().unwrap_or_default();
+        let mut buf = TextBuffer::single_line(current);
+        let end = buf.value.len();
+        buf.set_caret_byte(end, false);
+        *focused_cell = Some((orig_row, col));
+        *editing_cell = Some((orig_row, col));
+        *edit_buffer = Some(buf);
+        self.bump_version();
+        None
+    }
+
+    /// Commits the active inline cell editor of [`UiNodeKind::Table`] back to `rows[orig_row][col]`.
+    pub fn commit_table_cell_edit(&mut self, node_id: UiNodeId) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        if let Some(denial) = self.permission_denial_event(node_id) {
+            let _ = self.cancel_table_cell_edit(node_id);
+            return Some(denial);
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let UiNodeKind::Table {
+            rows,
+            editing_cell,
+            edit_buffer,
+            ..
+        } = &mut node.kind
+        else {
+            return None;
+        };
+        let (orig_row, col) = editing_cell.take()?;
+        let new_value = edit_buffer.take().map(|b| b.value).unwrap_or_default();
+        if orig_row >= rows.len() {
+            return None;
+        }
+        if rows[orig_row].len() <= col {
+            rows[orig_row].resize(col + 1, String::new());
+        }
+        let old_value = core::mem::replace(&mut rows[orig_row][col], new_value.clone());
+        self.bump_version();
+        Some(UiEvent::TableCellEdited {
+            node_id,
+            row: orig_row,
+            col,
+            old_value,
+            new_value,
+        })
+    }
+
+    /// Cancels an active inline cell editor on [`UiNodeKind::Table`] without mutating data.
+    pub fn cancel_table_cell_edit(&mut self, node_id: UiNodeId) -> bool {
+        let Some(node) = self.nodes.get_mut(&node_id) else {
+            return false;
+        };
+        if let UiNodeKind::Table {
+            editing_cell,
+            edit_buffer,
+            ..
+        } = &mut node.kind
+            && editing_cell.is_some()
+        {
+            *editing_cell = None;
+            *edit_buffer = None;
+            self.bump_version();
+            return true;
+        }
+        false
+    }
+
+    /// Keyboard grid navigation (`Arrow*`, `Home`/`End`, `Space`, `Enter`/`F2`) for focused [`UiNodeKind::Table`].
+    pub fn handle_table_grid_key(
+        &mut self,
+        node_id: UiNodeId,
+        key: KeyCode,
+        mods: Modifiers,
+        viewport_body_h: f32,
+    ) -> Vec<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return Vec::new();
+        }
+        let is_editing = self.nodes.get(&node_id).is_some_and(|n| {
+            matches!(n.kind, UiNodeKind::Table { editing_cell: Some(_), .. })
+        });
+        if is_editing {
+            return match key {
+                KeyCode::Enter => self.commit_table_cell_edit(node_id).into_iter().collect(),
+                KeyCode::Escape => {
+                    let _ = self.cancel_table_cell_edit(node_id);
+                    Vec::new()
+                }
+                _ => self.handle_edit_key(key, mods, None).into_iter().collect(),
+            };
+        }
+
+        match key {
+            KeyCode::Enter | KeyCode::F(2) => {
+                let target_cell = self.nodes.get(&node_id).and_then(|n| match &n.kind {
+                    UiNodeKind::Table {
+                        rows,
+                        columns,
+                        focused_cell,
+                        filter_query,
+                        ..
+                    } => {
+                        if columns.is_empty() {
+                            return None;
+                        }
+                        let vis = table_visible_row_indices(rows, filter_query);
+                        if vis.is_empty() {
+                            return None;
+                        }
+                        Some(focused_cell.unwrap_or((vis[0], 0)))
+                    }
+                    _ => None,
+                });
+                if let Some((r, c)) = target_cell {
+                    return self.start_table_cell_edit(node_id, r, c).into_iter().collect();
+                }
+                return Vec::new();
+            }
+            _ => {}
+        }
+
+        let Some(node) = self.nodes.get_mut(&node_id) else {
+            return Vec::new();
+        };
+        let UiNodeKind::Table {
+            columns,
+            rows,
+            selected_row,
+            selected_rows,
+            focused_cell,
+            scroll_y,
+            row_height,
+            filter_query,
+            ..
+        } = &mut node.kind
+        else {
+            return Vec::new();
+        };
+        let ncols = columns.len();
+        if ncols == 0 {
+            return Vec::new();
+        }
+        let vis = table_visible_row_indices(rows, filter_query);
+        if vis.is_empty() {
+            return Vec::new();
+        }
+        let (cur_vis_idx, cur_col) = match *focused_cell {
+            Some((orig_r, c)) => (
+                vis.iter().position(|&r| r == orig_r).unwrap_or(0),
+                c.min(ncols - 1),
+            ),
+            None => (0, 0),
+        };
+        let mut next_vis = cur_vis_idx;
+        let mut next_col = cur_col;
+        let mut out_events = Vec::new();
+        let mut changed = false;
+
+        match key {
+            KeyCode::ArrowUp => {
+                next_vis = cur_vis_idx.saturating_sub(1);
+                changed = true;
+            }
+            KeyCode::ArrowDown => {
+                next_vis = (cur_vis_idx + 1).min(vis.len() - 1);
+                changed = true;
+            }
+            KeyCode::ArrowLeft => {
+                next_col = cur_col.saturating_sub(1);
+                changed = true;
+            }
+            KeyCode::ArrowRight => {
+                next_col = (cur_col + 1).min(ncols - 1);
+                changed = true;
+            }
+            KeyCode::Home => {
+                next_col = 0;
+                changed = true;
+            }
+            KeyCode::End => {
+                next_col = ncols - 1;
+                changed = true;
+            }
+            KeyCode::Space => {
+                let orig_r = vis[cur_vis_idx];
+                if !selected_rows.remove(&orig_r) {
+                    selected_rows.insert(orig_r);
+                    *selected_row = Some(orig_r);
+                } else if *selected_row == Some(orig_r) {
+                    *selected_row = selected_rows.iter().next().copied();
+                }
+                *focused_cell = Some((orig_r, cur_col));
+                out_events.push(UiEvent::TableSelectionChanged {
+                    node_id,
+                    rows: selected_rows.iter().copied().collect(),
+                });
+                changed = true;
+            }
+            _ => {}
+        }
+
+        if changed {
+            let next_orig = vis[next_vis];
+            *focused_cell = Some((next_orig, next_col));
+            let rh = if row_height.is_finite() && *row_height >= 18.0 {
+                *row_height
+            } else {
+                28.0
+            };
+            let body_h = if viewport_body_h.is_finite() && viewport_body_h > rh {
+                viewport_body_h
+            } else {
+                180.0
+            };
+            let row_top = (next_vis as f32) * rh;
+            let row_bot = row_top + rh;
+            let cur_sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+            if row_top < cur_sy {
+                *scroll_y = row_top;
+            } else if row_bot > cur_sy + body_h {
+                *scroll_y = (row_bot - body_h).max(0.0);
+            }
+            self.bump_version();
+        }
+        out_events
     }
 
     /// Toggles expand/collapse or selects an item in [`UiNodeKind::TreeView`].
@@ -2471,10 +3357,13 @@ impl UiTree {
     }
 
     /// Sets numeric or text value directly (used by AccessKit `Action::SetValue` / assistive tech),
-    /// strictly enforcing modal scope, visibility, and enabled invariants.
+    /// strictly enforcing modal scope, visibility, enabled, and RBAC permission invariants.
     pub fn set_text_value(&mut self, node_id: UiNodeId, new_val: &str) -> Option<UiEvent> {
         if !self.is_in_active_scope(node_id) {
             return None;
+        }
+        if let Some(denial) = self.permission_denial_event(node_id) {
+            return Some(denial);
         }
         if matches!(
             self.nodes.get(&node_id).map(|n| &n.kind),
@@ -2520,6 +3409,9 @@ impl UiTree {
         if !new_val.is_finite() || !self.is_in_active_scope(node_id) {
             return None;
         }
+        if let Some(denial) = self.permission_denial_event(node_id) {
+            return Some(denial);
+        }
         let node = self.nodes.get_mut(&node_id)?;
         if node.a11y.disabled || !node.visible {
             return None;
@@ -2553,11 +3445,14 @@ impl UiTree {
         }
     }
 
-    /// Routes typed text into the currently focused `Input`, `Textarea`, or `Combobox` node.
+    /// Routes typed text into the currently focused `Input`, `Textarea`, `Combobox`, or inline `Table` editor.
     pub fn handle_text_input(&mut self, text: &str) -> Option<UiEvent> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
             return None;
+        }
+        if let Some(denial) = self.permission_denial_event(fid) {
+            return Some(denial);
         }
         let kind_tag = {
             let n = self.nodes.get(&fid)?;
@@ -2568,6 +3463,10 @@ impl UiTree {
                 UiNodeKind::Input { .. } => 1u8,
                 UiNodeKind::Textarea { .. } => 2u8,
                 UiNodeKind::Combobox { .. } => 3u8,
+                UiNodeKind::Table {
+                    editing_cell: Some(_),
+                    ..
+                } => 4u8,
                 _ => 0u8,
             }
         };
@@ -2617,6 +3516,23 @@ impl UiTree {
                 }
                 None
             }
+            4 => {
+                let node = self.nodes.get_mut(&fid)?;
+                if let UiNodeKind::Table {
+                    edit_buffer: Some(buf),
+                    ..
+                } = &mut node.kind
+                    && buf.insert_text(text)
+                {
+                    let val = buf.value.clone();
+                    self.bump_version();
+                    return Some(UiEvent::TextChanged {
+                        node_id: fid,
+                        value: val,
+                    });
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -2652,9 +3568,18 @@ impl UiTree {
                 UiNodeKind::Input { .. } => 1u8,
                 UiNodeKind::Textarea { .. } => 2u8,
                 UiNodeKind::Combobox { .. } => 3u8,
+                UiNodeKind::Table {
+                    editing_cell: Some(_),
+                    ..
+                } => 4u8,
                 _ => 0u8,
             }
         };
+        let is_mutating_edit_key = matches!(key, KeyCode::Backspace | KeyCode::Delete)
+            || (mods.any_command() && matches!(key, KeyCode::Char('z' | 'y' | 'v')));
+        if kind_tag != 0 && is_mutating_edit_key && let Some(denial) = self.permission_denial_event(fid) {
+            return Some(denial);
+        }
         if kind_tag == 3 {
             if key == KeyCode::Backspace
                 && let Some(node) = self.nodes.get_mut(&fid)
@@ -2767,6 +3692,20 @@ impl UiTree {
                     value: val,
                 });
             }
+        } else if let UiNodeKind::Table {
+            edit_buffer: Some(buffer),
+            ..
+        } = &mut node.kind
+        {
+            let changed = apply(buffer);
+            let val = buffer.value.clone();
+            self.bump_version();
+            if changed {
+                return Some(UiEvent::TextChanged {
+                    node_id: fid,
+                    value: val,
+                });
+            }
         }
         None
     }
@@ -2790,6 +3729,9 @@ impl UiTree {
     pub fn cut_focused_selection(&mut self) -> Option<(String, UiEvent)> {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
+            return None;
+        }
+        if self.permission_denial_event(fid).is_some() {
             return None;
         }
         match self.nodes.get(&fid).map(|n| &n.kind) {
@@ -2869,6 +3811,9 @@ impl UiTree {
         let fid = self.focused_node?;
         if !self.is_in_active_scope(fid) {
             return None;
+        }
+        if let Some(denial) = self.permission_denial_event(fid) {
+            return Some(denial);
         }
         match self.nodes.get(&fid).map(|n| &n.kind) {
             Some(UiNodeKind::Input { .. }) => {
@@ -2966,7 +3911,87 @@ impl UiTree {
         }
     }
 
+    /// Sets explicit clamped `(scroll_x, scroll_y)` on a scrollable node bumping ONLY
+    /// `affine_version` (zero Taffy geometry invalidation).
+    pub fn set_scroll_offset(
+        &mut self,
+        node_id: UiNodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        max_x: f32,
+        max_y: f32,
+    ) -> Option<UiEvent> {
+        if !self.is_in_active_scope(node_id) {
+            return None;
+        }
+        let is_scroll_view = matches!(
+            self.nodes.get(&node_id).map(|n| &n.kind),
+            Some(UiNodeKind::ScrollView { .. })
+        );
+        if is_scroll_view {
+            let next_x = if scroll_x.is_finite() {
+                scroll_x.clamp(0.0, max_x.max(0.0))
+            } else {
+                self.scroll_x(node_id)
+            };
+            self.scroll_x_offsets.insert(node_id, next_x);
+            let next_y = if let Some(node) = self.nodes.get_mut(&node_id)
+                && let UiNodeKind::ScrollView { scroll_y: sy } = &mut node.kind
+            {
+                if scroll_y.is_finite() {
+                    *sy = scroll_y.clamp(0.0, max_y.max(0.0));
+                }
+                *sy
+            } else {
+                0.0
+            };
+            self.bump_affine_version();
+            return Some(UiEvent::Scroll2D {
+                node_id,
+                scroll_x: next_x,
+                scroll_y: next_y,
+            });
+        }
+        let node = self.nodes.get_mut(&node_id)?;
+        let new_y = match &mut node.kind {
+            UiNodeKind::Table { scroll_y: sy, .. }
+            | UiNodeKind::TreeView { scroll_y: sy, .. }
+            | UiNodeKind::FileBrowser { scroll_y: sy, .. } => {
+                if scroll_y.is_finite() {
+                    *sy = scroll_y.clamp(0.0, max_y.max(0.0));
+                }
+                Some(*sy)
+            }
+            UiNodeKind::Textarea { buffer, .. } => {
+                if scroll_y.is_finite() {
+                    buffer.scroll_y = scroll_y.clamp(0.0, max_y.max(0.0));
+                }
+                Some(buffer.scroll_y)
+            }
+            _ => None,
+        }?;
+        self.bump_affine_version();
+        Some(UiEvent::Scroll {
+            node_id,
+            scroll_y: new_y,
+        })
+    }
+
+    /// Scrolls a `ScrollView`, `Table`, `TreeView`, `FileBrowser`, or `Textarea` in 2D (`dx`, `dy`)
+    /// along the pure-affine invalidation path (`affine_version` only, zero Taffy geometry invalidation).
+    pub fn apply_scroll_2d_affine(
+        &mut self,
+        node_id: UiNodeId,
+        dx: f32,
+        dy: f32,
+        max_x: f32,
+        max_y: f32,
+    ) -> Option<UiEvent> {
+        self.apply_scroll_2d(node_id, dx, dy, max_x, max_y)
+    }
+
     /// Scrolls a `ScrollView`, `Table`, `TreeView`, `FileBrowser`, or `Textarea` in 2D (`dx`, `dy`).
+    /// Bumps ONLY `affine_version` so `TaffyLayoutEngine` executes the zero-solve affine fast path.
     pub fn apply_scroll_2d(
         &mut self,
         node_id: UiNodeId,
@@ -3003,7 +4028,7 @@ impl UiTree {
             } else {
                 0.0
             };
-            self.bump_version();
+            self.bump_affine_version();
             return if dx.abs() > 1e-4 {
                 Some(UiEvent::Scroll2D {
                     node_id,
@@ -3037,7 +4062,7 @@ impl UiTree {
             }
             _ => None,
         }?;
-        self.bump_version();
+        self.bump_affine_version();
         Some(UiEvent::Scroll {
             node_id,
             scroll_y: new_y,
@@ -3130,17 +4155,6 @@ impl UiTree {
                     code: "VUX-BRIDGE-FIELD",
                     detail: format!(
                         "Entity '{}' carries Tier-0 VectorFieldSpec; use Tier-0 backend or VectorCanvas for field shading",
-                        ent.dom_id
-                    ),
-                });
-            }
-            if ent.node.spring.is_some() || ent.spring_state.is_some() {
-                diagnostics.push(DslBridgeDiagnostic {
-                    entity_id: ent.id,
-                    dom_id: ent.dom_id.clone(),
-                    code: "VUX-BRIDGE-SPRING",
-                    detail: format!(
-                        "Entity '{}' carries live Tier-0 SpringBinding; step RuntimeWorld::tick() before re-bridging",
                         ent.dom_id
                     ),
                 });
@@ -3388,6 +4402,50 @@ impl UiTree {
             };
 
             let uid = tree.add_node(parent_id, ent.dom_id.clone(), kind);
+            // Resolve VUX-BRIDGE-SPRING (`VUX-SPEC-13` §4.2.1): valid SpringBindings register
+            // directly into `tree.node_spring_specs` with 0 drop diagnostics; emit VUX-BRIDGE-SPRING
+            // strictly when parameters or target are invalid/non-finite.
+            if let Some(sb) = ent.node.spring {
+                let prop = match ent
+                    .attrs
+                    .get("spring_property")
+                    .and_then(vux_dsl::DslValue::as_str)
+                {
+                    Some("ty") | Some("translate_y") => AnimProperty::TranslateY,
+                    Some("sx") | Some("scale_x") => AnimProperty::ScaleX,
+                    Some("sy") | Some("scale_y") => AnimProperty::ScaleY,
+                    Some("opacity") => AnimProperty::Opacity,
+                    Some("icon_progress") => AnimProperty::IconProgress,
+                    Some("slide_progress") => AnimProperty::SlideProgress,
+                    _ => AnimProperty::TranslateX,
+                };
+                let spec = RuntimeSpringSpec::from_spring_params(prop, sb.params, ent.spring_target);
+                if sb.validate().is_ok() && spec.validate().is_ok() {
+                    tree.node_spring_specs.insert(uid, spec);
+                } else {
+                    diagnostics.push(DslBridgeDiagnostic {
+                        entity_id: ent.id,
+                        dom_id: ent.dom_id.clone(),
+                        code: "VUX-BRIDGE-SPRING",
+                        detail: format!(
+                            "Entity '{}' carries invalid or non-finite SpringBinding parameters/target",
+                            ent.dom_id
+                        ),
+                    });
+                }
+            } else if let Some(st) = ent.spring_state
+                && st.require_finite().is_err()
+            {
+                diagnostics.push(DslBridgeDiagnostic {
+                    entity_id: ent.id,
+                    dom_id: ent.dom_id.clone(),
+                    code: "VUX-BRIDGE-SPRING",
+                    detail: format!(
+                        "Entity '{}' carries non-finite SpringState without valid SpringBinding",
+                        ent.dom_id
+                    ),
+                });
+            }
             if ent.focused {
                 pending_focus = Some(uid);
             }

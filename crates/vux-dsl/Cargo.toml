@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "VectorUX reactive UI DSL compiler, entity/selector runtime, 3-phase event bus, navigation FSM, 5-tier context scopes, equation testing VM, and IntelliSense engine"
+description = "VUX (VectorUXFramework) no_std reactive zero-DOM UI DSL compiler, entity/selector runtime, 3-phase event bus, navigation FSM, 5-tier context scopes, equation testing VM, and IntelliSense engine"
 
 [features]
 default = ["f64", "alloc", "std"]

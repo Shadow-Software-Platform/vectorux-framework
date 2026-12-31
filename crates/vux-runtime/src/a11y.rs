@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use accesskit::{Action, Affine, Live, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 use vux_math::Vec3;
 
+use crate::enterprise::PermissionPolicy;
 use crate::layout::{ComputedLayout, LayoutRect};
 use crate::scene::{AriaLive, SplatCamera, SplatClusterLandmark, UiNode, UiNodeId, UiNodeKind, UiTree};
 
@@ -144,7 +145,7 @@ fn build_node(
             UiNodeKind::Checkbox { .. } => Role::CheckBox,
             UiNodeKind::Switch { .. } => Role::Switch,
             UiNodeKind::RadioGroup { .. } => Role::RadioGroup,
-            UiNodeKind::Slider { .. } => Role::Slider,
+            UiNodeKind::Slider { .. } | UiNodeKind::SlideToConfirm { .. } => Role::Slider,
             UiNodeKind::Select { .. } | UiNodeKind::Combobox { .. } => Role::ComboBox,
             UiNodeKind::ColorPicker { .. } => Role::ColorWell,
             UiNodeKind::Tabs { .. } => Role::TabList,
@@ -218,15 +219,46 @@ fn build_node(
         ak.set_label(lbl);
     }
 
-    if let Some(desc) = &ui_node.a11y.description {
-        ak.set_description(desc.as_str());
+    let mut base_desc = if let Some(desc) = &ui_node.a11y.description {
+        Some(desc.clone())
     } else if let UiNodeKind::SplatViewport { semantics, .. } = &ui_node.kind
         && !semantics.summary.trim().is_empty()
     {
-        ak.set_description(semantics.summary.as_str());
-    }
+        Some(semantics.summary.clone())
+    } else if matches!(ui_node.kind, UiNodeKind::SlideToConfirm { .. }) {
+        Some(String::from("Slide right or press Enter to confirm"))
+    } else {
+        None
+    };
+
     if ui_node.a11y.disabled {
         ak.set_disabled();
+    }
+    match &ui_node.permission {
+        PermissionPolicy::Allowed => {}
+        PermissionPolicy::ReadOnly { reason } => {
+            ak.set_read_only();
+            if !reason.trim().is_empty() {
+                base_desc = Some(match base_desc {
+                    Some(prev) if !prev.trim().is_empty() => format!("{prev} ({reason})"),
+                    _ => reason.clone(),
+                });
+            }
+        }
+        PermissionPolicy::Denied { reason } => {
+            ak.set_disabled();
+            if !reason.trim().is_empty() {
+                base_desc = Some(match base_desc {
+                    Some(prev) if !prev.trim().is_empty() => format!("{prev} ({reason})"),
+                    _ => reason.clone(),
+                });
+            }
+        }
+    }
+    if let Some(desc) = base_desc
+        && !desc.trim().is_empty()
+    {
+        ak.set_description(desc);
     }
     match ui_node.a11y.live {
         AriaLive::Polite => ak.set_live(Live::Polite),
@@ -401,6 +433,26 @@ fn build_node(
             ak.add_action(Action::Increment);
             ak.add_action(Action::Decrement);
             ak.add_action(Action::Focus);
+        }
+        UiNodeKind::SlideToConfirm {
+            progress,
+            confirmed,
+            ..
+        } => {
+            let pct = if *confirmed {
+                100.0
+            } else if progress.is_finite() {
+                (progress.clamp(0.0, 1.0) as f64) * 100.0
+            } else {
+                0.0
+            };
+            ak.set_numeric_value(pct);
+            ak.set_min_numeric_value(0.0);
+            ak.set_max_numeric_value(100.0);
+            ak.add_action(Action::Focus);
+            ak.add_action(Action::Click);
+            ak.add_action(Action::Increment);
+            ak.add_action(Action::Decrement);
         }
         UiNodeKind::Progress { value, max } => {
             if value.is_finite() && max.is_finite() {

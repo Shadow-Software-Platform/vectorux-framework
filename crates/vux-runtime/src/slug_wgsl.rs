@@ -517,8 +517,7 @@ pub fn eval_slug_coverage_cpu(
     let [h_count, h_off] = atlas.band_texels_rg16u[atlas.band_header_base as usize + h_band];
     let mut xcov = 0.0f64;
     let mut xweight = 0.0f64;
-    for i in 0..h_count as usize {
-        let [tx, ty] = atlas.band_texels_rg16u[h_off as usize + i];
+    for &[tx, ty] in &atlas.band_texels_rg16u[h_off as usize..(h_off as usize + h_count as usize)] {
         let (p0r, p1r, p2r) = read_curve(tx, ty);
         let p0 = [p0r[0] - em_x, p0r[1] - em_y];
         let p1 = [p1r[0] - em_x, p1r[1] - em_y];
@@ -552,8 +551,7 @@ pub fn eval_slug_coverage_cpu(
         atlas.band_texels_rg16u[atlas.band_header_base as usize + SLUG_BAND_COUNT + v_band];
     let mut ycov = 0.0f64;
     let mut yweight = 0.0f64;
-    for i in 0..v_count as usize {
-        let [tx, ty] = atlas.band_texels_rg16u[v_off as usize + i];
+    for &[tx, ty] in &atlas.band_texels_rg16u[v_off as usize..(v_off as usize + v_count as usize)] {
         let (p0r, p1r, p2r) = read_curve(tx, ty);
         let p0 = [p0r[0] - em_x, p0r[1] - em_y];
         let p1 = [p1r[0] - em_x, p1r[1] - em_y];

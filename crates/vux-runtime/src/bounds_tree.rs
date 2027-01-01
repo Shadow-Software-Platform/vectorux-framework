@@ -433,20 +433,20 @@ pub fn verify_against_overlap_oracle(
     }
 
     let mut overlapping_pairs = 0usize;
-    for i in 0..raw.len() {
-        let Some(&pos_i) = emitted_pos.get(&raw[i].draw_index) else {
+    for (i, item_i) in raw.iter().enumerate() {
+        let Some(&pos_i) = emitted_pos.get(&item_i.draw_index) else {
             continue;
         };
-        for j in (i + 1)..raw.len() {
-            let Some(&pos_j) = emitted_pos.get(&raw[j].draw_index) else {
+        for item_j in &raw[(i + 1)..] {
+            let Some(&pos_j) = emitted_pos.get(&item_j.draw_index) else {
                 continue;
             };
-            if rects_overlap(raw[i].bounds, raw[j].bounds) {
+            if rects_overlap(item_i.bounds, item_j.bounds) {
                 overlapping_pairs += 1;
                 if pos_i >= pos_j {
                     return Err(format!(
                         "painter order inversion: draw {} emitted at {} >= overlapping draw {} emitted at {}",
-                        raw[i].draw_index, pos_i, raw[j].draw_index, pos_j
+                        item_i.draw_index, pos_i, item_j.draw_index, pos_j
                     ));
                 }
             }

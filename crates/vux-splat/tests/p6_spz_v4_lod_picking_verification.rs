@@ -308,8 +308,8 @@ fn p6_wigner_d_matrix_orthogonality_and_spz_v4_all_frames_sh3() {
         for r in 0..3 {
             for col in 0..3 {
                 let mut dot = 0.0;
-                for k in 0..3 {
-                    dot += w.d1[k][r] * w.d1[k][col];
+                for row in &w.d1 {
+                    dot += row[r] * row[col];
                 }
                 let exp = if r == col { 1.0 } else { 0.0 };
                 max_ortho_err = max_ortho_err.max(abs_f64(dot - exp));
@@ -318,8 +318,8 @@ fn p6_wigner_d_matrix_orthogonality_and_spz_v4_all_frames_sh3() {
         for r in 0..5 {
             for col in 0..5 {
                 let mut dot = 0.0;
-                for k in 0..5 {
-                    dot += w.d2[k][r] * w.d2[k][col];
+                for row in &w.d2 {
+                    dot += row[r] * row[col];
                 }
                 let exp = if r == col { 1.0 } else { 0.0 };
                 max_ortho_err = max_ortho_err.max(abs_f64(dot - exp));
@@ -328,8 +328,8 @@ fn p6_wigner_d_matrix_orthogonality_and_spz_v4_all_frames_sh3() {
         for r in 0..7 {
             for col in 0..7 {
                 let mut dot = 0.0;
-                for k in 0..7 {
-                    dot += w.d3[k][r] * w.d3[k][col];
+                for row in &w.d3 {
+                    dot += row[r] * row[col];
                 }
                 let exp = if r == col { 1.0 } else { 0.0 };
                 max_ortho_err = max_ortho_err.max(abs_f64(dot - exp));

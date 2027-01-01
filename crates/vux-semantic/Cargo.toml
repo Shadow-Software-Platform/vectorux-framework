@@ -15,4 +15,4 @@ description = "VectorUX R2 Domain-Agnostic Reusable Semantic Abstraction Layers 
 vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
 vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["std"] }
 vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["std"] }
-vux-runtime = { version = "0.3.0", path = "../vux-runtime" }
+vux-runtime = { version = "0.3.0", path = "../vux-runtime", default-features = false }

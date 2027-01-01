@@ -260,11 +260,73 @@ impl GenUiInspectorSession {
                 0,
                 format!("RUN_STARTED run_id='{run_id}'"),
             ),
-            AguiEvent::RunFinished { run_id, .. } => (
+            AguiEvent::RunFinished {
+                run_id, outcome, ..
+            } => (
                 "agui.RUN_FINISHED",
                 None,
                 0,
-                format!("RUN_FINISHED run_id='{run_id}'"),
+                format!("RUN_FINISHED run_id='{run_id}' outcome={outcome:?}"),
+            ),
+            AguiEvent::StepStarted { step_name } => (
+                "agui.STEP_STARTED",
+                None,
+                0,
+                format!("STEP_STARTED step='{step_name}'"),
+            ),
+            AguiEvent::StepFinished { step_name } => (
+                "agui.STEP_FINISHED",
+                None,
+                0,
+                format!("STEP_FINISHED step='{step_name}'"),
+            ),
+            AguiEvent::ActivitySnapshot {
+                message_id,
+                activity_type,
+                ..
+            } => (
+                "agui.ACTIVITY_SNAPSHOT",
+                None,
+                0,
+                format!("ACTIVITY_SNAPSHOT id='{message_id}' type='{activity_type}'"),
+            ),
+            AguiEvent::ActivityDelta {
+                message_id, patch, ..
+            } => (
+                "agui.ACTIVITY_DELTA",
+                None,
+                patch.len(),
+                format!("ACTIVITY_DELTA id='{message_id}' ({} op(s))", patch.len()),
+            ),
+            AguiEvent::ToolCallResult { tool_call_id, .. } => (
+                "agui.TOOL_CALL_RESULT",
+                None,
+                0,
+                format!("TOOL_CALL_RESULT id='{tool_call_id}'"),
+            ),
+            AguiEvent::ReasoningStart { message_id } => (
+                "agui.REASONING_START",
+                None,
+                0,
+                format!("REASONING_START id='{message_id}'"),
+            ),
+            AguiEvent::ReasoningMessageContent { message_id, .. } => (
+                "agui.REASONING_MESSAGE_CONTENT",
+                None,
+                0,
+                format!("REASONING_MESSAGE_CONTENT id='{message_id}'"),
+            ),
+            AguiEvent::ReasoningEnd { message_id } => (
+                "agui.REASONING_END",
+                None,
+                0,
+                format!("REASONING_END id='{message_id}'"),
+            ),
+            AguiEvent::MessagesSnapshot { messages } => (
+                "agui.MESSAGES_SNAPSHOT",
+                None,
+                0,
+                format!("MESSAGES_SNAPSHOT ({} message(s))", messages.len()),
             ),
             _ => ("agui.EVENT", None, 0, String::from("AG-UI stream event")),
         };
@@ -447,11 +509,8 @@ impl GenUiInspectorSession {
                                     .components
                                     .get(&d.component_id)
                                     .cloned()
-                                    .unwrap_or(A2uiComponent {
-                                        id: String::new(),
-                                        kind: A2uiCatalogKind::Divider,
-                                        layout: None,
-                                        visible: true,
+                                    .unwrap_or_else(|| {
+                                        A2uiComponent::new(String::new(), A2uiCatalogKind::Divider)
                                     })
                             })
                             .id
@@ -738,6 +797,14 @@ fn collect_component_tree(
 
 fn push_text_binding(tv: &A2uiTextValue, out: &mut Vec<String>) {
     match tv {
+        A2uiTextValue::Call { call } => {
+            for arg in &call.args {
+                if let vux_genui::A2uiCallArg::Text(inner) = arg {
+                    push_text_binding(inner, out);
+                }
+            }
+        }
+        A2uiTextValue::Index { .. } => {}
         A2uiTextValue::Bound { path } => out.push(path.clone()),
         A2uiTextValue::Literal(s) => {
             let mut rest = s.as_str();

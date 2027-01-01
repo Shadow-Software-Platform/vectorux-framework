@@ -13,10 +13,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vux_math::{GaussianSplat2D, GaussianSplat3D, OklchColor, SplatRenderMode, Vec2, Vec3};
 use vux_runtime::{
-    AlignMode, Direction, GradientPaint, JustifyMode, SizeLength, SplatAccessibilitySummary,
-    SplatCamera, SplatSourceRef, TableColumn, TextAlignMode, TreeItem, UiNodeKind, UiTree,
-    scene::UiNodeId,
+    AlignMode, AriaLive, Direction, GradientPaint, JustifyMode, SizeLength,
+    SplatAccessibilitySummary, SplatCamera, SplatSourceRef, TableColumn, TextAlignMode, TreeItem,
+    UiNodeKind, UiTree, scene::UiNodeId,
 };
+
+/// Official Google A2UI v1.0 wire MIME type (`a2ui.org/specification/v1.0-a2ui/`).
+pub const A2UI_OFFICIAL_MIME: &str = "application/a2ui+json";
+/// Legacy VectorUX A2UI MIME type preserved for 100% backwards compatibility.
+pub const A2UI_LEGACY_VUX_MIME: &str = "application/vnd.vectorux.a2ui+json";
+/// Maximum allowed recursion depth for nested A2UI `@call` expressions.
+pub const MAX_CALL_RECURSION_DEPTH: usize = 8;
+/// Maximum arguments permitted in a single A2UI `@call` expression.
+pub const MAX_CALL_ARGS: usize = 16;
+/// Maximum pre-render `@checks` rules permitted on a single A2UI component.
+pub const MAX_CHECKS_PER_COMPONENT: usize = 16;
+/// Standard allowlisted A2UI catalog identifiers recognized by VectorUX.
+pub const STANDARD_CATALOG_IDS: &[&str] = &["vectorux.standard.v1", "a2ui.standard.v1"];
+/// Strictly allowlisted pure built-in functions for A2UI `@call` expressions (zero arbitrary eval).
+pub const ALLOWED_A2UI_CALL_FUNCTIONS: &[&str] =
+    &["formatNumber", "upper", "lower", "concat", "coalesce"];
 
 /// Maximum nesting depth of an A2UI component tree (prevents stack exhaustion).
 pub const MAX_TREE_DEPTH: usize = 64;
@@ -209,6 +225,295 @@ fn default_catalog_id() -> String {
     String::from("vectorux.standard.v1")
 }
 
+/// Official Google A2UI v1.0 externally-tagged single wire message:
+/// `{"version":"1.0","createSurface":{...}}`, `{"version":"1.0","updateComponents":{...}}`, etc.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiV1WireMessage {
+    pub version: String,
+    #[serde(flatten)]
+    pub op: A2uiV1WireOp,
+}
+
+/// Official Google A2UI v1.0 externally-tagged operation variants (`VUX-SPEC-14` §1.1.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum A2uiV1WireOp {
+    #[serde(rename_all = "camelCase")]
+    CreateSurface {
+        surface_id: String,
+        #[serde(rename = "@catalogId", alias = "catalogId", default = "default_catalog_id")]
+        catalog_id: String,
+        root_id: String,
+        #[serde(default)]
+        theme: A2uiTheme,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpdateComponents {
+        surface_id: String,
+        components: Vec<A2uiComponent>,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpdateDataModel {
+        surface_id: String,
+        #[serde(default)]
+        path: String,
+        value: Value,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteSurface { surface_id: String },
+    #[serde(rename_all = "camelCase")]
+    CallRendererFunction {
+        surface_id: String,
+        call_id: String,
+        function: String,
+        #[serde(default)]
+        args: Value,
+    },
+    #[serde(rename_all = "camelCase")]
+    CallAgentFunction {
+        surface_id: String,
+        #[serde(default)]
+        call_id: String,
+        function: String,
+        #[serde(default)]
+        args: Value,
+    },
+}
+
+/// Agent-to-Agent (A2A) A2UI v1.0 capability handshake descriptor (`VUX-SPEC-14` §1.1.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2aCapabilityHandshake {
+    pub supported_versions: Vec<String>,
+    pub supported_mime_types: Vec<String>,
+    pub catalog_ids: Vec<String>,
+    pub pre_render_equation_gate: bool,
+    #[serde(default = "default_true")]
+    pub supports_streaming_spec: bool,
+    #[serde(default = "default_true")]
+    pub supports_compact_dsl_wire: bool,
+}
+
+impl Default for A2aCapabilityHandshake {
+    fn default() -> Self {
+        Self {
+            supported_versions: vec![String::from("1.0")],
+            supported_mime_types: vec![
+                String::from(A2UI_OFFICIAL_MIME),
+                String::from(A2UI_LEGACY_VUX_MIME),
+            ],
+            catalog_ids: STANDARD_CATALOG_IDS.iter().map(|s| (*s).to_string()).collect(),
+            pre_render_equation_gate: true,
+            supports_streaming_spec: true,
+            supports_compact_dsl_wire: true,
+        }
+    }
+}
+
+fn wire_message_to_canonical(wire: A2uiV1WireMessage) -> Result<A2uiMessage, A2uiError> {
+    if wire.version != "1.0" {
+        return Err(A2uiError::InvalidProtocolMessage(format!(
+            "unsupported A2UI wire version '{}' (expected '1.0')",
+            wire.version
+        )));
+    }
+    Ok(match wire.op {
+        A2uiV1WireOp::CreateSurface {
+            surface_id,
+            catalog_id,
+            root_id,
+            theme,
+        } => A2uiMessage::CreateSurface {
+            surface_id,
+            catalog_id,
+            root_id,
+            theme,
+        },
+        A2uiV1WireOp::UpdateComponents {
+            surface_id,
+            components,
+        } => A2uiMessage::UpdateComponents {
+            surface_id,
+            components,
+        },
+        A2uiV1WireOp::UpdateDataModel {
+            surface_id,
+            path,
+            value,
+        } => A2uiMessage::UpdateDataModel {
+            surface_id,
+            path,
+            value,
+        },
+        A2uiV1WireOp::DeleteSurface { surface_id } => A2uiMessage::DeleteSurface { surface_id },
+        A2uiV1WireOp::CallRendererFunction {
+            surface_id,
+            call_id,
+            function,
+            args,
+        } => A2uiMessage::CallRendererFunction {
+            surface_id,
+            call_id,
+            function_name: function,
+            args,
+        },
+        A2uiV1WireOp::CallAgentFunction {
+            surface_id,
+            call_id: _,
+            function,
+            args,
+        } => A2uiMessage::CallAgentFunction {
+            surface_id,
+            action_name: function,
+            context: args,
+        },
+    })
+}
+
+/// Serializes a canonical [`A2uiMessage`] into official externally-tagged A2UI v1.0 wire JSON.
+pub fn to_a2ui_v1_wire(msg: &A2uiMessage) -> A2uiV1WireMessage {
+    let op = match msg {
+        A2uiMessage::CreateSurface {
+            surface_id,
+            catalog_id,
+            root_id,
+            theme,
+        } => A2uiV1WireOp::CreateSurface {
+            surface_id: surface_id.clone(),
+            catalog_id: catalog_id.clone(),
+            root_id: root_id.clone(),
+            theme: theme.clone(),
+        },
+        A2uiMessage::UpdateComponents {
+            surface_id,
+            components,
+        } => A2uiV1WireOp::UpdateComponents {
+            surface_id: surface_id.clone(),
+            components: components.clone(),
+        },
+        A2uiMessage::UpdateDataModel {
+            surface_id,
+            path,
+            value,
+        } => A2uiV1WireOp::UpdateDataModel {
+            surface_id: surface_id.clone(),
+            path: path.clone(),
+            value: value.clone(),
+        },
+        A2uiMessage::DeleteSurface { surface_id } => A2uiV1WireOp::DeleteSurface {
+            surface_id: surface_id.clone(),
+        },
+        A2uiMessage::CallRendererFunction {
+            surface_id,
+            call_id,
+            function_name,
+            args,
+        } => A2uiV1WireOp::CallRendererFunction {
+            surface_id: surface_id.clone(),
+            call_id: call_id.clone(),
+            function: function_name.clone(),
+            args: args.clone(),
+        },
+        A2uiMessage::CallAgentFunction {
+            surface_id,
+            action_name,
+            context,
+        } => A2uiV1WireOp::CallAgentFunction {
+            surface_id: surface_id.clone(),
+            call_id: format!("agent:{action_name}"),
+            function: action_name.clone(),
+            args: context.clone(),
+        },
+    };
+    A2uiV1WireMessage {
+        version: String::from("1.0"),
+        op,
+    }
+}
+
+/// Parses a single JSON [`Value`] as an official externally-tagged A2UI v1.0 wire message,
+/// an array of wire/canonical messages, a legacy [`A2uiEnvelope`], or a legacy [`A2uiMessage`].
+pub(crate) fn parse_a2ui_value_or_envelope(val: Value) -> Result<Vec<A2uiMessage>, A2uiError> {
+    match val {
+        Value::Array(items) => {
+            if items.is_empty() {
+                return Err(A2uiError::InvalidProtocolMessage(String::from(
+                    "A2UI wire message array must not be empty",
+                )));
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.extend(parse_a2ui_value_or_envelope(item)?);
+            }
+            Ok(out)
+        }
+        Value::Object(ref map) => {
+            if map.contains_key("messages") {
+                let env: A2uiEnvelope = serde_json::from_value(val)
+                    .map_err(|e| A2uiError::JsonParseError(e.to_string()))?;
+                if env.version != "1.0" {
+                    return Err(A2uiError::InvalidProtocolMessage(format!(
+                        "unsupported A2UI envelope version '{}' (expected '1.0')",
+                        env.version
+                    )));
+                }
+                if env.messages.is_empty() {
+                    return Err(A2uiError::InvalidProtocolMessage(String::from(
+                        "A2UI envelope messages array must not be empty",
+                    )));
+                }
+                Ok(env.messages)
+            } else if map.contains_key("type") {
+                let msg: A2uiMessage = serde_json::from_value(val)
+                    .map_err(|e| A2uiError::JsonParseError(e.to_string()))?;
+                Ok(vec![msg])
+            } else {
+                let wire: A2uiV1WireMessage = serde_json::from_value(val)
+                    .map_err(|e| A2uiError::JsonParseError(e.to_string()))?;
+                Ok(vec![wire_message_to_canonical(wire)?])
+            }
+        }
+        _ => Err(A2uiError::InvalidProtocolMessage(String::from(
+            "expected JSON object or array for A2UI payload",
+        ))),
+    }
+}
+
+/// Parses EITHER official externally-tagged A2UI v1.0 wire JSON (single object, JSON array, or
+/// newline-delimited JSONL stream) OR legacy internally-tagged [`A2uiEnvelope`]/[`A2uiMessage`]
+/// into canonical `Vec<A2uiMessage>`.
+pub fn parse_a2ui_wire_or_envelope(raw: &str) -> Result<Vec<A2uiMessage>, A2uiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(A2uiError::InvalidProtocolMessage(String::from(
+            "empty A2UI JSON input",
+        )));
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+        return parse_a2ui_value_or_envelope(val);
+    }
+    // JSONL fallback: one JSON wire object per non-empty line
+    let mut out = Vec::new();
+    let mut saw_line = false;
+    for line in trimmed.lines() {
+        let lt = line.trim();
+        if lt.is_empty() {
+            continue;
+        }
+        saw_line = true;
+        let val: Value =
+            serde_json::from_str(lt).map_err(|e| A2uiError::JsonParseError(e.to_string()))?;
+        out.extend(parse_a2ui_value_or_envelope(val)?);
+    }
+    if !saw_line || out.is_empty() {
+        return Err(A2uiError::JsonParseError(String::from(
+            "failed to parse A2UI JSON or JSONL stream",
+        )));
+    }
+    Ok(out)
+}
+
 /// Surface theme tokens in sRGB8 RGBA.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -259,24 +564,402 @@ impl Default for A2uiTheme {
     }
 }
 
-/// A2UI text value: either literal text (supporting `"{/json/pointer}"` interpolation) or direct
-/// JSON-Pointer binding `{"path": "/metrics/status"}`.
+/// Typed argument passed to an A2UI v1.0 `@call` built-in expression.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum A2uiCallArg {
+    Text(A2uiTextValue),
+    Number(f64),
+    Bool(bool),
+    Null,
+}
+
+impl A2uiCallArg {
+    fn validate(&self, depth: usize) -> Result<(), String> {
+        match self {
+            Self::Text(tv) => tv.validate_text_value(depth),
+            Self::Number(n) => {
+                if !n.is_finite() {
+                    return Err(format!("non-finite numeric argument {n} in @call"));
+                }
+                Ok(())
+            }
+            Self::Bool(_) | Self::Null => Ok(()),
+        }
+    }
+
+    fn resolve_str(&self, data_model: &Value, index: Option<usize>, depth: usize) -> String {
+        match self {
+            Self::Text(tv) => tv.resolve_inner(data_model, index, depth),
+            Self::Number(n) => {
+                if n.is_finite() {
+                    let c = if *n == 0.0 { 0.0 } else { *n };
+                    c.to_string()
+                } else {
+                    String::new()
+                }
+            }
+            Self::Bool(b) => String::from(if *b { "true" } else { "false" }),
+            Self::Null => String::new(),
+        }
+    }
+
+    fn resolve_num(&self, data_model: &Value, index: Option<usize>, depth: usize) -> Option<f64> {
+        match self {
+            Self::Number(n) => n.is_finite().then_some(*n),
+            Self::Text(A2uiTextValue::Bound { path }) => resolve_json_pointer(data_model, path)
+                .and_then(|v| match v {
+                    Value::Number(n) => n.as_f64(),
+                    Value::String(s) => s.trim().parse::<f64>().ok(),
+                    _ => None,
+                })
+                .filter(|n| n.is_finite()),
+            Self::Text(A2uiTextValue::Index { index: true }) => {
+                Some(index.unwrap_or(0) as f64)
+            }
+            Self::Text(tv) => tv
+                .resolve_inner(data_model, index, depth)
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite()),
+            Self::Bool(_) | Self::Null => None,
+        }
+    }
+
+    fn is_present_non_empty(&self, data_model: &Value, index: Option<usize>, depth: usize) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Text(A2uiTextValue::Bound { path }) => {
+                let Some(v) = resolve_json_pointer(data_model, path) else {
+                    return false;
+                };
+                match v {
+                    Value::Null => false,
+                    Value::String(s) => !s.is_empty(),
+                    _ => true,
+                }
+            }
+            other => !other.resolve_str(data_model, index, depth).is_empty(),
+        }
+    }
+}
+
+/// Official Google A2UI v1.0 deterministic `@call` expression (`formatNumber`, `upper`, `lower`,
+/// `concat`, `coalesce` — strictly allowlisted, zero arbitrary eval, bounded recursion <= 8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiCallExpr {
+    pub function: String,
+    #[serde(default)]
+    pub args: Vec<A2uiCallArg>,
+}
+
+/// A2UI text value supporting:
+/// - Official `@call`: `{"@call": {"function": "formatNumber", "args": [{"@path": "/cpu"}, 1]}}`
+/// - Official `@index`: `{"@index": true}` (template list index)
+/// - Official `@path` and legacy `path`: `{"@path": "/metrics/status"}` or `{"path": "/metrics/status"}`
+/// - Literal text with inline RFC 6901 interpolation: `"Status: {/metrics/status}"`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum A2uiTextValue {
+    Call {
+        #[serde(rename = "@call")]
+        call: A2uiCallExpr,
+    },
+    Index {
+        #[serde(rename = "@index")]
+        index: bool,
+    },
+    Bound {
+        #[serde(rename = "path", alias = "@path")]
+        path: String,
+    },
     Literal(String),
-    Bound { path: String },
 }
 
 impl A2uiTextValue {
+    /// Validates `@call` function allowlist, argument arity, numeric finiteness, and recursion depth.
+    pub fn validate_text_value(&self, depth: usize) -> Result<(), String> {
+        if depth > MAX_CALL_RECURSION_DEPTH {
+            return Err(format!(
+                "A2UI @call recursion depth exceeds MAX_CALL_RECURSION_DEPTH ({MAX_CALL_RECURSION_DEPTH})"
+            ));
+        }
+        if let Self::Call { call } = self {
+            if !ALLOWED_A2UI_CALL_FUNCTIONS.contains(&call.function.as_str()) {
+                return Err(format!(
+                    "disallowed A2UI @call function '{}' (allowed: {})",
+                    call.function,
+                    ALLOWED_A2UI_CALL_FUNCTIONS.join(", ")
+                ));
+            }
+            if call.args.len() > MAX_CALL_ARGS {
+                return Err(format!(
+                    "A2UI @call '{}' arg count {} exceeds MAX_CALL_ARGS ({MAX_CALL_ARGS})",
+                    call.function,
+                    call.args.len()
+                ));
+            }
+            match call.function.as_str() {
+                "formatNumber" => {
+                    if call.args.is_empty() || call.args.len() > 2 {
+                        return Err(format!(
+                            "A2UI @call 'formatNumber' requires 1..=2 args, got {}",
+                            call.args.len()
+                        ));
+                    }
+                }
+                "upper" | "lower" => {
+                    if call.args.len() != 1 {
+                        return Err(format!(
+                            "A2UI @call '{}' requires exactly 1 arg, got {}",
+                            call.function,
+                            call.args.len()
+                        ));
+                    }
+                }
+                "concat" | "coalesce" => {
+                    if call.args.is_empty() {
+                        return Err(format!(
+                            "A2UI @call '{}' requires at least 1 arg",
+                            call.function
+                        ));
+                    }
+                }
+                _ => unreachable!(),
+            }
+            for arg in &call.args {
+                arg.validate(depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn resolve(&self, data_model: &Value) -> String {
+        self.resolve_with_index(data_model, None)
+    }
+
+    pub fn resolve_with_index(&self, data_model: &Value, index: Option<usize>) -> String {
+        self.resolve_inner(data_model, index, 0)
+    }
+
+    fn resolve_inner(&self, data_model: &Value, index: Option<usize>, depth: usize) -> String {
+        if depth > MAX_CALL_RECURSION_DEPTH {
+            return String::new();
+        }
         match self {
+            Self::Call { call } => {
+                let raw = match call.function.as_str() {
+                    "formatNumber" => {
+                        let Some(val) = call
+                            .args
+                            .first()
+                            .and_then(|a| a.resolve_num(data_model, index, depth + 1))
+                        else {
+                            return String::new();
+                        };
+                        let decimals = call
+                            .args
+                            .get(1)
+                            .and_then(|a| a.resolve_num(data_model, index, depth + 1))
+                            .map(|d| d.clamp(0.0, 6.0).round() as usize)
+                            .unwrap_or(2);
+                        let canonical = if val == 0.0 { 0.0 } else { val };
+                        let formatted = format!("{canonical:.decimals$}");
+                        if formatted == "-0" || formatted.starts_with("-0.") && formatted[3..].bytes().all(|b| b == b'0') {
+                            formatted.trim_start_matches('-').to_string()
+                        } else {
+                            formatted
+                        }
+                    }
+                    "upper" => call
+                        .args
+                        .first()
+                        .map(|a| a.resolve_str(data_model, index, depth + 1).to_uppercase())
+                        .unwrap_or_default(),
+                    "lower" => call
+                        .args
+                        .first()
+                        .map(|a| a.resolve_str(data_model, index, depth + 1).to_lowercase())
+                        .unwrap_or_default(),
+                    "concat" => {
+                        let mut acc = String::new();
+                        for a in &call.args {
+                            let part = a.resolve_str(data_model, index, depth + 1);
+                            let rem = MAX_RESOLVED_TEXT_BYTES.saturating_sub(acc.len());
+                            if rem == 0 {
+                                break;
+                            }
+                            acc.push_str(&truncate_utf8(&part, rem));
+                        }
+                        acc
+                    }
+                    "coalesce" => call
+                        .args
+                        .iter()
+                        .find(|a| a.is_present_non_empty(data_model, index, depth + 1))
+                        .map(|a| a.resolve_str(data_model, index, depth + 1))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                truncate_utf8(&raw, MAX_RESOLVED_TEXT_BYTES)
+            }
+            Self::Index { index: enabled } => {
+                if *enabled {
+                    index.unwrap_or(0).to_string()
+                } else {
+                    String::new()
+                }
+            }
             Self::Bound { path } => resolve_json_pointer(data_model, path)
                 .map(|v| json_value_to_display_bounded(v, MAX_RESOLVED_TEXT_BYTES).0)
                 .unwrap_or_default(),
             Self::Literal(s) => interpolate_json_pointers(s, data_model),
         }
     }
+}
+
+/// Official Google A2UI v1.0 declarative pre-render check (`@checks`) evaluated against `data_model`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "rule", rename_all = "camelCase")]
+pub enum A2uiCheckRule {
+    Required {
+        #[serde(rename = "@path", alias = "path")]
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    NonEmpty {
+        #[serde(rename = "@path", alias = "path")]
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    MinLength {
+        #[serde(rename = "@path", alias = "path")]
+        path: String,
+        min: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    MaxLength {
+        #[serde(rename = "@path", alias = "path")]
+        path: String,
+        max: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    Range {
+        #[serde(rename = "@path", alias = "path")]
+        path: String,
+        min: f64,
+        max: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+}
+
+impl A2uiCheckRule {
+    /// Evaluates this check deterministically against `data_model`. Returns `Err(reason)` on failure.
+    pub fn evaluate(&self, data_model: &Value) -> Result<(), String> {
+        match self {
+            Self::Required { path, message } => {
+                let ok = resolve_json_pointer(data_model, path)
+                    .is_some_and(|v| !matches!(v, Value::Null));
+                if ok {
+                    Ok(())
+                } else {
+                    Err(message
+                        .clone()
+                        .unwrap_or_else(|| format!("@checks required failed at '{path}'")))
+                }
+            }
+            Self::NonEmpty { path, message } => {
+                let ok = resolve_json_pointer(data_model, path).is_some_and(|v| match v {
+                    Value::Null => false,
+                    Value::String(s) => !s.trim().is_empty(),
+                    Value::Array(a) => !a.is_empty(),
+                    Value::Object(m) => !m.is_empty(),
+                    Value::Bool(_) | Value::Number(_) => true,
+                });
+                if ok {
+                    Ok(())
+                } else {
+                    Err(message
+                        .clone()
+                        .unwrap_or_else(|| format!("@checks nonEmpty failed at '{path}'")))
+                }
+            }
+            Self::MinLength { path, min, message } => {
+                let len = resolve_json_pointer(data_model, path).and_then(|v| match v {
+                    Value::String(s) => Some(s.chars().count()),
+                    Value::Array(a) => Some(a.len()),
+                    _ => None,
+                });
+                if len.is_some_and(|n| n >= *min) {
+                    Ok(())
+                } else {
+                    Err(message.clone().unwrap_or_else(|| {
+                        format!("@checks minLength({min}) failed at '{path}' (got {len:?})")
+                    }))
+                }
+            }
+            Self::MaxLength { path, max, message } => {
+                let len = resolve_json_pointer(data_model, path).and_then(|v| match v {
+                    Value::String(s) => Some(s.chars().count()),
+                    Value::Array(a) => Some(a.len()),
+                    _ => None,
+                });
+                if len.is_some_and(|n| n <= *max) {
+                    Ok(())
+                } else {
+                    Err(message.clone().unwrap_or_else(|| {
+                        format!("@checks maxLength({max}) failed at '{path}' (got {len:?})")
+                    }))
+                }
+            }
+            Self::Range {
+                path,
+                min,
+                max,
+                message,
+            } => {
+                if !min.is_finite() || !max.is_finite() || min > max {
+                    return Err(format!("invalid @checks range bounds [{min}, {max}] at '{path}'"));
+                }
+                let val = resolve_json_pointer(data_model, path)
+                    .and_then(|v| match v {
+                        Value::Number(n) => n.as_f64(),
+                        Value::String(s) => s.trim().parse::<f64>().ok(),
+                        _ => None,
+                    })
+                    .filter(|n| n.is_finite());
+                if val.is_some_and(|n| n >= *min && n <= *max) {
+                    Ok(())
+                } else {
+                    Err(message.clone().unwrap_or_else(|| {
+                        format!("@checks range([{min}, {max}]) failed at '{path}' (got {val:?})")
+                    }))
+                }
+            }
+        }
+    }
+}
+
+/// Official Google A2UI v1.0 accessibility override (`@accessibility`) compiled onto `UiNode.a11y`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A2uiAccessibilityOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `"off"` | `"polite"` | `"assertive"` mapped onto `vux_runtime::AriaLive`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_hint: Option<String>,
 }
 
 /// Inline 3D Gaussian splat payload in A2UI `SplatView`.
@@ -653,6 +1336,85 @@ pub struct A2uiComponent {
     pub layout: Option<A2uiLayoutOverride>,
     #[serde(default = "default_true")]
     pub visible: bool,
+    #[serde(rename = "@checks", alias = "checks", default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<A2uiCheckRule>,
+    #[serde(
+        rename = "@accessibility",
+        alias = "accessibility",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accessibility: Option<A2uiAccessibilityOverride>,
+    #[serde(
+        rename = "@catalogId",
+        alias = "catalogId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub catalog_id: Option<String>,
+}
+
+impl A2uiComponent {
+    /// Constructs a visible component with default metadata (`checks: []`, `accessibility: None`, `catalog_id: None`).
+    pub fn new(id: impl Into<String>, kind: A2uiCatalogKind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            layout: None,
+            visible: true,
+            checks: Vec::new(),
+            accessibility: None,
+            catalog_id: None,
+        }
+    }
+}
+
+fn validate_component_text_values(kind: &A2uiCatalogKind) -> Result<(), String> {
+    match kind {
+        A2uiCatalogKind::Text { text, .. } => text.validate_text_value(0),
+        A2uiCatalogKind::Badge { label, .. }
+        | A2uiCatalogKind::Button { label, .. }
+        | A2uiCatalogKind::CheckBox { label, .. }
+        | A2uiCatalogKind::Switch { label, .. }
+        | A2uiCatalogKind::Slider { label, .. }
+        | A2uiCatalogKind::Select { label, .. }
+        | A2uiCatalogKind::Combobox { label, .. } => label.validate_text_value(0),
+        A2uiCatalogKind::TextField { value, .. } => {
+            if let Some(v) = value {
+                v.validate_text_value(0)?;
+            }
+            Ok(())
+        }
+        A2uiCatalogKind::Modal { title, .. } => title.validate_text_value(0),
+        A2uiCatalogKind::Table { rows, .. } => {
+            for row in rows {
+                for cell in row {
+                    cell.validate_text_value(0)?;
+                }
+            }
+            Ok(())
+        }
+        A2uiCatalogKind::TreeView { items, .. } => {
+            for it in items {
+                it.label.validate_text_value(0)?;
+            }
+            Ok(())
+        }
+        A2uiCatalogKind::Tabs { tabs, .. } => {
+            for t in tabs {
+                t.validate_text_value(0)?;
+            }
+            Ok(())
+        }
+        A2uiCatalogKind::Column { .. }
+        | A2uiCatalogKind::Row { .. }
+        | A2uiCatalogKind::ScrollView { .. }
+        | A2uiCatalogKind::Grid { .. }
+        | A2uiCatalogKind::Card { .. }
+        | A2uiCatalogKind::Progress { .. }
+        | A2uiCatalogKind::Divider
+        | A2uiCatalogKind::SplatView { .. } => Ok(()),
+    }
 }
 
 /// Materialized A2UI v1.0 surface state holding flat component map + live JSON data model.
@@ -780,6 +1542,45 @@ impl A2uiSurface {
                 component_id: comp_id.to_string(),
             });
         };
+
+        // 1. Validate component-level `@catalogId` override (VUX-SPEC-14 §1.1.1)
+        if let Some(cid) = comp.catalog_id.as_deref()
+            && cid != self.catalog_id
+            && !STANDARD_CATALOG_IDS.contains(&cid)
+        {
+            ctx.active_stack.remove(comp_id);
+            return Err(self.prop_err(
+                &comp.id,
+                format!(
+                    "unknown @catalogId '{cid}' (expected '{}' or standard catalog {:?})",
+                    self.catalog_id, STANDARD_CATALOG_IDS
+                ),
+            ));
+        }
+
+        // 2. Validate & evaluate `@checks` declaratively pre-render against live `data_model`
+        if comp.checks.len() > MAX_CHECKS_PER_COMPONENT {
+            ctx.active_stack.remove(comp_id);
+            return Err(self.prop_err(
+                &comp.id,
+                format!(
+                    "@checks count {} exceeds MAX_CHECKS_PER_COMPONENT ({MAX_CHECKS_PER_COMPONENT})",
+                    comp.checks.len()
+                ),
+            ));
+        }
+        for check in &comp.checks {
+            if let Err(reason) = check.evaluate(&self.data_model) {
+                ctx.active_stack.remove(comp_id);
+                return Err(self.prop_err(&comp.id, reason));
+            }
+        }
+
+        // 3. Validate all `@call` expressions (allowlist + recursion depth <= 8) pre-render
+        if let Err(reason) = validate_component_text_values(&comp.kind) {
+            ctx.active_stack.remove(comp_id);
+            return Err(self.prop_err(&comp.id, reason));
+        }
 
         let mut child_ids: &[String] = &[];
         let node_id = match &comp.kind {
@@ -1495,10 +2296,11 @@ impl A2uiSurface {
                         ));
                     }
                     rows.iter()
-                        .map(|r| {
+                        .enumerate()
+                        .map(|(row_idx, r)| {
                             r.iter()
                                 .take(MAX_A2UI_TABLE_COLUMNS)
-                                .map(|c| c.resolve(&self.data_model))
+                                .map(|c| c.resolve_with_index(&self.data_model, Some(row_idx)))
                                 .collect()
                         })
                         .collect()
@@ -1561,9 +2363,10 @@ impl A2uiSurface {
                 };
                 let lowered_items: Vec<TreeItem> = items
                     .iter()
-                    .map(|it| TreeItem {
+                    .enumerate()
+                    .map(|(item_idx, it)| TreeItem {
                         id: truncate_utf8(&it.id, MAX_RESOLVED_TEXT_BYTES),
-                        label: it.label.resolve(&self.data_model),
+                        label: it.label.resolve_with_index(&self.data_model, Some(item_idx)),
                         depth: it.depth.min(32),
                         has_children: it.has_children,
                         expanded: it.expanded,
@@ -1612,8 +2415,11 @@ impl A2uiSurface {
                         ),
                     ));
                 }
-                let resolved_tabs: Vec<String> =
-                    tabs.iter().map(|t| t.resolve(&self.data_model)).collect();
+                let resolved_tabs: Vec<String> = tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(tab_idx, t)| t.resolve_with_index(&self.data_model, Some(tab_idx)))
+                    .collect();
                 let resolved_active = active_path
                     .as_deref()
                     .and_then(|p| resolve_json_pointer(&self.data_model, p))
@@ -1800,6 +2606,55 @@ impl A2uiSurface {
             n.visible = comp.visible;
         }
 
+        // 4. Apply official A2UI v1.0 `@accessibility` overrides onto `UiNode.a11y`
+        if let Some(a11y_ov) = &comp.accessibility {
+            let parsed_live = match a11y_ov.live.as_deref() {
+                None => None,
+                Some(s) if s.eq_ignore_ascii_case("off") => Some(AriaLive::Off),
+                Some(s) if s.eq_ignore_ascii_case("polite") => Some(AriaLive::Polite),
+                Some(s) if s.eq_ignore_ascii_case("assertive") => Some(AriaLive::Assertive),
+                Some(other) => {
+                    ctx.active_stack.remove(comp_id);
+                    return Err(self.prop_err(
+                        &comp.id,
+                        format!(
+                            "invalid @accessibility.live '{other}' (expected 'off', 'polite', or 'assertive')"
+                        ),
+                    ));
+                }
+            };
+            if let Some(hint) = a11y_ov.role_hint.as_deref()
+                && (hint.trim().is_empty()
+                    || hint.len() > 64
+                    || !hint
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            {
+                ctx.active_stack.remove(comp_id);
+                return Err(self.prop_err(
+                    &comp.id,
+                    format!("invalid @accessibility.roleHint '{hint}'"),
+                ));
+            }
+            if let Some(n) = tree.get_mut(node_id) {
+                if let Some(lbl) = a11y_ov.label.as_deref() {
+                    let resolved = interpolate_json_pointers(lbl, &self.data_model);
+                    if !resolved.trim().is_empty() {
+                        n.a11y.label = Some(resolved);
+                    }
+                }
+                if let Some(desc) = a11y_ov.description.as_deref() {
+                    let resolved = interpolate_json_pointers(desc, &self.data_model);
+                    if !resolved.trim().is_empty() {
+                        n.a11y.description = Some(resolved);
+                    }
+                }
+                if let Some(live) = parsed_live {
+                    n.a11y.live = live;
+                }
+            }
+        }
+
         let children_active = ancestor_active
             && comp.visible
             && !matches!(comp.kind, A2uiCatalogKind::Modal { open: false, .. });
@@ -1824,11 +2679,21 @@ impl A2uiSurfaceRegistry {
         Self::default()
     }
 
-    /// Parses and applies an A2UI v1.0 JSON envelope **atomically** (rolls back on any error).
+    /// Parses and applies an A2UI v1.0 JSON payload (official externally-tagged wire message,
+    /// JSON array/JSONL, or legacy [`A2uiEnvelope`]) **atomically** (rolls back on any error).
     pub fn apply_json(&mut self, json_str: &str) -> Result<Vec<String>, A2uiError> {
-        let env: A2uiEnvelope =
-            serde_json::from_str(json_str).map_err(|e| A2uiError::JsonParseError(e.to_string()))?;
-        self.apply_envelope(env)
+        let messages = parse_a2ui_wire_or_envelope(json_str)?;
+        let mut staged = self.clone();
+        let mut touched = Vec::new();
+        for msg in messages {
+            if let Some(sid) = staged.apply_message(msg)?
+                && !touched.contains(&sid)
+            {
+                touched.push(sid);
+            }
+        }
+        *self = staged;
+        Ok(touched)
     }
 
     /// Validates and applies an [`A2uiEnvelope`] **atomically** (all messages succeed or none).
@@ -1871,6 +2736,12 @@ impl A2uiSurfaceRegistry {
                 {
                     return Err(A2uiError::InvalidProtocolMessage(String::from(
                         "createSurface requires non-empty surfaceId, catalogId, and rootId",
+                    )));
+                }
+                if !STANDARD_CATALOG_IDS.contains(&catalog_id.as_str()) {
+                    return Err(A2uiError::InvalidProtocolMessage(format!(
+                        "unknown A2UI catalogId '{}' (supported: {:?})",
+                        catalog_id, STANDARD_CATALOG_IDS
                     )));
                 }
                 if !self.surfaces.contains_key(&surface_id) && self.surfaces.len() >= MAX_SURFACES {
@@ -2677,7 +3548,7 @@ pub fn validate_splat_source_uri(uri: &str) -> Result<(), String> {
     }
 }
 
-fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+pub(crate) fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     a == 0
         || a == 10
@@ -2691,7 +3562,7 @@ fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || a >= 224
 }
 
-fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
+pub(crate) fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
     if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
         return true;
     }

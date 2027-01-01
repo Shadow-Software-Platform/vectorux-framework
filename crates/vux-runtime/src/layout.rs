@@ -1331,13 +1331,29 @@ fn node_layout_fingerprint(tree: &UiTree, node: &UiNode, in_col_scroll: bool, sp
     fnv_u64(h, &[ktag])
 }
 
-/// Deterministic telemetry counters tracking affine fast-path vs full Taffy geometry solves
-/// (`VUX-SPEC-13` §5.1.1).
+/// Deterministic telemetry counters tracking affine fast-path, full Taffy geometry solves,
+/// and fine-grained incremental subtree relayout skips (`VUX-SPEC-13` §5.1.1, `VUX-SPEC-14` §5.1.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LayoutStats {
     pub full_taffy_solves: u64,
     pub affine_fast_paths: u64,
     pub last_compute_us: u64,
+    #[serde(default)]
+    pub nodes_reused_clean: u64,
+    #[serde(default)]
+    pub nodes_marked_dirty: u64,
+    #[serde(default)]
+    pub measure_calls: u64,
+    #[serde(default)]
+    pub subtree_memo_skips: u64,
+    #[serde(default)]
+    pub last_frame_nodes_reused: u64,
+    #[serde(default)]
+    pub last_frame_nodes_dirty: u64,
+    #[serde(default)]
+    pub last_frame_measure_calls: u64,
+    #[serde(default)]
+    pub last_frame_subtree_skips: u64,
 }
 
 struct CachedScrollParent {
@@ -1371,6 +1387,7 @@ pub struct TaffyLayoutEngine {
     cached_scroll_max_x: BTreeMap<UiNodeId, f32>,
     cached_normal_paint_order: Vec<UiNodeId>,
     cached_paint_rank: HashMap<UiNodeId, usize>,
+    cached_subtree_spans: HashMap<UiNodeId, (usize, usize)>,
     cached_monotonic_y_scrollviews: BTreeSet<UiNodeId>,
     cached_scroll_parents: Vec<CachedScrollParent>,
 }
@@ -1403,6 +1420,7 @@ impl TaffyLayoutEngine {
             cached_scroll_max_x: BTreeMap::new(),
             cached_normal_paint_order: Vec::new(),
             cached_paint_rank: HashMap::new(),
+            cached_subtree_spans: HashMap::new(),
             cached_monotonic_y_scrollviews: BTreeSet::new(),
             cached_scroll_parents: Vec::new(),
         }
@@ -1436,6 +1454,7 @@ impl TaffyLayoutEngine {
         self.cached_scroll_max_x.clear();
         self.cached_normal_paint_order.clear();
         self.cached_paint_rank.clear();
+        self.cached_subtree_spans.clear();
         self.cached_monotonic_y_scrollviews.clear();
         self.cached_scroll_parents.clear();
     }
@@ -1573,6 +1592,37 @@ impl TaffyLayoutEngine {
         let mut any_dirty = (retained.last_vw - safe_vw).abs() > 1e-3
             || (retained.last_vh - safe_vh).abs() > 1e-3;
 
+        // Build authoritative dirty-ancestor set when the tree reports explicit dirty leaf nodes
+        // so untouched sibling subtrees skip fingerprinting and Taffy dirtying in O(1)!
+        let can_incremental_subtree_skip = !any_dirty
+            && tree.tree_instance_id != 0
+            && self.last_tree_instance_id == tree.tree_instance_id
+            && self.last_root_id == tree.root
+            && self.last_nodes_len == tree.nodes.len()
+            && !self.last_had_open_modals
+            && open_modals.is_empty()
+            && !self.cached_subtree_spans.is_empty()
+            && tree.dirty_layout_version == tree.geometry_version
+            && !tree.dirty_layout_nodes.is_empty();
+        let dirty_ancestors: Option<std::collections::HashSet<UiNodeId>> =
+            if can_incremental_subtree_skip {
+                let mut set = std::collections::HashSet::new();
+                for &dn in &tree.dirty_layout_nodes {
+                    for anc in tree.focus_ancestor_chain(dn) {
+                        set.insert(anc);
+                    }
+                }
+                Some(set)
+            } else {
+                None
+            };
+
+        let mut frame_nodes_reused = 0u64;
+        let mut frame_nodes_dirty = 0u64;
+        let mut frame_subtree_skips = 0u64;
+        let mut next_subtree_spans: HashMap<UiNodeId, (usize, usize)> =
+            HashMap::with_capacity(tree.nodes.len());
+
         let root_taffy = Self::sync_retained_subtree(
             &mut retained,
             tree,
@@ -1583,6 +1633,13 @@ impl TaffyLayoutEngine {
             &mut discovered_modals,
             &mut visited,
             &mut any_dirty,
+            dirty_ancestors.as_ref(),
+            &self.cached_normal_paint_order,
+            &self.cached_subtree_spans,
+            &mut next_subtree_spans,
+            &mut frame_nodes_reused,
+            &mut frame_nodes_dirty,
+            &mut frame_subtree_skips,
         );
 
         // Prune any nodes no longer reachable in the normal tree
@@ -1603,6 +1660,7 @@ impl TaffyLayoutEngine {
         let font_cx = &mut self.font_cx;
         let layout_cx = &mut self.layout_cx;
         let measure_cache = &mut self.measure_cache;
+        let mut frame_measure_calls = 0u64;
 
         if let Some(rt) = root_taffy {
             retained.root_taffy = rt;
@@ -1614,6 +1672,7 @@ impl TaffyLayoutEngine {
                         height: AvailableSpace::Definite(safe_vh),
                     },
                     |inputs: taffy::LayoutInput, _node_id, node_ctx, _style| {
+                        frame_measure_calls = frame_measure_calls.saturating_add(1);
                         let sz = measure_ui_node(
                             tree,
                             node_ctx,
@@ -1944,6 +2003,7 @@ impl TaffyLayoutEngine {
             self.cached_scroll_max_x = scroll_max_x.clone();
             self.cached_normal_paint_order = normal_paint_order.clone();
             self.cached_paint_rank = paint_rank;
+            self.cached_subtree_spans = next_subtree_spans;
             self.cached_monotonic_y_scrollviews = monotonic_y_scrollviews.clone();
         } else {
             self.cached_base_rects.clear();
@@ -1953,6 +2013,7 @@ impl TaffyLayoutEngine {
             self.cached_scroll_max_x.clear();
             self.cached_normal_paint_order.clear();
             self.cached_paint_rank.clear();
+            self.cached_subtree_spans.clear();
             self.cached_monotonic_y_scrollviews.clear();
         }
         self.last_tree_instance_id = tree.tree_instance_id;
@@ -1962,6 +2023,18 @@ impl TaffyLayoutEngine {
         self.last_root_id = tree.root;
         self.last_had_open_modals = !modal_roots.is_empty();
         self.stats.full_taffy_solves = self.stats.full_taffy_solves.saturating_add(1);
+        self.stats.nodes_reused_clean =
+            self.stats.nodes_reused_clean.saturating_add(frame_nodes_reused);
+        self.stats.nodes_marked_dirty =
+            self.stats.nodes_marked_dirty.saturating_add(frame_nodes_dirty);
+        self.stats.measure_calls =
+            self.stats.measure_calls.saturating_add(frame_measure_calls);
+        self.stats.subtree_memo_skips =
+            self.stats.subtree_memo_skips.saturating_add(frame_subtree_skips);
+        self.stats.last_frame_nodes_reused = frame_nodes_reused;
+        self.stats.last_frame_nodes_dirty = frame_nodes_dirty;
+        self.stats.last_frame_measure_calls = frame_measure_calls;
+        self.stats.last_frame_subtree_skips = frame_subtree_skips;
         self.stats.last_compute_us = t0.elapsed().as_micros() as u64;
 
         ComputedLayout {
@@ -2132,6 +2205,13 @@ impl TaffyLayoutEngine {
         modal_roots: &mut Vec<UiNodeId>,
         visited: &mut std::collections::HashSet<UiNodeId>,
         any_dirty: &mut bool,
+        dirty_ancestors: Option<&std::collections::HashSet<UiNodeId>>,
+        cached_paint_order: &[UiNodeId],
+        cached_subtree_spans: &HashMap<UiNodeId, (usize, usize)>,
+        next_subtree_spans: &mut HashMap<UiNodeId, (usize, usize)>,
+        frame_nodes_reused: &mut u64,
+        frame_nodes_dirty: &mut u64,
+        frame_subtree_skips: &mut u64,
     ) -> Option<taffy::NodeId> {
         let node = tree.get(node_id)?;
         if !node.visible {
@@ -2152,9 +2232,37 @@ impl TaffyLayoutEngine {
         ) {
             return None;
         }
+
+        // O(1) incremental clean-subtree skip when `dirty_ancestors` proves no descendant changed!
+        if let Some(dirty_set) = dirty_ancestors
+            && !dirty_set.contains(&node_id)
+            && let Some(&(tid, _, _)) = retained.nodes.get(&node_id)
+            && let Some(&(old_start, old_end)) = cached_subtree_spans.get(&node_id)
+            && old_end <= cached_paint_order.len()
+            && old_start < old_end
+        {
+            let new_start = paint_order.len();
+            let slice = &cached_paint_order[old_start..old_end];
+            let delta = new_start as isize - old_start as isize;
+            for &sub_id in slice {
+                visited.insert(sub_id);
+                paint_order.push(sub_id);
+                if let Some(&(cs, ce)) = cached_subtree_spans.get(&sub_id) {
+                    next_subtree_spans.insert(
+                        sub_id,
+                        ((cs as isize + delta) as usize, (ce as isize + delta) as usize),
+                    );
+                }
+            }
+            *frame_subtree_skips = frame_subtree_skips.saturating_add(1);
+            *frame_nodes_reused = frame_nodes_reused.saturating_add(slice.len() as u64);
+            return Some(tid);
+        }
+
         if !visited.insert(node_id) {
             return None;
         }
+        let span_start = paint_order.len();
         paint_order.push(node_id);
 
         let collapse_children = matches!(
@@ -2199,12 +2307,20 @@ impl TaffyLayoutEngine {
                     modal_roots,
                     visited,
                     any_dirty,
+                    dirty_ancestors,
+                    cached_paint_order,
+                    cached_subtree_spans,
+                    next_subtree_spans,
+                    frame_nodes_reused,
+                    frame_nodes_dirty,
+                    frame_subtree_skips,
                 ) {
                     child_tids.push(tid);
                     children_hash = fnv_u64(children_hash, &cid.to_le_bytes());
                 }
             }
         }
+        next_subtree_spans.insert(node_id, (span_start, paint_order.len()));
 
         let fp = node_layout_fingerprint(tree, node, in_col_scroll, split_grow);
         if let Some(&(tid, old_fp, old_ch)) = retained.nodes.get(&node_id) {
@@ -2233,6 +2349,9 @@ impl TaffyLayoutEngine {
             if changed {
                 retained.nodes.insert(node_id, (tid, fp, children_hash));
                 *any_dirty = true;
+                *frame_nodes_dirty = frame_nodes_dirty.saturating_add(1);
+            } else {
+                *frame_nodes_reused = frame_nodes_reused.saturating_add(1);
             }
             return Some(tid);
         }
@@ -2258,6 +2377,7 @@ impl TaffyLayoutEngine {
         };
         retained.nodes.insert(node_id, (tid, fp, children_hash));
         *any_dirty = true;
+        *frame_nodes_dirty = frame_nodes_dirty.saturating_add(1);
         Some(tid)
     }
 

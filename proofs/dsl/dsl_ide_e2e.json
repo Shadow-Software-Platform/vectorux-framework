@@ -53,7 +53,7 @@
   "theme_pixel_diff": 169.06,
   "xray_diff_0_50": 9.44,
   "xray_diff_50_100": 9.41,
-  "xray_diff_0_100": 17.04,
+  "xray_diff_0_100": 17.06,
   "presets": [
     {
       "idx": 0,
@@ -240,10 +240,10 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "06eb57e3b9aed46778820a91dba72a9ae2043b10b0a6c350ca0b0560d130a577",
+  "deterministic_payload_sha256": "1be9bfe2f08380ac84fac40bac5d537f09070b5eed95fef477f2ec674356c4cf",
   "run_metadata": {
-    "timestamp_utc": "2026-12-31T20:20:16Z",
-    "wall_clock_ms": 13466.17,
+    "timestamp_utc": "2027-01-01T00:00:56Z",
+    "wall_clock_ms": 12826.92,
     "http_errors": [],
     "console_errors": [],
     "page_errors": [],

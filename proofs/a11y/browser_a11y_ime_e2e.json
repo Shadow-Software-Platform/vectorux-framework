@@ -16,7 +16,7 @@
     "conformance_tier": "compat",
     "cert_code": "CERT-0001",
     "rendered_dom_ui_pixels": 0,
-    "projected_nodes": 13,
+    "projected_nodes": 14,
     "max_node_budget": 256,
     "overflow_400_capped_to": 256,
     "playwright_role_buttons": 4,
@@ -68,5 +68,5 @@
   "failed_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "1de9ab0434ff58f9141f1359418709d251050d32927ce52a90e998f3bf7db5a1"
+  "deterministic_payload_sha256": "386ef5b2c79039d3f1a81196d45ab9bd1a9e66030256bfeb215210a30f61db2e"
 }

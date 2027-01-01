@@ -1,0 +1,62 @@
+{
+  "adapter": {
+    "backend": "Vulkan",
+    "name": "NVIDIA GeForce RTX 4080 SUPER"
+  },
+  "analytic_ray_picking": {
+    "hit_cluster_id": 101,
+    "hit_splat_index": 0,
+    "peak_alpha": 0.95,
+    "world_pos_error_mm": 0.0
+  },
+  "four_d_gs_playback": {
+    "frame_t05_full_sha256": "feca34a9546994c09234e910f9198cb99c71414afecee25bcaf461fbca1ec6ba",
+    "frame_t05_still_sha256": "7e1ad0d431ed3fc49b9998e5de49b78f20b39caa9f08f2fceed9c224d085f5fa",
+    "frame_t0_sha256": "7e1ad0d431ed3fc49b9998e5de49b78f20b39caa9f08f2fceed9c224d085f5fa",
+    "full_motion_changes_frame": true,
+    "keyframes": 2,
+    "kp4_still_matches_t0": true,
+    "splats": 64
+  },
+  "gate_id": "VUX-SPEC-14-P6-NEXT-GEN-3DGS",
+  "hierarchical_lod_1m": {
+    "active_cut_splats": 99629,
+    "budget_splats": 100000,
+    "build_ms": 2075.17,
+    "effective_fps_p50": 252.95,
+    "effective_fps_p95": 240.14,
+    "radix_dispatches": 16,
+    "source_splats": 1000000,
+    "tree_nodes": 511,
+    "warm_p50_ms": 3.953,
+    "warm_p95_ms": 4.164,
+    "z_buffer_bytes": 0,
+    "zoom_cut_counts": [
+      99629,
+      99877,
+      99991,
+      94737,
+      94737
+    ]
+  },
+  "multi_cloud_unified_sort": {
+    "frame_sha256": "4cfcb9ea10302f58c30acd6ea08d21e0b9662c24927b87efdd60f4e43e878489",
+    "non_bg_pixels": 18260,
+    "radix_dispatches": 16,
+    "total_splats": 240,
+    "visible_clouds": 2,
+    "z_buffer_bytes": 0
+  },
+  "passed": true,
+  "schema_version": "vux-p6-splat-v4-lod-picking-4dgs/v1",
+  "spz_v4_zstd_wigner": {
+    "max_position_roundtrip_err": 0.000183,
+    "rdf_bytes": 7271,
+    "rfu_bytes": 7313,
+    "sh_degree": 3,
+    "skippable_extension_magic": "0x184D2A53",
+    "splat_count": 128,
+    "vux_splat_external_deps": 0
+  },
+  "status": "ACCEPTED"
+}

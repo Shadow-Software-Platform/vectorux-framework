@@ -42,6 +42,7 @@ pub struct Element {
     pub text_style: TextStyle,
     pub a11y: A11yProps,
     pub permission: PermissionPolicy,
+    pub action_contexts: Vec<String>,
     pub children: Vec<Element>,
     pub masked_input: bool,
     pub indeterminate: bool,
@@ -68,6 +69,7 @@ impl Element {
             text_style: tmp.text_style,
             a11y: tmp.a11y,
             permission: PermissionPolicy::Allowed,
+            action_contexts: Vec::new(),
             children: Vec::new(),
             masked_input: false,
             indeterminate: false,
@@ -329,6 +331,12 @@ impl Element {
         self
     }
 
+    /// Attaches a hierarchical action dispatch context tag (`VUX-SPEC-14` §5.1.4).
+    pub fn action_context(mut self, ctx: impl Into<String>) -> Self {
+        self.action_contexts.push(ctx.into());
+        self
+    }
+
     pub fn child(mut self, child: Element) -> Self {
         self.children.push(child);
         self
@@ -359,6 +367,7 @@ impl Element {
                 root.visible = self.visible;
                 root.a11y = self.a11y.clone();
                 root.permission = self.permission.clone();
+                root.action_contexts = self.action_contexts.clone();
             }
             for ch in self.children {
                 mount_element(&mut tree, root_id, ch, theme, &mut auto_idx, &mut key_counts);
@@ -400,6 +409,7 @@ fn mount_element(
         node.text_style = el.text_style;
         node.a11y = el.a11y;
         node.permission = el.permission;
+        node.action_contexts = el.action_contexts;
     }
     if el.masked_input {
         tree.set_input_masked(id, el.masked_input);

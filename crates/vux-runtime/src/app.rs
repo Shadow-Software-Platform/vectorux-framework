@@ -15,12 +15,14 @@ use crate::theme::{Theme, ThemeKind};
 /// Lightweight reactive state cell tracking monotonic mutation versions (`Signal<T>`).
 #[derive(Debug)]
 pub struct Signal<T> {
+    id: u64,
     inner: Arc<Mutex<(T, u64)>>,
 }
 
 impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
         Self {
+            id: self.id,
             inner: Arc::clone(&self.inner),
         }
     }
@@ -29,8 +31,13 @@ impl<T> Clone for Signal<T> {
 impl<T: Clone> Signal<T> {
     pub fn new(initial: T) -> Self {
         Self {
+            id: crate::reactive::next_signal_id(),
             inner: Arc::new(Mutex::new((initial, 1))),
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn get(&self) -> T {

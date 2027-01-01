@@ -1,0 +1,55 @@
+{
+  "deterministic_payload_sha256": "1ae10fe51f5f301b39bebbdc3bd82355e1327fa4761fd8f4f31cc2d5696f762a",
+  "passed": true,
+  "payload": {
+    "a2a_supported_mime_types": [
+      "application/a2ui+json",
+      "application/vnd.vectorux.a2ui+json"
+    ],
+    "a2ui_v1_wire_call_functions": [
+      "formatNumber",
+      "upper",
+      "lower",
+      "concat",
+      "coalesce"
+    ],
+    "a2ui_v1_wire_component_variants": 21,
+    "a2ui_v1_wire_message_variants": 6,
+    "agui_1_0_extended_events_verified": [
+      "STEP_STARTED",
+      "STEP_FINISHED",
+      "REASONING_START",
+      "REASONING_MESSAGE_CONTENT",
+      "REASONING_END",
+      "ACTIVITY_SNAPSHOT",
+      "ACTIVITY_DELTA",
+      "TOOL_CALL_RESULT",
+      "MESSAGES_SNAPSHOT",
+      "RUN_FINISHED(outcome=interrupt)"
+    ],
+    "agui_hitl_interrupt_resume_verified": true,
+    "compact_codec_bytes": 650,
+    "compact_codec_canonical_json_bytes": 2107,
+    "compact_codec_ratio_basis_points": 3084,
+    "compact_codec_within_55pct_budget": true,
+    "compact_stream_gated_checkpoints": 19,
+    "final_surface_layout_sha256": "9065d094ccfaf6777b230c6b019adc727b2f34c98f2f12ea75bcbfe42a58b13f",
+    "mcp_apps_app_provided_tools": [
+      "vux.surface.inspect_tree",
+      "vux.surface.audit_equations",
+      "vux.surface.query_a11y",
+      "vux.surface.invoke_action"
+    ],
+    "mcp_apps_csp_guard_verified": true,
+    "mcp_apps_protocol_version": "2026-01-26",
+    "mcp_apps_view_state_tamper_rejected": true,
+    "negative_controls_passed": 18,
+    "passed": true,
+    "phase": "P4",
+    "spec": "VUX-SPEC-14",
+    "specstream_applied_gated_patches": 3,
+    "specstream_partial_snapshots_emitted": 20,
+    "status": "ACCEPTED",
+    "z_buffer_bytes": 0
+  }
+}

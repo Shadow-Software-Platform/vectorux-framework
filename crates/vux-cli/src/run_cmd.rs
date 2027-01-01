@@ -4,15 +4,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use vux_runtime::{
-    DslApp, DslNativeHandler, RenderMode, TaffyLayoutEngine, VelloVectorRenderer, WindowConfig,
-    lower_ui_tree_to_tier0, run_native_window,
+    DslApp, DslHotReloadSession, DslNativeHandler, RenderMode, TaffyLayoutEngine,
+    VelloVectorRenderer, WindowConfig, lower_ui_tree_to_tier0, run_native_window,
 };
 
 pub fn run_app_cli(args: &[String]) -> Result<u8, String> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         println!(
             "usage: vux run <app.vuxdsl> [--width <W>] [--height <H>] [--title <T>] \
-             [--snapshot <out.png>] [--gpu-snapshot <out.png>] [--svg <out.svg>] [--wireframe]"
+             [--snapshot <out.png>] [--gpu-snapshot <out.png>] [--svg <out.svg>] [--wireframe] [--watch]"
         );
         return Ok(0);
     }
@@ -29,6 +29,7 @@ pub fn run_app_cli(args: &[String]) -> Result<u8, String> {
         .unwrap_or(680)
         .clamp(120, 4096);
     let wireframe = args.iter().any(|a| a == "--wireframe");
+    let watch = args.iter().any(|a| a == "--watch");
     let title = find_flag(args, "--title")
         .map(String::from)
         .unwrap_or_else(|| {
@@ -99,14 +100,19 @@ pub fn run_app_cli(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
 
-    let handler = DslNativeHandler::new(dsl_app);
     let cfg = WindowConfig {
         title,
         width,
         height,
         snapshot_and_exit_path: gpu_snap,
     };
-    run_native_window(cfg, handler)?;
+    if watch {
+        let session = DslHotReloadSession::from_file(source_path)?;
+        run_native_window(cfg, session)?;
+    } else {
+        let handler = DslNativeHandler::new(dsl_app);
+        run_native_window(cfg, handler)?;
+    }
     Ok(0)
 }
 

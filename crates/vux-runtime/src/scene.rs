@@ -11,7 +11,7 @@ use vux_math::{Camera3D, OklchColor, Vec2, Vec3, linear_srgb_to_srgb8, oklch_to_
 
 use crate::enterprise::PermissionPolicy;
 use crate::icons::{IconAnimation, VectorIconName};
-use crate::keymap::{CursorHint, KeyCode, Modifiers};
+use crate::keymap::{ActionBinding, ActionDispatchResult, CursorHint, KeyChord, KeyCode, Modifiers, Propagation};
 use crate::motion::{AnimProperty, MotionController, RenderTransform2D, RuntimeSpringSpec};
 use crate::text_edit::{TextBuffer, char_index_to_byte};
 use crate::theme::ThemeKind;
@@ -201,6 +201,10 @@ pub struct PaintSpec {
     pub shadow_blur: f32,
     pub shadow_offset_y: f32,
     pub shadow_color: Option<[u8; 4]>,
+    /// Analytical Rive-style vector edge feathering radius in logical pixels (`0.0` = crisp edge,
+    /// zero multi-pass pixel blur textures; `VUX-SPEC-14` §2.1.3).
+    #[serde(default)]
+    pub feather_px: f32,
 }
 
 impl Default for PaintSpec {
@@ -215,6 +219,7 @@ impl Default for PaintSpec {
             shadow_blur: 0.0,
             shadow_offset_y: 0.0,
             shadow_color: None,
+            feather_px: 0.0,
         }
     }
 }
@@ -854,6 +859,9 @@ pub struct UiNode {
     pub a11y: A11yProps,
     #[serde(default)]
     pub permission: PermissionPolicy,
+    /// Hierarchical action dispatch context tags for focus-bubbling keybindings (`VUX-SPEC-14` §5.1.4).
+    #[serde(default)]
+    pub action_contexts: Vec<String>,
     pub children: Vec<UiNodeId>,
 }
 
@@ -1153,6 +1161,7 @@ impl UiNode {
             text_style,
             a11y: A11yProps::default(),
             permission: PermissionPolicy::Allowed,
+            action_contexts: Vec::new(),
             children: Vec::new(),
         }
     }
@@ -1383,6 +1392,12 @@ pub struct UiTree {
     /// Active column divider resize drag state `(table_id, col_idx, start_x, orig_width)`.
     #[serde(skip)]
     pub pending_table_col_resize: Option<(UiNodeId, usize, f32, f32)>,
+    /// Explicitly dirty layout nodes enabling O(dirty_subtrees) incremental Taffy sync (`VUX-SPEC-14` §5.1.3).
+    #[serde(skip)]
+    pub dirty_layout_nodes: BTreeSet<UiNodeId>,
+    /// Matches `geometry_version` iff `dirty_layout_nodes` is authoritative for the latest mutation.
+    #[serde(skip)]
+    pub dirty_layout_version: u64,
     /// Monotonic structural/state version counter enabling O(1) layout/text cache validation.
     #[serde(default)]
     pub version: u64,
@@ -1428,6 +1443,8 @@ impl UiTree {
             node_transforms: BTreeMap::new(),
             node_spring_specs: BTreeMap::new(),
             pending_table_col_resize: None,
+            dirty_layout_nodes: BTreeSet::new(),
+            dirty_layout_version: 0,
             version: 1,
             geometry_version: 1,
             affine_version: 1,
@@ -1440,6 +1457,166 @@ impl UiTree {
     pub fn bump_version(&mut self) {
         self.version = self.version.wrapping_add(1);
         self.geometry_version = self.geometry_version.wrapping_add(1);
+        self.dirty_layout_nodes.clear();
+    }
+
+    /// Marks `id` as the sole newly dirty layout node so `TaffyLayoutEngine` skips untouched
+    /// sibling subtrees during incremental relayout (`VUX-SPEC-14` §5.1.3).
+    #[inline]
+    pub fn mark_layout_dirty(&mut self, id: UiNodeId) {
+        if self.dirty_layout_version != self.geometry_version {
+            self.dirty_layout_nodes.clear();
+        }
+        self.dirty_layout_nodes.insert(id);
+        self.version = self.version.wrapping_add(1);
+        self.geometry_version = self.geometry_version.wrapping_add(1);
+        self.dirty_layout_version = self.geometry_version;
+    }
+
+    /// Updates a single `Text`, `Button`, `Badge`, or `Input` node's text and marks ONLY that
+    /// node dirty for fine-grained incremental subtree relayout (`VUX-SPEC-14` §5.1.3).
+    pub fn set_text_incremental(&mut self, id: UiNodeId, new_text: impl Into<String>) -> bool {
+        let next = new_text.into();
+        let Some(node) = self.nodes.get_mut(&id) else {
+            return false;
+        };
+        let updated = match &mut node.kind {
+            UiNodeKind::Text { content } => {
+                if *content == next {
+                    return false;
+                }
+                *content = next;
+                true
+            }
+            UiNodeKind::Button { label, .. } | UiNodeKind::Badge { label } => {
+                if *label == next {
+                    return false;
+                }
+                *label = next;
+                true
+            }
+            UiNodeKind::Input { value, caret, .. } => {
+                if *value == next {
+                    return false;
+                }
+                *caret = next.chars().count();
+                *value = next.clone();
+                if let Some(buf) = self.input_buffers.get_mut(&id) {
+                    buf.sync_from_value_and_char_caret(&next, *caret);
+                }
+                true
+            }
+            _ => false,
+        };
+        if updated {
+            self.mark_layout_dirty(id);
+        }
+        updated
+    }
+
+    /// Returns the focus ancestor chain `[start_id, parent, ..., root]` (cycle-guarded).
+    pub fn focus_ancestor_chain(&self, start_id: UiNodeId) -> Vec<UiNodeId> {
+        if !self.nodes.contains_key(&start_id) {
+            return Vec::new();
+        }
+        let mut parent_of: BTreeMap<UiNodeId, UiNodeId> = BTreeMap::new();
+        for (&pid, pnode) in &self.nodes {
+            for &cid in &pnode.children {
+                parent_of.entry(cid).or_insert(pid);
+            }
+        }
+        let mut chain = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cur = Some(start_id);
+        while let Some(id) = cur {
+            if !seen.insert(id) {
+                break;
+            }
+            chain.push(id);
+            cur = parent_of.get(&id).copied();
+        }
+        chain
+    }
+
+    /// Dispatches a keyboard chord along the focus ancestor chain (`focused_id -> parent -> root`),
+    /// matching node-scoped `action_contexts` innermost-first and bubbling until `on_handle`
+    /// returns [`Propagation::Stop`] (`VUX-SPEC-14` §5.1.4).
+    pub fn dispatch_action_bubble<F>(
+        &self,
+        focused_id: UiNodeId,
+        chord: KeyChord,
+        bindings: &[ActionBinding],
+        mut on_handle: F,
+    ) -> Option<ActionDispatchResult>
+    where
+        F: FnMut(UiNodeId, &str, &str) -> Propagation,
+    {
+        let norm = KeyChord::new(chord.mods, chord.key);
+        let chain = self.focus_ancestor_chain(focused_id);
+        if chain.is_empty() {
+            return None;
+        }
+        let mut visited = Vec::with_capacity(chain.len());
+        let mut last_handled: Option<ActionDispatchResult> = None;
+
+        for &nid in &chain {
+            visited.push(nid);
+            let Some(node) = self.nodes.get(&nid) else {
+                continue;
+            };
+            // Check explicit node contexts innermost (last-added) first
+            for ctx in node.action_contexts.iter().rev() {
+                if let Some(binding) = bindings
+                    .iter()
+                    .rev()
+                    .find(|b| b.chord == norm && b.context == *ctx)
+                {
+                    let prop = on_handle(nid, ctx.as_str(), binding.action_id.as_str());
+                    let res = ActionDispatchResult {
+                        action_id: binding.action_id.clone(),
+                        matched_context: ctx.clone(),
+                        handler_node: nid,
+                        bubble_path: visited.clone(),
+                        stopped: prop == Propagation::Stop,
+                    };
+                    if prop == Propagation::Stop {
+                        return Some(res);
+                    }
+                    last_handled = Some(res);
+                }
+            }
+            // At root, also allow global wildcard bindings (`""` or `"*"`)
+            if nid == self.root
+                && let Some(binding) = bindings
+                    .iter()
+                    .rev()
+                    .find(|b| b.chord == norm && (b.context.is_empty() || b.context == "*"))
+            {
+                let prop = on_handle(nid, binding.context.as_str(), binding.action_id.as_str());
+                let res = ActionDispatchResult {
+                    action_id: binding.action_id.clone(),
+                    matched_context: binding.context.clone(),
+                    handler_node: nid,
+                    bubble_path: visited.clone(),
+                    stopped: prop == Propagation::Stop,
+                };
+                if prop == Propagation::Stop {
+                    return Some(res);
+                }
+                last_handled = Some(res);
+            }
+        }
+        last_handled
+    }
+
+    /// Convenience helper resolving the innermost focus-bubbling action binding (`Propagation::Stop`).
+    pub fn resolve_action_bubble(
+        &self,
+        focused_id: UiNodeId,
+        chord: KeyChord,
+        bindings: &[ActionBinding],
+    ) -> Option<ActionDispatchResult> {
+        self.dispatch_action_bubble(focused_id, chord, bindings, |_, _, _| Propagation::Stop)
     }
 
     /// Bumps ONLY `affine_version` (and `version`) without invalidating Taffy layout geometry.

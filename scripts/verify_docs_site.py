@@ -715,6 +715,54 @@ def verify_site(
                     page.remove_listener("console", on_c_con)
                     page.remove_listener("pageerror", on_c_perr)
 
+            # P7 Zero-URL-Flag Lazy Discovery (`Alt+Shift+A` on Certified `/` without `?compat=1`)
+            try:
+                page.goto(f"{base}/", wait_until="domcontentloaded", timeout=25000)
+                page.wait_for_function("() => window.__VUX_PORTAL__ && window.__VUX_PORTAL__.ready", timeout=20000)
+                page.wait_for_timeout(300)
+                pre_st = page.evaluate("() => window.__VUX_PORTAL__.getStatus()")
+                page.locator("#vux-canvas").focus()
+                page.keyboard.press("Alt+Shift+A")
+                page.wait_for_timeout(250)
+                post_a11y = page.evaluate("() => window.__VUX_PORTAL__.getA11yStatus()")
+                lazy_btns = page.get_by_role("button").count()
+                lazy_links = page.get_by_role("link").count()
+                lazy_live = (page.get_by_role("status").text_content() or "").strip()
+                lazy_ok = (
+                    pre_st["domUiElementCount"] == 0
+                    and pre_st["conformanceTier"] == "certified"
+                    and post_a11y["conformanceTier"] == "compat"
+                    and post_a11y["certCode"] == "CERT-0001"
+                    and post_a11y.get("activationReason") == "keyboard_alt_shift_a"
+                    and post_a11y["renderedDomUiPixels"] == 0
+                    and post_a11y.get("paintedDomUiPixels", 0) == 0
+                    and 1 <= post_a11y["projectedNodeCount"] <= 256
+                    and (lazy_btns + lazy_links) >= 3
+                    and len(lazy_live) >= 10
+                )
+                if not lazy_ok:
+                    failures.append(
+                        f"[compat home_lazy_alt_shift_a] failed: pre_dom={pre_st['domUiElementCount']} post={post_a11y} btns={lazy_btns} links={lazy_links} live={lazy_live!r}"
+                    )
+                compat_a11y_checked["home_lazy_alt_shift_a"] = {
+                    "pre_certified_dom_ui": pre_st["domUiElementCount"],
+                    "conformance_tier": post_a11y["conformanceTier"],
+                    "cert_code": post_a11y["certCode"],
+                    "activation_reason": post_a11y.get("activationReason"),
+                    "projected_nodes": post_a11y["projectedNodeCount"],
+                    "rendered_dom_ui_pixels": post_a11y["renderedDomUiPixels"],
+                    "painted_dom_ui_pixels": post_a11y.get("paintedDomUiPixels", 0),
+                    "role_buttons": lazy_btns,
+                    "role_links": lazy_links,
+                    "ok": lazy_ok,
+                }
+                print(
+                    f"  [COMPAT]  {'home_lazy_alt_shift_a':18s} pre_dom={pre_st['domUiElementCount']} nodes={post_a11y['projectedNodeCount']} reason={post_a11y.get('activationReason')} px={post_a11y['renderedDomUiPixels']}",
+                    flush=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"[compat home_lazy_alt_shift_a] Exception: {exc}")
+
             # P3 Browser WebGPU Single-Canvas Probe & Forced-Fallback Verification (VUX-SPEC-13 §5.1.3)
             webgpu_checks: dict[str, Any] = {}
             wgpu_launch_args = ["--enable-webgl", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"]
@@ -763,10 +811,18 @@ def verify_site(
                         canvas_count = sum(1 for t in wst["bodyChildTags"] if t == "CANVAS")
                         active_backend = (wgpu_info or {}).get("activeBackend", "")
                         fb_reason = (wgpu_info or {}).get("fallbackReason")
+                        slug_hud_active = bool((wgpu_info or {}).get("slugHudActive"))
+                        slug_glyph_count = int((wgpu_info or {}).get("slugGlyphCount") or 0)
+                        slug_curve_texels = int((wgpu_info or {}).get("slugCurveTexels") or 0)
                         backend_ok = (
                             active_backend == "webgl2" and bool(fb_reason)
                             if expect_fallback
                             else active_backend in ("webgpu", "webgl2")
+                        )
+                        slug_ok = (
+                            True
+                            if active_backend != "webgpu"
+                            else (slug_hud_active and slug_glyph_count >= 10 and slug_curve_texels > 0)
                         )
                         w_ok = (
                             wst["domUiElementCount"] == 0
@@ -778,6 +834,7 @@ def verify_site(
                             and wst["glError"] == 0
                             and (wgpu_info or {}).get("depthBits") == 0
                             and backend_ok
+                            and slug_ok
                             and wluma >= 3.0
                             and not w_http
                             and not w_con
@@ -786,8 +843,8 @@ def verify_site(
                         if not w_ok:
                             failures.append(
                                 f"[webgpu {wname}] failed: dom={wst['domUiElementCount']} canvas={canvas_count} "
-                                f"depth={wst['depthBits']} backend={active_backend} fb={fb_reason!r} "
-                                f"luma={wluma:.2f} errs={w_http + w_con + w_perr}"
+                                f"depth={wst['depthBits']} backend={active_backend} slug=({slug_hud_active},{slug_glyph_count},{slug_curve_texels}) "
+                                f"fb={fb_reason!r} luma={wluma:.2f} errs={w_http + w_con + w_perr}"
                             )
                         webgpu_checks[wname] = {
                             "url_query": wurl.split("?", 1)[1],
@@ -801,12 +858,15 @@ def verify_site(
                             "stencil_bits": wst["stencilBits"],
                             "gl_error": wst["glError"],
                             "splat_count": wst.get("stats", {}).get("splatCount", 0),
+                            "slug_hud_active": slug_hud_active,
+                            "slug_glyph_count": slug_glyph_count,
+                            "slug_curve_texels": slug_curve_texels,
                             "luma_std": round(wluma, 2),
                             "errors": len(w_http) + len(w_con) + len(w_perr),
                             "ok": w_ok,
                         }
                         print(
-                            f"  [WEBGPU]  {wname:30s} backend={active_backend:6s} splats={wst.get('stats', {}).get('splatCount', 0)} canvas={canvas_count} depth={wst['depthBits']} luma={wluma:.2f} ok={w_ok}",
+                            f"  [WEBGPU]  {wname:30s} backend={active_backend:6s} splats={wst.get('stats', {}).get('splatCount', 0)} slug={slug_hud_active}({slug_glyph_count}) canvas={canvas_count} depth={wst['depthBits']} luma={wluma:.2f} ok={w_ok}",
                             flush=True,
                         )
                     except Exception as exc:  # noqa: BLE001

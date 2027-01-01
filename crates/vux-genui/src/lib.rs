@@ -19,23 +19,35 @@ pub mod a2ui;
 pub mod agui;
 pub mod gate;
 pub mod mcp_apps;
+pub mod streaming;
 
 pub use a2ui::{
-    A2uiCatalogKind, A2uiComponent, A2uiEnvelope, A2uiError, A2uiMessage, A2uiSplat2D,
-    A2uiSplat3D, A2uiSplatCamera, A2uiSurface, A2uiSurfaceRegistry, A2uiTableColumn,
-    A2uiTextValue, A2uiTheme, A2uiTreeItem, MAX_A2UI_SELECT_OPTIONS, MAX_A2UI_TABLE_COLUMNS,
-    MAX_A2UI_TABLE_ROWS, MAX_A2UI_TABS, MAX_A2UI_TREE_ITEMS, MAX_CLASS3_SPLATS,
-    MAX_CLASS3_VRAM_BYTES, MAX_INLINE_A2UI_SPLATS, resolve_json_pointer,
+    A2UI_LEGACY_VUX_MIME, A2UI_OFFICIAL_MIME, A2aCapabilityHandshake, A2uiAccessibilityOverride,
+    A2uiCallArg, A2uiCallExpr, A2uiCatalogKind, A2uiCheckRule, A2uiComponent, A2uiEnvelope,
+    A2uiError, A2uiMessage, A2uiSplat2D, A2uiSplat3D, A2uiSplatCamera, A2uiSurface,
+    A2uiSurfaceRegistry, A2uiTableColumn, A2uiTextValue, A2uiTheme, A2uiTreeItem,
+    A2uiV1WireMessage, A2uiV1WireOp, ALLOWED_A2UI_CALL_FUNCTIONS, MAX_A2UI_SELECT_OPTIONS,
+    MAX_A2UI_TABLE_COLUMNS, MAX_A2UI_TABLE_ROWS, MAX_A2UI_TABS, MAX_A2UI_TREE_ITEMS,
+    MAX_CALL_RECURSION_DEPTH, MAX_CHECKS_PER_COMPONENT, MAX_CLASS3_SPLATS, MAX_CLASS3_VRAM_BYTES,
+    MAX_INLINE_A2UI_SPLATS, STANDARD_CATALOG_IDS, parse_a2ui_wire_or_envelope,
+    resolve_json_pointer, to_a2ui_v1_wire,
 };
 pub use agui::{
-    AguiError, AguiEvent, AguiSessionTransaction, AguiStreamSession, AguiTransactionError,
-    JsonPatchOp, apply_json_patch,
+    AguiChatMessage, AguiError, AguiEvent, AguiInterruptPayload, AguiResumeEnvelope,
+    AguiRunOutcome, AguiRunState, AguiSessionTransaction, AguiStreamSession, AguiTransactionError,
+    JsonPatchOp, MAX_MESSAGES_SNAPSHOT, MAX_TOOL_RESULT_BYTES, apply_json_patch,
 };
 pub use gate::{
     GenUiRepairDirective, GenUiRepairFeedback, GenUiVerificationGate, VerificationGateFailure,
     VerificationGateResult, VerifiedSurfaceReceipt, VerifiedUiSurface,
 };
 pub use mcp_apps::{
-    McpAppUiCapabilities, McpAppUiResource, McpToolUiMeta, export_a2ui_json_schema,
+    MCP_APPS_PROTOCOL_VERSION, McpAppToolDescriptor, McpAppUiCapabilities, McpAppUiResource,
+    McpAppsBridge, McpDisplayMode, McpSandboxCsp, McpToolUiMeta, McpUiInitializeResult,
+    McpViewStateSnapshot, export_a2ui_json_schema, export_a2ui_v1_wire_json_schema,
     mcp_resource_for_surface,
+};
+pub use streaming::{
+    CompactStreamParser, CompactVuxGenUiCodec, SpecStreamDecoder, SpecStreamEvent,
+    auto_close_partial_json,
 };

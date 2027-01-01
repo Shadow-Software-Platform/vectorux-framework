@@ -63,6 +63,9 @@ fn p2_genui_inspector_tree_patch_timeline_mcp_and_one_click_repair_loop() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("title_txt"),
@@ -76,6 +79,9 @@ fn p2_genui_inspector_tree_patch_timeline_mcp_and_one_click_repair_loop() {
                     ..A2uiLayoutOverride::default()
                 }),
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("tiny_btn"),
@@ -93,6 +99,9 @@ fn p2_genui_inspector_tree_patch_timeline_mcp_and_one_click_repair_loop() {
                     ..A2uiLayoutOverride::default()
                 }),
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("splat_preview"),
@@ -117,6 +126,9 @@ fn p2_genui_inspector_tree_patch_timeline_mcp_and_one_click_repair_loop() {
                     ..A2uiLayoutOverride::default()
                 }),
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
         ],
     })
@@ -216,6 +228,9 @@ fn p2_negative_control_splat_exceeding_max_class3_splats_rejected_zero_triangles
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("huge_splat"),
@@ -240,6 +255,9 @@ fn p2_negative_control_splat_exceeding_max_class3_splats_rejected_zero_triangles
                     ..A2uiLayoutOverride::default()
                 }),
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
         ],
     })
@@ -308,6 +326,9 @@ fn p2_negative_control_splat_nan_camera_rejected_zero_triangles() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("nan_splat"),
@@ -332,6 +353,9 @@ fn p2_negative_control_splat_nan_camera_rejected_zero_triangles() {
                     ..A2uiLayoutOverride::default()
                 }),
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
         ],
     })

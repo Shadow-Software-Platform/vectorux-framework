@@ -14,7 +14,7 @@
   ],
   "cargo_keywords_count": 5,
   "cargo_keywords_valid_crates_io": true,
-  "sitemap_url_count": 197,
+  "sitemap_url_count": 213,
   "robots_txt_valid": true,
   "desktop_routes_verified": 29,
   "mobile_viewports_verified": 11,
@@ -50,10 +50,22 @@
       "role_links": 0,
       "live_text_non_empty": true,
       "ok": true
+    },
+    "home_lazy_alt_shift_a": {
+      "pre_certified_dom_ui": 0,
+      "conformance_tier": "compat",
+      "cert_code": "CERT-0001",
+      "activation_reason": "keyboard_alt_shift_a",
+      "projected_nodes": 32,
+      "rendered_dom_ui_pixels": 0,
+      "painted_dom_ui_pixels": 0,
+      "role_buttons": 18,
+      "role_links": 13,
+      "ok": true
     }
   },
   "failures_count": 0,
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "2a23eb99a8794e279fe642b8bec5160f32622c02caf049cda8a652262a6f406c"
+  "deterministic_payload_sha256": "48f7bfd412f70654293949bacad6bd5d653eae99fa0e1229369cf87c79a9b893"
 }

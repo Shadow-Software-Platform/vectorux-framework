@@ -1,0 +1,79 @@
+{
+  "adapter": {
+    "backend": "Vulkan",
+    "name": "NVIDIA GeForce RTX 4080 SUPER"
+  },
+  "analytical_vector_feathering": {
+    "blur_intermediate_textures": 0,
+    "max_channel_delta_u8": 1,
+    "z_buffer_bytes": 0
+  },
+  "deterministic_payload_sha256": "aab058e1aaf9db86538dac5d9db63b0612d61a0a6c99bbb8752273d571ce9df9",
+  "lengyel_slug_wgsl": {
+    "cases": {
+      "ortho_12px": {
+        "band_tex_format": "Rg16Uint",
+        "curve_count": 16,
+        "curve_tex_format": "Rgba16Float",
+        "psnr_db": 81.8,
+        "z_buffer_bytes": 0
+      },
+      "ortho_24px": {
+        "band_tex_format": "Rg16Uint",
+        "curve_count": 16,
+        "curve_tex_format": "Rgba16Float",
+        "psnr_db": 77.74,
+        "z_buffer_bytes": 0
+      },
+      "ortho_72px": {
+        "band_tex_format": "Rg16Uint",
+        "curve_count": 16,
+        "curve_tex_format": "Rgba16Float",
+        "psnr_db": 75.87,
+        "z_buffer_bytes": 0
+      },
+      "perspective_45deg": {
+        "band_tex_format": "Rg16Uint",
+        "curve_count": 16,
+        "curve_tex_format": "Rgba16Float",
+        "psnr_db": 71.57,
+        "z_buffer_bytes": 0
+      }
+    },
+    "min_psnr_db": 71.57,
+    "os_bitmap_fonts": 0,
+    "z_buffer_bytes": 0
+  },
+  "passed": true,
+  "phase": "P5",
+  "safe_gpu_pool_and_manifest_cache": {
+    "cold_100k_init_ms": 840.976,
+    "init_reduction_pct": 99.91,
+    "manifest_shader_hits": 4,
+    "manifest_shader_total": 4,
+    "pool_hit": true,
+    "pooled_second_session_init_ms": 0.763,
+    "zero_unsafe": true
+  },
+  "schema_version": "vux-p5-gpu-vector-slug-feather/v1",
+  "spec": "VUX-SPEC-14",
+  "status": "ACCEPTED",
+  "vello_gpu_sparse_strips_4k": {
+    "effective_fps_p50": 329.07,
+    "effective_fps_p95": 254.81,
+    "final_frame_sha256": "396ac2a6e9cbd0d4a6322fa0d19fea4f16bd4a79d5150dc04cf4cc9f0fee8146",
+    "glyphs_drawn_per_frame": 815,
+    "height": 2160,
+    "measure_frames": 60,
+    "nodes_drawn_per_frame": 125,
+    "non_bg_pixels": 6947573,
+    "parity_solid_psnr_db": 59.25,
+    "parity_wireframe_psnr_db": 62.57,
+    "warm_p50_ms": 3.039,
+    "warm_p95_ms": 3.925,
+    "warm_p99_ms": 4.287,
+    "warmup_frames": 10,
+    "width": 3840,
+    "z_buffer_bytes": 0
+  }
+}

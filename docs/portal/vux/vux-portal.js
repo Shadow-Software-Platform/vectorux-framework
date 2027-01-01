@@ -17,7 +17,10 @@ import { VuxSplatOptics } from './vux-splat-fx.js';
 import {
   VuxBrowserA11yBridge,
   isCompatA11yRequested,
+  isSpatialBoundsRequested,
+  installLazyA11yTrigger,
   computeRenderedDomUiPixels,
+  computePaintedDomUiPixels,
 } from './vux-a11y.js';
 import { VuxWebGpuSplatStage, probeWebGpuCapability } from './vux-webgpu-probe.js';
 
@@ -783,22 +786,65 @@ async function boot() {
     }
   }
 
-  // Opt-in DIR-07 Browser Semantic Accessibility Projection (strictly ?compat=1 / ?a11y=1; 0 DOM in Certified default)
-  const compatA11yOn = isCompatA11yRequested();
-  const a11yBridge = compatA11yOn
-    ? new VuxBrowserA11yBridge({
-        onAction: (id, actionKind, value) => {
-          const z = shell.namedZones.get(id);
-          if (!z) return;
-          if (actionKind === 1) {
-            if (z.onClick) z.onClick({ ctrlKey: false, metaKey: false, button: 0 }, z.x + z.w * 0.5, z.y + z.h * 0.5);
-            else if (z.onDrag) z.onDrag(z.x + z.w * 0.5, z.y + z.h * 0.5, 0, 0);
-          } else if (actionKind === 2 && z.inputSpec) {
-            z.inputSpec.setValue(String(value || ''));
-          }
-        },
-      }).mount(document.body)
-    : null;
+  // Opt-in + Zero-URL-Flag Lazy Discovery DIR-07 Browser Semantic Accessibility Projection v2
+  // Certified default keeps domUiElementCount === 0 (`DIR-05` / `R-14-08`).
+  // Activates immediately via ?compat=1 / ?a11y=1 OR lazily via Alt+Shift+A / AT activation on #vux-canvas.
+  let a11yBridge = null;
+  const enableCompatA11y = (opts = {}) => {
+    if (a11yBridge) {
+      if (opts.spatialBounds !== undefined) {
+        a11yBridge.setSpatialBoundsEnabled(Boolean(opts.spatialBounds));
+      }
+      return a11yBridge.getStatus();
+    }
+    a11yBridge = new VuxBrowserA11yBridge({
+      activationReason: opts.reason || 'lazy_trigger',
+      spatialBounds: opts.spatialBounds ?? isSpatialBoundsRequested(),
+      onAction: (id, actionKind, value) => {
+        const z = shell.namedZones.get(id);
+        if (!z) return;
+        if (actionKind === 1) {
+          if (z.onClick) z.onClick({ ctrlKey: false, metaKey: false, button: 0 }, z.x + z.w * 0.5, z.y + z.h * 0.5);
+          else if (z.onDrag) z.onDrag(z.x + z.w * 0.5, z.y + z.h * 0.5, 0, 0);
+        } else if (actionKind === 2 && z.inputSpec) {
+          z.inputSpec.setValue(String(value || ''));
+        }
+      },
+    }).mount(document.body);
+    syncPortalA11y();
+    return a11yBridge.getStatus();
+  };
+
+  const syncPortalA11y = () => {
+    if (!a11yBridge) return;
+    const descs = [];
+    for (const [id, z] of shell.namedZones.entries()) {
+      if (!z) continue;
+      const role = z.inputSpec ? 'textbox' : (z.href ? 'link' : 'button');
+      const name = z.ariaLabel || z.label || id;
+      const ac = role === 'textbox' && /search|query|filter/i.test(`${id} ${name}`) ? 'search' : undefined;
+      descs.push({
+        id,
+        role,
+        name,
+        href: z.href,
+        pressed: z.pressed,
+        selected: z.selected,
+        autocomplete: ac,
+        bounds: [z.x, z.y, z.w, z.h],
+        value: z.inputSpec ? z.inputSpec.getValue?.() : undefined,
+      });
+    }
+    a11yBridge.syncNodes(descs);
+    a11yBridge.announce(
+      `VectorUX Portal ${cfg.route} route, ${shell.theme} theme, ${shell.xrayOn ? `X-Ray ${Math.round(shell.revealPct)}%` : 'Seamless Solid'}, 0-byte Z-buffer`
+    );
+  };
+
+  if (isCompatA11yRequested()) {
+    enableCompatA11y({ reason: 'url_compat', spatialBounds: isSpatialBoundsRequested() });
+  }
+  installLazyA11yTrigger(canvas, (info) => enableCompatA11y(info));
 
   // Expose deterministic E2E & visual verification hook
   window.__VUX_PORTAL__ = {
@@ -839,15 +885,30 @@ async function boot() {
     getA11yStatus: () => (a11yBridge ? a11yBridge.getStatus() : {
       conformanceTier: 'certified',
       certCode: null,
+      activationReason: null,
+      spatialBoundsEnabled: false,
       projectedNodeCount: 0,
       maxNodes: 256,
+      deltaAppliedCount: 0,
+      lastDeltaRevision: 0,
       liveText: '',
       imeMounted: false,
       imeComposing: false,
       imeCommitCount: 0,
       actionCount: 0,
       renderedDomUiPixels: computeRenderedDomUiPixels(),
+      paintedDomUiPixels: computePaintedDomUiPixels(),
     }),
+    enableCompatA11y: (opts = {}) => enableCompatA11y(opts),
+    setA11ySpatialBounds: (enabled) => {
+      if (!a11yBridge) enableCompatA11y({ reason: 'api_spatial_bounds', spatialBounds: Boolean(enabled) });
+      else a11yBridge.setSpatialBoundsEnabled(Boolean(enabled));
+      return a11yBridge.getStatus();
+    },
+    applyA11yDelta: (delta) => {
+      if (!a11yBridge) enableCompatA11y({ reason: 'api_delta' });
+      return a11yBridge.applyDelta(delta);
+    },
     setXray: (on, pct) => {
       shell.setXray(on, pct, true);
     },
@@ -1140,27 +1201,9 @@ async function boot() {
     shell.drawChrome(timeSec);
     gl.endFrame();
 
-    // Sync opt-in DIR-07 0-pixel ARIA projection (strictly no-op in Certified default)
+    // Sync opt-in/lazy DIR-07 Browser Web A11y v2 projection (strictly no-op in Certified default)
     if (a11yBridge) {
-      const descs = [];
-      for (const [id, z] of shell.namedZones.entries()) {
-        if (!z) continue;
-        const role = z.inputSpec ? 'textbox' : (z.href ? 'link' : 'button');
-        const name = z.ariaLabel || z.label || id;
-        descs.push({
-          id,
-          role,
-          name,
-          href: z.href,
-          pressed: z.pressed,
-          selected: z.selected,
-          value: z.inputSpec ? z.inputSpec.getValue?.() : undefined,
-        });
-      }
-      a11yBridge.syncNodes(descs);
-      a11yBridge.announce(
-        `VectorUX Portal ${cfg.route} route, ${shell.theme} theme, ${shell.xrayOn ? `X-Ray ${Math.round(shell.revealPct)}%` : 'Seamless Solid'}, 0-byte Z-buffer`
-      );
+      syncPortalA11y();
     }
 
     requestAnimationFrame(frame);

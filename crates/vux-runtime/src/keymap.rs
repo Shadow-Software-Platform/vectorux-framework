@@ -219,6 +219,103 @@ impl KeyMap {
     }
 }
 
+/// Propagation control returned by hierarchical focus-bubbling action handlers (`VUX-SPEC-14` §5.1.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Propagation {
+    /// Allow the action to continue bubbling up the focus ancestor chain toward root.
+    Continue,
+    /// Consume the action and halt ancestor propagation immediately.
+    Stop,
+}
+
+/// Typed declarative UI action trait (`VUX-SPEC-14` §5.1.4, GPUI-inspired, `#![forbid(unsafe_code)]`).
+pub trait UiAction: Send + Sync + 'static {
+    fn action_id(&self) -> &'static str;
+}
+
+/// Context-scoped hierarchical keybinding mapping `(context, chord) -> action_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionBinding {
+    pub chord: KeyChord,
+    pub context: String,
+    pub action_id: String,
+}
+
+impl ActionBinding {
+    pub fn new(
+        context: impl Into<String>,
+        chord: KeyChord,
+        action_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            chord: KeyChord::new(chord.mods, chord.key),
+            context: context.into(),
+            action_id: action_id.into(),
+        }
+    }
+}
+
+/// Deterministic registry of typed [`UiAction`] definitions and context-scoped [`ActionBinding`]s.
+#[derive(Default)]
+pub struct ActionRegistry {
+    bindings: Vec<ActionBinding>,
+    registered_ids: std::collections::BTreeSet<String>,
+}
+
+impl ActionRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a typed [`UiAction`] identifier in the registry.
+    pub fn register_action<A: UiAction + Default>(&mut self) -> &mut Self {
+        self.registered_ids.insert(A::default().action_id().to_string());
+        self
+    }
+
+    /// Registers a context-scoped [`ActionBinding`] (empty string or `"*"` matches root/global).
+    pub fn bind(
+        &mut self,
+        context: impl Into<String>,
+        chord: KeyChord,
+        action_id: impl Into<String>,
+    ) -> &mut Self {
+        let aid = action_id.into();
+        self.registered_ids.insert(aid.clone());
+        self.bindings.push(ActionBinding::new(context, chord, aid));
+        self
+    }
+
+    /// Returns `true` if `action_id` has been registered or bound.
+    pub fn contains_action(&self, action_id: &str) -> bool {
+        self.registered_ids.contains(action_id)
+    }
+
+    /// Resolves the most recently bound action matching `(context, chord)`.
+    pub fn resolve_for_context(&self, chord: KeyChord, context: &str) -> Option<&str> {
+        let norm = KeyChord::new(chord.mods, chord.key);
+        self.bindings
+            .iter()
+            .rev()
+            .find(|b| b.chord == norm && b.context == context)
+            .map(|b| b.action_id.as_str())
+    }
+
+    pub fn bindings(&self) -> &[ActionBinding] {
+        &self.bindings
+    }
+}
+
+/// Deterministic trace emitted by [`crate::scene::UiTree::dispatch_action_bubble`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionDispatchResult {
+    pub action_id: String,
+    pub matched_context: String,
+    pub handler_node: u64,
+    pub bubble_path: Vec<u64>,
+    pub stopped: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

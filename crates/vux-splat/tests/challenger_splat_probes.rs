@@ -237,18 +237,25 @@ fn ply_rejects_nan_inf_zero_scale_singular_quat_and_bad_opacity() {
 #[test]
 fn spz_v4_zstd_and_header_corruption_rejections() {
     let budget = DecodeBudget::default();
-    // Raw ZSTD magic frame
+    // Malformed ZSTD frame with non-zero dictionary ID is rejected cleanly without panicking
     assert_eq!(
         parse_spz(&[0x28, 0xB5, 0x2F, 0xFD, 1, 2, 3, 4], budget),
-        Err(SplatCodecError::SpzUnsupportedVersion(4))
+        Err(SplatCodecError::Vux(VuxError::UnsupportedFlags(1)))
     );
-    // Uncompressed NGSP v4 header
+    // Truncated 16-byte NGSP v4 header (v4 requires 32-byte header + ZSTD streams) -> CorruptStream
     let mut ngsp4 = vec![0u8; 16];
     ngsp4[0..4].copy_from_slice(b"NGSP");
     ngsp4[4..8].copy_from_slice(&4u32.to_le_bytes());
     assert_eq!(
         parse_spz(&ngsp4, budget),
-        Err(SplatCodecError::SpzUnsupportedVersion(4))
+        Err(SplatCodecError::Vux(VuxError::CorruptStream))
+    );
+    // Unknown future NGSP v5 -> SpzUnsupportedVersion(5)
+    let mut ngsp5 = ngsp4.clone();
+    ngsp5[4..8].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(
+        parse_spz(&ngsp5, budget),
+        Err(SplatCodecError::SpzUnsupportedVersion(5))
     );
     // Version 0 invalid
     let mut ngsp0 = ngsp4.clone();

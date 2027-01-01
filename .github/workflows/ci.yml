@@ -185,6 +185,31 @@ jobs:
             --target wasm32-unknown-unknown --release
           node crates/vux-wasm-shim/verify_wasm32_parity.mjs
 
+  cross-isa-mobile-check:
+    name: Cross-ISA Native Mobile ARM64 (Android & iOS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable + Android/iOS ARM64 targets
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android,aarch64-apple-ios
+
+      - name: Cross-check Tier-0 & Tier-1 crates on aarch64-linux-android
+        run: |
+          set -euo pipefail
+          cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render -p vux-dsl -p vux-splat -p vux-semantic -p vux-runtime --no-default-features --target aarch64-linux-android
+
+      - name: Cross-check Tier-0 & Tier-1 crates on aarch64-apple-ios
+        run: |
+          set -euo pipefail
+          cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render -p vux-dsl -p vux-splat -p vux-semantic -p vux-runtime --no-default-features --target aarch64-apple-ios
+
   studio-e2e-chromium:
     name: Studio Zero-HTML/CSS WebGL2 + vux serve E2E
     runs-on: ubuntu-latest

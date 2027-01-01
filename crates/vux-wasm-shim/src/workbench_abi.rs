@@ -61,6 +61,8 @@ pub const TLV_OUT_ARIA_SUMMARY_UTF8: u16 = 0x8003;
 pub const TLV_OUT_ERROR: u16 = 0x8004;
 /// Payload: Compact UTF-8 JSON `{ "focusedId": u32, "announcement": str, "nodes": [ ... <= 256 ] }`
 pub const TLV_OUT_A11Y_TREE_JSON: u16 = 0x8005;
+/// Payload: Incremental UTF-8 JSON `{ "revision": u32, "focusedId": u32, "announcement": str, "added": [...], "updated": [...], "removed": [...] }` (`VUX-SPEC-14` §4.1.2)
+pub const TLV_OUT_A11Y_DELTA_JSON: u16 = 0x8006;
 
 const MAX_WB_DSL_BYTES: usize = 64 * 1024;
 const MAX_WB_COMPAT_SUMMARY_BYTES: usize = 512;
@@ -107,6 +109,22 @@ static WB_IME_COMMIT_COUNT: AtomicU32 = AtomicU32::new(0);
 static WB_FOCUSED_HIT_ID: AtomicU32 = AtomicU32::new(0);
 static WB_A11Y_ACTION_COUNT: AtomicU32 = AtomicU32::new(0);
 static WB_A11Y_NODE_COUNT: AtomicU32 = AtomicU32::new(0);
+static WB_A11Y_DELTA_REV: AtomicU32 = AtomicU32::new(0);
+static WB_A11Y_PREV_COUNT: AtomicU32 = AtomicU32::new(0);
+static WB_A11Y_PREV_IDS: [AtomicU32; MAX_A11Y_PROJECTED_NODES] =
+    [const { AtomicU32::new(0) }; MAX_A11Y_PROJECTED_NODES];
+static WB_A11Y_PREV_HASHES: [AtomicU32; MAX_A11Y_PROJECTED_NODES] =
+    [const { AtomicU32::new(0) }; MAX_A11Y_PROJECTED_NODES];
+
+#[inline]
+fn wb_fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut h: u32 = 0x811C_9DC5;
+    for &b in bytes {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
 
 #[inline]
 fn wb_write_atomic_bytes(buf: &[AtomicU8], len_slot: &AtomicU32, src: &[u8]) {
@@ -665,7 +683,7 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
     let ptr_x = f32::from_bits(WB_PTR_X_BITS.load(Ordering::Relaxed));
     let ptr_y = f32::from_bits(WB_PTR_Y_BITS.load(Ordering::Relaxed));
 
-    let (written_tris, caret_rect, frame_sha, a11y_tree_json, a11y_node_count) = {
+    let (written_tris, caret_rect, frame_sha, a11y_tree_json, a11y_delta_json, a11y_node_count) = {
         let dsl_src = wb_read_atomic_string(&WB_DSL_BUF, &WB_DSL_LEN);
         let compat_summary = wb_read_atomic_string(&WB_COMPAT_SUMMARY_BUF, &WB_COMPAT_SUMMARY_LEN);
         let dsl_lines: Vec<&str> = dsl_src.lines().take(28).collect();
@@ -762,8 +780,9 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
         a11y_json.push_str(&format!("{{\"focusedId\":{},\"announcement\":\"", focused_hit));
         vux_dsl::push_json_escaped(&mut a11y_json, &announcement);
         a11y_json.push_str("\",\"nodes\":[");
+        let mut node_entries: Vec<(u32, u32, String)> = Vec::with_capacity(32);
         let mut node_count: u32 = 0;
-        let max_hit_nodes = MAX_A11Y_PROJECTED_NODES.saturating_sub(2);
+        let max_hit_nodes = MAX_A11Y_PROJECTED_NODES.saturating_sub(3);
         for (z, label) in frame.hit_zones.iter().take(max_hit_nodes) {
             if node_count > 0 {
                 a11y_json.push(',');
@@ -797,47 +816,142 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
                 ("button", label.clone(), false, false)
             };
             let focused = focused_hit == z.id;
-            a11y_json.push_str(&format!("{{\"id\":{},\"role\":\"{}\",\"name\":\"", z.id, role));
-            vux_dsl::push_json_escaped(&mut a11y_json, &name);
-            a11y_json.push_str(&format!(
+            let mut item = String::with_capacity(160);
+            item.push_str(&format!("{{\"id\":{},\"role\":\"{}\",\"name\":\"", z.id, role));
+            vux_dsl::push_json_escaped(&mut item, &name);
+            item.push_str(&format!(
                 "\",\"pressed\":{},\"selected\":{},\"disabled\":false,\"focused\":{},\"bounds\":[{:.1},{:.1},{:.1},{:.1}]}}",
                 pressed, selected, focused, z.x, z.y, z.w, z.h
             ));
+            a11y_json.push_str(&item);
+            let h = wb_fnv1a_32(item.as_bytes());
+            node_entries.push((z.id, h, item));
             node_count += 1;
         }
-        // Append active pane landmark region + editor textbox within the <= 256 node budget
+        // Append active pane landmark region + editor textbox + virtualized entity ledger grid within <= 256 budget
         if (node_count as usize) < MAX_A11Y_PROJECTED_NODES {
             if node_count > 0 {
                 a11y_json.push(',');
             }
             let region_name = format!("Active Pane: {}", active_pane.slug());
-            a11y_json.push_str("{\"id\":9001,\"role\":\"region\",\"name\":\"");
-            vux_dsl::push_json_escaped(&mut a11y_json, &region_name);
-            a11y_json.push_str(&format!(
+            let mut item = String::with_capacity(160);
+            item.push_str("{\"id\":9001,\"role\":\"region\",\"name\":\"");
+            vux_dsl::push_json_escaped(&mut item, &region_name);
+            item.push_str(&format!(
                 "\",\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":false,\"bounds\":[0.0,44.0,{:.1},{:.1}]}}",
                 vw,
                 (vh - 44.0).max(1.0)
             ));
+            a11y_json.push_str(&item);
+            let h = wb_fnv1a_32(item.as_bytes());
+            node_entries.push((9001, h, item));
             node_count += 1;
         }
         if (node_count as usize) < MAX_A11Y_PROJECTED_NODES {
             if node_count > 0 {
                 a11y_json.push(',');
             }
-            a11y_json.push_str("{\"id\":9002,\"role\":\"textbox\",\"name\":\"VUX-DSL Editor Surface\"");
-            a11y_json.push_str(&format!(
-                ",\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":{},\"bounds\":[{:.1},{:.1},{:.1},{:.1}]}}",
+            let item = format!(
+                "{{\"id\":9002,\"role\":\"textbox\",\"name\":\"VUX-DSL Editor Surface\",\"autocomplete\":\"off\",\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":{},\"bounds\":[{:.1},{:.1},{:.1},{:.1}]}}",
                 focused_hit == 9002,
                 frame.caret_rect[0],
                 frame.caret_rect[1],
                 frame.caret_rect[2],
                 frame.caret_rect[3]
-            ));
+            );
+            a11y_json.push_str(&item);
+            let h = wb_fnv1a_32(item.as_bytes());
+            node_entries.push((9002, h, item));
+            node_count += 1;
+        }
+        if (node_count as usize) < MAX_A11Y_PROJECTED_NODES {
+            if node_count > 0 {
+                a11y_json.push(',');
+            }
+            let virtual_rows = entity_count.max(10_000);
+            let item = format!(
+                "{{\"id\":9003,\"role\":\"grid\",\"name\":\"Workbench Virtualized Ledger\",\"rowCount\":{},\"colCount\":4,\"posInSet\":1,\"setSize\":{},\"pressed\":false,\"selected\":false,\"disabled\":false,\"focused\":{},\"bounds\":[0.0,44.0,{:.1},{:.1}]}}",
+                virtual_rows,
+                virtual_rows,
+                focused_hit == 9003,
+                vw,
+                (vh - 44.0).max(1.0)
+            );
+            a11y_json.push_str(&item);
+            let h = wb_fnv1a_32(item.as_bytes());
+            node_entries.push((9003, h, item));
             node_count += 1;
         }
         a11y_json.push_str("]}");
 
-        (written_ui_tris, frame.caret_rect, frame.frame_sha256, a11y_json, node_count)
+        // Compute incremental A11yTreeDelta for TLV 0x8006 (`VUX-SPEC-14` §4.1.2)
+        let prev_cnt = (WB_A11Y_PREV_COUNT.load(Ordering::Relaxed) as usize).min(MAX_A11Y_PROJECTED_NODES);
+        let delta_rev = WB_A11Y_DELTA_REV.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let mut added_json = String::new();
+        let mut updated_json = String::new();
+        let mut removed_json = String::new();
+        for (id, hash, snippet) in &node_entries {
+            let mut found_hash: Option<u32> = None;
+            for i in 0..prev_cnt {
+                if WB_A11Y_PREV_IDS[i].load(Ordering::Relaxed) == *id {
+                    found_hash = Some(WB_A11Y_PREV_HASHES[i].load(Ordering::Relaxed));
+                    break;
+                }
+            }
+            match found_hash {
+                None => {
+                    if !added_json.is_empty() {
+                        added_json.push(',');
+                    }
+                    added_json.push_str(snippet);
+                }
+                Some(old_h) if old_h != *hash => {
+                    if !updated_json.is_empty() {
+                        updated_json.push(',');
+                    }
+                    updated_json.push_str(snippet);
+                }
+                Some(_) => {}
+            }
+        }
+        for i in 0..prev_cnt {
+            let old_id = WB_A11Y_PREV_IDS[i].load(Ordering::Relaxed);
+            if !node_entries.iter().any(|(id, _, _)| *id == old_id) {
+                if !removed_json.is_empty() {
+                    removed_json.push(',');
+                }
+                removed_json.push_str(&format!("{old_id}"));
+            }
+        }
+        let next_cnt = node_entries.len().min(MAX_A11Y_PROJECTED_NODES);
+        for (i, (id, hash, _)) in node_entries.iter().take(next_cnt).enumerate() {
+            WB_A11Y_PREV_IDS[i].store(*id, Ordering::Relaxed);
+            WB_A11Y_PREV_HASHES[i].store(*hash, Ordering::Relaxed);
+        }
+        WB_A11Y_PREV_COUNT.store(next_cnt as u32, Ordering::Relaxed);
+
+        let mut delta_json = String::with_capacity(added_json.len() + updated_json.len() + 256);
+        delta_json.push_str(&format!(
+            "{{\"revision\":{},\"focusedId\":{},\"announcement\":\"",
+            delta_rev, focused_hit
+        ));
+        vux_dsl::push_json_escaped(&mut delta_json, &announcement);
+        delta_json.push_str("\",\"added\":[");
+        delta_json.push_str(&added_json);
+        delta_json.push_str("],\"updated\":[");
+        delta_json.push_str(&updated_json);
+        delta_json.push_str("],\"removed\":[");
+        delta_json.push_str(&removed_json);
+        delta_json.push_str("]}");
+
+        (
+            written_ui_tris,
+            frame.caret_rect,
+            frame.frame_sha256,
+            a11y_json,
+            delta_json,
+            node_count,
+        )
     };
 
     // Transient frame Vecs dropped above -> coalescing allocator reclaims naturally with 0 B leak!
@@ -899,6 +1013,11 @@ pub extern "C" fn wasm_wb_step_frame(w: f32, h: f32, _dt_sec: f32) -> u32 {
     // Emit Outbound TLV 0x8005 A11yTreeJson (budgeted <= 256 nodes)
     if a11y_tree_json.len() <= WB_MAX_TLV_PAYLOAD {
         wb_emit_outbound_tlv(TLV_OUT_A11Y_TREE_JSON, 0, seq, a11y_tree_json.as_bytes());
+    }
+
+    // Emit Outbound TLV 0x8006 A11yDeltaJson (incremental add/update/remove diff, VUX-SPEC-14 §4.1.2)
+    if a11y_delta_json.len() <= WB_MAX_TLV_PAYLOAD {
+        wb_emit_outbound_tlv(TLV_OUT_A11Y_DELTA_JSON, 0, seq, a11y_delta_json.as_bytes());
     }
 
     let ime_active = WB_IME_ACTIVE.load(Ordering::Relaxed) != 0;

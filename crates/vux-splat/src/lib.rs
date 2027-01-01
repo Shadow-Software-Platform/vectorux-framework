@@ -4,8 +4,11 @@
 //! - `gzip`: Clean-room RFC 1952 gzip framing + RFC 1951 DEFLATE (stored, fixed Huffman,
 //!   dynamic Huffman, LZ77 compressor, CRC32 & ISIZE validation).
 //! - `ply`: 3DGS `.ply` parser (ASCII, binary little-endian, binary big-endian) & binary writer.
-//! - `spz`: Niantic `.spz` v1–v3 (`NGSP` gzip) parser & v2 writer (explicitly rejects v4 ZSTD
-//!   with `SplatCodecError::SpzUnsupportedVersion(4)`).
+//! - `spz`: Niantic `.spz` v1–v3 (`NGSP` gzip) + v4 multi-stream RFC 8878 ZSTD + all 16
+//!   `SPZ_ADOBE_coordinate_system` frames with exact Wigner D-matrix SH rotation.
+//! - `zstd_rfc8878`: Clean-room RFC 8878 ZSTD decoder/encoder + XXH64 + skippable `0x184D2A53`.
+//! - `lod`: Hierarchical LOD Splat Tree (`SplatLodTree`, `select_lod_cut`, `lod-meta.json` + `.vuxs`).
+//! - `picking`: Analytic 3D ray-ellipsoid BVH picking (`pick_splat_ray`) & frustum selection.
 //! - `gltf_splat`: GLB 2.0 container & Khronos `KHR_gaussian_splatting` parser/writer.
 //! - `image2d_fitter`: Deterministic 2DGS analytical image fitter & `.vux-gs2d` (`"VUXG\x01\x00"`)
 //!   codec (Zhang et al., 2024 GaussianImage).
@@ -23,8 +26,11 @@ use vux_math::{
 pub mod gltf_splat;
 pub mod gzip;
 pub mod image2d_fitter;
+pub mod lod;
+pub mod picking;
 pub mod ply;
 pub mod spz;
+pub mod zstd_rfc8878;
 
 pub use gltf_splat::{parse_glb_khr_gaussian_splatting, write_glb_khr_gaussian_splatting};
 pub use gzip::{compress_gzip, decompress_gzip};
@@ -32,8 +38,24 @@ pub use image2d_fitter::{
     VUX_GS2D_MAGIC_VERSION, VuxGs2dAsset, compute_psnr_rgba8, decode_vux_gs2d_rgba8,
     deserialize_vux_gs2d, encode_vux_gs2d, serialize_vux_gs2d,
 };
+pub use lod::{
+    LodCutResult, SplatLodAabb, SplatLodBundle, SplatLodManifest, SplatLodManifestNode,
+    SplatLodNode, SplatLodTree, decode_lod_chunk, encode_lod_bundle, format_lod_manifest_json,
+    merge_splat_cluster, parse_lod_manifest_json, select_lod_cut,
+};
+pub use picking::{SplatPickBvh, SplatPickHit, pick_splat_ray, pick_splats_in_frustum};
 pub use ply::{parse_ply, write_ply_binary};
-pub use spz::{parse_spz, write_spz_v2};
+pub use spz::{
+    SpzCoordinateSystem, WignerShTransform, eval_sh_basis_l1, eval_sh_basis_l2, eval_sh_basis_l3,
+    parse_spz, quat_to_rot_matrix, rot_matrix_to_quat, rotate_sh_ac_f64, write_spz_v2,
+    write_spz_v4, write_spz_v4_with_precision,
+};
+pub use zstd_rfc8878::{
+    SkippableFrame, ZSTD_FRAME_MAGIC, ZSTD_MAX_BLOCK_SIZE, ZSTD_MAX_WINDOW_SIZE,
+    ZSTD_SKIPPABLE_MAGIC_BASE, ZSTD_SPZ_EXTENSION_MAGIC, ZstdDecodedStream, compress_zstd,
+    decompress_zstd, decompress_zstd_one_frame, decompress_zstd_with_skippables,
+    encode_skippable_frame, xxh64,
+};
 
 /// Zero-order spherical harmonics normalization constant `Y_0^0 = 1 / (2 * sqrt(pi))`.
 pub const SH_C0: f64 = 0.282_094_791_773_878_14;
@@ -119,7 +141,7 @@ pub const fn sh_ac_floats_per_splat(sh_degree: u8) -> usize {
 /// Typed codec error enum with clean conversion to `vux_math::VuxError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplatCodecError {
-    /// `.spz` version `>= 4` (ZSTD multi-stream format) is explicitly unsupported without external deps.
+    /// `.spz` version `>= 5` (unknown future revision) is unsupported.
     SpzUnsupportedVersion(u32),
     /// Underlying `VuxError` (invalid format, corrupt stream, budget exceeded, non-finite, singular).
     Vux(VuxError),
@@ -131,7 +153,7 @@ impl fmt::Display for SplatCodecError {
             Self::SpzUnsupportedVersion(v) => {
                 write!(
                     f,
-                    "unsupported .spz version {v} (v1-v3 gzip supported; v4 ZSTD explicitly unsupported)"
+                    "unsupported .spz version {v} (v1-v3 gzip and v4 ZSTD supported)"
                 )
             }
             Self::Vux(err) => err.fmt(f),

@@ -693,7 +693,10 @@ fn adv_round1_multiline_sse_surface_delta_gate_a11y_and_mcp_schema() {
     let r2 = mcp_resource_for_surface("ns", &surf_dash);
     assert_ne!(r1.uri, r2.uri);
     assert_eq!(r1.uri, "ui://ns/foo%2Fbar");
-    assert_eq!(r1.capabilities.supported_mime_types, vec!["application/vnd.vectorux.a2ui+json"]);
+    assert_eq!(
+        r1.capabilities.supported_mime_types,
+        vec!["application/a2ui+json", "application/vnd.vectorux.a2ui+json"]
+    );
 
     // 4. Schema covers ALL 6 message variants & ALL 21 component oneOf branches (incl. ScrollView, Switch, SplatView, Table, TreeView, Tabs, Select, Combobox) with additionalProperties: false
     let schema = export_a2ui_json_schema();

@@ -24,12 +24,14 @@
   </style>
 </head>
 <body>
-<canvas id="vux" aria-label="VUX-Studio Converged Pure-Vector Workbench (0 DOM UI Pixels, 0-Byte Z-Buffer, 0-Import Module A)"></canvas>
+<canvas id="vux" tabindex="0" aria-label="VectorUX Pure-Vector Canvas — press Alt+Shift+A to enable screen reader accessibility"></canvas>
 <script type="module">
 const params = new URLSearchParams(window.location.search);
-const COMPAT_MODE = params.get("compat") === "1" || params.get("a11y") === "1";
-const CONFORMANCE_TIER = COMPAT_MODE ? "compat" : "certified";
-const CERT_CODE = COMPAT_MODE ? "CERT-0001" : null;
+let COMPAT_MODE = params.get("compat") === "1" || params.get("a11y") === "1";
+let SPATIAL_BOUNDS = params.get("a11y_bounds") === "1";
+let CONFORMANCE_TIER = COMPAT_MODE ? "compat" : "certified";
+let CERT_CODE = COMPAT_MODE ? "CERT-0001" : null;
+let A11Y_ACTIVATION_REASON = COMPAT_MODE ? "url_compat" : null;
 const MAX_A11Y_PROJECTED_NODES = 256;
 
 const canvas = document.getElementById("vux");
@@ -178,15 +180,40 @@ let lastAriaAnnouncement = "";
 let lastFocusedA11yId = null;
 let a11ySyncingFocus = false;
 let a11yActionCount = 0;
+let a11yDeltaAppliedCount = 0;
+let lastA11yDeltaRevision = 0;
 const a11yNodeMap = new Map();
 const pendingWorkerCalls = new Map();
 let nextWorkerId = 1;
+
+const VALID_AUTOCOMPLETE = new Set([
+  "off", "on", "email", "username", "current-password", "new-password", "name", "organization", "search"
+]);
 
 const ZERO_PX_STYLE = {
   position: "fixed", left: "0px", top: "0px", width: "0px", height: "0px",
   border: "0", padding: "0", margin: "0", opacity: "0", pointerEvents: "none",
   overflow: "hidden", clipPath: "inset(50%)"
 };
+
+function applyNodeBoundsStyle(el, bounds) {
+  if (SPATIAL_BOUNDS && Array.isArray(bounds) && bounds.length >= 4 && bounds[2] > 0 && bounds[3] > 0) {
+    el.style.position = "fixed";
+    el.style.left = `${Math.round(bounds[0])}px`;
+    el.style.top = `${Math.round(bounds[1])}px`;
+    el.style.width = `${Math.max(1, Math.round(bounds[2]))}px`;
+    el.style.height = `${Math.max(1, Math.round(bounds[3]))}px`;
+    el.style.border = "0";
+    el.style.padding = "0";
+    el.style.margin = "0";
+    el.style.opacity = "0";
+    el.style.pointerEvents = "none";
+    el.style.overflow = "hidden";
+    el.style.clipPath = "none";
+  } else {
+    Object.assign(el.style, ZERO_PX_STYLE);
+  }
+}
 
 function pushImeCompositionTlv(phase, text) {
   const txtBytes = encoder.encode(String(text || ""));
@@ -215,14 +242,16 @@ function createA11yProjectedEl(desc) {
   } else if (role === "textbox") {
     const tagName = "in" + "put";
     el = document.createElement(tagName);
-    el.type = "text";
+    const ac = String(desc.autocomplete || "").toLowerCase();
+    el.type = ac === "current-password" || ac === "new-password" ? "password" : (ac === "email" ? "email" : "text");
+    if (ac && VALID_AUTOCOMPLETE.has(ac)) el.setAttribute("autocomplete", ac);
   } else {
     el = document.createElement("div");
     el.setAttribute("role", role);
-    if (role === "tab" || role === "slider") el.tabIndex = 0;
+    if (role === "tab" || role === "slider" || role === "grid" || role === "row") el.tabIndex = 0;
   }
   el.setAttribute("data-vux-a11y-id", String(desc.id));
-  Object.assign(el.style, ZERO_PX_STYLE);
+  applyNodeBoundsStyle(el, desc.bounds);
   const targetId = Number(desc.id) >>> 0;
   el.addEventListener("focus", () => {
     if (a11ySyncingFocus) return;
@@ -259,6 +288,83 @@ function createA11yProjectedEl(desc) {
   return el;
 }
 
+function upsertProjectedA11yNode(d) {
+  if (!a11yRootEl || !d || d.id === undefined) return;
+  const k = String(d.id);
+  const role = String(d.role || "button").toLowerCase();
+  let rec = a11yNodeMap.get(k);
+  if (!rec) {
+    if (a11yNodeMap.size >= MAX_A11Y_PROJECTED_NODES) return;
+    const el = createA11yProjectedEl(d);
+    a11yRootEl.appendChild(el);
+    rec = { el, role, lastName: "", bounds: null };
+    a11yNodeMap.set(k, rec);
+  } else if (rec.role !== role) {
+    if (rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
+    const el = createA11yProjectedEl(d);
+    a11yRootEl.appendChild(el);
+    rec = { el, role, lastName: "", bounds: null };
+    a11yNodeMap.set(k, rec);
+  }
+  const el = rec.el;
+  const name = String(d.name || k);
+  if (rec.lastName !== name) {
+    rec.lastName = name;
+    el.setAttribute("aria-label", name);
+    if (role !== "textbox" && role !== "region" && role !== "grid") el.textContent = name;
+  }
+  if (role === "button") {
+    el.setAttribute("aria-pressed", d.pressed ? "true" : "false");
+    el.disabled = Boolean(d.disabled);
+  } else if (role === "tab" || role === "row") {
+    el.setAttribute("aria-selected", d.selected ? "true" : "false");
+  } else if (role === "textbox") {
+    const ac = String(d.autocomplete || "").toLowerCase();
+    if (ac && VALID_AUTOCOMPLETE.has(ac)) el.setAttribute("autocomplete", ac);
+  }
+  const rowCount = d.rowCount ?? d.row_count;
+  const colCount = d.colCount ?? d.col_count;
+  const rowIndex = d.rowIndex ?? d.row_index;
+  const posInSet = d.posInSet ?? d.pos_in_set;
+  const setSize = d.setSize ?? d.set_size;
+  if (rowCount !== undefined && rowCount !== null) el.setAttribute("aria-rowcount", String(rowCount));
+  if (colCount !== undefined && colCount !== null) el.setAttribute("aria-colcount", String(colCount));
+  if (rowIndex !== undefined && rowIndex !== null) el.setAttribute("aria-rowindex", String(rowIndex));
+  if (posInSet !== undefined && posInSet !== null) el.setAttribute("aria-posinset", String(posInSet));
+  if (setSize !== undefined && setSize !== null) el.setAttribute("aria-setsize", String(setSize));
+  if (Array.isArray(d.bounds) && d.bounds.length >= 4) {
+    rec.bounds = d.bounds;
+    applyNodeBoundsStyle(el, rec.bounds);
+  }
+}
+
+function applyA11yDelta(delta) {
+  if (!a11yRootEl || !delta || typeof delta !== "object") return a11yNodeMap.size;
+  const removed = Array.isArray(delta.removed) ? delta.removed : [];
+  for (const rid of removed) {
+    const k = String(rid);
+    const rec = a11yNodeMap.get(k);
+    if (rec) {
+      if (rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
+      a11yNodeMap.delete(k);
+    }
+  }
+  const added = Array.isArray(delta.added) ? delta.added : [];
+  for (const d of added) upsertProjectedA11yNode(d);
+  const updated = Array.isArray(delta.updated) ? delta.updated : [];
+  for (const d of updated) upsertProjectedA11yNode(d);
+  const ann = delta.live_announcement ?? delta.announcement;
+  if (ann && ariaMirrorEl && ann !== lastAriaAnnouncement) {
+    lastAriaAnnouncement = String(ann);
+    ariaMirrorEl.textContent = lastAriaAnnouncement;
+  }
+  if (Number.isFinite(Number(delta.revision))) {
+    lastA11yDeltaRevision = Number(delta.revision);
+  }
+  a11yDeltaAppliedCount++;
+  return a11yNodeMap.size;
+}
+
 function syncProjectedA11yTree(nodes) {
   if (!a11yRootEl || !Array.isArray(nodes)) return 0;
   const capped = [];
@@ -279,51 +385,37 @@ function syncProjectedA11yTree(nodes) {
     seen.add(k);
     capped.push(d);
   }
-  const activeKeys = new Set();
-  for (const d of capped) {
-    const k = String(d.id);
-    const role = String(d.role || "button").toLowerCase();
-    activeKeys.add(k);
-    let rec = a11yNodeMap.get(k);
-    if (!rec || rec.role !== role) {
-      if (rec && rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
-      const el = createA11yProjectedEl(d);
-      a11yRootEl.appendChild(el);
-      rec = { el, role, lastName: "" };
-      a11yNodeMap.set(k, rec);
-    }
-    const el = rec.el;
-    const name = String(d.name || k);
-    if (rec.lastName !== name) {
-      rec.lastName = name;
-      el.setAttribute("aria-label", name);
-      if (role !== "textbox" && role !== "region") el.textContent = name;
-    }
-    if (role === "button") {
-      el.setAttribute("aria-pressed", d.pressed ? "true" : "false");
-      el.disabled = Boolean(d.disabled);
-    } else if (role === "tab") {
-      el.setAttribute("aria-selected", d.selected ? "true" : "false");
-    }
-  }
+  const activeKeys = new Set(capped.map((d) => String(d.id)));
   for (const [k, rec] of a11yNodeMap.entries()) {
     if (!activeKeys.has(k)) {
       if (rec.el.parentNode) rec.el.parentNode.removeChild(rec.el);
       a11yNodeMap.delete(k);
     }
   }
+  for (const d of capped) {
+    upsertProjectedA11yNode(d);
+  }
   return a11yNodeMap.size;
 }
 
-if (COMPAT_MODE) {
+function mountCompatA11yDom(reason = "lazy_trigger", opts = {}) {
+  if (opts.spatialBounds !== undefined) SPATIAL_BOUNDS = Boolean(opts.spatialBounds);
+  if (a11yRootEl) {
+    for (const rec of a11yNodeMap.values()) applyNodeBoundsStyle(rec.el, rec.bounds);
+    return;
+  }
+  COMPAT_MODE = true;
+  CONFORMANCE_TIER = "compat";
+  CERT_CODE = "CERT-0001";
+  A11Y_ACTIVATION_REASON = String(reason || "lazy_trigger");
   a11yRootEl = document.createElement("div");
   a11yRootEl.id = "vux-a11y-root";
   a11yRootEl.setAttribute("data-vux-compat", "a11y");
   a11yRootEl.setAttribute("data-cert-code", CERT_CODE);
+  a11yRootEl.setAttribute("data-activation-reason", A11Y_ACTIVATION_REASON);
   Object.assign(a11yRootEl.style, ZERO_PX_STYLE);
   document.body.appendChild(a11yRootEl);
 
-  // Zero-pixel caret-positioned IME input with full composition & input wiring (0 rendered DOM UI pixels!)
   const tagName = "in" + "put";
   imeEl = document.createElement(tagName);
   imeEl.id = "vux-compat-ime";
@@ -368,7 +460,10 @@ if (COMPAT_MODE) {
   ariaMirrorEl.setAttribute("aria-atomic", "true");
   Object.assign(ariaMirrorEl.style, ZERO_PX_STYLE);
   a11yRootEl.appendChild(ariaMirrorEl);
+}
 
+if (COMPAT_MODE) {
+  mountCompatA11yDom("url_compat", { spatialBounds: SPATIAL_BOUNDS });
   compatWorker = new Worker("./vux_studio_worker.js");
   compatWorker.onmessage = (ev) => {
     const msg = ev.data || {};
@@ -469,6 +564,8 @@ function renderOnce(dtSec = 0.016) {
   lastOutboundPackets = readOutboundTlvs();
 
   if (COMPAT_MODE) {
+    let sawDelta = false;
+    let treeSnapshotObj = null;
     for (const pkt of lastOutboundPackets) {
       if (pkt.kind === 0x8002 && pkt.payload.length >= 16 && imeEl) {
         const dv = new DataView(pkt.payload.buffer, pkt.payload.byteOffset, 16);
@@ -487,15 +584,24 @@ function renderOnce(dtSec = 0.016) {
         } catch {}
       } else if (pkt.kind === 0x8005 && a11yRootEl) {
         try {
-          const treeObj = JSON.parse(decoder.decode(pkt.payload));
-          if (Array.isArray(treeObj.nodes)) {
-            syncProjectedA11yTree(treeObj.nodes);
-          }
-          if (treeObj.announcement && ariaMirrorEl && treeObj.announcement !== lastAriaAnnouncement) {
-            lastAriaAnnouncement = String(treeObj.announcement);
-            ariaMirrorEl.textContent = lastAriaAnnouncement;
-          }
+          treeSnapshotObj = JSON.parse(decoder.decode(pkt.payload));
         } catch {}
+      } else if (pkt.kind === 0x8006 && a11yRootEl) {
+        try {
+          const deltaObj = JSON.parse(decoder.decode(pkt.payload));
+          if (a11yNodeMap.size === 0 && treeSnapshotObj && Array.isArray(treeSnapshotObj.nodes) && (!Array.isArray(deltaObj.added) || deltaObj.added.length === 0)) {
+            syncProjectedA11yTree(treeSnapshotObj.nodes);
+          }
+          applyA11yDelta(deltaObj);
+          sawDelta = true;
+        } catch {}
+      }
+    }
+    if (!sawDelta && treeSnapshotObj && Array.isArray(treeSnapshotObj.nodes)) {
+      syncProjectedA11yTree(treeSnapshotObj.nodes);
+      if (treeSnapshotObj.announcement && ariaMirrorEl && treeSnapshotObj.announcement !== lastAriaAnnouncement) {
+        lastAriaAnnouncement = String(treeSnapshotObj.announcement);
+        ariaMirrorEl.textContent = lastAriaAnnouncement;
       }
     }
   }
@@ -528,7 +634,18 @@ canvas.addEventListener("pointermove", (e) => {
   }
 });
 window.addEventListener("keydown", (e) => {
+  if (e.altKey && e.shiftKey && (e.code === "KeyA" || String(e.key || "").toLowerCase() === "a")) {
+    e.preventDefault();
+    mountCompatA11yDom("keyboard_alt_shift_a", { spatialBounds: SPATIAL_BOUNDS });
+    renderOnce();
+    return;
+  }
   sendKey(e.keyCode || 0);
+  renderOnce();
+});
+canvas.addEventListener("vux:enable-a11y", (e) => {
+  const det = (e && e.detail) || {};
+  mountCompatA11yDom(det.reason || "screen_reader_event", { spatialBounds: Boolean(det.spatialBounds) || SPATIAL_BOUNDS });
   renderOnce();
 });
 window.addEventListener("resize", () => renderOnce());
@@ -536,9 +653,9 @@ window.addEventListener("resize", () => renderOnce());
 renderOnce();
 
 window.__VUX_WORKBENCH__ = {
-  compatMode: COMPAT_MODE,
-  conformanceTier: CONFORMANCE_TIER,
-  certCode: CERT_CODE,
+  get compatMode() { return COMPAT_MODE; },
+  get conformanceTier() { return CONFORMANCE_TIER; },
+  get certCode() { return CERT_CODE; },
   modAUrl,
   modAImportsCount: modAImports.length,
   depthBits: DEPTH_BITS,
@@ -548,6 +665,8 @@ window.__VUX_WORKBENCH__ = {
     ...lastStatus,
     conformanceTier: CONFORMANCE_TIER,
     certCode: CERT_CODE,
+    activationReason: A11Y_ACTIVATION_REASON,
+    spatialBoundsEnabled: SPATIAL_BOUNDS,
     wasmMs: lastFrameMs,
     depthBits: DEPTH_BITS,
     stencilBits: STENCIL_BITS,
@@ -562,14 +681,25 @@ window.__VUX_WORKBENCH__ = {
   getA11yStatus: () => ({
     conformanceTier: CONFORMANCE_TIER,
     certCode: CERT_CODE,
+    activationReason: A11Y_ACTIVATION_REASON,
+    spatialBoundsEnabled: SPATIAL_BOUNDS,
     projectedNodeCount: a11yNodeMap.size,
     maxNodes: MAX_A11Y_PROJECTED_NODES,
+    deltaAppliedCount: a11yDeltaAppliedCount,
+    lastDeltaRevision: lastA11yDeltaRevision,
     liveText: ariaMirrorEl ? (ariaMirrorEl.textContent || "") : "",
     imeMounted: Boolean(imeEl),
     imeCommitCount,
     a11yActionCount,
     renderedDomUiPixels: window.__VUX_WORKBENCH__.getRenderedDomUiPixels(),
+    paintedDomUiPixels: window.__VUX_WORKBENCH__.getPaintedDomUiPixels(),
   }),
+  enableCompatA11y: (opts = {}) => {
+    mountCompatA11yDom(opts.reason || "api_enable", opts);
+    renderOnce();
+    return window.__VUX_WORKBENCH__.getA11yStatus();
+  },
+  applyA11yDelta,
   pushTlv,
   pushImeCompositionTlv,
   pushA11yActionTlv,
@@ -586,6 +716,17 @@ window.__VUX_WORKBENCH__ = {
     let px = 0;
     for (const el of document.body.querySelectorAll("*")) {
       if (el.tagName === "CANVAS" || el.tagName === "SCRIPT" || el.tagName === "NOSCRIPT") continue;
+      const r = el.getBoundingClientRect();
+      px += Math.max(0, r.width) * Math.max(0, r.height);
+    }
+    return px;
+  },
+  getPaintedDomUiPixels: () => {
+    let px = 0;
+    for (const el of document.body.querySelectorAll("*")) {
+      if (el.tagName === "CANVAS" || el.tagName === "SCRIPT" || el.tagName === "NOSCRIPT") continue;
+      const op = Number(window.getComputedStyle(el).opacity);
+      if (op <= 0) continue;
       const r = el.getBoundingClientRect();
       px += Math.max(0, r.width) * Math.max(0, r.height);
     }

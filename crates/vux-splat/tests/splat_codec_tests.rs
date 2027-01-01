@@ -392,23 +392,23 @@ fn spz_v2_roundtrip_v1_v3_decode_v4_reject_and_compression() {
     let vuxs_view = VuxsView::parse(&vuxs_bytes).expect("parse vuxs");
     assert_eq!(vuxs_view.splat_count(), 1024);
 
-    // Explicit v4 ZSTD rejection (both ZSTD magic and gzip-wrapped NGSP v4 header)
+    // Malformed/truncated ZSTD frame rejected cleanly without panicking, and future NGSP v5 rejected
     let zstd_stub = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x00, 0x00, 0x00];
     assert_eq!(
         parse_spz(&zstd_stub, DecodeBudget::default()),
-        Err(SplatCodecError::SpzUnsupportedVersion(4))
+        Err(SplatCodecError::Vux(VuxError::CorruptStream))
     );
 
-    let mut ngsp_v4 = vec![0u8; 16];
-    ngsp_v4[0..4].copy_from_slice(b"NGSP");
-    ngsp_v4[4..8].copy_from_slice(&4u32.to_le_bytes());
-    let gz_v4 = compress_gzip(&ngsp_v4).expect("gz v4");
+    let mut ngsp_v5 = vec![0u8; 16];
+    ngsp_v5[0..4].copy_from_slice(b"NGSP");
+    ngsp_v5[4..8].copy_from_slice(&5u32.to_le_bytes());
+    let gz_v5 = compress_gzip(&ngsp_v5).expect("gz v5");
     assert_eq!(
-        parse_spz(&gz_v4, DecodeBudget::default()),
-        Err(SplatCodecError::SpzUnsupportedVersion(4))
+        parse_spz(&gz_v5, DecodeBudget::default()),
+        Err(SplatCodecError::SpzUnsupportedVersion(5))
     );
-    let vux_err: VuxError = SplatCodecError::SpzUnsupportedVersion(4).into();
-    assert_eq!(vux_err, VuxError::UnsupportedFlags(4));
+    let vux_err: VuxError = SplatCodecError::SpzUnsupportedVersion(5).into();
+    assert_eq!(vux_err, VuxError::UnsupportedFlags(5));
 
     // Procedural SPZ v1 (f16 positions) parse test (1 splat)
     let mut v1 = Vec::new();

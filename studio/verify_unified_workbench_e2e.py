@@ -34,6 +34,7 @@ WORKSPACE = Path(__file__).resolve().parent.parent
 VUX_BIN = WORKSPACE / "target" / "release" / ("vux.exe" if os.name == "nt" else "vux")
 RECEIPT_PATH = WORKSPACE / "proofs" / "renders" / "studio_unified_workbench_e2e.json"
 A11Y_RECEIPT_PATH = WORKSPACE / "proofs" / "a11y" / "browser_a11y_ime_e2e.json"
+A11Y_V2_RECEIPT_PATH = WORKSPACE / "proofs" / "a11y" / "browser_a11y_v2_e2e.json"
 
 
 def pick_free_port() -> int:
@@ -100,7 +101,7 @@ def main() -> int:
             assert st0["modAImportsCount"] == 0, f"Module A imports != 0: {st0}"
             assert gl_errs == 0, f"GL error count={gl_errs}"
             assert st0["tris"] > 100, f"expected rendered workbench triangles, got {st0['tris']}"
-            assert set(st0["outboundPacketKinds"]) >= {0x8001, 0x8002, 0x8003, 0x8005}, f"missing outbound TLVs: {st0}"
+            assert set(st0["outboundPacketKinds"]) >= {0x8001, 0x8002, 0x8003, 0x8005, 0x8006}, f"missing outbound TLVs (incl 0x8006): {st0}"
 
             # 2. Switch across all 3 BuilderModes and 7 panes
             for mode in (0, 1, 2):
@@ -282,6 +283,64 @@ def main() -> int:
             assert budget_res["count"] == 256, f"400-node overflow was not capped to 256: {budget_res}"
             assert budget_res["renderedDomUiPixels"] == 0, f"256-node projection rendered non-zero pixels: {budget_res}"
 
+            # 10. P7 Browser Web A11y v2: Zero-URL-Flag Lazy Discovery (`Alt+Shift+A` without ?compat=1),
+            #     incremental `0x8006` delta patching, virtual 10k-row `role="grid"` `aria-rowcount="10000"`,
+            #     `<input autocomplete="email">`, and opt-in spatial bounds (`opacity: 0`, 0 painted pixels)
+            page.goto(f"http://127.0.0.1:{port}/vux_studio.html", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_function("() => Boolean(window.__VUX_WORKBENCH__)", timeout=15000)
+            lazy_pre_dom = page.evaluate("() => window.__VUX_WORKBENCH__.getDomUiElementCount()")
+            lazy_pre_tier = page.evaluate("() => window.__VUX_WORKBENCH__.getStatus().conformanceTier")
+            assert lazy_pre_dom == 0 and lazy_pre_tier == "certified", f"Certified default regressed: dom={lazy_pre_dom} tier={lazy_pre_tier}"
+
+            page.locator("#vux").focus()
+            page.keyboard.press("Alt+Shift+A")
+            page.wait_for_timeout(120)
+            lazy_a11y = page.evaluate("() => window.__VUX_WORKBENCH__.getA11yStatus()")
+            assert lazy_a11y["conformanceTier"] == "compat" and lazy_a11y["certCode"] == "CERT-0001", f"Lazy Alt+Shift+A failed: {lazy_a11y}"
+            assert lazy_a11y["activationReason"] == "keyboard_alt_shift_a", f"unexpected activationReason: {lazy_a11y}"
+            assert 1 <= lazy_a11y["projectedNodeCount"] <= 256, f"lazy projectedNodeCount out of range: {lazy_a11y}"
+            assert lazy_a11y["deltaAppliedCount"] >= 1, f"TLV 0x8006 delta not applied: {lazy_a11y}"
+            assert lazy_a11y["renderedDomUiPixels"] == 0 and lazy_a11y["paintedDomUiPixels"] == 0, f"lazy CompatMode rendered pixels: {lazy_a11y}"
+
+            grid_el = page.get_by_role("grid")
+            assert grid_el.count() >= 1, "missing virtualized role=grid from TLV 0x8006"
+            grid_rowcount = grid_el.first.get_attribute("aria-rowcount")
+            grid_colcount = grid_el.first.get_attribute("aria-colcount")
+            assert grid_rowcount == "10000" and grid_colcount == "4", f"unexpected virtual grid ARIA attrs: rows={grid_rowcount} cols={grid_colcount}"
+
+            # Apply incremental delta with `<input autocomplete="email">` + spatial AT bounds check
+            v2_delta_res = page.evaluate("""() => {
+                const wb = window.__VUX_WORKBENCH__;
+                const prevApplied = wb.getA11yStatus().deltaAppliedCount;
+                wb.applyA11yDelta({
+                    revision: 99,
+                    added: [
+                        { id: 9100, role: "textbox", name: "Operator Email", autocomplete: "email", bounds: [40, 120, 260, 36] },
+                        { id: 9101, role: "textbox", name: "Vault Password", autocomplete: "current-password", bounds: [40, 170, 260, 36] }
+                    ],
+                    updated: [],
+                    removed: []
+                });
+                const emailEl = document.querySelector('[data-vux-a11y-id="9100"]');
+                const passEl = document.querySelector('[data-vux-a11y-id="9101"]');
+                const stSpatial = wb.enableCompatA11y({ spatialBounds: true });
+                const emailRect = emailEl ? emailEl.getBoundingClientRect() : null;
+                return {
+                    deltaInc: wb.getA11yStatus().deltaAppliedCount - prevApplied,
+                    emailAutocomplete: emailEl ? emailEl.getAttribute("autocomplete") : null,
+                    passAutocomplete: passEl ? passEl.getAttribute("autocomplete") : null,
+                    spatialWidth: emailRect ? Math.round(emailRect.width) : 0,
+                    spatialHeight: emailRect ? Math.round(emailRect.height) : 0,
+                    paintedDomUiPixels: stSpatial.paintedDomUiPixels,
+                    projectedNodeCount: stSpatial.projectedNodeCount,
+                };
+            }""")
+            assert v2_delta_res["deltaInc"] >= 1, f"deltaAppliedCount did not advance: {v2_delta_res}"
+            assert v2_delta_res["emailAutocomplete"] == "email", f"missing email autocomplete: {v2_delta_res}"
+            assert v2_delta_res["passAutocomplete"] == "current-password", f"missing password autocomplete: {v2_delta_res}"
+            assert v2_delta_res["spatialWidth"] == 260 and v2_delta_res["spatialHeight"] == 36, f"spatial bounds mismatch: {v2_delta_res}"
+            assert v2_delta_res["paintedDomUiPixels"] == 0, f"spatial bounds painted visible pixels: {v2_delta_res}"
+
             browser.close()
 
         assert not console_errs, f"Console errors: {console_errs}"
@@ -375,6 +434,48 @@ def main() -> int:
         a11y_receipt = {**a11y_payload, "deterministic_payload_sha256": a11y_sha}
         A11Y_RECEIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
         A11Y_RECEIPT_PATH.write_text(json.dumps(a11y_receipt, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+        a11y_v2_payload = {
+            "schema_version": "vux-proof-v1",
+            "gate_id": "VUX-SPEC-14-P7-BROWSER-A11Y-V2",
+            "spec": "VUX-SPEC-14",
+            "phase": "P7",
+            "tlv_a11y_delta_opcode": "0x8006",
+            "certified_default_before_lazy": {
+                "conformance_tier": lazy_pre_tier,
+                "dom_ui_elements": lazy_pre_dom,
+                "module_a_imports": st0["modAImportsCount"],
+            },
+            "lazy_alt_shift_a_activation": {
+                "conformance_tier": lazy_a11y["conformanceTier"],
+                "cert_code": lazy_a11y["certCode"],
+                "activation_reason": lazy_a11y["activationReason"],
+                "projected_nodes": lazy_a11y["projectedNodeCount"],
+                "delta_applied_count": lazy_a11y["deltaAppliedCount"],
+                "rendered_dom_ui_pixels": lazy_a11y["renderedDomUiPixels"],
+                "painted_dom_ui_pixels": lazy_a11y["paintedDomUiPixels"],
+            },
+            "virtual_table_and_autofill": {
+                "aria_rowcount": grid_rowcount,
+                "aria_colcount": grid_colcount,
+                "email_autocomplete": v2_delta_res["emailAutocomplete"],
+                "password_autocomplete": v2_delta_res["passAutocomplete"],
+                "spatial_bounds_rect": [v2_delta_res["spatialWidth"], v2_delta_res["spatialHeight"]],
+                "spatial_painted_dom_ui_pixels": v2_delta_res["paintedDomUiPixels"],
+                "projected_nodes_cap_256": v2_delta_res["projectedNodeCount"] <= 256,
+            },
+            "all_passed": True,
+            "status": "ACCEPTED",
+        }
+        a11y_v2_sha = hashlib.sha256(
+            json.dumps(a11y_v2_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        A11Y_V2_RECEIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        A11Y_V2_RECEIPT_PATH.write_text(
+            json.dumps({**a11y_v2_payload, "deterministic_payload_sha256": a11y_v2_sha}, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         print(json.dumps(receipt, indent=2))
         return 0
     finally:

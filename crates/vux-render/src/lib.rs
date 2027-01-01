@@ -24,8 +24,10 @@ extern crate std;
 
 pub mod backend;
 pub mod braille_tty;
+pub mod dirty_rect;
 pub mod mono_1bit;
 pub mod perceptual;
+pub mod scanline;
 pub mod screen_sor;
 
 #[cfg(feature = "alloc")]
@@ -61,10 +63,18 @@ pub use backend::{
     BackendId, NoStdBackend, RenderInputQ16, RenderReceipt, RenderReportQ16,
 };
 pub use braille_tty::{BRAILLE_MAX_FRAME_BYTES, BrailleAnsiMode, BrailleTtyBackend};
+pub use dirty_rect::{
+    DirtyRectI32, DirtyRectTracker, DirtyRegionList, MAX_TRACKED_PRIMS, compute_prim_aabb_q16,
+    prim_style_hash_q16,
+};
 pub use mono_1bit::{Mono1BitBackend, MonoOutputFormat};
 #[cfg(feature = "splat_q16")]
 pub use mono_1bit::MAX_Q16_SUMMARY_SPLATS;
 pub use perceptual::{PerceptualConfigQ16, PerceptualNodeSampleQ16, sample_node_perceptual_q16};
+pub use scanline::{
+    Rgb565ScanlineRenderer, ScanlineFlushSink, ScanlineRenderStats, luma_u16_to_rgb565,
+    render_band_rgb565_q16, rgb8_to_rgb565,
+};
 pub use screen_sor::{
     BuilderMode, RuntimeTarget, ScreenDiagnosticsQ16, ScreenProjectionQ16, SpringPreset,
 };

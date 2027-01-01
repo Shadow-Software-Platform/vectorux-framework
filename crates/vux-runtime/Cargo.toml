@@ -12,24 +12,32 @@ categories.workspace = true
 description = "VUX (VectorUXFramework) Tier-1 Zero-DOM Native Pure-Vector UI Runtime: winit + wgpu 30 (0 B Z-buffer) + vello_cpu SIMD vector renderer, Taffy Flexbox/Grid, Parley HarfRust/OpenType multi-script text, and AccessKit OS accessibility"
 
 [features]
-default = ["native-window"]
-native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster", "dep:arboard"]
+default = ["native-window", "system-fonts"]
+system-fonts = ["parley/system"]
+mobile-runtime = []
+gpu-sparse-strips = ["dep:vello_gpu", "dep:wgpu"]
+native-window = ["dep:winit", "dep:wgpu", "dep:accesskit_winit", "dep:pollster", "dep:arboard", "gpu-sparse-strips"]
 
 [dependencies]
 vux-math = { version = "0.3.0", path = "../vux-math", features = ["std"] }
 vux-bsp = { version = "0.3.0", path = "../vux-bsp", features = ["std"] }
+vux-font = { version = "0.3.0", path = "../vux-font", features = ["std"] }
 vux-splat = { version = "0.3.0", path = "../vux-splat" }
 vux-dsl = { version = "0.3.0", path = "../vux-dsl", features = ["std"] }
 taffy = "0.16.1"
-parley = { version = "0.14.0", features = ["system", "complex-scripts"] }
-vello_cpu = { version = "0.4.0", features = ["std", "png", "text", "u8_pipeline", "multithreading"] }
+parley = { version = "0.14.0", default-features = false, features = ["std", "complex-scripts"] }
+vello_cpu = { version = "0.5.0", features = ["std", "png", "text", "u8_pipeline", "multithreading"] }
+vello_gpu = { version = "0.5.0", default-features = false, features = ["std", "wgpu", "text", "blurred_rounded_rect"], optional = true }
 accesskit = "0.25.2"
+accesskit_consumer = "0.39.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 winit = { version = "0.30.5", optional = true }
 wgpu = { version = "30.0.0", optional = true }
 accesskit_winit = { version = "0.34.3", optional = true }
 pollster = { version = "0.4.0", optional = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = { version = "3.4.1", default-features = false, optional = true }
 
 [dev-dependencies]

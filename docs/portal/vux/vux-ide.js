@@ -17,7 +17,10 @@ import { getPalette, lerpCol } from './vux-ui.js';
 import {
   VuxBrowserA11yBridge,
   isCompatA11yRequested,
+  isSpatialBoundsRequested,
+  installLazyA11yTrigger,
   computeRenderedDomUiPixels,
+  computePaintedDomUiPixels,
 } from './vux-a11y.js';
 
 const DOM_UI_SELECTOR =
@@ -866,11 +869,20 @@ class VectorUxDslIdeApp {
     this.layout = null;
     this.previewStage = { x: 0, y: 0, w: 640, h: 520, originX: 0, scale: 1, designW: 640, designH: 520 };
 
-    // Opt-in DIR-07 Browser Semantic Accessibility & IME Bridge (?compat=1 / ?a11y=1 only)
+    // Opt-in + Zero-URL-Flag Lazy Discovery DIR-07 Browser Semantic Accessibility & IME Bridge v2
     this.compatA11y = isCompatA11yRequested();
     this.a11yBridge = null;
-    if (this.compatA11y) {
+    this.enableCompatA11y = (opts = {}) => {
+      if (this.a11yBridge) {
+        if (opts.spatialBounds !== undefined) {
+          this.a11yBridge.setSpatialBoundsEnabled(Boolean(opts.spatialBounds));
+        }
+        return this.a11yBridge.getStatus();
+      }
+      this.compatA11y = true;
       this.a11yBridge = new VuxBrowserA11yBridge({
+        activationReason: opts.reason || 'lazy_trigger',
+        spatialBounds: opts.spatialBounds ?? isSpatialBoundsRequested(),
         onAction: (id, actionKind, value) => {
           if (actionKind === 2 && id === 'ide-editor-input') {
             if (value) this.insertText(String(value), 'type');
@@ -888,7 +900,12 @@ class VectorUxDslIdeApp {
           }
         },
       }).mount(document.body);
+      return this.a11yBridge.getStatus();
+    };
+    if (this.compatA11y) {
+      this.enableCompatA11y({ reason: 'url_compat', spatialBounds: isSpatialBoundsRequested() });
     }
+    installLazyA11yTrigger(this.canvas, (info) => this.enableCompatA11y(info));
   }
 
   async init() {
@@ -4401,15 +4418,30 @@ class VectorUxDslIdeApp {
       getA11yStatus: () => (this.a11yBridge ? this.a11yBridge.getStatus() : {
         conformanceTier: 'certified',
         certCode: null,
+        activationReason: null,
+        spatialBoundsEnabled: false,
         projectedNodeCount: 0,
         maxNodes: 256,
+        deltaAppliedCount: 0,
+        lastDeltaRevision: 0,
         liveText: '',
         imeMounted: false,
         imeComposing: false,
         imeCommitCount: 0,
         actionCount: 0,
         renderedDomUiPixels: computeRenderedDomUiPixels(),
+        paintedDomUiPixels: computePaintedDomUiPixels(),
       }),
+      enableCompatA11y: (opts = {}) => this.enableCompatA11y(opts),
+      setA11ySpatialBounds: (enabled) => {
+        if (!this.a11yBridge) this.enableCompatA11y({ reason: 'api_spatial_bounds', spatialBounds: Boolean(enabled) });
+        else this.a11yBridge.setSpatialBoundsEnabled(Boolean(enabled));
+        return this.a11yBridge.getStatus();
+      },
+      applyA11yDelta: (delta) => {
+        if (!this.a11yBridge) this.enableCompatA11y({ reason: 'api_delta' });
+        return this.a11yBridge.applyDelta(delta);
+      },
       getSnapshot: () => this.snapshot,
       getVmReport: () => this.snapshot?.vm || null,
       getLayout: () => ({

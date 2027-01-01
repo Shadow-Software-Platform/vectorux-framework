@@ -56,14 +56,20 @@ impl ClipboardPort for MemoryClipboard {
     }
 }
 
-/// Cross-platform OS clipboard backed by `arboard` (Windows/macOS/Linux UTF-8 text only).
-#[cfg(feature = "native-window")]
+/// Cross-platform desktop OS clipboard backed by `arboard` (Windows/macOS/Linux UTF-8 text only).
+#[cfg(all(
+    feature = "native-window",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 #[derive(Debug, Default)]
 pub struct NativeClipboard {
     fallback: MemoryClipboard,
 }
 
-#[cfg(feature = "native-window")]
+#[cfg(all(
+    feature = "native-window",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 impl NativeClipboard {
     pub fn new() -> Self {
         Self {
@@ -72,7 +78,10 @@ impl NativeClipboard {
     }
 }
 
-#[cfg(feature = "native-window")]
+#[cfg(all(
+    feature = "native-window",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 impl ClipboardPort for NativeClipboard {
     fn get_text(&self) -> Result<String, String> {
         match arboard::Clipboard::new().and_then(|mut cb| cb.get_text()) {
@@ -87,6 +96,36 @@ impl ClipboardPort for NativeClipboard {
             Ok(()) => Ok(()),
             Err(e) => Err(format!("native clipboard write failed: {e}")),
         }
+    }
+}
+
+/// Safe pure-Rust mobile clipboard bridge (`Android`/`iOS` JNI/UIPasteboard handoff buffer,
+/// zero desktop `arboard` dependency, `#![forbid(unsafe_code)]`).
+#[derive(Debug, Default, Clone)]
+pub struct MobileClipboardBridge {
+    inner: MemoryClipboard,
+}
+
+impl MobileClipboardBridge {
+    pub fn new(initial: impl Into<String>) -> Self {
+        Self {
+            inner: MemoryClipboard::new(initial),
+        }
+    }
+
+    /// Synchronizes UTF-8 clipboard contents pushed from Android `ClipboardManager` or iOS `UIPasteboard`.
+    pub fn sync_from_host(&self, utf8_text: &str) -> Result<(), String> {
+        self.inner.set_text(utf8_text)
+    }
+}
+
+impl ClipboardPort for MobileClipboardBridge {
+    fn get_text(&self) -> Result<String, String> {
+        self.inner.get_text()
+    }
+
+    fn set_text(&self, text: &str) -> Result<(), String> {
+        self.inner.set_text(text)
     }
 }
 

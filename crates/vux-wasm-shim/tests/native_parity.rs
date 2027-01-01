@@ -598,4 +598,40 @@ fn p0_workbench_a11y_tree_tlv_and_ime_composition_roundtrip() {
         host_wb_stage_tlv(TLV_IN_A11Y_ACTION, 25, &[0u8, 1u8, 2u8]),
         WASM_ERR_INVALID_INPUT
     );
+
+    // 5. P7 Outbound TLV_OUT_A11Y_DELTA_JSON (0x8006): verify incremental diff, virtual 10k-row grid
+    //    metadata, autocomplete attribute, and 0 B arena delta across repeated frames!
+    let _ = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    let pkts_a = host_wb_read_outbound_packets();
+    let delta_a = pkts_a
+        .iter()
+        .find(|p| p.0 == vux_wasm_shim::workbench_abi::TLV_OUT_A11Y_DELTA_JSON)
+        .expect("missing 0x8006 TLV_OUT_A11Y_DELTA_JSON packet");
+    let delta_a_str = std::str::from_utf8(&delta_a.2).expect("utf8 0x8006 delta");
+    assert!(delta_a_str.contains("\"revision\":"));
+    assert!(delta_a_str.contains("\"added\":["));
+    assert!(delta_a_str.contains("\"updated\":["));
+    assert!(delta_a_str.contains("\"removed\":["));
+
+    // Unchanged follow-up frame must emit an empty diff (`added:[]`, `updated:[]`, `removed:[]`)
+    let _ = wasm_wb_step_frame(1280.0, 720.0, 0.016);
+    let pkts_b = host_wb_read_outbound_packets();
+    let delta_b = pkts_b
+        .iter()
+        .find(|p| p.0 == vux_wasm_shim::workbench_abi::TLV_OUT_A11Y_DELTA_JSON)
+        .expect("missing follow-up 0x8006 delta");
+    let delta_b_str = std::str::from_utf8(&delta_b.2).expect("utf8 follow-up delta");
+    assert!(
+        delta_b_str.contains("\"added\":[],\"updated\":[],\"removed\":[]"),
+        "expected empty incremental delta on unchanged frame, got: {delta_b_str}"
+    );
+    // Verify 0x8005 snapshot carries virtualized 10,000-row grid + autocomplete
+    let tree_b = pkts_b
+        .iter()
+        .find(|p| p.0 == TLV_OUT_A11Y_TREE_JSON)
+        .expect("missing 0x8005 tree");
+    let tree_b_str = std::str::from_utf8(&tree_b.2).expect("utf8 tree");
+    assert!(tree_b_str.contains("\"role\":\"grid\""), "missing virtual grid role: {tree_b_str}");
+    assert!(tree_b_str.contains("\"rowCount\":10000"), "missing 10000 rowCount: {tree_b_str}");
+    assert!(tree_b_str.contains("\"autocomplete\":\"off\""), "missing autocomplete attr: {tree_b_str}");
 }

@@ -78,6 +78,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("nav_tabs"),
@@ -92,6 +95,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("filters_row"),
@@ -104,6 +110,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("region_select"),
@@ -116,6 +125,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("zone_combo"),
@@ -129,6 +141,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("workspace_row"),
@@ -141,6 +156,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("svc_tree"),
@@ -167,6 +185,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
             A2uiComponent {
                 id: String::from("svc_table"),
@@ -197,6 +218,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             },
         ],
     })
@@ -253,6 +277,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             }],
         })
         .unwrap();
@@ -295,6 +322,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             }],
         })
         .unwrap();
@@ -341,6 +371,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             }],
         })
         .unwrap();
@@ -374,6 +407,9 @@ fn p2_a2ui_21_catalog_schema_verification_gate_and_negative_controls() {
                 },
                 layout: None,
                 visible: true,
+                checks: Vec::new(),
+                accessibility: None,
+                catalog_id: None,
             }],
         })
         .unwrap();

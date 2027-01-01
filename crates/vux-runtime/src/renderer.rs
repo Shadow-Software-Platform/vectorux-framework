@@ -25,6 +25,9 @@ use vello_cpu::peniko::{ColorStop, ColorStops, Extend, Gradient, LinearGradientP
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 use vux_math::{MotionProfile, OklchColor};
 
+use crate::bounds_tree::{
+    BoundsTreeStats, DrawBatch, DrawBatchKind, DrawCallItem, batch_draw_calls,
+};
 use crate::icons::{IconAnimKind, VectorIconName, animated_icon_to_bezpath, icon_to_bezpath};
 use crate::layout::{
     ComputedLayout, LayoutRect, context_menu_overlay_rect, menubar_overlay_rect,
@@ -134,11 +137,120 @@ enum GeomPathKey {
 const MAX_INLINE_LABEL_CACHE: usize = 2048;
 const MAX_PATH_CACHE: usize = 4096;
 
+/// Internal zero-overhead backend abstraction unifying `vello_cpu 0.5` (`RenderContext`) and
+/// `vello_gpu 0.5` Sparse Strips (`Scene`) with identical 36-widget pure-vector geometry & text!
+pub(crate) trait VectorCanvasSink {
+    fn set_transform(&mut self, t: Affine);
+    fn set_paint(&mut self, paint: impl Into<vello_cpu::PaintType>);
+    fn set_stroke(&mut self, s: Stroke);
+    fn fill_rect(&mut self, r: &Rect);
+    fn stroke_rect(&mut self, r: &Rect);
+    fn fill_path(&mut self, p: &BezPath);
+    fn stroke_path(&mut self, p: &BezPath);
+    fn fill_blurred_rounded_rect(&mut self, r: &Rect, radius: f32, std_dev: f32);
+    fn push_clip_rect(&mut self, r: &Rect);
+    fn pop_clip(&mut self);
+    fn push_opacity_layer(&mut self, opacity: f32);
+    fn pop_layer(&mut self);
+    fn draw_glyph_run(
+        &mut self,
+        font: &vello_cpu::peniko::FontData,
+        font_size: f32,
+        coords: &[i16],
+        glyphs: Vec<Glyph>,
+        stroke_wireframe: bool,
+    );
+}
+
+struct CpuCanvasSink<'a> {
+    ctx: &'a mut RenderContext,
+    resources: &'a mut Resources,
+}
+
+impl VectorCanvasSink for CpuCanvasSink<'_> {
+    #[inline]
+    fn set_transform(&mut self, t: Affine) {
+        self.ctx.set_transform(t);
+    }
+    #[inline]
+    fn set_paint(&mut self, paint: impl Into<vello_cpu::PaintType>) {
+        self.ctx.set_paint(paint);
+    }
+    #[inline]
+    fn set_stroke(&mut self, s: Stroke) {
+        self.ctx.set_stroke(s);
+    }
+    #[inline]
+    fn fill_rect(&mut self, r: &Rect) {
+        self.ctx.fill_rect(r);
+    }
+    #[inline]
+    fn stroke_rect(&mut self, r: &Rect) {
+        self.ctx.stroke_rect(r);
+    }
+    #[inline]
+    fn fill_path(&mut self, p: &BezPath) {
+        self.ctx.fill_path(p);
+    }
+    #[inline]
+    fn stroke_path(&mut self, p: &BezPath) {
+        self.ctx.stroke_path(p);
+    }
+    #[inline]
+    fn fill_blurred_rounded_rect(&mut self, r: &Rect, radius: f32, std_dev: f32) {
+        self.ctx.fill_blurred_rounded_rect(r, radius, std_dev);
+    }
+    #[inline]
+    fn push_clip_rect(&mut self, r: &Rect) {
+        self.ctx.push_clip_rect(r);
+    }
+    #[inline]
+    fn pop_clip(&mut self) {
+        self.ctx.pop_clip();
+    }
+    #[inline]
+    fn push_opacity_layer(&mut self, opacity: f32) {
+        self.ctx.push_opacity_layer(opacity);
+    }
+    #[inline]
+    fn pop_layer(&mut self) {
+        self.ctx.pop_layer();
+    }
+    #[inline]
+    fn draw_glyph_run(
+        &mut self,
+        font: &vello_cpu::peniko::FontData,
+        font_size: f32,
+        coords: &[i16],
+        glyphs: Vec<Glyph>,
+        stroke_wireframe: bool,
+    ) {
+        if stroke_wireframe {
+            self.ctx.set_stroke(Stroke::new(0.7));
+            let _ = self
+                .ctx
+                .glyph_run(self.resources, font)
+                .font_size(font_size)
+                .hint(true)
+                .normalized_coords(coords)
+                .stroke_glyphs(glyphs.into_iter());
+        } else {
+            let _ = self
+                .ctx
+                .glyph_run(self.resources, font)
+                .font_size(font_size)
+                .hint(true)
+                .normalized_coords(coords)
+                .fill_glyphs(glyphs.into_iter());
+        }
+    }
+}
+
 /// Reusable `vello_cpu` SIMD + multithreaded pure-vector renderer with inline Parley label cache,
 /// geometry-keyed `BezPath` cache (`VUX-SPEC-13` §5.1.1), and persistent framebuffer reuse
 /// (`VUX-STRESS-03` zero-allocation hot frames).
 pub struct VelloVectorRenderer {
-    resources: Resources,
+    resources: Option<Resources>,
     cached_ctx: Option<(u16, u16, RenderContext)>,
     cached_pixmap: Option<(u16, u16, Pixmap)>,
     render_mode: RenderMode,
@@ -158,7 +270,7 @@ impl Default for VelloVectorRenderer {
 impl VelloVectorRenderer {
     pub fn new() -> Self {
         Self {
-            resources: Resources::new(),
+            resources: Some(Resources::new()),
             cached_ctx: None,
             cached_pixmap: None,
             render_mode: RenderMode::Solid,
@@ -213,7 +325,7 @@ impl VelloVectorRenderer {
         path
     }
 
-    fn fill_rounded_cached(&mut self, ctx: &mut RenderContext, cur_xf: Affine, r: Rect, rad: f64) {
+    fn fill_rounded_cached<S: VectorCanvasSink>(&mut self, ctx: &mut S, cur_xf: Affine, r: Rect, rad: f64) {
         if rad <= 0.25 {
             ctx.fill_rect(&r);
         } else {
@@ -224,9 +336,9 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn stroke_rounded_cached(
+    fn stroke_rounded_cached<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         cur_xf: Affine,
         r: Rect,
         rad: f64,
@@ -247,6 +359,93 @@ impl VelloVectorRenderer {
 
     pub fn set_render_mode(&mut self, mode: RenderMode) {
         self.render_mode = mode;
+    }
+
+    /// Extracts visible frame draw primitives in strict painter order and batches non-overlapping
+    /// same-style draws via [`crate::bounds_tree::BoundsTree`] (`0 B` Z-buffer, `0` order inversions;
+    /// `VUX-SPEC-14` §5.1.5).
+    pub fn plan_frame_draw_batches(
+        &self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        width: u16,
+        height: u16,
+    ) -> (Vec<DrawBatch>, BoundsTreeStats) {
+        let viewport = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            w: width as f32,
+            h: height as f32,
+        };
+        let mut raw = Vec::with_capacity(computed.normal_paint_order.len() * 2);
+        let mut draw_index = 0usize;
+        for &nid in &computed.normal_paint_order {
+            let Some(node) = tree.get(nid) else {
+                continue;
+            };
+            if !node.visible {
+                continue;
+            }
+            let Some(&rect) = computed.rects.get(&nid) else {
+                continue;
+            };
+            let clipped = match computed.clip_rects.get(&nid) {
+                Some(c) => rect.intersect(c),
+                None => rect,
+            };
+            if clipped.w <= 0.0 || clipped.h <= 0.0 {
+                continue;
+            }
+            if let Some(bg) = node.paint.background {
+                let style_key = u32::from_le_bytes(bg) as u64
+                    | (((node.paint.corner_radius * 4.0) as u32 as u64) << 32);
+                raw.push(DrawCallItem {
+                    draw_index,
+                    node_id: nid,
+                    kind: DrawBatchKind::FillRect,
+                    style_key,
+                    bounds: clipped,
+                });
+                draw_index += 1;
+            }
+            if node.paint.border_width > 0.0
+                && let Some(bc) = node.paint.border_color
+            {
+                let style_key = u32::from_le_bytes(bc) as u64
+                    | (((node.paint.border_width * 4.0) as u32 as u64) << 32);
+                raw.push(DrawCallItem {
+                    draw_index,
+                    node_id: nid,
+                    kind: DrawBatchKind::BorderStroke,
+                    style_key,
+                    bounds: clipped,
+                });
+                draw_index += 1;
+            }
+            if matches!(node.kind, UiNodeKind::VectorIcon { .. }) {
+                let style_key = u32::from_le_bytes(node.text_style.color) as u64;
+                raw.push(DrawCallItem {
+                    draw_index,
+                    node_id: nid,
+                    kind: DrawBatchKind::VectorIcon,
+                    style_key,
+                    bounds: clipped,
+                });
+                draw_index += 1;
+            } else if computed.text_layouts.contains_key(&nid) {
+                let style_key = u32::from_le_bytes(node.text_style.color) as u64
+                    | (((node.text_style.font_size * 4.0) as u32 as u64) << 32);
+                raw.push(DrawCallItem {
+                    draw_index,
+                    node_id: nid,
+                    kind: DrawBatchKind::TextRun,
+                    style_key,
+                    bounds: clipped,
+                });
+                draw_index += 1;
+            }
+        }
+        batch_draw_calls(&raw, Some(viewport))
     }
 
     /// Renders `tree` at `1.0x` scale using the renderer's active [`RenderMode`].
@@ -276,24 +475,18 @@ impl VelloVectorRenderer {
         frame
     }
 
-    /// Renders `tree` (laid out in logical pixels) into a physical `width x height` RGBA8
-    /// [`RenderFrame`] with HiDPI `scale_factor` applied via Vello's vector transform matrix.
-    pub fn render_scaled(
+    /// Records the entire 5-pass pure-vector UI tree into any [`VectorCanvasSink`] (`vello_cpu`
+    /// or `vello_gpu` Sparse Strips). Returns `(nodes_drawn, glyphs_drawn, effective_bg)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_tree_into_sink<S: VectorCanvasSink>(
         &mut self,
+        sink: &mut S,
         tree: &UiTree,
         computed: &ComputedLayout,
-        width: u16,
-        height: u16,
-        scale_factor: f32,
-    ) -> RenderFrame {
-        let t0 = Instant::now();
-        let w = width.clamp(1, MAX_RENDER_DIM);
-        let h = height.clamp(1, MAX_RENDER_DIM);
-        let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
-            (scale_factor as f64).clamp(0.25, 8.0)
-        } else {
-            1.0
-        };
+        w: u16,
+        h: u16,
+        sf: f64,
+    ) -> (usize, usize, [u8; 4]) {
         let logical_w = (w as f64) / sf;
         let logical_h = (h as f64) / sf;
         let vp_clip = LayoutRect {
@@ -302,35 +495,26 @@ impl VelloVectorRenderer {
             w: logical_w as f32,
             h: logical_h as f32,
         };
-
-        let mut ctx = match self.cached_ctx.take() {
-            Some((cw, ch, mut c)) if cw == w && ch == h => {
-                c.reset();
-                c
-            }
-            _ => RenderContext::new(w, h),
-        };
-
         let mut nodes_drawn = 0usize;
         let mut glyphs_drawn = 0usize;
 
         // Pass 1: Clear full physical framebuffer cleanly at identity transform
-        ctx.set_transform(Affine::IDENTITY);
+        sink.set_transform(Affine::IDENTITY);
         let bg = if self.render_mode == RenderMode::Wireframe {
             [8, 12, 20, 255]
         } else {
             tree.background
         };
-        ctx.set_paint(rgba_color(bg));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
+        sink.set_paint(rgba_color(bg));
+        sink.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
 
         let base_xf = Affine::scale(sf);
-        ctx.set_transform(base_xf);
+        sink.set_transform(base_xf);
 
         // Pass 2: Normal document subtree with viewport/clip culling
         let mut visited = BTreeSet::new();
         self.render_subtree(
-            &mut ctx,
+            sink,
             tree,
             computed,
             tree.root,
@@ -343,9 +527,9 @@ impl VelloVectorRenderer {
             &mut glyphs_drawn,
         );
 
-        // Pass 4: Floating overlays (Select/Combobox popups, MenuBar dropdowns, ContextMenu, Popover, Tooltips, ToastStack)
+        // Pass 4: Floating overlays
         self.draw_floating_overlays(
-            &mut ctx,
+            sink,
             tree,
             computed,
             logical_w as f32,
@@ -371,15 +555,15 @@ impl VelloVectorRenderer {
                 } = m.kind
             {
                 if self.render_mode == RenderMode::Wireframe {
-                    ctx.set_paint(rgba_color([8, 12, 20, 180]));
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                    sink.set_paint(rgba_color([8, 12, 20, 180]));
+                    sink.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
                 } else {
-                    ctx.set_paint(rgba_color(scrim_color));
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                    sink.set_paint(rgba_color(scrim_color));
+                    sink.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
                 }
                 let mut m_visited = BTreeSet::new();
                 self.render_subtree(
-                    &mut ctx,
+                    sink,
                     tree,
                     computed,
                     modal_id,
@@ -393,10 +577,48 @@ impl VelloVectorRenderer {
                 );
             }
         }
+        (nodes_drawn, glyphs_drawn, bg)
+    }
+
+    /// Renders `tree` (laid out in logical pixels) into a physical `width x height` RGBA8
+    /// [`RenderFrame`] with HiDPI `scale_factor` applied via Vello's vector transform matrix.
+    pub fn render_scaled(
+        &mut self,
+        tree: &UiTree,
+        computed: &ComputedLayout,
+        width: u16,
+        height: u16,
+        scale_factor: f32,
+    ) -> RenderFrame {
+        let t0 = Instant::now();
+        let w = width.clamp(1, MAX_RENDER_DIM);
+        let h = height.clamp(1, MAX_RENDER_DIM);
+        let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+            (scale_factor as f64).clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+
+        let mut ctx = match self.cached_ctx.take() {
+            Some((cw, ch, mut c)) if cw == w && ch == h => {
+                c.reset();
+                c
+            }
+            _ => RenderContext::new(w, h),
+        };
+        let mut resources = self.resources.take().unwrap_or_default();
+        let (nodes_drawn, glyphs_drawn, bg) = {
+            let mut sink = CpuCanvasSink {
+                ctx: &mut ctx,
+                resources: &mut resources,
+            };
+            self.record_tree_into_sink(&mut sink, tree, computed, w, h, sf)
+        };
 
         ctx.flush();
         let mut pixmap = Pixmap::new(w, h);
-        ctx.render(&mut pixmap, &mut self.resources);
+        ctx.render(&mut pixmap, &mut resources);
+        self.resources = Some(resources);
         self.cached_ctx = Some((w, h, ctx));
 
         let rgba8 = if bg[3] == 255 {
@@ -436,14 +658,6 @@ impl VelloVectorRenderer {
         } else {
             1.0
         };
-        let logical_w = (w as f64) / sf;
-        let logical_h = (h as f64) / sf;
-        let vp_clip = LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            w: logical_w as f32,
-            h: logical_h as f32,
-        };
 
         let mut ctx = match self.cached_ctx.take() {
             Some((cw, ch, mut c)) if cw == w && ch == h => {
@@ -452,91 +666,22 @@ impl VelloVectorRenderer {
             }
             _ => RenderContext::new(w, h),
         };
-
-        let mut nodes_drawn = 0usize;
-        let mut glyphs_drawn = 0usize;
-
-        ctx.set_transform(Affine::IDENTITY);
-        let bg = if self.render_mode == RenderMode::Wireframe {
-            [8, 12, 20, 255]
-        } else {
-            tree.background
+        let mut resources = self.resources.take().unwrap_or_default();
+        let (nodes_drawn, glyphs_drawn, bg) = {
+            let mut sink = CpuCanvasSink {
+                ctx: &mut ctx,
+                resources: &mut resources,
+            };
+            self.record_tree_into_sink(&mut sink, tree, computed, w, h, sf)
         };
-        ctx.set_paint(rgba_color(bg));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, w as f64, h as f64));
-        let base_xf = Affine::scale(sf);
-        ctx.set_transform(base_xf);
-
-        let mut visited = BTreeSet::new();
-        self.render_subtree(
-            &mut ctx,
-            tree,
-            computed,
-            tree.root,
-            false,
-            false,
-            vp_clip,
-            base_xf,
-            &mut visited,
-            &mut nodes_drawn,
-            &mut glyphs_drawn,
-        );
-
-        self.draw_floating_overlays(
-            &mut ctx,
-            tree,
-            computed,
-            logical_w as f32,
-            logical_h as f32,
-            &mut nodes_drawn,
-            &mut glyphs_drawn,
-        );
-
-        let live_modals: BTreeSet<UiNodeId> = tree.open_modal_roots().into_iter().collect();
-        for &modal_id in &computed.modal_roots {
-            if !live_modals.contains(&modal_id)
-                || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
-            {
-                continue;
-            }
-            if let Some(m) = tree.get(modal_id)
-                && m.visible
-                && let UiNodeKind::Modal {
-                    open: true,
-                    scrim_color,
-                    ..
-                } = m.kind
-            {
-                if self.render_mode == RenderMode::Wireframe {
-                    ctx.set_paint(rgba_color([8, 12, 20, 180]));
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
-                } else {
-                    ctx.set_paint(rgba_color(scrim_color));
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
-                }
-                let mut m_visited = BTreeSet::new();
-                self.render_subtree(
-                    &mut ctx,
-                    tree,
-                    computed,
-                    modal_id,
-                    true,
-                    false,
-                    vp_clip,
-                    base_xf,
-                    &mut m_visited,
-                    &mut nodes_drawn,
-                    &mut glyphs_drawn,
-                );
-            }
-        }
 
         ctx.flush();
         let mut pixmap = match self.cached_pixmap.take() {
             Some((pw, ph, p)) if pw == w && ph == h => p,
             _ => Pixmap::new(w, h),
         };
-        ctx.render(&mut pixmap, &mut self.resources);
+        ctx.render(&mut pixmap, &mut resources);
+        self.resources = Some(resources);
         self.cached_ctx = Some((w, h, ctx));
 
         let src = pixmap.data_as_u8_slice();
@@ -632,34 +777,41 @@ impl VelloVectorRenderer {
             }
             _ => RenderContext::new(w, h),
         };
+        let mut resources = self.resources.take().unwrap_or_default();
         let base_xf = Affine::scale(sf);
-        ctx.set_transform(base_xf);
-        let mut visited = BTreeSet::new();
-        self.render_subtree(
-            &mut ctx,
-            tree,
-            computed,
-            tree.root,
-            false,
-            true,
-            vp_clip,
-            base_xf,
-            &mut visited,
-            &mut nodes_drawn,
-            &mut glyphs_drawn,
-        );
-        self.draw_floating_overlays(
-            &mut ctx,
-            tree,
-            computed,
-            logical_w as f32,
-            logical_h as f32,
-            &mut nodes_drawn,
-            &mut glyphs_drawn,
-        );
+        {
+            let mut sink = CpuCanvasSink {
+                ctx: &mut ctx,
+                resources: &mut resources,
+            };
+            sink.set_transform(base_xf);
+            let mut visited = BTreeSet::new();
+            self.render_subtree(
+                &mut sink,
+                tree,
+                computed,
+                tree.root,
+                false,
+                true,
+                vp_clip,
+                base_xf,
+                &mut visited,
+                &mut nodes_drawn,
+                &mut glyphs_drawn,
+            );
+            self.draw_floating_overlays(
+                &mut sink,
+                tree,
+                computed,
+                logical_w as f32,
+                logical_h as f32,
+                &mut nodes_drawn,
+                &mut glyphs_drawn,
+            );
+        }
         ctx.flush();
         let mut normal_pixmap = Pixmap::new(w, h);
-        ctx.render(&mut normal_pixmap, &mut self.resources);
+        ctx.render(&mut normal_pixmap, &mut resources);
         let mut normal_layer_rgba8 = premul_pixmap_to_straight_rgba8(&normal_pixmap);
 
         for sv in &splat_viewports {
@@ -678,26 +830,32 @@ impl VelloVectorRenderer {
 
         if !splat_viewports.is_empty() {
             ctx.reset();
-            ctx.set_transform(base_xf);
-            for sv in &splat_viewports {
-                let mut sv_visited = BTreeSet::new();
-                self.render_subtree(
-                    &mut ctx,
-                    tree,
-                    computed,
-                    sv.node_id,
-                    false,
-                    false,
-                    vp_clip,
-                    base_xf,
-                    &mut sv_visited,
-                    &mut nodes_drawn,
-                    &mut glyphs_drawn,
-                );
+            {
+                let mut sink = CpuCanvasSink {
+                    ctx: &mut ctx,
+                    resources: &mut resources,
+                };
+                sink.set_transform(base_xf);
+                for sv in &splat_viewports {
+                    let mut sv_visited = BTreeSet::new();
+                    self.render_subtree(
+                        &mut sink,
+                        tree,
+                        computed,
+                        sv.node_id,
+                        false,
+                        false,
+                        vp_clip,
+                        base_xf,
+                        &mut sv_visited,
+                        &mut nodes_drawn,
+                        &mut glyphs_drawn,
+                    );
+                }
             }
             ctx.flush();
             let mut overlay_pixmap = Pixmap::new(w, h);
-            ctx.render(&mut overlay_pixmap, &mut self.resources);
+            ctx.render(&mut overlay_pixmap, &mut resources);
             let overlay_rgba8 = premul_pixmap_to_straight_rgba8(&overlay_pixmap);
             alpha_over_straight_rgba8(&mut normal_layer_rgba8, &overlay_rgba8);
         }
@@ -707,48 +865,55 @@ impl VelloVectorRenderer {
         let mut modal_layer_rgba8 = vec![0u8; (w as usize) * (h as usize) * 4];
         if !live_modals.is_empty() {
             ctx.reset();
-            ctx.set_transform(base_xf);
-            for &modal_id in &computed.modal_roots {
-                if !live_modals.contains(&modal_id)
-                    || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
-                {
-                    continue;
-                }
-                if let Some(m) = tree.get(modal_id)
-                    && m.visible
-                    && let UiNodeKind::Modal {
-                        open: true,
-                        scrim_color,
-                        ..
-                    } = m.kind
-                {
-                    has_open_modals = true;
-                    ctx.set_paint(rgba_color(scrim_color));
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
-                    let mut m_visited = BTreeSet::new();
-                    self.render_subtree(
-                        &mut ctx,
-                        tree,
-                        computed,
-                        modal_id,
-                        true,
-                        false,
-                        vp_clip,
-                        base_xf,
-                        &mut m_visited,
-                        &mut nodes_drawn,
-                        &mut glyphs_drawn,
-                    );
+            {
+                let mut sink = CpuCanvasSink {
+                    ctx: &mut ctx,
+                    resources: &mut resources,
+                };
+                sink.set_transform(base_xf);
+                for &modal_id in &computed.modal_roots {
+                    if !live_modals.contains(&modal_id)
+                        || !computed.rects.get(&modal_id).is_some_and(|r| r.is_finite())
+                    {
+                        continue;
+                    }
+                    if let Some(m) = tree.get(modal_id)
+                        && m.visible
+                        && let UiNodeKind::Modal {
+                            open: true,
+                            scrim_color,
+                            ..
+                        } = m.kind
+                    {
+                        has_open_modals = true;
+                        sink.set_paint(rgba_color(scrim_color));
+                        sink.fill_rect(&Rect::new(0.0, 0.0, logical_w, logical_h));
+                        let mut m_visited = BTreeSet::new();
+                        self.render_subtree(
+                            &mut sink,
+                            tree,
+                            computed,
+                            modal_id,
+                            true,
+                            false,
+                            vp_clip,
+                            base_xf,
+                            &mut m_visited,
+                            &mut nodes_drawn,
+                            &mut glyphs_drawn,
+                        );
+                    }
                 }
             }
             if has_open_modals {
                 ctx.flush();
                 let mut modal_pixmap = Pixmap::new(w, h);
-                ctx.render(&mut modal_pixmap, &mut self.resources);
+                ctx.render(&mut modal_pixmap, &mut resources);
                 modal_layer_rgba8 = premul_pixmap_to_straight_rgba8(&modal_pixmap);
             }
         }
 
+        self.resources = Some(resources);
         self.cached_ctx = Some((w, h, ctx));
 
         CompositorLayersFrame {
@@ -766,9 +931,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_subtree(
+    fn render_subtree<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         tree: &UiTree,
         computed: &ComputedLayout,
         node_id: UiNodeId,
@@ -1016,9 +1181,9 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn draw_node_chrome(
+    fn draw_node_chrome<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         cur_xf: Affine,
         tree: &UiTree,
         node: &UiNode,
@@ -1031,6 +1196,11 @@ impl VelloVectorRenderer {
             0.0
         };
         let rad = (cr_raw as f64).min((r.w.min(r.h).max(0.0) * 0.5) as f64);
+        let feather_px = if node.paint.feather_px.is_finite() {
+            node.paint.feather_px.max(0.0)
+        } else {
+            0.0
+        };
 
         if self.render_mode == RenderMode::Wireframe {
             let col = if node.a11y.focused || tree.active_node == Some(node.id) {
@@ -1044,6 +1214,12 @@ impl VelloVectorRenderer {
             ctx.set_paint(rgba_color(col));
             ctx.set_stroke(Stroke::new(w));
             self.stroke_rounded_cached(ctx, cur_xf, kr, rad);
+            if feather_px > 0.5 {
+                let env = kr.inflate(f64::from(feather_px * 2.0), f64::from(feather_px * 2.0));
+                ctx.set_paint(rgba_color([96, 230, 255, 120]));
+                ctx.set_stroke(Stroke::new(0.8));
+                self.stroke_rounded_cached(ctx, cur_xf, env, rad + f64::from(feather_px));
+            }
             return;
         }
 
@@ -1115,7 +1291,11 @@ impl VelloVectorRenderer {
             }
         } else if let Some(bg) = node.paint.background {
             ctx.set_paint(rgba_color(bg));
-            self.fill_rounded_cached(ctx, cur_xf, kr, rad);
+            if feather_px > 0.25 {
+                ctx.fill_blurred_rounded_rect(&kr, rad as f32, feather_px);
+            } else {
+                self.fill_rounded_cached(ctx, cur_xf, kr, rad);
+            }
         }
 
         // Subtle interactive hover highlight sheen
@@ -1171,9 +1351,9 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn draw_node_border_only(
+    fn draw_node_border_only<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         cur_xf: Affine,
         tree: &UiTree,
         node: &UiNode,
@@ -1283,9 +1463,9 @@ impl VelloVectorRenderer {
         )
     }
 
-    fn draw_text_selection_and_ime(
+    fn draw_text_selection_and_ime<S: VectorCanvasSink>(
         &self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         tree: &UiTree,
         node: &UiNode,
         rect: LayoutRect,
@@ -1355,9 +1535,9 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn draw_node_text(
+    fn draw_node_text<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         tree: &UiTree,
         node: &UiNode,
         rect: LayoutRect,
@@ -1369,9 +1549,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_widget_details(
+    fn draw_widget_details<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         cur_xf: Affine,
         tree: &UiTree,
         computed: &ComputedLayout,
@@ -2714,9 +2894,9 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn draw_vector_scrollbars(
+    fn draw_vector_scrollbars<S: VectorCanvasSink>(
         &self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         r: LayoutRect,
         scroll_y: f32,
         max_y: f32,
@@ -2776,9 +2956,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_floating_overlays(
+    fn draw_floating_overlays<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         tree: &UiTree,
         computed: &ComputedLayout,
         vw: f32,
@@ -3012,7 +3192,7 @@ impl VelloVectorRenderer {
         }
     }
 
-    fn draw_popup_panel(&self, ctx: &mut RenderContext, r: LayoutRect) {
+    fn draw_popup_panel<S: VectorCanvasSink>(&self, ctx: &mut S, r: LayoutRect) {
         let kr = Rect::new(r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64);
         if self.render_mode == RenderMode::Wireframe {
             ctx.set_paint(rgba_color([10, 16, 28, 220]));
@@ -3032,9 +3212,9 @@ impl VelloVectorRenderer {
         stroke_rounded(ctx, kr, 8.0);
     }
 
-    fn draw_menu_items_popup(
+    fn draw_menu_items_popup<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         r: LayoutRect,
         items: &[crate::scene::MenuItemSpec],
         glyphs_drawn: &mut usize,
@@ -3090,9 +3270,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_tooltip_bubble(
+    fn draw_tooltip_bubble<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         text: &str,
         anchor_x: f32,
         anchor_y: f32,
@@ -3120,9 +3300,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_inline_label(
+    fn draw_inline_label<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         text: &str,
         x: f32,
         y: f32,
@@ -3169,9 +3349,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_inline_label_aligned(
+    fn draw_inline_label_aligned<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         text: &str,
         x: f32,
         y: f32,
@@ -3224,9 +3404,9 @@ impl VelloVectorRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_splat_viewport_cpu(
+    fn draw_splat_viewport_cpu<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         r: LayoutRect,
         source: &SplatSourceRef,
         mode: vux_math::SplatRenderMode,
@@ -3390,9 +3570,9 @@ impl VelloVectorRenderer {
         );
     }
 
-    fn draw_parley_layout(
+    fn draw_parley_layout<S: VectorCanvasSink>(
         &mut self,
-        ctx: &mut RenderContext,
+        ctx: &mut S,
         layout: &parley::Layout<[u8; 4]>,
         origin_x: f32,
         origin_y: f32,
@@ -3447,22 +3627,7 @@ impl VelloVectorRenderer {
                         .map(|c| c.to_bits())
                         .collect();
                     ctx.set_paint(rgba_color(style_col));
-                    if wf {
-                        ctx.set_stroke(Stroke::new(0.7));
-                        let _ = ctx
-                            .glyph_run(&mut self.resources, font)
-                            .font_size(font_size)
-                            .hint(true)
-                            .normalized_coords(&coords)
-                            .stroke_glyphs(glyphs.into_iter());
-                    } else {
-                        let _ = ctx
-                            .glyph_run(&mut self.resources, font)
-                            .font_size(font_size)
-                            .hint(true)
-                            .normalized_coords(&coords)
-                            .fill_glyphs(glyphs.into_iter());
-                    }
+                    ctx.draw_glyph_run(font, font_size, &coords, glyphs, wf);
                 }
             }
         }
@@ -3521,7 +3686,7 @@ fn rgba_color(c: [u8; 4]) -> AlphaColor<vello_cpu::color::Srgb> {
     AlphaColor::from_rgba8(c[0], c[1], c[2], c[3])
 }
 
-fn fill_rounded(ctx: &mut RenderContext, r: Rect, rad: f64) {
+fn fill_rounded<S: VectorCanvasSink>(ctx: &mut S, r: Rect, rad: f64) {
     if rad <= 0.25 {
         ctx.fill_rect(&r);
     } else {
@@ -3530,7 +3695,7 @@ fn fill_rounded(ctx: &mut RenderContext, r: Rect, rad: f64) {
     }
 }
 
-fn stroke_rounded(ctx: &mut RenderContext, r: Rect, rad: f64) {
+fn stroke_rounded<S: VectorCanvasSink>(ctx: &mut S, r: Rect, rad: f64) {
     if rad <= 0.25 {
         ctx.stroke_rect(&r);
     } else {

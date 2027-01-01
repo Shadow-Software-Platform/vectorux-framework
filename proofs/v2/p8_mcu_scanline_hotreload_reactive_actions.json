@@ -1,0 +1,66 @@
+{
+  "all_passed": true,
+  "bounds_tree_batching": {
+    "batch_reduction_ratio": 49.0,
+    "frame_plan_merged_batches": 11,
+    "frame_plan_raw_draws": 180,
+    "merged_batches": 4,
+    "order_inversions": 0,
+    "overlap_pairs_verified": 238,
+    "raw_draws": 196,
+    "visible_draws": 196,
+    "z_buffer_bytes": 0
+  },
+  "deterministic_payload_sha256": "359f667ef89dc28b3673526800f6cb9592b84191238696208c2e195a433281d4",
+  "dsl_hot_reload": {
+    "disk_watch_poll_verified": true,
+    "focus_preserved": true,
+    "live_reload_within_16ms": true,
+    "scroll_y_preserved": 120.0,
+    "syntax_error_diagnostics_count": 5,
+    "syntax_error_last_good_preserved": true
+  },
+  "gate_id": "VUX-SPEC-14-P8-MCU-HOTRELOAD-REACTIVE-ACTIONS-BOUNDSTREE",
+  "hierarchical_actions": {
+    "bubbled_pane_action": "pane.save",
+    "bubbled_pane_path_len": 2,
+    "bubbled_root_action": "workspace.close_all",
+    "bubbled_root_path_len": 3,
+    "innermost_stop_action": "editor.save",
+    "innermost_stop_path_len": 1,
+    "legacy_flat_keymap_compat": true
+  },
+  "mcu_scanline_dirty_rect": {
+    "bit_exact_vs_full_frame_oracle": true,
+    "dirty_pixels_flushed": 2508,
+    "dirty_rect_count": 1,
+    "dirty_rects_pairwise_disjoint": true,
+    "dirty_viewport_percent": 3.27,
+    "full_rgb565_framebuffer_bytes": 153600,
+    "peak_line_buffer_sram_bytes": 640,
+    "sram_reduction_factor": 240,
+    "viewport": [
+      320,
+      240
+    ],
+    "z_buffer_bytes": 0
+  },
+  "observed_reload_ms": 0.325,
+  "phase": "P8",
+  "reactive_memo_and_incremental_relayout": {
+    "cold_measure_calls": 480,
+    "geometry_matches_cold_oracle": true,
+    "incremental_measure_calls": 3,
+    "incremental_nodes_dirty": 1,
+    "incremental_nodes_reused": 170,
+    "incremental_subtree_skips": 24,
+    "memo_recompute_delta_on_dep_change": 1,
+    "memo_recompute_delta_on_unrelated": 0,
+    "store_field_isolation_verified": true,
+    "tree_node_count": 171,
+    "unrelated_signal_writes": 50
+  },
+  "schema_version": "vux-proof-v1",
+  "spec": "VUX-SPEC-14",
+  "status": "ACCEPTED"
+}

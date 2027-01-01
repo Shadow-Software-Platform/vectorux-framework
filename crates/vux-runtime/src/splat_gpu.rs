@@ -15,13 +15,15 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use vux_math::det_f64::{exp_f64, sin_cos_f64, sqrt_f64};
 use vux_math::splat::{GaussianSplat2D, GaussianSplat3D, SplatRenderMode};
 use vux_math::{
-    Camera3D, LinearRgba, OKLCH_CYLINDER_C0, OklchColor, Sha256Hasher, Srgb8, Vec3, VuxError,
-    linear_to_srgb_channel, oklch_cylinder_chroma_env, oklch_to_linear_srgb_clamped,
+    Camera3D, LinearRgba, MotionProfile, OKLCH_CYLINDER_C0, OklchColor, Sha256Hasher, Srgb8, Vec3,
+    VuxError, linear_to_srgb_channel, oklch_cylinder_chroma_env, oklch_to_linear_srgb_clamped,
     require_finite, srgb_to_linear_channel, srgb8_to_linear_srgb, tan_f64,
 };
 
+use crate::io::ClockPort;
 use crate::layout::ComputedLayout;
 use crate::renderer::CompositorLayersFrame;
 use crate::scene::{SplatCamera, SplatSourceRef, UiNodeKind, UiTree};
@@ -236,7 +238,7 @@ impl SplatAssetCache {
 }
 
 /// WGSL Compute Shader: frustum cull + EWA 3D-to-2D projection (`-Z` forward) + UI-plane half-space split.
-const CULL_PROJECT_WGSL: &str = r#"
+pub(crate) const CULL_PROJECT_WGSL: &str = r#"
 struct SplatUniforms {
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
@@ -465,7 +467,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// Executes a constant `16` compute dispatches (`4 passes x 4 kernels`) for any splat count `N`
 /// (up to `1,048,576+` splats with zero power-of-two padding), preserving exact ascending
 /// `orig_idx` tie-breaking stability on duplicate keys.
-const RADIX_SORT_WGSL: &str = r#"
+pub(crate) const RADIX_SORT_WGSL: &str = r#"
 struct SortEntry {
     key: u32,
     orig_idx: u32,
@@ -606,7 +608,7 @@ fn radix_scatter(
 "#;
 
 /// WGSL Render Shader: Instanced EWA / PlanarDisk2D / Additive / Image2D Splat Rasterization (`0 B` Z-buffer).
-const SPLAT_RASTER_WGSL: &str = r#"
+pub(crate) const SPLAT_RASTER_WGSL: &str = r#"
 struct SplatUniforms {
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
@@ -821,7 +823,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 /// - `fs_present_rgba8`: unpremultiplies `comp_tex` and applies exact IEC 61966-2-1 linear->sRGB into `Rgba8Unorm`.
 /// - `fs_present_surface_srgb`: unpremultiplies `comp_tex` directly for `*Srgb` swapchains.
 /// - `fs_present_surface_linear`: unpremultiplies `comp_tex` and encodes sRGB for non-sRGB swapchains.
-const COMPOSITOR_RESOLVE_WGSL: &str = r#"
+pub(crate) const COMPOSITOR_RESOLVE_WGSL: &str = r#"
 struct SplatUniforms {
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
@@ -1082,9 +1084,10 @@ pub struct SplatGpuCompositor {
 }
 
 impl SplatGpuCompositor {
-    /// Initializes a headless `wgpu::Device` + `Queue` (trying HW adapter first, then fallback)
-    /// along with a ready `SplatGpuCompositor`.
-    pub fn new_offscreen() -> Result<(wgpu::Device, wgpu::Queue, WgpuAdapterInfo, Self), String> {
+    /// Creates a headless offscreen `wgpu::Device` + `wgpu::Queue` + [`WgpuAdapterInfo`]
+    /// (trying HW adapter first, then fallback) with strict `#![forbid(unsafe_code)]`.
+    pub(crate) fn create_offscreen_device_and_queue(
+    ) -> Result<(wgpu::Device, wgpu::Queue, WgpuAdapterInfo), String> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1116,7 +1119,13 @@ impl SplatGpuCompositor {
             ..Default::default()
         }))
         .map_err(|e| format!("wgpu offscreen request_device failed: {e}"))?;
+        Ok((device, queue, adapter_info))
+    }
 
+    /// Initializes a headless `wgpu::Device` + `Queue` (trying HW adapter first, then fallback)
+    /// along with a ready `SplatGpuCompositor`.
+    pub fn new_offscreen() -> Result<(wgpu::Device, wgpu::Queue, WgpuAdapterInfo, Self), String> {
+        let (device, queue, adapter_info) = Self::create_offscreen_device_and_queue()?;
         let comp = Self::new_for_device(&device, None)?;
         Ok((device, queue, adapter_info, comp))
     }
@@ -2527,39 +2536,69 @@ impl SplatGpuCompositor {
         if splats.is_empty() {
             return Err(String::from("bench_warm_throughput requires >= 1 splat"));
         }
-        let measure_n = measure_frames.max(1);
-        let total_frames = warmup_frames.saturating_add(measure_n);
 
         let t_init = Instant::now();
         let (device, queue, adapter, mut comp) = SplatGpuCompositor::new_offscreen()?;
-        SplatGpuCompositor::ensure_tex(
+        let cold_init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+        comp.bench_warm_throughput_on(
             &device,
-            &mut comp.comp_tex,
+            &queue,
+            adapter,
+            cold_init_ms,
+            splats,
+            width,
+            height,
+            warmup_frames,
+            measure_frames,
+        )
+    }
+
+    /// Executes steady-state GPU Gaussian splat throughput benchmark on an already-initialized
+    /// `(device, queue, adapter)` + `SplatGpuCompositor` (used by both cold and safe pooled runs).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn bench_warm_throughput_on(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        adapter: WgpuAdapterInfo,
+        base_init_ms: f64,
+        splats: &[GaussianSplat3D],
+        width: u32,
+        height: u32,
+        warmup_frames: u32,
+        measure_frames: u32,
+    ) -> Result<WarmSplatBenchReceipt, String> {
+        let measure_n = measure_frames.max(1);
+        let total_frames = warmup_frames.saturating_add(measure_n);
+        let t_tex = Instant::now();
+        SplatGpuCompositor::ensure_tex(
+            device,
+            &mut self.comp_tex,
             "vux-warm-comp",
             width,
             height,
-            comp.comp_format,
+            self.comp_format,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         SplatGpuCompositor::ensure_tex(
-            &device,
-            &mut comp.accum_tex,
+            device,
+            &mut self.accum_tex,
             "vux-warm-accum",
             width,
             height,
-            comp.accum_format,
+            self.accum_format,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         SplatGpuCompositor::ensure_tex(
-            &device,
-            &mut comp.resolve_tex,
+            device,
+            &mut self.resolve_tex,
             "vux-warm-resolve",
             width,
             height,
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
-        let cold_init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+        let cold_init_ms = base_init_ms + t_tex.elapsed().as_secs_f64() * 1000.0;
 
         let bg = LinearRgba::new(0.02, 0.03, 0.05, 1.0);
         let base_eye = [0.0f64, 0.4, 4.2];
@@ -2574,8 +2613,8 @@ impl SplatGpuCompositor {
         };
 
         let t_upload = Instant::now();
-        let job = comp.prepare_viewport_job(
-            &device,
+        let job = self.prepare_viewport_job(
+            device,
             splats,
             &[],
             &[],
@@ -2593,17 +2632,17 @@ impl SplatGpuCompositor {
             [0, 0, width, height],
         )?;
         let dummy_uniform = create_default_uniform_buf(
-            &device,
+            device,
             width,
             height,
             [bg.r, bg.g, bg.b, bg.a],
         )?;
-        let comp_view = &comp.comp_tex.as_ref().expect("comp_tex").3;
-        let accum_view = &comp.accum_tex.as_ref().expect("accum_tex").3;
-        let rview = &comp.resolve_tex.as_ref().expect("resolve_tex").3;
+        let comp_view = &self.comp_tex.as_ref().expect("comp_tex").3;
+        let accum_view = &self.accum_tex.as_ref().expect("accum_tex").3;
+        let rview = &self.resolve_tex.as_ref().expect("resolve_tex").3;
         let present_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vux-warm-present-bg"),
-            layout: &comp.resolve_bgl,
+            layout: &self.resolve_bgl,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -2611,7 +2650,7 @@ impl SplatGpuCompositor {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&comp.sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -2692,7 +2731,7 @@ impl SplatGpuCompositor {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("vux-warm-splat-enc"),
             });
-            job.encode_compute_sort(&comp, &mut encoder);
+            job.encode_compute_sort(self, &mut encoder);
             {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("vux-warm-clear"),
@@ -2712,8 +2751,8 @@ impl SplatGpuCompositor {
                 });
             }
             job.encode_draw_side(
-                &comp,
-                &device,
+                self,
+                device,
                 &mut encoder,
                 comp_view,
                 accum_view,
@@ -2737,7 +2776,7 @@ impl SplatGpuCompositor {
                     timestamp_writes: None,
                     multiview_mask: None,
                 });
-                rpass.set_pipeline(&comp.present_rgba8_pipeline);
+                rpass.set_pipeline(&self.present_rgba8_pipeline);
                 rpass.set_bind_group(0, &present_bg, &[]);
                 rpass.draw(0..3, 0..1);
             }
@@ -2752,7 +2791,7 @@ impl SplatGpuCompositor {
         }
 
         // One final RGBA8 readback to prove non-blank rendered output
-        let rgba8 = comp.readback_resolve_rgba8(&device, &queue, width, height)?;
+        let rgba8 = self.readback_resolve_rgba8(device, queue, width, height)?;
         let bg_r = (linear_to_srgb_channel(bg.r).clamp(0.0, 1.0) * 255.0).round() as i32;
         let bg_g = (linear_to_srgb_channel(bg.g).clamp(0.0, 1.0) * 255.0).round() as i32;
         let bg_b = (linear_to_srgb_channel(bg.b).clamp(0.0, 1.0) * 255.0).round() as i32;
@@ -3436,4 +3475,433 @@ fn write_rgba8_texture(queue: &wgpu::Queue, tex: &wgpu::Texture, rgba8: &[u8], w
             depth_or_array_layers: 1,
         },
     );
+}
+
+// =========================================================================
+// P6: MULTI-CLOUD UNIFIED RADIX SORTING & 4DGS DELTA-FRAME PLAYBACK
+// (`VUX-SPEC-14` §3.1.4)
+// =========================================================================
+
+/// Independent positioned, rotated, and scaled Gaussian splat cloud instance participating in
+/// unified `16`-dispatch `O(N)` GPU radix sorting (`0 B` Z-buffer, exact inter-cloud alpha blending).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplatCloudInstance {
+    pub cloud_id: u32,
+    pub splats: Vec<GaussianSplat3D>,
+    pub sh_coeffs: Vec<f64>,
+    pub sh_degree: u8,
+    pub translation: Vec3,
+    /// Unit quaternion `[w, x, y, z]` orienting this instance in world `RUB` coordinates.
+    pub rotation_quat: [f64; 4],
+    /// Positive isotropic world scale factor.
+    pub scale: f64,
+    pub visible: bool,
+}
+
+impl SplatCloudInstance {
+    /// Constructs a visible identity-transformed [`SplatCloudInstance`].
+    pub fn new(cloud_id: u32, splats: Vec<GaussianSplat3D>) -> Self {
+        Self {
+            cloud_id,
+            splats,
+            sh_coeffs: Vec::new(),
+            sh_degree: 0,
+            translation: Vec3::ZERO,
+            rotation_quat: [1.0, 0.0, 0.0, 0.0],
+            scale: 1.0,
+            visible: true,
+        }
+    }
+}
+
+/// Output produced by [`render_multi_cloud_wgpu_offscreen`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiCloudRenderOutput {
+    pub width: u32,
+    pub height: u32,
+    pub rgba8: Vec<u8>,
+    pub total_splats: u32,
+    pub visible_clouds: usize,
+    pub radix_dispatches: u32,
+    /// Structurally `0` (`depth_stencil: None` across all pipelines & render passes).
+    pub z_buffer_bytes: usize,
+    pub adapter: WgpuAdapterInfo,
+}
+
+#[inline]
+fn quat_normalize_det(q: [f64; 4]) -> Result<[f64; 4], String> {
+    for &c in &q {
+        if !c.is_finite() {
+            return Err(String::from("non-finite quaternion component"));
+        }
+    }
+    let n = sqrt_f64(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if !n.is_finite() || n <= 1e-15 {
+        return Err(String::from("singular zero-length quaternion"));
+    }
+    let inv = 1.0 / n;
+    Ok([q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv])
+}
+
+#[inline]
+fn quat_mul_det(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+#[inline]
+fn quat_from_axis_angle_det(axis_angle: [f64; 3]) -> [f64; 4] {
+    let angle = sqrt_f64(
+        axis_angle[0] * axis_angle[0]
+            + axis_angle[1] * axis_angle[1]
+            + axis_angle[2] * axis_angle[2],
+    );
+    if !angle.is_finite() || angle <= 1e-12 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let (s, c) = sin_cos_f64(0.5 * angle);
+    let k = s / angle;
+    [c, axis_angle[0] * k, axis_angle[1] * k, axis_angle[2] * k]
+}
+
+/// Composes multiple visible [`SplatCloudInstance`]s into a single unified world-space splat +
+/// Wigner-rotated SH buffer in `det_f64`, ready for unified `16`-dispatch GPU radix sorting.
+pub fn compose_multi_cloud_world(
+    instances: &[SplatCloudInstance],
+) -> Result<(Vec<GaussianSplat3D>, Vec<f64>, usize), String> {
+    let total_est: usize = instances
+        .iter()
+        .filter(|i| i.visible)
+        .map(|i| i.splats.len())
+        .sum();
+    let mut world_splats = Vec::with_capacity(total_est);
+    let mut world_sh = Vec::new();
+    let mut visible_clouds = 0usize;
+
+    for inst in instances {
+        if !inst.visible || inst.splats.is_empty() {
+            continue;
+        }
+        visible_clouds += 1;
+        inst.translation
+            .require_finite()
+            .map_err(|e| format!("invalid cloud translation: {e:?}"))?;
+        if !inst.scale.is_finite() || inst.scale <= 0.0 {
+            return Err(format!("invalid cloud scale {}", inst.scale));
+        }
+        let q_inst = quat_normalize_det(inst.rotation_quat)?;
+        let rot_mat = vux_splat::quat_to_rot_matrix(q_inst);
+        let ac_per_splat = vux_splat::sh_ac_floats_per_splat(inst.sh_degree);
+        let has_sh = ac_per_splat > 0 && inst.sh_coeffs.len() == inst.splats.len() * ac_per_splat;
+        let wigner = if has_sh {
+            Some(
+                vux_splat::WignerShTransform::from_ortho_matrix(&rot_mat)
+                    .map_err(|e| format!("wigner sh matrix error: {e:?}"))?,
+            )
+        } else {
+            None
+        };
+
+        for (i, s) in inst.splats.iter().enumerate() {
+            let scaled = Vec3::new(
+                s.center.x * inst.scale,
+                s.center.y * inst.scale,
+                s.center.z * inst.scale,
+            );
+            let rotated = Vec3::new(
+                rot_mat[0][0] * scaled.x + rot_mat[0][1] * scaled.y + rot_mat[0][2] * scaled.z,
+                rot_mat[1][0] * scaled.x + rot_mat[1][1] * scaled.y + rot_mat[1][2] * scaled.z,
+                rot_mat[2][0] * scaled.x + rot_mat[2][1] * scaled.y + rot_mat[2][2] * scaled.z,
+            );
+            let center = rotated + inst.translation;
+            let scale = Vec3::new(
+                s.scale.x * inst.scale,
+                s.scale.y * inst.scale,
+                s.scale.z * inst.scale,
+            );
+            let q_world = quat_mul_det(q_inst, s.rot_quat);
+            let sh_offset = if has_sh { world_sh.len() as u32 } else { 0 };
+            let sh_deg = if has_sh { inst.sh_degree } else { 0 };
+            let sp = GaussianSplat3D::new_normalized(
+                center,
+                scale,
+                q_world,
+                s.opacity,
+                s.color,
+                sh_offset,
+                sh_deg,
+                inst.cloud_id,
+            )
+            .map_err(|e| format!("multi-cloud splat invalid: {e:?}"))?;
+            world_splats.push(sp);
+
+            if let Some(w) = &wigner {
+                let start = i * ac_per_splat;
+                let dst_start = world_sh.len();
+                world_sh.extend_from_slice(&inst.sh_coeffs[start..start + ac_per_splat]);
+                w.apply_to_splat_ac(&mut world_sh[dst_start..dst_start + ac_per_splat], inst.sh_degree);
+            }
+        }
+    }
+
+    Ok((world_splats, world_sh, visible_clouds))
+}
+
+/// Renders multiple overlapping [`SplatCloudInstance`]s in a single unified `16`-dispatch
+/// `O(N)` GPU radix sort + EWA raster pass (`0 B` hardware Z-buffer, exact inter-cloud alpha blending).
+pub fn render_multi_cloud_wgpu_offscreen(
+    instances: &[SplatCloudInstance],
+    mode: SplatRenderMode,
+    camera: SplatCamera,
+    width: u32,
+    height: u32,
+    background: LinearRgba,
+) -> Result<MultiCloudRenderOutput, String> {
+    let (splats, sh_coeffs, visible_clouds) = compose_multi_cloud_world(instances)?;
+    let mut input = WgpuSplatRenderInput::new(&splats, &[], mode, camera, width, height, background);
+    input.sh_coeffs = &sh_coeffs;
+    let out = render_splats_wgpu_offscreen(&input)?;
+    let radix_dispatches = gpu_sort_dispatch_count(out.splats_submitted);
+    Ok(MultiCloudRenderOutput {
+        width: out.width,
+        height: out.height,
+        rgba8: out.rgba8,
+        total_splats: out.splats_submitted,
+        visible_clouds,
+        radix_dispatches,
+        z_buffer_bytes: out.z_buffer_bytes,
+        adapter: out.adapter,
+    })
+}
+
+/// Sparse per-splat delta payload for 4DGS keyframe deformation (`VUX-SPEC-14` §3.1.4).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SplatDeltaEntry {
+    pub splat_index: u32,
+    /// Additive position offset `(dx, dy, dz)` relative to base keyframe `t = 0`.
+    pub d_pos: [f32; 3],
+    /// Axis-angle rotation delta `(rx, ry, rz)` in radians applied on top of base quaternion.
+    pub d_rot_axis_angle: [f32; 3],
+    /// Additive log-scale delta `(d_ln_sx, d_ln_sy, d_ln_sz)`.
+    pub d_log_scale: [f32; 3],
+    /// Additive opacity delta clamped to `[0.0, 1.0]`.
+    pub d_opacity: f32,
+}
+
+/// Single timestamped sparse 4DGS delta keyframe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SplatDeltaFrame {
+    pub time_s: f64,
+    pub deltas: Vec<SplatDeltaEntry>,
+}
+
+/// Deterministic 4DGS delta-frame playback sequence honoring `K-P-4` (`MotionProfile::Still`
+/// freezes deterministically at base keyframe `t = 0.0`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Splat4dSequence {
+    pub base_splats: Vec<GaussianSplat3D>,
+    pub frames: Vec<SplatDeltaFrame>,
+    pub duration_s: f64,
+    pub looping: bool,
+}
+
+impl Splat4dSequence {
+    /// Constructs a validated 4DGS sequence sorted deterministically by ascending `time_s`.
+    pub fn new(
+        base_splats: Vec<GaussianSplat3D>,
+        mut frames: Vec<SplatDeltaFrame>,
+        duration_s: f64,
+        looping: bool,
+    ) -> Result<Self, String> {
+        if !duration_s.is_finite() || duration_s < 0.0 {
+            return Err(format!("invalid 4DGS duration_s {duration_s}"));
+        }
+        for f in &frames {
+            if !f.time_s.is_finite() || f.time_s < 0.0 {
+                return Err(format!("invalid 4DGS frame time_s {}", f.time_s));
+            }
+            let mut seen_indices = std::collections::BTreeSet::new();
+            for d in &f.deltas {
+                if (d.splat_index as usize) >= base_splats.len() {
+                    return Err(format!(
+                        "4DGS delta splat_index {} out of bounds (len={})",
+                        d.splat_index,
+                        base_splats.len()
+                    ));
+                }
+                if !seen_indices.insert(d.splat_index) {
+                    return Err(format!(
+                        "duplicate 4DGS delta splat_index {} at time_s={}",
+                        d.splat_index, f.time_s
+                    ));
+                }
+                if !d.d_opacity.is_finite()
+                    || d.d_pos.iter().any(|v| !v.is_finite())
+                    || d.d_rot_axis_angle.iter().any(|v| !v.is_finite())
+                    || d.d_log_scale.iter().any(|v| !v.is_finite())
+                {
+                    return Err(String::from("non-finite 4DGS delta field"));
+                }
+            }
+        }
+        frames.sort_by(|a, b| a.time_s.total_cmp(&b.time_s));
+        Ok(Self {
+            base_splats,
+            frames,
+            duration_s,
+            looping,
+        })
+    }
+
+    /// Evaluates the deformed splat cloud at `time_s` under `motion_profile` (`det_f64`).
+    ///
+    /// Strict `K-P-4` invariant: when `motion_profile == MotionProfile::Still`, returns an exact
+    /// bit-identical copy of `base_splats` (`t = 0.0`) regardless of `time_s`.
+    pub fn sample_at(
+        &self,
+        time_s: f64,
+        motion_profile: MotionProfile,
+    ) -> Result<Vec<GaussianSplat3D>, String> {
+        if !time_s.is_finite() {
+            return Err(String::from("non-finite 4DGS sample time_s"));
+        }
+        // Strict K-P-4 reduced-motion freeze at t = 0.0
+        if motion_profile == MotionProfile::Still || self.frames.is_empty() || time_s <= 0.0 {
+            return Ok(self.base_splats.clone());
+        }
+
+        let max_t = self
+            .duration_s
+            .max(self.frames.last().map_or(0.0, |f| f.time_s));
+        let t = if self.looping && max_t > 1e-12 {
+            time_s.rem_euclid(max_t)
+        } else {
+            time_s.clamp(0.0, max_t)
+        };
+
+        // Locate bracketing delta frames `(prev, next, alpha)` (treating implicit t=0 as zero delta)
+        let mut prev_idx: Option<usize> = None;
+        let mut next_idx: Option<usize> = None;
+        for (i, f) in self.frames.iter().enumerate() {
+            if f.time_s <= t {
+                prev_idx = Some(i);
+            } else {
+                next_idx = Some(i);
+                break;
+            }
+        }
+
+        let mut acc_pos = vec![[0.0f64; 3]; self.base_splats.len()];
+        let mut acc_rot = vec![[0.0f64; 3]; self.base_splats.len()];
+        let mut acc_lsc = vec![[0.0f64; 3]; self.base_splats.len()];
+        let mut acc_opa = vec![0.0f64; self.base_splats.len()];
+        let mut touched = vec![false; self.base_splats.len()];
+
+        match (prev_idx, next_idx) {
+            (None, Some(ni)) => {
+                let nf = &self.frames[ni];
+                let alpha = if nf.time_s > 1e-12 {
+                    (t / nf.time_s).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                for d in &nf.deltas {
+                    let i = d.splat_index as usize;
+                    touched[i] = true;
+                    for a in 0..3 {
+                        acc_pos[i][a] = (d.d_pos[a] as f64) * alpha;
+                        acc_rot[i][a] = (d.d_rot_axis_angle[a] as f64) * alpha;
+                        acc_lsc[i][a] = (d.d_log_scale[a] as f64) * alpha;
+                    }
+                    acc_opa[i] = (d.d_opacity as f64) * alpha;
+                }
+            }
+            (Some(pi), None) => {
+                for d in &self.frames[pi].deltas {
+                    let i = d.splat_index as usize;
+                    touched[i] = true;
+                    for a in 0..3 {
+                        acc_pos[i][a] = d.d_pos[a] as f64;
+                        acc_rot[i][a] = d.d_rot_axis_angle[a] as f64;
+                        acc_lsc[i][a] = d.d_log_scale[a] as f64;
+                    }
+                    acc_opa[i] = d.d_opacity as f64;
+                }
+            }
+            (Some(pi), Some(ni)) => {
+                let pf = &self.frames[pi];
+                let nf = &self.frames[ni];
+                let dt = (nf.time_s - pf.time_s).max(1e-12);
+                let alpha = ((t - pf.time_s) / dt).clamp(0.0, 1.0);
+                let w0 = 1.0 - alpha;
+                let w1 = alpha;
+                for d in &pf.deltas {
+                    let i = d.splat_index as usize;
+                    touched[i] = true;
+                    for a in 0..3 {
+                        acc_pos[i][a] += (d.d_pos[a] as f64) * w0;
+                        acc_rot[i][a] += (d.d_rot_axis_angle[a] as f64) * w0;
+                        acc_lsc[i][a] += (d.d_log_scale[a] as f64) * w0;
+                    }
+                    acc_opa[i] += (d.d_opacity as f64) * w0;
+                }
+                for d in &nf.deltas {
+                    let i = d.splat_index as usize;
+                    touched[i] = true;
+                    for a in 0..3 {
+                        acc_pos[i][a] += (d.d_pos[a] as f64) * w1;
+                        acc_rot[i][a] += (d.d_rot_axis_angle[a] as f64) * w1;
+                        acc_lsc[i][a] += (d.d_log_scale[a] as f64) * w1;
+                    }
+                    acc_opa[i] += (d.d_opacity as f64) * w1;
+                }
+            }
+            (None, None) => return Ok(self.base_splats.clone()),
+        }
+
+        let mut out = self.base_splats.clone();
+        for (i, s) in out.iter_mut().enumerate() {
+            if !touched[i] {
+                continue;
+            }
+            let center = Vec3::new(
+                s.center.x + acc_pos[i][0],
+                s.center.y + acc_pos[i][1],
+                s.center.z + acc_pos[i][2],
+            );
+            let scale = Vec3::new(
+                (s.scale.x * exp_f64(acc_lsc[i][0].clamp(-8.0, 8.0))).max(1e-6),
+                (s.scale.y * exp_f64(acc_lsc[i][1].clamp(-8.0, 8.0))).max(1e-6),
+                (s.scale.z * exp_f64(acc_lsc[i][2].clamp(-8.0, 8.0))).max(1e-6),
+            );
+            let dq = quat_from_axis_angle_det(acc_rot[i]);
+            let rot_quat = quat_mul_det(dq, s.rot_quat);
+            let opacity = (s.opacity + acc_opa[i]).clamp(0.0, 1.0);
+            *s = GaussianSplat3D::new_normalized(
+                center,
+                scale,
+                rot_quat,
+                opacity,
+                s.color,
+                s.sh_offset,
+                s.sh_degree,
+                s.cluster_id,
+            )
+            .map_err(|e| format!("4DGS sampled splat invalid: {e:?}"))?;
+        }
+        Ok(out)
+    }
+
+    /// Samples this 4DGS sequence directly from any deterministic [`ClockPort`] (e.g., `VirtualClock`).
+    pub fn sample_clock(
+        &self,
+        clock: &dyn ClockPort,
+        motion_profile: MotionProfile,
+    ) -> Result<Vec<GaussianSplat3D>, String> {
+        self.sample_at((clock.now_ms() as f64) / 1000.0, motion_profile)
+    }
 }

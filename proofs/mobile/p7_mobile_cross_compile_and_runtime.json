@@ -1,0 +1,60 @@
+{
+  "accesskit_consumer_a11y_v2": {
+    "autocomplete_hints_verified": [
+      "email",
+      "current-password",
+      "search"
+    ],
+    "crate_version": "accesskit_consumer 0.39.3",
+    "max_node_budget": 256,
+    "projected_active_nodes": 22,
+    "single_label_edit_updated_count": 1,
+    "unchanged_frame_delta_empty": true,
+    "virtual_table_cols": 3,
+    "virtual_table_rows": 10000
+  },
+  "all_passed": true,
+  "cross_compile_targets": {
+    "android": {
+      "command": "cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render -p vux-dsl -p vux-splat -p vux-semantic -p vux-runtime --no-default-features --target aarch64-linux-android",
+      "crates_checked": 8,
+      "exit_code": 0,
+      "target": "aarch64-linux-android"
+    },
+    "ios": {
+      "command": "cargo check -p vux-math -p vux-font -p vux-bsp -p vux-render -p vux-dsl -p vux-splat -p vux-semantic -p vux-runtime --no-default-features --target aarch64-apple-ios",
+      "crates_checked": 8,
+      "exit_code": 0,
+      "target": "aarch64-apple-ios"
+    }
+  },
+  "deterministic_payload_sha256": "64dafffde9b38650be8330fcb2cb1d5f04919bcff69831b85ab67f39e0226ba2",
+  "gate_id": "VUX-SPEC-14-P7-MOBILE-AND-A11Y-DELTA",
+  "mobile_runtime": {
+    "autoscroll_verified": true,
+    "dynamic_island_insets": [
+      59.0,
+      0.0,
+      34.0,
+      0.0
+    ],
+    "gestures_verified": [
+      "Tap",
+      "DoubleTap",
+      "LongPress",
+      "Pan",
+      "Pinch"
+    ],
+    "kp4_still_zero_kinetic_momentum": true,
+    "mobile_clipboard_bridge_zero_arboard": true,
+    "soft_keyboard_height_px": 300.0,
+    "viewport_logical": [
+      390,
+      844
+    ]
+  },
+  "phase": "P7",
+  "schema_version": "vux-proof-v1",
+  "spec": "VUX-SPEC-14",
+  "status": "ACCEPTED"
+}

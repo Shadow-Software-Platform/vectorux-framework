@@ -23,7 +23,10 @@
       "stencil_bits": 0,
       "gl_error": 0,
       "splat_count": 100000,
-      "luma_std": 73.95,
+      "slug_hud_active": true,
+      "slug_glyph_count": 13,
+      "slug_curve_texels": 268,
+      "luma_std": 74.25,
       "errors": 0,
       "ok": true
     },
@@ -43,13 +46,16 @@
       "depth_bits": 0,
       "stencil_bits": 0,
       "gl_error": 0,
-      "splat_count": 1695,
-      "luma_std": 47.97,
+      "splat_count": 1692,
+      "slug_hud_active": false,
+      "slug_glyph_count": 0,
+      "slug_curve_texels": 0,
+      "luma_std": 47.94,
       "errors": 0,
       "ok": true
     }
   },
   "all_passed": true,
   "status": "ACCEPTED",
-  "deterministic_payload_sha256": "3f5a879ca58988761e4186e22e5be3b9d1b97deb47a0e406c92b3da5cdb672ab"
+  "deterministic_payload_sha256": "1c5ccd47e19a4921ea5bda92344a4f70e83587816561f4bb3e2d5c0e13f5a9b0"
 }

@@ -4,6 +4,7 @@
 //!
 //! Zero third-party dependencies (`std` + workspace crates only), `#![forbid(unsafe_code)]`.
 
+mod build_cmd;
 mod codec_io;
 mod datasets;
 mod demo_cmd;
@@ -82,7 +83,8 @@ fn print_usage() {
            vux dsl <compile|check|fix|complete|test|journey|render|codegen|lsp> [args]\n\
            vux library <catalog|template> [args]\n\
            vux sim <profiles|run|export-flipper> [--all --json] [args]\n\
-           vux splat <convert|inspect|fit2d|bench> [args]"
+           vux splat <convert|inspect|fit2d|bench> [args]\n\
+           vux build --platform <android|ios> --app <app.vuxdsl|dir> --out-dir <dir> [--bundle-id <id>] [--check] [--json]"
     );
 }
 
@@ -105,6 +107,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "library" => library_cmd::run_library_cli(&args[1..]),
         "sim" => library_cmd::run_sim_cli(&args[1..]),
         "splat" => splat_cmd::run_splat_cli(&args[1..]),
+        "build" => build_cmd::run_build_cli(&args[1..]),
         "run" => run_cmd::run_app_cli(&args[1..]),
         "demo" => demo_cmd::run_demo_cli(&args[1..]),
         "serve" => serve::run_serve_cli(&args[1..]),

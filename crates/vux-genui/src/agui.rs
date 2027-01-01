@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::a2ui::{
-    A2uiEnvelope, A2uiError, A2uiMessage, A2uiSurface, A2uiSurfaceRegistry, check_json_value_budget,
-    parse_rfc6901_array_index, parse_rfc6901_pointer, resolve_json_segments,
+    A2uiError, A2uiMessage, A2uiSurface, A2uiSurfaceRegistry, check_json_value_budget,
+    parse_a2ui_value_or_envelope, parse_rfc6901_array_index, parse_rfc6901_pointer,
+    resolve_json_segments,
 };
 use crate::gate::{
     GenUiVerificationGate, VerificationGateFailure, VerifiedSurfaceReceipt, VerifiedUiSurface,
@@ -25,6 +26,22 @@ pub const MAX_TRANSCRIPT_BYTES: usize = 1024 * 1024;
 pub const MAX_TOOL_CALLS: usize = 256;
 /// Maximum operations permitted in a single RFC 6902 JSON-Patch array.
 pub const MAX_PATCH_OPS: usize = 1_024;
+/// Maximum byte length of a single `TOOL_CALL_RESULT` content payload (`VUX-SPEC-14` §1.1.2).
+pub const MAX_TOOL_RESULT_BYTES: usize = 65_536;
+/// Maximum chat messages retained in `MESSAGES_SNAPSHOT` (`VUX-SPEC-14` §1.1.2).
+pub const MAX_MESSAGES_SNAPSHOT: usize = 1_024;
+/// Maximum concurrent active/completed workflow steps tracked per session.
+pub const MAX_ACTIVE_STEPS: usize = 128;
+/// Maximum distinct activity snapshots tracked per session.
+pub const MAX_ACTIVITIES: usize = 256;
+/// Maximum distinct reasoning traces tracked per session.
+pub const MAX_REASONING_TRACES: usize = 256;
+/// Maximum bytes accumulated per reasoning message ID.
+pub const MAX_REASONING_BYTES_PER_MSG: usize = 65_536;
+
+fn default_true_agui() -> bool {
+    true
+}
 
 /// Errors emitted during AG-UI JSON-Patch or event ingestion.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -526,20 +543,94 @@ fn rfc6902_value_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Core CopilotKit **AG-UI** streaming lifecycle & state-sync events.
+/// Outcome status attached to CopilotKit AG-UI 1.0 `RUN_FINISHED` events (`VUX-SPEC-14` §1.1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AguiRunOutcome {
+    Success,
+    Interrupt,
+    Cancelled,
+}
+
+/// Human-in-the-loop (HITL) interrupt contract emitted by `RUN_FINISHED(outcome="interrupt")`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AguiInterruptPayload {
+    pub interrupt_id: String,
+    pub reason: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_action: Option<String>,
+}
+
+/// Deterministic resume payload produced by [`AguiStreamSession::resume_run`] to continue an interrupted run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AguiResumeEnvelope {
+    pub thread_id: Option<String>,
+    pub run_id: Option<String>,
+    pub interrupt_id: String,
+    pub response: Value,
+}
+
+/// Canonical chat message record carried by AG-UI 1.0 `MESSAGES_SNAPSHOT`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AguiChatMessage {
+    pub id: String,
+    pub role: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Authoritative lifecycle state of an [`AguiStreamSession`] including HITL interrupt/resume.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum AguiRunState {
+    #[default]
+    Idle,
+    Active,
+    Completed {
+        outcome: AguiRunOutcome,
+    },
+    Interrupted {
+        interrupt: AguiInterruptPayload,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+/// Core CopilotKit **AG-UI 1.0** streaming lifecycle, reasoning, activity, HITL & state-sync events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum AguiEvent {
     #[serde(rename = "RUN_STARTED", rename_all = "camelCase")]
     RunStarted { thread_id: String, run_id: String },
     #[serde(rename = "RUN_FINISHED", rename_all = "camelCase")]
-    RunFinished { thread_id: String, run_id: String },
+    RunFinished {
+        thread_id: String,
+        run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<AguiRunOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interrupt: Option<AguiInterruptPayload>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
+    },
     #[serde(rename = "RUN_ERROR", rename_all = "camelCase")]
     RunError {
         message: String,
         #[serde(default)]
         code: Option<String>,
     },
+    #[serde(rename = "STEP_STARTED", rename_all = "camelCase")]
+    StepStarted { step_name: String },
+    #[serde(rename = "STEP_FINISHED", rename_all = "camelCase")]
+    StepFinished { step_name: String },
     #[serde(rename = "STATE_SNAPSHOT", rename_all = "camelCase")]
     StateSnapshot {
         #[serde(default)]
@@ -563,6 +654,36 @@ pub enum AguiEvent {
     ToolCallArgs { tool_call_id: String, delta: String },
     #[serde(rename = "TOOL_CALL_END", rename_all = "camelCase")]
     ToolCallEnd { tool_call_id: String },
+    #[serde(rename = "TOOL_CALL_RESULT", rename_all = "camelCase")]
+    ToolCallResult {
+        message_id: String,
+        tool_call_id: String,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    #[serde(rename = "ACTIVITY_SNAPSHOT", rename_all = "camelCase")]
+    ActivitySnapshot {
+        message_id: String,
+        activity_type: String,
+        content: Value,
+        #[serde(default = "default_true_agui")]
+        replace: bool,
+    },
+    #[serde(rename = "ACTIVITY_DELTA", rename_all = "camelCase")]
+    ActivityDelta {
+        message_id: String,
+        activity_type: String,
+        patch: Vec<JsonPatchOp>,
+    },
+    #[serde(rename = "REASONING_START", rename_all = "camelCase")]
+    ReasoningStart { message_id: String },
+    #[serde(rename = "REASONING_MESSAGE_CONTENT", rename_all = "camelCase")]
+    ReasoningMessageContent { message_id: String, delta: String },
+    #[serde(rename = "REASONING_END", rename_all = "camelCase")]
+    ReasoningEnd { message_id: String },
+    #[serde(rename = "MESSAGES_SNAPSHOT", rename_all = "camelCase")]
+    MessagesSnapshot { messages: Vec<AguiChatMessage> },
     #[serde(rename = "CUSTOM", rename_all = "camelCase")]
     Custom { name: String, value: Value },
 }
@@ -782,20 +903,7 @@ impl AguiSessionTransaction {
 }
 
 fn parse_custom_a2ui_messages(value: Value) -> Result<Vec<A2uiMessage>, AguiError> {
-    if let Ok(msg) = serde_json::from_value::<A2uiMessage>(value.clone()) {
-        Ok(vec![msg])
-    } else if let Ok(env) = serde_json::from_value::<A2uiEnvelope>(value) {
-        if env.version != "1.0" || env.messages.is_empty() {
-            return Err(AguiError::A2ui(A2uiError::InvalidProtocolMessage(
-                String::from("invalid A2UI envelope in CUSTOM event"),
-            )));
-        }
-        Ok(env.messages)
-    } else {
-        Err(AguiError::InvalidEventPayload(String::from(
-            "CUSTOM a2ui value is neither an A2uiMessage nor an A2uiEnvelope",
-        )))
-    }
+    parse_a2ui_value_or_envelope(value).map_err(AguiError::A2ui)
 }
 
 /// Streaming AG-UI + A2UI session with **WHATWG SSE + NDJSON partial-stream tolerance**:
@@ -809,6 +917,8 @@ pub struct AguiStreamSession {
     pub active_run_id: Option<String>,
     pub active_thread_id: Option<String>,
     pub running: bool,
+    pub run_state: AguiRunState,
+    pub last_run_result: Option<Value>,
     pub last_error: Option<(Option<String>, String)>,
     pub shared_state: Value,
     registry: A2uiSurfaceRegistry,
@@ -816,6 +926,14 @@ pub struct AguiStreamSession {
     pub transcript: String,
     pub transcript_truncated: bool,
     pub tool_calls: BTreeMap<String, TrackedToolCall>,
+    pub tool_results: BTreeMap<String, String>,
+    pub activities: BTreeMap<String, Value>,
+    pub activity_types: BTreeMap<String, String>,
+    pub reasoning_traces: BTreeMap<String, String>,
+    pub finished_reasoning: BTreeSet<String>,
+    pub active_steps: Vec<String>,
+    pub completed_steps: Vec<String>,
+    pub messages: Vec<AguiChatMessage>,
     pub events_processed: usize,
     pub ignored_incomplete_chunks: usize,
     pub stale_deltas_ignored: usize,
@@ -830,6 +948,8 @@ pub struct AguiStreamSession {
     detached_surfaces: BTreeSet<String>,
     /// Recently deleted surface IDs so stale post-`DeleteSurface` `STATE_DELTA`s skip without halting SSE streams.
     deleted_surfaces: BTreeSet<String>,
+    /// Previously resumed HITL interrupt IDs (prevents duplicate/replayed resumes).
+    consumed_interrupt_ids: BTreeSet<String>,
 }
 
 impl AguiStreamSession {
@@ -848,6 +968,57 @@ impl AguiStreamSession {
     /// Read-only lookup of a single surface by ID.
     pub fn surface(&self, surface_id: &str) -> Option<&A2uiSurface> {
         self.registry.surface(surface_id)
+    }
+
+    /// Resumes an interrupted AG-UI 1.0 HITL run strictly matching `interrupt_id`.
+    /// Rejects mismatched `interrupt_id`, non-interrupted sessions, or double-resume without
+    /// mutating session state (`VUX-SPEC-14` §1.1.2).
+    pub fn resume_run(
+        &mut self,
+        interrupt_id: &str,
+        response: Value,
+    ) -> Result<AguiResumeEnvelope, AguiError> {
+        if interrupt_id.trim().is_empty() {
+            return Err(AguiError::InvalidEventPayload(String::from(
+                "resume_run requires non-empty interrupt_id",
+            )));
+        }
+        agui_check_budget(
+            &response,
+            0,
+            MAX_JSON_VALUE_NODES,
+            MAX_JSON_VALUE_BYTES,
+            MAX_JSON_VALUE_DEPTH,
+        )?;
+        if self.consumed_interrupt_ids.contains(interrupt_id) {
+            return Err(AguiError::InvalidEventPayload(format!(
+                "interrupt '{interrupt_id}' has already been resumed (double-resume prohibited)"
+            )));
+        }
+        match &self.run_state {
+            AguiRunState::Interrupted { interrupt } => {
+                if interrupt.interrupt_id != interrupt_id {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "mismatched interrupt_id '{interrupt_id}' (expected '{}')",
+                        interrupt.interrupt_id
+                    )));
+                }
+            }
+            other => {
+                return Err(AguiError::InvalidEventPayload(format!(
+                    "cannot resume_run when run_state is {other:?} (expected Interrupted)"
+                )));
+            }
+        }
+        self.consumed_interrupt_ids.insert(interrupt_id.to_string());
+        self.run_state = AguiRunState::Active;
+        self.running = true;
+        Ok(AguiResumeEnvelope {
+            thread_id: self.active_thread_id.clone(),
+            run_id: self.active_run_id.clone(),
+            interrupt_id: interrupt_id.to_string(),
+            response,
+        })
     }
 
     /// Applies an [`A2uiMessage`] through the session boundary, keeping `detached_surfaces`,
@@ -1298,14 +1469,92 @@ impl AguiStreamSession {
                 self.active_thread_id = Some(thread_id);
                 self.active_run_id = Some(run_id);
                 self.last_error = None;
+                self.last_run_result = None;
                 self.running = true;
+                self.run_state = AguiRunState::Active;
             }
-            AguiEvent::RunFinished { .. } => {
-                self.running = false;
+            AguiEvent::RunFinished {
+                thread_id,
+                run_id,
+                outcome,
+                interrupt,
+                result,
+            } => {
+                let resolved_outcome = outcome.unwrap_or(AguiRunOutcome::Success);
+                if resolved_outcome == AguiRunOutcome::Interrupt {
+                    let Some(intr) = interrupt else {
+                        return Err(AguiError::InvalidEventPayload(String::from(
+                            "RUN_FINISHED with outcome='interrupt' requires an interrupt payload",
+                        )));
+                    };
+                    if intr.interrupt_id.trim().is_empty() {
+                        return Err(AguiError::InvalidEventPayload(String::from(
+                            "RUN_FINISHED interrupt payload requires non-empty interruptId",
+                        )));
+                    }
+                    if self.consumed_interrupt_ids.contains(&intr.interrupt_id) {
+                        return Err(AguiError::InvalidEventPayload(format!(
+                            "interruptId '{}' was already consumed in this session",
+                            intr.interrupt_id
+                        )));
+                    }
+                    agui_check_budget(
+                        &intr.payload,
+                        0,
+                        MAX_JSON_VALUE_NODES,
+                        MAX_JSON_VALUE_BYTES,
+                        MAX_JSON_VALUE_DEPTH,
+                    )?;
+                    self.active_thread_id = Some(thread_id);
+                    self.active_run_id = Some(run_id);
+                    self.running = false;
+                    self.run_state = AguiRunState::Interrupted { interrupt: intr };
+                } else {
+                    if let Some(ref res_val) = result {
+                        agui_check_budget(
+                            res_val,
+                            0,
+                            MAX_JSON_VALUE_NODES,
+                            MAX_JSON_VALUE_BYTES,
+                            MAX_JSON_VALUE_DEPTH,
+                        )?;
+                    }
+                    self.active_thread_id = Some(thread_id);
+                    self.active_run_id = Some(run_id);
+                    self.running = false;
+                    self.last_run_result = result;
+                    self.run_state = AguiRunState::Completed {
+                        outcome: resolved_outcome,
+                    };
+                }
             }
             AguiEvent::RunError { message, code } => {
                 self.running = false;
+                self.run_state = AguiRunState::Failed {
+                    message: message.clone(),
+                };
                 self.last_error = Some((code, message));
+            }
+            AguiEvent::StepStarted { step_name } => {
+                if step_name.trim().is_empty() {
+                    return Err(AguiError::InvalidEventPayload(String::from(
+                        "STEP_STARTED requires non-empty stepName",
+                    )));
+                }
+                if !self.active_steps.contains(&step_name) {
+                    if self.active_steps.len() >= MAX_ACTIVE_STEPS {
+                        return Err(AguiError::InvalidEventPayload(format!(
+                            "active_steps exceeds MAX_ACTIVE_STEPS ({MAX_ACTIVE_STEPS})"
+                        )));
+                    }
+                    self.active_steps.push(step_name);
+                }
+            }
+            AguiEvent::StepFinished { step_name } => {
+                self.active_steps.retain(|s| s != &step_name);
+                if self.completed_steps.len() < MAX_ACTIVE_STEPS {
+                    self.completed_steps.push(step_name);
+                }
             }
             AguiEvent::StateSnapshot {
                 surface_id,
@@ -1426,6 +1675,141 @@ impl AguiStreamSession {
                 if let Some(tc) = self.tool_calls.get_mut(&tool_call_id) {
                     tc.finished = true;
                 }
+            }
+            AguiEvent::ToolCallResult {
+                message_id: _,
+                tool_call_id,
+                content,
+                role: _,
+            } => {
+                if tool_call_id.trim().is_empty() {
+                    return Err(AguiError::InvalidEventPayload(String::from(
+                        "TOOL_CALL_RESULT requires non-empty toolCallId",
+                    )));
+                }
+                if content.len() > MAX_TOOL_RESULT_BYTES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "TOOL_CALL_RESULT content ({} B) exceeds MAX_TOOL_RESULT_BYTES ({MAX_TOOL_RESULT_BYTES})",
+                        content.len()
+                    )));
+                }
+                if self.tool_results.len() >= MAX_TOOL_CALLS
+                    && !self.tool_results.contains_key(&tool_call_id)
+                {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "tool_results exceeds MAX_TOOL_CALLS ({MAX_TOOL_CALLS})"
+                    )));
+                }
+                if let Some(tc) = self.tool_calls.get_mut(&tool_call_id) {
+                    tc.finished = true;
+                }
+                self.tool_results.insert(tool_call_id, content);
+            }
+            AguiEvent::ActivitySnapshot {
+                message_id,
+                activity_type,
+                content,
+                replace,
+            } => {
+                if message_id.trim().is_empty() || activity_type.trim().is_empty() {
+                    return Err(AguiError::InvalidEventPayload(String::from(
+                        "ACTIVITY_SNAPSHOT requires non-empty messageId and activityType",
+                    )));
+                }
+                agui_check_budget(
+                    &content,
+                    0,
+                    MAX_JSON_VALUE_NODES,
+                    MAX_JSON_VALUE_BYTES,
+                    MAX_JSON_VALUE_DEPTH,
+                )?;
+                let exists = self.activities.contains_key(&message_id);
+                if !exists && self.activities.len() >= MAX_ACTIVITIES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "activities exceeds MAX_ACTIVITIES ({MAX_ACTIVITIES})"
+                    )));
+                }
+                if replace || !exists {
+                    self.activities.insert(message_id.clone(), content);
+                    self.activity_types.insert(message_id, activity_type);
+                }
+            }
+            AguiEvent::ActivityDelta {
+                message_id,
+                activity_type,
+                patch,
+            } => {
+                let Some(existing) = self.activities.get_mut(&message_id) else {
+                    return Err(AguiError::PatchPathNotFound(format!(
+                        "ACTIVITY_DELTA target messageId '{message_id}' not found"
+                    )));
+                };
+                apply_json_patch(existing, &patch)?;
+                if !activity_type.trim().is_empty() {
+                    self.activity_types.insert(message_id, activity_type);
+                }
+            }
+            AguiEvent::ReasoningStart { message_id } => {
+                if message_id.trim().is_empty() {
+                    return Err(AguiError::InvalidEventPayload(String::from(
+                        "REASONING_START requires non-empty messageId",
+                    )));
+                }
+                if !self.reasoning_traces.contains_key(&message_id) {
+                    if self.reasoning_traces.len() >= MAX_REASONING_TRACES {
+                        return Err(AguiError::InvalidEventPayload(format!(
+                            "reasoning_traces exceeds MAX_REASONING_TRACES ({MAX_REASONING_TRACES})"
+                        )));
+                    }
+                    self.reasoning_traces.insert(message_id.clone(), String::new());
+                }
+                self.finished_reasoning.remove(&message_id);
+            }
+            AguiEvent::ReasoningMessageContent { message_id, delta } => {
+                if message_id.trim().is_empty() {
+                    return Err(AguiError::InvalidEventPayload(String::from(
+                        "REASONING_MESSAGE_CONTENT requires non-empty messageId",
+                    )));
+                }
+                if !self.reasoning_traces.contains_key(&message_id)
+                    && self.reasoning_traces.len() >= MAX_REASONING_TRACES
+                {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "reasoning_traces exceeds MAX_REASONING_TRACES ({MAX_REASONING_TRACES})"
+                    )));
+                }
+                let buf = self.reasoning_traces.entry(message_id).or_default();
+                if buf.len().saturating_add(delta.len()) > MAX_REASONING_BYTES_PER_MSG {
+                    let rem = MAX_REASONING_BYTES_PER_MSG.saturating_sub(buf.len());
+                    let mut end = rem.min(delta.len());
+                    while end > 0 && !delta.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    buf.push_str(&delta[..end]);
+                } else {
+                    buf.push_str(&delta);
+                }
+            }
+            AguiEvent::ReasoningEnd { message_id } => {
+                self.finished_reasoning.insert(message_id);
+            }
+            AguiEvent::MessagesSnapshot { messages } => {
+                if messages.len() > MAX_MESSAGES_SNAPSHOT {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "MESSAGES_SNAPSHOT count ({}) exceeds MAX_MESSAGES_SNAPSHOT ({MAX_MESSAGES_SNAPSHOT})",
+                        messages.len()
+                    )));
+                }
+                let total_bytes: usize = messages
+                    .iter()
+                    .map(|m| m.id.len() + m.role.len() + m.content.len())
+                    .sum();
+                if total_bytes > MAX_JSON_VALUE_BYTES {
+                    return Err(AguiError::InvalidEventPayload(format!(
+                        "MESSAGES_SNAPSHOT byte total ({total_bytes}) exceeds MAX_JSON_VALUE_BYTES ({MAX_JSON_VALUE_BYTES})"
+                    )));
+                }
+                self.messages = messages;
             }
             AguiEvent::Custom { name, value } => {
                 if name.eq_ignore_ascii_case("a2ui") {

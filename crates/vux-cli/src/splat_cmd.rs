@@ -13,9 +13,10 @@ use vux_runtime::{
     SplatCamera, SplatGpuCompositor, WgpuSplatRenderInput, render_splats_wgpu_offscreen,
 };
 use vux_splat::{
-    CoordSystem, SplatCloud, VUX_GS2D_MAGIC_VERSION, compute_psnr_rgba8, decode_vux_gs2d_rgba8,
-    deserialize_vux_gs2d, encode_vux_gs2d, parse_glb_khr_gaussian_splatting, parse_ply, parse_spz,
-    serialize_vux_gs2d, write_glb_khr_gaussian_splatting, write_ply_binary, write_spz_v2,
+    CoordSystem, SplatCloud, SpzCoordinateSystem, VUX_GS2D_MAGIC_VERSION, compute_psnr_rgba8,
+    decode_vux_gs2d_rgba8, deserialize_vux_gs2d, encode_vux_gs2d,
+    parse_glb_khr_gaussian_splatting, parse_ply, parse_spz, serialize_vux_gs2d,
+    write_glb_khr_gaussian_splatting, write_ply_binary, write_spz_v2, write_spz_v4,
 };
 
 use crate::codec_io::{JsonVal, sha256_hex};
@@ -118,6 +119,15 @@ fn detect_format(path: &Path, bytes: &[u8]) -> Result<SplatFmt, String> {
     if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
         return Ok(SplatFmt::Spz);
     }
+    if bytes.starts_with(b"NGSP") {
+        return Ok(SplatFmt::Spz);
+    }
+    if bytes.len() >= 4 {
+        let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        if magic == 0xFD2F_B528 || (magic & 0xFFFF_FFF0) == 0x184D_2A50 {
+            return Ok(SplatFmt::Spz);
+        }
+    }
     if bytes.starts_with(b"ply") {
         return Ok(SplatFmt::Ply);
     }
@@ -191,10 +201,15 @@ fn cmd_convert(args: &[String]) -> Result<u8, String> {
     let out_str =
         find_flag(args, &["-o", "--out"]).ok_or("`vux splat convert` requires -o <output_path>")?;
     let out_path = Path::new(out_str);
-    let coord = match find_flag(args, &["--coord"]) {
+    let coord_flag = find_flag(args, &["--coord"]);
+    let coord = match coord_flag {
         Some("rdf") | Some("RDF") => CoordSystem::Rdf,
         _ => CoordSystem::Rub,
     };
+    let spz_coord = coord_flag
+        .and_then(SpzCoordinateSystem::from_name)
+        .unwrap_or(SpzCoordinateSystem::Rub);
+    let use_spz_v4 = args.iter().any(|a| a == "--v4");
 
     let bytes =
         fs::read(in_path).map_err(|e| format!("failed reading '{}': {e}", in_path.display()))?;
@@ -205,7 +220,13 @@ fn cmd_convert(args: &[String]) -> Result<u8, String> {
         SplatFmt::Ply => {
             write_ply_binary(&cloud).map_err(|e| format!("PLY encode error: {e:?}"))?
         }
-        SplatFmt::Spz => write_spz_v2(&cloud, 12).map_err(|e| format!("SPZ encode error: {e}"))?,
+        SplatFmt::Spz => {
+            if use_spz_v4 {
+                write_spz_v4(&cloud, spz_coord).map_err(|e| format!("SPZ v4 encode error: {e}"))?
+            } else {
+                write_spz_v2(&cloud, 12).map_err(|e| format!("SPZ encode error: {e}"))?
+            }
+        }
         SplatFmt::Glb => write_glb_khr_gaussian_splatting(&cloud)
             .map_err(|e| format!("GLB encode error: {e:?}"))?,
         SplatFmt::Vuxs => {
